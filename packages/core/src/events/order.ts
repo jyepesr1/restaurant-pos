@@ -131,6 +131,14 @@ const dataByType = {
       (d) => d.notes !== undefined || d.modifiers !== undefined,
       'Debe cambiar notas o modificadores',
     ),
+  /**
+   * «Enviar» with changes made after the first send: the item changes (`ItemModifiedAfterSend`)
+   * and the order note waiting for it go to the kitchen together, on a single ticket per station.
+   */
+  ChangesSent: z
+    .strictObject({ item_ids: z.array(Ulid).max(200), order_note: z.boolean() })
+    .refine((d) => uniqueIds(d.item_ids), 'Ítems repetidos')
+    .refine((d) => d.item_ids.length > 0 || d.order_note, 'No hay cambios para enviar'),
   TicketReprinted: z.strictObject({ ticket_id: Ulid }),
   CourseHeld: z.strictObject({ course: Course }),
   CourseFired: z.strictObject({ course: Course }),

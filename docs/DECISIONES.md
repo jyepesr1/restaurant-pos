@@ -543,6 +543,20 @@ El brief pide impresoras por estación y KDS, pero en el piloto la cocina no tie
   - **para quién es cada plato** («P1», «P2»): se sigue viendo en la pantalla del pedido.
 - La precuenta no cambia.
 
+### Enmienda del 10-nov-2026: los cambios después del primer envío esperan a «Enviar», y las notas se leen mejor
+
+- **Por qué:** en un servicio con impresora real, el dueño notó que, después de la primera comanda, cada nota de un plato o del pedido salía en papel apenas la escribía; no podía juntar varias antes de mandarlas. Además, las notas en papel salían en letra pequeña sobre fondo negro y se perdían.
+- **Cambia:**
+  - una nota (o un cambio de opciones) de un plato que ya está en cocina, y la nota del pedido cambiada con platos en cocina, **quedan pendientes en el pedido**. La pantalla las marca «Cambio sin enviar» y el botón dice «Enviar» con «N cambios» debajo (o «Enviar 3» con «+ 1 cambio» si también hay productos nuevos);
+  - al tocarlo sale el evento nuevo `ChangesSent`: **una comanda «CAMBIO» por cada comanda original**, con todos los platos cambiados de esa comanda; la nota del pedido va en ella o, en la estación que no tiene platos cambiados, en una «NOTA NUEVA». La estación que acaba de recibir una comanda nueva con la nota no la recibe otra vez;
+  - **las anulaciones, el cambio de mesa y mover productos siguen saliendo al instante** (decisión del dueño): la cocina debe dejar de preparar ya o llevar el plato a otro lado;
+  - un pedido con cambios sin enviar no se puede unir a otro (unir no imprime y el cambio no llegaría nunca); `ChangesSent` sí vale con el pedido ya cerrado;
+  - en papel, «NOTA:» y «NOTA DEL PEDIDO:» van **en negrita y a doble alto, con el ancho normal** (32 letras por línea en 58 mm, 48 en 80 mm), sin fondo negro. El dueño eligió doble alto en vez de letra grande (doble alto y ancho) para no gastar el doble de papel;
+  - la pantalla de cocina ya mostraba las notas en un recuadro con borde, sin fondo negro: no cambia. Muestra la nota más reciente aunque no se haya enviado todavía.
+- **Alternativa descartada:** que las anulaciones también esperen a «Enviar»: si el mesero olvida enviar, la cocina sigue preparando algo anulado.
+- **Al actualizar:** hacerlo sin pedidos abiertos con notas cambiadas después del envío (los cambios viejos aparecerían como pendientes). La nube guarda el evento nuevo aunque su Worker sea anterior (acepta cualquier tipo al subir); publicarlo hace que el panel en vivo lo entienda.
+- **Límite conocido:** la «NOTA NUEVA» se decide con los envíos del propio pedido; una estación que solo tiene platos traídos de otra mesa (mover o unir) no la recibe en papel; «Reimprimir» en «Pedidos en cocina» saca su comanda con la nota actual.
+
 ---
 
 ## ADR-016 · Nube primero: Postgres en Neon como base oficial y el PC de caja como puente local

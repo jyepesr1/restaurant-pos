@@ -1,4 +1,4 @@
-import { itemTotals, newId, type OrderItem, type OrderState } from '@pos/core'
+import { itemTotals, newId, type OrderItem, type OrderState, pendingChanges } from '@pos/core'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
 import { pesos } from '../ui/format'
@@ -36,7 +36,14 @@ import {
   ticketsByStation,
   unitsToSend,
 } from './order'
-import { currentItems, occupiesTable, soldOutKey, type VisibleOrder } from './projection'
+import {
+  currentItems,
+  occupiesTable,
+  soldOutKey,
+  unsentChangeCount,
+  type VisibleOrder,
+} from './projection'
+import { Confirm } from './Staff'
 
 // Order entry (brief §4.2 and §5, rule 2): tap products and "Enviar". Every tap is an event
 // saved here before it is shown; it is sent to the hub when there is a connection.
@@ -316,6 +323,13 @@ export function OrderEntry() {
       }
       const id = await ensureOrder()
       await floor.record('OrderNoteChanged', id, { notes })
+      // With dishes in the kitchen it waits for «Enviar»: the waiter must know it did not go out.
+      if ((await savedOrder())?.unsentNote)
+        notify(
+          notes === null
+            ? 'Nota quitada: la cocina se entera al tocar «Enviar»'
+            : 'Nota guardada: sale a cocina al tocar «Enviar»',
+        )
     })
 
   // ── Table and order (task 1.5) ────────────────────────────────────────
@@ -385,7 +399,7 @@ export function OrderEntry() {
       navigate('/')
     })
 
-  /** The note of a dish already sent: the kitchen gets a «CAMBIO» ticket. */
+  /** The note of a dish already sent: it waits for «Enviar», which takes it out as «CAMBIO». */
   const changeSentNote = (itemId: string, notes: string | null) =>
     inOrder(async () => {
       const status = await savedOrder()
@@ -396,11 +410,7 @@ export function OrderEntry() {
         ticket_id: newId(),
         notes,
       })
-      notify(
-        online
-          ? `La cocina recibe el cambio de ${item.name}`
-          : 'Guardado: el cambio llega a cocina cuando vuelva la conexión',
-      )
+      notify(`Cambio de ${item.name} guardado: sale a cocina al tocar «Enviar»`)
     })
 
   /** Move products to another table: to the order it has, or to a new one if it is free. */
@@ -499,21 +509,43 @@ export function OrderEntry() {
         : `Guardado (${howMany}): llega a cocina cuando vuelva la conexión`,
     )
 
-  /** Send what is pending (held items wait until their course is fired). */
+  /**
+   * Send what is pending (held items wait until their course is fired) and, after it, the notes
+   * and changes made since the first send: they waited so several go out together (owner,
+   * 10-nov-2026). New items first: the station that gets them already has the order note.
+   */
   const send = () =>
     inOrder(async () => {
       const status = await savedOrder()
       if (!status) return
       const howMany = unitsToSend(status)
-      if (howMany === 0) return
-      const data = ticketsByStation(catalog, status)
-      if (!data) {
-        notify('No hay a dónde enviar: la carta no tiene cocina ni barra')
-        return
+      const changes = unsentChangeCount(status)
+      if (howMany === 0 && changes === 0) return
+      if (howMany > 0) {
+        const data = ticketsByStation(catalog, status)
+        if (!data) {
+          notify('No hay a dónde enviar: la carta no tiene cocina ni barra')
+          return
+        }
+        await floor.record('ItemsSent', status.id, data)
       }
-      await floor.record('ItemsSent', status.id, data)
+      if (changes > 0) {
+        const pending = pendingChanges(status)
+        await floor.record('ChangesSent', status.id, {
+          item_ids: pending.itemIds,
+          order_note: pending.note,
+        })
+      }
       navigator.vibrate?.(60)
-      notifySent(howMany)
+      const what = [
+        ...(howMany > 0 ? [`${howMany} ${howMany === 1 ? 'producto' : 'productos'}`] : []),
+        ...(changes > 0 ? [changesText(changes)] : []),
+      ].join(' y ')
+      notify(
+        floor.snapshot().connection === 'connected'
+          ? `Enviado a cocina y barra: ${what}`
+          : `Guardado (${what}): llega a cocina cuando vuelva la conexión`,
+      )
       setViewOrder(false)
       navigate('/')
     })
@@ -615,6 +647,9 @@ export function OrderEntry() {
           .reduce((s, i) => s + i.quantity, 0)
       : 0
   const unsentUnits = order ? unitsToSend(order.status) : 0
+  // Notes and changes after the first send, waiting for «Enviar».
+  const unsentChanges = order ? unsentChangeCount(order.status) : 0
+  const toSend = unsentUnits + unsentChanges
   const editedItem = order && editing ? (order.status.items[editing] ?? null) : null
 
   const inKitchen = order ? currentItems(order.status).filter((i) => IN_KITCHEN.has(i.status)) : []
@@ -624,10 +659,25 @@ export function OrderEntry() {
       large
       icon="send"
       className="w-full"
-      disabled={unsentUnits === 0}
+      disabled={toSend === 0}
       onClick={send}
     >
-      {unsentUnits === 0 ? 'Enviar' : `Enviar ${unsentUnits}`}
+      {/* Units and changes apart: «Enviar 3» on top and «+ 1 cambio» below, so it fits half the
+          phone's bar and the waiter knows what goes. */}
+      {unsentChanges === 0 ? (
+        unsentUnits === 0 ? (
+          'Enviar'
+        ) : (
+          `Enviar ${unsentUnits}`
+        )
+      ) : (
+        <span className="flex flex-col items-start leading-tight">
+          <span>{unsentUnits === 0 ? 'Enviar' : `Enviar ${unsentUnits}`}</span>
+          <span className="text-sm font-semibold">
+            {`${unsentUnits === 0 ? '' : '+ '}${changesText(unsentChanges)}`}
+          </span>
+        </span>
+      )}
     </Button>
   )
   // The pre-bill, split and checkout (task 1.6), on their own screen.
@@ -891,7 +941,7 @@ export function OrderEntry() {
         </Button>
         {/* With everything sent, the thumb delivers what is in the kitchen at once (ADR-015). */}
         <div className="flex-1">
-          {unsentUnits === 0 && canServe && inKitchen.length > 0 ? (
+          {toSend === 0 && canServe && inKitchen.length > 0 ? (
             <Button
               variant="success"
               large
@@ -906,7 +956,7 @@ export function OrderEntry() {
             >
               {`Entregar ${unitsOf(inKitchen)}`}
             </Button>
-          ) : unsentUnits === 0 && withCheck ? (
+          ) : toSend === 0 && withCheck ? (
             checkButton
           ) : (
             sendButton
@@ -1166,61 +1216,77 @@ function Ticket({
     items: items.filter((i) => i.course === c.course),
   })).filter((c) => c.items.length > 0)
   const waitingCount = items.filter((i) => i.status === 'held').length
+  const notes = order?.status.notes ?? null
+  const noteWaiting = order?.status.unsentNote ?? false
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* Outside dine-in, people are not counted. */}
-      {dineIn && (
-        <div className="flex items-center gap-2 border-b border-divider p-3">
-          <Icon name="people" />
-          <span className="font-semibold">
-            {guests === 0
-              ? 'Sin contar personas'
-              : `${guests} ${guests === 1 ? 'persona' : 'personas'}`}
-          </span>
-          <Button
-            variant="ghost"
-            icon="minus"
-            aria-label="Una persona menos"
-            disabled={guests <= 0}
-            onClick={() => onGuestsChange(-1)}
-          />
-          <Button
-            variant="ghost"
-            icon="more"
-            aria-label="Una persona más"
-            disabled={guests >= 200}
-            onClick={() => onGuestsChange(1)}
-          />
-        </div>
-      )}
-      {onActions && (
-        <button
-          type="button"
-          onClick={onActions}
-          className="flex min-h-12 w-full items-center gap-2 border-b border-divider px-4 py-2 text-left font-semibold hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus"
-        >
-          <Icon name="table" className="size-5 shrink-0" />
-          Mesa y pedido
-          <span className="ml-auto text-sm font-normal text-muted">
-            Cambiar, unir, mover, cancelar
-          </span>
-        </button>
-      )}
-      <button
-        type="button"
-        onClick={onEditNote}
-        className="flex min-h-12 w-full items-start gap-2 border-b border-divider px-4 py-2 text-left hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus"
+      {/* The order's own controls, on a sunken band with bordered controls: they must not read as
+          one more product of the list below (owner, 10-nov-2026). */}
+      <fieldset
+        aria-label="Datos del pedido"
+        className="flex min-w-0 flex-col gap-2 border-b border-divider bg-surface-2 p-3"
       >
-        <Icon name="pencil" className="mt-0.5 size-5 shrink-0" />
-        {order?.status.notes ? (
-          <span>
-            <span className="block text-sm text-muted">Nota del pedido</span>
-            <span className="font-semibold">{order.status.notes}</span>
-          </span>
-        ) : (
-          <span className="font-semibold text-action-text">Nota del pedido</span>
+        {/* Outside dine-in, people are not counted. */}
+        {dineIn && (
+          <div className="flex min-h-12 items-center gap-2 rounded-xl border border-border bg-surface pl-3">
+            <Icon name="people" className="size-5 shrink-0" />
+            <span className="flex-1 font-semibold">
+              {guests === 0
+                ? 'Sin contar personas'
+                : `${guests} ${guests === 1 ? 'persona' : 'personas'}`}
+            </span>
+            <Button
+              variant="ghost"
+              icon="minus"
+              aria-label="Una persona menos"
+              disabled={guests <= 0}
+              onClick={() => onGuestsChange(-1)}
+            />
+            <Button
+              variant="ghost"
+              icon="more"
+              aria-label="Una persona más"
+              disabled={guests >= 200}
+              onClick={() => onGuestsChange(1)}
+            />
+          </div>
         )}
-      </button>
+        <div className={`grid gap-2 ${onActions ? 'grid-cols-2' : ''}`}>
+          {onActions && (
+            <button
+              type="button"
+              onClick={onActions}
+              className={`${CONTROL} flex-col items-start justify-center`}
+            >
+              <span className="flex items-center gap-2 font-semibold">
+                <Icon name="table" className="size-5 shrink-0" />
+                Mesa y pedido
+              </span>
+              <span className="text-sm text-muted">Cambiar, unir, mover, cancelar</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onEditNote}
+            className={`${CONTROL} items-center gap-2 font-semibold`}
+          >
+            <Icon name="pencil" className="size-5 shrink-0" />
+            {notes ? 'Cambiar nota' : 'Nota del pedido'}
+          </button>
+        </div>
+        {notes && (
+          <button
+            type="button"
+            onClick={onEditNote}
+            className="flex flex-col rounded-xl border border-dashed border-border bg-surface px-3 py-2 text-left hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus"
+          >
+            <span className="text-sm text-muted">Nota del pedido</span>
+            <span className="font-semibold">{notes}</span>
+            {noteWaiting && <UnsentChange />}
+          </button>
+        )}
+      </fieldset>
+      <p className="px-4 pt-3 pb-1 text-sm font-semibold text-muted">Productos</p>
       <div className="flex-1 overflow-y-auto">
         {items.length === 0 && (
           <p className="p-6 text-center text-muted">Toca un producto para agregarlo.</p>
@@ -1255,6 +1321,7 @@ function Ticket({
                       key={i.id}
                       order={order}
                       item={i}
+                      changeWaiting={order.status.unsentChanges.includes(i.id)}
                       onTap={() => onItemTap(i)}
                       onIncrement={(delta) => onIncrement(i, delta)}
                       onServe={
@@ -1307,12 +1374,15 @@ function Ticket({
 function TicketLine({
   order,
   item: i,
+  changeWaiting,
   onTap,
   onIncrement,
   onServe,
 }: {
   order: VisibleOrder
   item: OrderItem
+  /** Its note or options changed after the send and the kitchen does not have it yet. */
+  changeWaiting: boolean
   onTap: () => void
   onIncrement: (delta: number) => void
   onServe: (() => void) | null
@@ -1335,6 +1405,7 @@ function TicketLine({
             </span>
           )}
           {i.notes && <span className="block text-sm font-semibold">«{i.notes}»</span>}
+          {changeWaiting && <UnsentChange />}
           {unsent && !i.notes && (
             <span className="flex items-center gap-1 whitespace-nowrap text-sm text-action-text">
               <Icon name="pencil" className="size-4" />
@@ -1386,6 +1457,23 @@ function TicketLine({
         </Button>
       )}
     </li>
+  )
+}
+
+/** «1 cambio», «3 cambios». */
+const changesText = (n: number) => `${n} ${n === 1 ? 'cambio' : 'cambios'}`
+
+/** Bordered control of the order's band: it reads as a button, not as a product row. */
+const CONTROL =
+  'flex min-h-12 w-full rounded-xl border border-border bg-surface px-3 py-2 text-left hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus'
+
+/** A change made after the send that waits for «Enviar» (amber: still being ordered). */
+function UnsentChange() {
+  return (
+    <span className="flex items-center gap-1 text-sm font-semibold text-progress-text">
+      <Icon name="clock" className="size-4 shrink-0" />
+      Cambio sin enviar
+    </span>
   )
 }
 
@@ -1614,30 +1702,37 @@ function PanelItem({
   onIncrement: (delta: number) => void
   /** Already sent: void with a reason (and PIN if needed). */
   onVoid: () => void
-  /** Already sent: change its note; the kitchen gets «CAMBIO». */
+  /** Already sent: change its note; it waits for «Enviar», which takes it out as «CAMBIO». */
   onSentNoteChange: (notes: string | null) => void
   onDuplicate: () => void
   onRemove: () => void
 }) {
   const unsent = item.status === 'pending' || item.status === 'held'
+  // Delivered or voided, the note no longer goes anywhere: it is not edited.
+  const editable = unsent || (item.status !== 'served' && item.status !== 'voided')
   const [notes, setNotes] = useState(item.notes ?? '')
+  const [confirmingExit, setConfirmingExit] = useState(false)
+  const newNote = notes.trim() || null
+  const dirty = editable && newNote !== item.notes
   /**
-   * The note is applied when the panel closes (or when picking a person or course). If it is for
-   * a single unit, it is written that way in the note («1 sin hielo»): the owner prefers it to
-   * splitting the line.
+   * The note is saved with «Guardar», as the order note (owner, 10-nov-2026); picking a person or
+   * a course, or duplicating, also keeps what was written. If it is for a single unit, it is
+   * written that way in the note («1 sin hielo»): the owner prefers it to splitting the line.
    */
   const saveNote = () => {
-    const newNote = notes.trim() || null
-    if (newNote === item.notes) return
+    if (!dirty) return
     if (unsent) onChange({ notes: newNote })
-    // Already sent and not delivered: what was written is not lost on close, it goes to the
-    // kitchen as «CAMBIO».
-    else if (item.status !== 'served' && item.status !== 'voided') onSentNoteChange(newNote)
+    // Already in the kitchen: it waits for «Enviar», which takes it out as «CAMBIO».
+    else onSentNoteChange(newNote)
   }
-  const close = () => {
+  const save = () => {
     saveNote()
     onClose()
   }
+  // Closing with the X, Escape or outside asks first if something was written and not saved.
+  // Escape (or the X) again while asking just closes the question.
+  const close = () =>
+    confirmingExit ? setConfirmingExit(false) : dirty ? setConfirmingExit(true) : onClose()
   // Who it is for and course are a single choice: tapping it closes the panel.
   const select = (change: { guest?: number | null; course?: Course | null }) => {
     saveNote()
@@ -1650,28 +1745,45 @@ function PanelItem({
       title={item.name}
       onClose={close}
       footer={
-        <div className="flex gap-2">
-          <Button
-            large
-            className="flex-1"
-            onClick={() => {
-              saveNote()
-              onDuplicate()
-            }}
-          >
-            Duplicar
-          </Button>
-          {unsent && (
-            <Button large className="flex-1" onClick={onRemove}>
-              Quitar
-            </Button>
-          )}
-          {!unsent && item.status !== 'voided' && (
-            <Button variant="danger" large className="flex-1" onClick={onVoid}>
-              Anular
-            </Button>
-          )}
-        </div>
+        confirmingExit ? (
+          <Confirm
+            question="Hay cambios sin guardar. ¿Salir sin guardarlos?"
+            yes="Salir sin guardar"
+            taken={false}
+            onConfirm={onClose}
+            onCancel={() => setConfirmingExit(false)}
+          />
+        ) : (
+          <div className="flex flex-col gap-2">
+            {editable && (
+              <Button variant="main" large className="w-full" onClick={save}>
+                Guardar
+              </Button>
+            )}
+            <div className="flex gap-2">
+              <Button
+                large
+                className="flex-1"
+                onClick={() => {
+                  saveNote()
+                  onDuplicate()
+                }}
+              >
+                Duplicar
+              </Button>
+              {unsent && (
+                <Button large className="flex-1" onClick={onRemove}>
+                  Quitar
+                </Button>
+              )}
+              {!unsent && item.status !== 'voided' && (
+                <Button variant="danger" large className="flex-1" onClick={onVoid}>
+                  Anular
+                </Button>
+              )}
+            </div>
+          </div>
+        )
       }
     >
       {!unsent && item.status === 'served' && (
@@ -1682,7 +1794,8 @@ function PanelItem({
       {!unsent && item.status !== 'served' && (
         <div className="flex flex-col gap-4">
           <p className="rounded-xl bg-neutral-soft p-3 text-neutral-text">
-            Ya salió a cocina. Si cambias la nota, la cocina recibe una comanda «CAMBIO».
+            Ya salió a cocina. Al guardar un cambio en la nota, queda pendiente y sale como «CAMBIO»
+            cuando toques «Enviar».
           </p>
           <label className="flex flex-col gap-1">
             <span className="font-semibold">Nota para cocina</span>
@@ -1694,9 +1807,6 @@ function PanelItem({
               className={noteClass}
             />
           </label>
-          <Button disabled={(notes.trim() || null) === item.notes} onClick={close}>
-            Enviar el cambio a cocina
-          </Button>
         </div>
       )}
       {unsent && (
@@ -1786,13 +1896,15 @@ function OrderNotePanel({
           placeholder="Alérgico al maní, cumpleaños, todo junto…"
           // biome-ignore lint/a11y/noAutofocus: the panel opens only to write the note
           autoFocus
+          // Editing a note already written goes on from its end, not before it.
+          onFocus={(e) => e.currentTarget.setSelectionRange(text.length, text.length)}
           onChange={(e) => setText(e.target.value)}
           className={noteClass}
         />
       </label>
       <p className="mt-2 text-sm text-muted">
-        Sale en cada comanda que envíes. Si ya hay platos en cocina, la nota nueva sale además en
-        papel a cada estación que tenga algo pendiente.
+        Sale en cada comanda que envíes. Si ya hay platos en cocina, la nota nueva queda pendiente y
+        sale en papel, a cada estación que tenga algo pendiente, cuando toques «Enviar».
       </p>
     </SidePanel>
   )

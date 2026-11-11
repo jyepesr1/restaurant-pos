@@ -396,7 +396,7 @@ describe('reprint, void and change of what was already sent', () => {
     expect(texts.at(-1)).toContain('-2 x Tagliata')
   })
 
-  it('ItemModifiedAfterSend prints the change ticket with the new options and notes', async () => {
+  it('ItemModifiedAfterSend waits for «Enviar»; then the change ticket has the new options and notes', async () => {
     const { t, printers, ana, order, items, sent } = await withSentOrder()
     const kitchen = sent.tickets.find((c) => c.station_id === t.kitchen)
     const r = ana.submit(order, 'ItemModifiedAfterSend', {
@@ -405,6 +405,10 @@ describe('reprint, void and change of what was already sent', () => {
       notes: 'sin queso y sin sal',
     })
     expect(r.status).toBe('confirmed')
+    const before = t.jobs().length
+    await t.queue.runOnce()
+    expect(t.jobs()).toHaveLength(before)
+    ana.submit(order, 'ChangesSent', { item_ids: [items[1]?.id], order_note: false })
     await t.queue.runOnce()
     const text = printers.kitchen.paper.texts().at(-1) as string
     expect(text).toContain('CAMBIO')
@@ -423,6 +427,7 @@ describe('reprint, void and change of what was already sent', () => {
       notes: null,
       modifiers: [{ modifier_id: newId(), name: 'Bien cocido', extra_price: 0 }],
     })
+    ana.submit(order, 'ChangesSent', { item_ids: [items[1]?.id], order_note: false })
     await t.queue.runOnce()
     const text = printers.kitchen.paper.texts().at(-1) as string
     expect(text).toContain('> Bien cocido')

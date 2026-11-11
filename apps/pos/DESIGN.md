@@ -103,9 +103,10 @@ Es otra entrada de la app, con su propio marco (`src/panel/PanelFrame.tsx`) y si
   - tarjetas de producto con foto (4:3) o, sin foto, el ícono de su estación;
   - el precio y el «+»;
   - `×N` cuando ya va en el pedido;
-  - el panel del pedido a la derecha con productos, total y «Enviar N» (N en unidades);
-  - arriba del panel, «Nota del pedido» (para todo el pedido);
-  - cada línea sin enviar dice «Toca para nota»; su panel trae cantidad, persona y nota (para una sola unidad se escribe en la nota: «1 sin hielo»). La nota se aplica al cerrar el panel;
+  - el panel del pedido a la derecha con productos, total y «Enviar N» (N en unidades). Con notas o cambios hechos después del primer envío, el botón lleva una segunda línea más pequeña: «Enviar 3» y «+ 1 cambio», o «Enviar» y «2 cambios» si no hay productos nuevos;
+  - arriba del panel, en una franja hundida (`surface-2`) y con controles de borde `border` (`rounded-xl`), lo que es del pedido y no un producto: personas con − y +, «Mesa y pedido» y «Nota del pedido» (o «Cambiar nota», con la nota en un recuadro punteado debajo). Después, el rótulo «Productos» y la lista, cuyas filas solo llevan separador;
+  - cada línea sin enviar dice «Toca para nota»; su panel trae cantidad, persona y nota (para una sola unidad se escribe en la nota: «1 sin hielo»). La nota se guarda con «Guardar», como la del pedido; cerrar con algo escrito sin guardar pregunta «Hay cambios sin guardar. ¿Salir sin guardarlos?»;
+  - una nota o cambio después del primer envío queda marcado «Cambio sin enviar» (ámbar, con reloj) en su línea o en la nota del pedido, hasta tocar «Enviar»;
   - agregar y + / − no muestran aviso (el número cambia a la vista); quitar una línea sí deja Deshacer;
   - «Curso» solo se ve si el restaurante usa cursos (apagado por defecto);
   - en lo que está en cocina, «Entregar» por línea y «Todo entregado».

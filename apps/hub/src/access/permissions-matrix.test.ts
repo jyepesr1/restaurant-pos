@@ -50,6 +50,7 @@ const EVENT_DOC: Record<string, Permission | null> = {
   ItemChanged: 'take_order',
   ItemsSent: 'take_order',
   ItemModifiedAfterSend: 'take_order',
+  ChangesSent: 'take_order',
   TicketReprinted: 'take_order',
   CourseHeld: 'take_order',
   CourseFired: 'take_order',

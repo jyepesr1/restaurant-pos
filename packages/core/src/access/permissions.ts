@@ -200,6 +200,7 @@ const PERMISSION_BY_TYPE: Record<OrderEventType, Permission | null> = {
   ItemRemoved: 'remove_unsent_item',
   ItemsSent: 'take_order',
   ItemModifiedAfterSend: 'take_order',
+  ChangesSent: 'take_order',
   TicketReprinted: 'take_order',
   CourseHeld: 'take_order',
   CourseFired: 'take_order',

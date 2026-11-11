@@ -8,6 +8,7 @@ import {
   orderTaxes,
   orderTip,
   orderTotals,
+  pendingChanges,
 } from '@pos/core'
 import type { Row, SqliteDatabase } from '@pos/db'
 import { type PreBill, type Ticket, type TicketItem, type TicketType, taxName } from '@pos/printing'
@@ -34,6 +35,8 @@ interface SentTicket {
   stationId: string
   itemIds: string[]
   number: number | null
+  /** Position of its send in the order (only when read from the order's own events). */
+  sequence: number | null
 }
 
 export interface TicketOptions {
@@ -118,6 +121,7 @@ export function jobsForEvent(
             stationId: c.station_id,
             itemIds: c.item_ids,
             number: event.assignments.ticket_numbers?.[c.ticket_id] ?? null,
+            sequence: event.sequence ?? null,
           },
           items,
         )
@@ -166,28 +170,45 @@ export function jobsForEvent(
         build('move', g.sent, g.items, target, targetOf(o, before))
       break
     }
-    case 'OrderNoteChanged': {
-      // With dishes already in the kitchen, the new (or removed) note is printed at each station
-      // that has something pending for that order: an allergy cannot stay only on the screen.
-      if ((before?.notes ?? null) === after.notes) break
-      const byStation = new Map<string, SentTicket>()
-      for (const e of sentTickets(o, after.id))
-        if (e.itemIds.some((id) => IN_KITCHEN.has(after.items[id]?.status ?? '')))
-          byStation.set(e.stationId, e)
-      for (const e of byStation.values())
+    case 'ChangesSent': {
+      // What changed after the first send waited in the order (owner, 10-nov-2026): it goes out
+      // now, one «CAMBIO» per ticket the dishes went out with. Only what this event took out of
+      // waiting: what another device already sent is not repeated.
+      if (!before) break
+      const waiting = pendingChanges(before)
+      const changed = new Map<string, { sent: SentTicket; items: TicketItem[] }>()
+      for (const id of event.data.item_ids) {
+        if (!waiting.itemIds.includes(id) || after.unsentChanges.includes(id)) continue
+        const item = after.items[id]
+        if (!item) continue
+        const sent = sentTicketOf(o, after.id, id)
+        if (!sent) continue
+        const g = changed.get(sent.ticketId) ?? { sent, items: [] }
+        g.items.push(ticketItem(item))
+        changed.set(sent.ticketId, g)
+      }
+      // The new (or removed) order note, at each station with something in the kitchen that did
+      // not get it yet: an allergy cannot stay only on the screen. Where a «CAMBIO» goes, it rides
+      // on it; elsewhere it goes on its own «NOTA NUEVA».
+      const needNote = waiting.note && !after.unsentNote ? stationsWithoutNote(o, after) : new Map()
+      for (const g of changed.values()) {
+        const withNote = needNote.delete(g.sent.stationId)
+        toCreate.push({
+          ticketId: g.sent.ticketId,
+          stationId: g.sent.stationId,
+          ticket: {
+            ...ticketData(o, event, after, 'modification', g.sent, g.items),
+            orderNote: withNote ? after.notes : null,
+            orderNoteRemoved: withNote && after.notes === null,
+          },
+        })
+      }
+      for (const e of needNote.values())
         toCreate.push({
           ticketId: e.ticketId,
           stationId: e.stationId,
           ticket: ticketData(o, event, after, 'note', e, []),
         })
-      break
-    }
-    case 'ItemModifiedAfterSend': {
-      const item = after.items[event.data.item_id]
-      if (!item) break
-      const sent = sentTicketOf(o, after.id, item.id)
-      if (!sent) break
-      build('modification', sent, [ticketItem(item)])
       break
     }
     default:
@@ -363,11 +384,38 @@ function globalSentTicket(o: TicketOptions, ticketId: string): SentTicket | unde
   return fromRows(rows).find((e) => e.ticketId === ticketId)
 }
 
+/**
+ * The stations with something of the order still in the kitchen whose last ticket went out before
+ * the last change of the order note: they do not have it. With its last ticket, whose number the
+ * note goes out with.
+ */
+function stationsWithoutNote(o: TicketOptions, order: OrderState): Map<string, SentTicket> {
+  const noteChanged = Number(
+    o.db
+      .prepare(
+        `SELECT MAX(a.sequence) AS sequence FROM event_aggregates a
+         JOIN events e ON e.restaurant_id = a.restaurant_id AND e.id = a.event_id
+         WHERE a.restaurant_id = ? AND a.aggregate_id = ? AND e.type = 'OrderNoteChanged'`,
+      )
+      .get(o.restaurantId, order.id)?.sequence ?? 0,
+  )
+  const sent = sentTickets(o, order.id)
+  const last = new Map<string, SentTicket>()
+  for (const e of sent) last.set(e.stationId, e)
+  const stations = new Map<string, SentTicket>()
+  for (const e of sent)
+    if (e.itemIds.some((id) => IN_KITCHEN.has(order.items[id]?.status ?? ''))) {
+      const latest = last.get(e.stationId) ?? e
+      if ((latest.sequence ?? 0) < noteChanged) stations.set(e.stationId, latest)
+    }
+  return stations
+}
+
 /** The tickets sent for that order, with their number for the day. */
 function sentTickets(o: TicketOptions, orderId: string): SentTicket[] {
   const rows = o.db
     .prepare(
-      `SELECT e.data, e.assignments FROM event_aggregates a
+      `SELECT e.data, e.assignments, a.sequence FROM event_aggregates a
        JOIN events e ON e.restaurant_id = a.restaurant_id AND e.id = a.event_id
        WHERE a.restaurant_id = ? AND a.aggregate_id = ? AND e.type = 'ItemsSent'
        ORDER BY a.sequence`,
@@ -389,6 +437,7 @@ function fromRows(rows: readonly Row[]): SentTicket[] {
       stationId: c.station_id,
       itemIds: c.item_ids,
       number: numbers?.[c.ticket_id] ?? null,
+      sequence: f.sequence === undefined ? null : Number(f.sequence),
     }))
   })
 }

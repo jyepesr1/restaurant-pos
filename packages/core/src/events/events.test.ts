@@ -33,7 +33,7 @@ describe('order event schemas', () => {
   })
 
   it('covers every v1 catalog type: 34 order, 2 product (sold out) and 4 register', () => {
-    expect(ORDER_EVENT_TYPES).toHaveLength(40)
+    expect(ORDER_EVENT_TYPES).toHaveLength(41)
   })
 
   it('rejects an unknown type', () => {

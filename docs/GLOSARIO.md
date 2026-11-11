@@ -36,7 +36,7 @@ Reglas generales:
 | Nota | note | |
 | Término (de cocción) | doneness | |
 | Sabor | flavor | |
-| Enviar / mandar a cocina | send (fire) | enviado → `sent` |
+| Enviar / mandar a cocina | send (fire) | enviado → `sent`; enviar los cambios hechos después del primer envío → `ChangesSent`; cambio sin enviar → `unsentChanges`, nota sin enviar → `unsentNote` |
 | Agotado / agotar | sold out / mark sold out | `ProductoAgotado` → `ProductSoldOut`, `ProductoDisponible` → `ProductAvailable` |
 | Mesero | `Waiter` | No `server`, para no confundirlo con el servidor HTTP |
 | Cocina | `Kitchen` | |

@@ -1,4 +1,10 @@
-import { type OrderItem, type OrderState, orderTotals, rebuild } from '@pos/core'
+import {
+  type OrderItem,
+  type OrderState,
+  orderTotals,
+  pendingChangeCount,
+  rebuild,
+} from '@pos/core'
 import type { LocalEvent } from '../device/store'
 import { ordersOf } from '../orders'
 
@@ -21,6 +27,8 @@ export interface VisibleOrder {
 function itemsOf({ event }: LocalEvent): string[] {
   if (event.type === 'ItemAdded') return [event.data.item_id]
   if (event.type === 'ItemsSent') return event.data.tickets.flatMap((c) => c.item_ids)
+  if (event.type === 'ItemModifiedAfterSend') return [event.data.item_id]
+  if (event.type === 'ChangesSent') return event.data.item_ids
   return []
 }
 
@@ -59,6 +67,11 @@ export const currentItems = (status: OrderState): OrderItem[] =>
 
 export type TableStatus = 'free' | 'taking' | 'ready' | 'check' | 'in_kitchen' | 'served'
 
+/** Changes after the first send still waiting for «Enviar» (`ChangesSent`). */
+export const unsentChangeCount = (order: OrderState) => pendingChangeCount(order)
+
+export const hasUnsentChanges = (order: OrderState) => unsentChangeCount(order) > 0
+
 /**
  * State of the table on the floor plan, most to least urgent: with something unsent it is
  * `taking`; with something ready in the kitchen, `ready`; with the pre-bill requested or something
@@ -69,6 +82,8 @@ export function tableStatus(orders: readonly VisibleOrder[]): TableStatus {
   const items = orders.flatMap((p) => currentItems(p.status))
   if (items.length === 0) return 'free'
   if (items.some((i) => i.status === 'pending' || i.status === 'held')) return 'taking'
+  // A note or change after the first send still waiting for «Enviar» is also unsent.
+  if (orders.some((p) => hasUnsentChanges(p.status))) return 'taking'
   if (items.some((i) => i.status === 'ready')) return 'ready'
   // Already asked for the check (pre-bill) or paid part of it (task 1.6): what follows is checkout.
   if (orders.some((p) => p.status.lastPreBill || orderTotals(p.status).paid > 0)) return 'check'

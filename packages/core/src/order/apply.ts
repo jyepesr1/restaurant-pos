@@ -1,6 +1,7 @@
 import type { ApplicableEvent, ItemCopy, OrderEventType } from '../events/order'
 import { ORDER_TOTAL_LIMIT } from '../money/arithmetic'
 import { chargedInCash } from '../money/cash'
+import { inKitchen, pendingChangeCount } from './changes'
 import type { ItemStatus, OrderItem, OrderState, Payment } from './state'
 import { checkBalance, hasCurrentPayments, itemTotals, orderTotals, pricePerUnit } from './totals'
 
@@ -22,6 +23,8 @@ export type IssueType =
   | 'item_already_exists'
   | 'item_already_sent'
   | 'item_not_sent'
+  | 'nothing_to_send'
+  | 'unsent_changes'
   | 'item_already_voided'
   | 'items_omitted'
   | 'invalid_item_status'
@@ -105,6 +108,8 @@ const NO_AMOUNTS: readonly OrderEventType[] = [
   'ItemReturnedToQueue',
   'TicketReprinted',
   'PreBillPrinted',
+  // What was changed before closing still reaches the kitchen.
+  'ChangesSent',
 ]
 
 /** The event touches the order: it is its aggregate or names it in `related` or `affects`. */
@@ -324,6 +329,9 @@ function apply(status: OrderState | null, event: ApplicableEvent): Result {
       rescueOf: rescue ? event.data.original_order_id : null,
       mergedInto: null,
       notes: null,
+      unsentNote: false,
+      kitchenNote: null,
+      unsentChanges: [],
       mergedTables: [],
       emptiedOnMove: false,
       items: {},
@@ -368,6 +376,11 @@ function apply(status: OrderState | null, event: ApplicableEvent): Result {
     case 'OrderNoteChanged': {
       const fresh = clone(status)
       fresh.notes = event.data.notes?.trim() || null
+      // With dishes already in the kitchen the new note waits for «Enviar» (`ChangesSent`); without
+      // any, it simply goes out with the next ticket.
+      // Back to what the kitchen already has (or removed before it got it), nothing waits.
+      fresh.unsentNote =
+        fresh.notes !== status.kitchenNote && Object.values(status.items).some(inKitchen)
       return ready(fresh)
     }
 
@@ -431,13 +444,17 @@ function apply(status: OrderState | null, event: ApplicableEvent): Result {
       return ready(fresh)
     }
 
-    case 'ItemsSent':
-      return transition(
+    case 'ItemsSent': {
+      const sent = transition(
         status,
         event.data.tickets.flatMap((c) => c.item_ids),
         ['pending'],
         'sent',
       )
+      // The new tickets carry the order note as it is now.
+      if (sent.status && sent.status !== status) sent.status.kitchenNote = sent.status.notes
+      return sent
+    }
 
     case 'ItemModifiedAfterSend': {
       const item = status.items[event.data.item_id]
@@ -458,6 +475,8 @@ function apply(status: OrderState | null, event: ApplicableEvent): Result {
         return unchanged(status, 'order_split', 'Primero deshaz la división')
       const fresh = clone(status)
       const change = itemOf(fresh, item.id)
+      // The kitchen gets it with the next «Enviar» (`ChangesSent`), not right away.
+      if (!fresh.unsentChanges.includes(item.id)) fresh.unsentChanges.push(item.id)
       if (notes !== undefined) change.notes = notes
       if (modifiers !== undefined) {
         change.modifiers = modifiers.map((m) => ({
@@ -470,6 +489,26 @@ function apply(status: OrderState | null, event: ApplicableEvent): Result {
         return unchanged(status, 'negative_balance', 'El pedido quedaría con saldo negativo')
       if (exceedsCap(fresh))
         return unchanged(status, 'total_exceeds', 'El pedido pasaría del tope permitido')
+      return ready(fresh)
+    }
+
+    case 'ChangesSent': {
+      // The cancellation already told the kitchen to drop everything.
+      if (status.status === 'canceled')
+        return unchanged(status, 'order_closed', 'El pedido está cancelado')
+      const { item_ids, order_note } = event.data
+      // A dish moved to another table meanwhile is skipped: the rest still goes out.
+      const items = item_ids.filter((id) => status.unsentChanges.includes(id))
+      const note = order_note && status.unsentNote
+      // Another device already sent them: nothing goes out twice.
+      if (items.length === 0 && !note)
+        return unchanged(status, 'nothing_to_send', 'Esos cambios ya se enviaron')
+      const fresh = clone(status)
+      fresh.unsentChanges = fresh.unsentChanges.filter((id) => !items.includes(id))
+      if (note) {
+        fresh.unsentNote = false
+        fresh.kitchenNote = fresh.notes
+      }
       return ready(fresh)
     }
 
@@ -545,6 +584,13 @@ function apply(status: OrderState | null, event: ApplicableEvent): Result {
         if (!move) {
           if (hasCurrentPayments(status))
             return unchanged(status, 'has_payments', 'El pedido que se une tiene pagos')
+          // Joining prints nothing: what is waiting for «Enviar» would never reach the kitchen.
+          if (pendingChangeCount(status) > 0)
+            return unchanged(
+              status,
+              'unsent_changes',
+              'El pedido que se une tiene cambios sin enviar: primero envíalos',
+            )
           if (Object.keys(status.discounts).length > 0) {
             return unchanged(
               status,
@@ -572,6 +618,8 @@ function apply(status: OrderState | null, event: ApplicableEvent): Result {
             return unchanged(status, 'mismatched_copy', `La copia de ${item.name} no coincide`)
           delete fresh.items[item.id]
         }
+        // The move ticket already carries what moved as it is now.
+        fresh.unsentChanges = fresh.unsentChanges.filter((id) => fresh.items[id])
         if (!move) {
           fresh.items = {}
           fresh.status = 'canceled'

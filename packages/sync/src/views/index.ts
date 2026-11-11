@@ -8,6 +8,7 @@ export {
   openOrders,
   type TableStatus,
   tableStatus,
+  unsentChangeCount,
   type VisibleOrder,
 } from './floor'
 export { type Delay, delay, type KitchenTicket, kitchenTickets, timersOf } from './kitchen'

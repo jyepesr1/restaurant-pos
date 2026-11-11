@@ -85,6 +85,15 @@ export interface OrderState {
   mergedInto: string | null
   /** Note for the whole order: goes on every ticket and to the kitchen. */
   notes: string | null
+  /**
+   * The note changed with dishes already in the kitchen and the kitchen does not have it yet: it
+   * goes out with `ChangesSent`, when the waiter taps «Enviar».
+   */
+  unsentNote: boolean
+  /** The order note as the kitchen last got it (with a send or with `ChangesSent`). */
+  kitchenNote: string | null
+  /** Items changed after being sent (`ItemModifiedAfterSend`) whose change waits for «Enviar». */
+  unsentChanges: string[]
   /** Other tables the order occupies besides `tableId` (a large party, task 1.5). */
   mergedTables: string[]
   /** Emptied by moving all its products to another table (task 1.5): no longer holds its own. */

@@ -380,7 +380,7 @@ describe('report: the history generator does reach every case', () => {
         if (hist.events.some((e) => e.type === 'OrderReopened')) seen.reopenedCount += 1
         if (hist.events.some((e) => e.type === 'RefundRecorded')) seen.refunds += 1
       }),
-      { ...CONFIG, seed: 20_261_039 },
+      { ...CONFIG, seed: 20_261_110 },
     )
     for (const [caseName, n] of Object.entries(seen)) expect(n, caseName).toBeGreaterThan(0)
   })

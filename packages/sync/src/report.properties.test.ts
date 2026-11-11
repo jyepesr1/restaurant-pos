@@ -649,12 +649,11 @@ describe('a range is the sum of its days', () => {
             [(x) => x.units, (x) => x.net],
           ),
         )
-        expect(everything.voids.map((a) => a.eventId)).toEqual(
-          byDay.flatMap((d) => d.voids.map((a) => a.eventId)),
-        )
-        expect(everything.cancellations.map((a) => a.eventId)).toEqual(
-          byDay.flatMap((d) => d.cancellations.map((a) => a.eventId)),
-        )
+        // The same events: here days fall at random (not in sequence order, as in real life), so
+        // the range lists them by sequence and the days by day; the order is not compared.
+        const ids = (list: { eventId: string }[]) => list.map((a) => a.eventId).sort()
+        expect(ids(everything.voids)).toEqual(ids(byDay.flatMap((d) => d.voids)))
+        expect(ids(everything.cancellations)).toEqual(ids(byDay.flatMap((d) => d.cancellations)))
         expect(everything.discounts).toHaveLength(sum(byDay.map((d) => d.discounts.length)))
         for (const field of ['tips', 'paidOut', 'balance'] as const)
           expect(everything.tipPool[field]).toBe(sum(byDay.map((d) => d.tipPool[field])))

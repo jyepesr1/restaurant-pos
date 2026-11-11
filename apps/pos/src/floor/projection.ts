@@ -12,6 +12,7 @@ export {
   openOrders,
   type TableStatus as DemoTableStatus,
   tableStatus,
+  unsentChangeCount,
   type VisibleOrder,
 } from '@pos/sync/views'
 

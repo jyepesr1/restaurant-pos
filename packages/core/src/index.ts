@@ -62,6 +62,7 @@ export {
   type Result,
   rebuild,
 } from './order/apply'
+export { inKitchen, pendingChangeCount, pendingChanges } from './order/changes'
 export type {
   Check,
   ItemModifier,

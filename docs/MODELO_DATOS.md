@@ -212,12 +212,13 @@ Cada tipo tiene su esquema Zod en `packages/core` (tarea 0.5). Los montos que sa
 | `OrderOpened` | `channel`, `table_id`, `guests` | `take_order` |
 | `WaiterAssigned` | `waiter_id` | `reassign_table` si no es al abrir |
 | `GuestsChanged` | `guests` | `take_order` |
-| `OrderNoteChanged` | `notes` (para todo el pedido: alergias, celebraciones; `null` la quita). Sale en cada comanda que se envíe después y en la pantalla de cocina | `take_order` |
+| `OrderNoteChanged` | `notes` (para todo el pedido: alergias, celebraciones; `null` la quita). Sale en cada comanda que se envíe después y en la pantalla de cocina. Si ya hay platos en cocina, queda pendiente (`unsentNote`) hasta `ChangesSent` | `take_order` |
 | `ItemAdded` | `item_id`, `product_id`, `catalog_version`, `price_channel_id`, `variant_id`, **copias** de nombre y `unit_price`, **copia del impuesto** (`tax_type`, `rate`), `quantity`, `guest`, `course`, `modifiers` (con nombre y `extra_price` copiados; heredan el impuesto del ítem), `notes`. Nace `held` si su curso está retenido. | `take_order` |
 | `ItemChanged` | `item_id`, nueva `quantity` / `guest` / `course` / `notes` — solo antes de enviar | `take_order` |
 | `ItemRemoved` | `item_id` — solo antes de enviar; es también el "deshacer" | `remove_unsent_item` |
 | `ItemsSent` | `tickets`: `[{ ticket_id, station_id, item_ids }]` | `take_order` |
-| `ItemModifiedAfterSend` | `item_id`, cambio (notas, modificadores), `ticket_id` de modificación | `take_order` |
+| `ItemModifiedAfterSend` | `item_id`, cambio (notas, modificadores), `ticket_id` de modificación. No imprime: el ítem queda en `unsentChanges` hasta `ChangesSent` | `take_order` |
+| `ChangesSent` | `item_ids` (los cambiados tras enviar), `order_note` (si va la nota del pedido). Es el «Enviar» de lo que cambió después del primer envío: sale una comanda «CAMBIO» por comanda original y la nota va en ella o, si la estación no tiene cambios, en una «NOTA NUEVA». Lo que otro equipo ya envió no se repite (`nothing_to_send`). Vale con el pedido cerrado | `take_order` |
 | `TicketReprinted` | `ticket_id` | `take_order` |
 | `CourseHeld` / `CourseFired` | `course` | `take_order` |
 | `ItemInPreparation` / `ItemReady` / `ItemServed` | `item_ids` | `mark_preparation` |
@@ -316,7 +317,7 @@ El cierre Z (tarea 1.9, [KPIS.md](KPIS.md#cierre-z-impreso)) se crea en la trans
 
 **USB** (tarea 1.13, [ADR-003](DECISIONES.md#adr-003--el-hub-es-un-servicio-de-windows-en-el-pc-de-caja)): la impresora va instalada en Windows con su controlador en el PC de la caja, y el hub (que corre ahí como servicio) le entrega los bytes ESC/POS a su cola en modo RAW (`XPS_PASS` si el controlador es v4 y no acepta RAW), con PowerShell y winspool.drv; en «Cocina e impresoras» se elige de la lista de impresoras de Windows. Fuera de Windows no imprime y lo dice. **Limitación conocida:** si la impresora USB está apagada o desconectada, Windows suele aceptar el trabajo y guardarlo en su cola hasta que vuelva; Faro lo cuenta como impreso y no lo pasa a la de respaldo.
 
-Una comanda se crea en la misma transacción que el evento que la pide (`ItemsSent`, `TicketReprinted`, `ItemVoided` de algo en cocina, `ItemModifiedAfterSend`), una por impresora activa de su estación. El número de comanda del día lo da el hub en `assignments.ticket_numbers` del envío (uno por estación); la reimpresión, la anulación y la modificación llevan el de la comanda original.
+Una comanda se crea en la misma transacción que el evento que la pide (`ItemsSent`, `TicketReprinted`, `ItemVoided` de algo en cocina, `ChangesSent`), una por impresora activa de su estación. El número de comanda del día lo da el hub en `assignments.ticket_numbers` del envío (uno por estación); la reimpresión, la anulación y la modificación llevan el de la comanda original.
 
 ## Facturación electrónica (Fase 2) — (validar) con proveedor y contador
 

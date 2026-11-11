@@ -4,7 +4,8 @@ import { setupPrinting } from './printing-setup'
 
 // The note for the whole order (`OrderNoteChanged`): it comes in through HubSync like any order
 // event, and the next new ticket carries it at the top as «NOTA DEL PEDIDO». What already printed
-// is not printed again (the app screen alerts about it).
+// is not printed again (the app screen alerts about it). With dishes already in the kitchen, the
+// change waits until the waiter taps «Enviar» (`ChangesSent`, owner 10-nov-2026).
 
 function setup() {
   const t = setupPrinting()
@@ -13,6 +14,11 @@ function setup() {
   const ana = t.device('waiter')
   return { t, kitchen, bar, ana }
 }
+
+type Device = ReturnType<typeof setup>['ana']
+/** «Enviar» with the order note waiting. */
+const sendNote = (device: Device, order: string) =>
+  device.submit(order, 'ChangesSent', { item_ids: [], order_note: true })
 
 const asNote = (text: string) => /NOTA DEL PEDIDO: ([^\]\n]*)/.exec(text)?.[1]?.trim()
 
@@ -148,24 +154,27 @@ describe('the new ticket carries the order note', () => {
     ])
     ana.submit(order, 'OrderNoteChanged', { notes: 'primera' })
     t.send(ana, order, [items[0] as (typeof items)[0]])
-    // With the Tagliata already in the kitchen, changing the note also prints a «NOTA NUEVA».
+    // With the Tagliata already in the kitchen, the new note waits for «Enviar». The Risotto ticket
+    // takes it to the same station: no «NOTA NUEVA» on top.
     ana.submit(order, 'OrderNoteChanged', { notes: 'segunda' })
     t.send(ana, order, [items[1] as (typeof items)[0]])
+    expect(sendNote(ana, order).status).toBe('confirmed')
     await t.queue.runOnce()
     const texts = kitchen.paper.texts()
-    expect(texts).toHaveLength(3)
+    expect(texts).toHaveLength(2)
     expect(asNote(texts[0] as string)).toBe('primera')
-    expect(texts[1]).toContain('NOTA NUEVA')
+    expect(texts[1]).not.toContain('NOTA NUEVA')
     expect(asNote(texts[1] as string)).toBe('segunda')
-    expect(texts[2]).not.toContain('NOTA NUEVA')
-    expect(asNote(texts[2] as string)).toBe('segunda')
   })
 
-  it('setting the note with dishes in the kitchen prints a «NOTA NUEVA» ticket without items; the original is not reprinted', async () => {
+  it('setting the note with dishes in the kitchen waits for «Enviar», then prints a «NOTA NUEVA» ticket without items', async () => {
     const { t, kitchen, ana } = setup()
     const { order, items } = t.orderWith(ana, [{ name: 'Tagliata', station: t.kitchen }])
     t.send(ana, order, items)
     ana.submit(order, 'OrderNoteChanged', { notes: 'tarde' })
+    await t.queue.runOnce()
+    expect(kitchen.paper.received).toHaveLength(1)
+    sendNote(ana, order)
     await t.queue.runOnce()
     const texts = kitchen.paper.texts()
     expect(texts).toHaveLength(2)
@@ -187,15 +196,15 @@ describe('the new ticket carries the order note', () => {
     ana.submit(order, 'OrderNoteChanged', { notes: 'tarde' })
     const other = t.add(ana, order, { name: 'Risotto', station: t.kitchen })
     t.send(ana, order, [other])
+    sendNote(ana, order)
     await t.queue.runOnce()
     const texts = kitchen.paper.texts()
-    // Original without a note, the «NOTA NUEVA» alert and the new Risotto ticket.
-    expect(texts).toHaveLength(3)
+    // Original without a note and the new Risotto ticket, which takes the note to that station.
+    expect(texts).toHaveLength(2)
     expect(texts[0]).not.toContain('NOTA DEL PEDIDO')
-    expect(texts[1]).toContain('NOTA NUEVA')
-    expect(texts[2]).toContain('NOTA DEL PEDIDO: tarde')
-    expect(texts[2]).not.toContain('NOTA NUEVA')
-    expect(texts[2]).toContain('Risotto')
+    expect(texts[1]).toContain('NOTA DEL PEDIDO: tarde')
+    expect(texts[1]).not.toContain('NOTA NUEVA')
+    expect(texts[1]).toContain('Risotto')
   })
 
   it('when firing a held course, the ticket that prints carries the note', async () => {
@@ -224,12 +233,11 @@ describe('the new ticket carries the order note', () => {
     ana.submit(order, 'TicketReprinted', { ticket_id: sent.tickets[0]?.ticket_id })
     await t.queue.runOnce()
     const texts = kitchen.paper.texts()
-    // Original, «NOTA NUEVA» alert and the reprint.
-    expect(texts).toHaveLength(3)
+    // Original and the reprint: the note waiting for «Enviar» does not print by itself.
+    expect(texts).toHaveLength(2)
     expect(texts[0]).not.toContain('NOTA DEL PEDIDO')
-    expect(texts[1]).toContain('NOTA NUEVA')
-    expect(texts[2]).toContain('REIMPRESIÓN')
-    expect(texts[2]).toContain('NOTA DEL PEDIDO: cambió después')
+    expect(texts[1]).toContain('REIMPRESIÓN')
+    expect(texts[1]).toContain('NOTA DEL PEDIDO: cambió después')
   })
 
   it('the void ticket does not repeat the order note (it already printed with the original)', async () => {
@@ -286,6 +294,7 @@ describe('«NOTA NUEVA» ticket when changing the note with dishes in the kitche
     ana.submit(order, 'OrderNoteChanged', { notes: 'alérgico al maní' })
     t.send(ana, order, items)
     ana.submit(order, 'OrderNoteChanged', { notes: null })
+    sendNote(ana, order)
     await t.queue.runOnce()
     const texts = kitchen.paper.texts()
     expect(texts).toHaveLength(2)
@@ -300,6 +309,8 @@ describe('«NOTA NUEVA» ticket when changing the note with dishes in the kitche
     t.send(ana, order, items)
     ana.submit(order, 'OrderNoteChanged', { notes: '  igual  ' })
     ana.submit(order, 'OrderNoteChanged', { notes: 'igual' })
+    // Nothing waits: «Enviar» has nothing to send.
+    expect(sendNote(ana, order).status).toBe('rejected')
     await t.queue.runOnce()
     expect(kitchen.paper.received).toHaveLength(1)
     const other = t.orderWith(ana, [{ name: 'Risotto', station: t.kitchen }])
@@ -326,6 +337,7 @@ describe('«NOTA NUEVA» ticket when changing the note with dishes in the kitche
     t.send(ana, order, items)
     ana.submit(order, 'ItemServed', { item_ids: [items[1]?.id] })
     ana.submit(order, 'OrderNoteChanged', { notes: 'alérgico al maní' })
+    sendNote(ana, order)
     await t.queue.runOnce()
     expect(kitchen.paper.texts().at(-1)).toContain('NOTA NUEVA')
     expect(bar.paper.received).toHaveLength(1)
@@ -340,6 +352,7 @@ describe('«NOTA NUEVA» ticket when changing the note with dishes in the kitche
     ])
     t.send(ana, order, items)
     ana.submit(order, 'OrderNoteChanged', { notes: 'cumpleaños' })
+    sendNote(ana, order)
     await t.queue.runOnce()
     for (const p of [kitchen.paper, bar.paper]) {
       expect(p.received).toHaveLength(2)
@@ -359,6 +372,8 @@ describe('«NOTA NUEVA» ticket when changing the note with dishes in the kitche
       ticket_id: null,
     })
     ana.submit(order, 'OrderNoteChanged', { notes: 'ya nada' })
+    // Nothing of the order is in the kitchen: the note does not wait for «Enviar».
+    expect(sendNote(ana, order).status).toBe('rejected')
     await t.queue.runOnce()
     // The original ticket and the void ticket; no «NOTA NUEVA».
     expect(kitchen.paper.texts().some((x) => x.includes('NOTA NUEVA'))).toBe(false)
@@ -371,7 +386,103 @@ describe('«NOTA NUEVA» ticket when changing the note with dishes in the kitche
     const same = { id: newId() }
     ana.submit(order, 'OrderNoteChanged', { notes: 'una vez' }, same)
     ana.submit(order, 'OrderNoteChanged', { notes: 'una vez' }, same)
+    const send = { id: newId() }
+    ana.submit(order, 'ChangesSent', { item_ids: [], order_note: true }, send)
+    ana.submit(order, 'ChangesSent', { item_ids: [], order_note: true }, send)
+    // Another device sending it again: rejected, nothing goes out twice.
+    expect(sendNote(ana, order).status).toBe('rejected')
     await t.queue.runOnce()
     expect(kitchen.paper.received).toHaveLength(2)
+  })
+})
+
+describe('«Enviar» with several changes after the first send (owner, 10-nov-2026)', () => {
+  const modify = (device: Device, order: string, itemId: string | undefined, notes: string) =>
+    device.submit(order, 'ItemModifiedAfterSend', { item_id: itemId, ticket_id: newId(), notes })
+
+  it('several notes and the order note go out together: one «CAMBIO» per original ticket, carrying the note', async () => {
+    const { t, kitchen, bar, ana } = setup()
+    const { order, items } = t.orderWith(ana, [
+      { name: 'Tagliata', station: t.kitchen },
+      { name: 'Risotto', station: t.kitchen },
+      { name: 'Aperol Spritz', station: t.bar },
+    ])
+    t.send(ana, order, items)
+    modify(ana, order, items[0]?.id, 'sin sal')
+    modify(ana, order, items[1]?.id, 'bien caliente')
+    modify(ana, order, items[0]?.id, 'sin sal, término medio')
+    ana.submit(order, 'OrderNoteChanged', { notes: 'cumpleaños' })
+    await t.queue.runOnce()
+    // Nothing went out while the waiter was writing.
+    expect(kitchen.paper.received).toHaveLength(1)
+    expect(bar.paper.received).toHaveLength(1)
+
+    const r = ana.submit(order, 'ChangesSent', {
+      item_ids: [items[0]?.id, items[1]?.id],
+      order_note: true,
+    })
+    expect(r.status).toBe('confirmed')
+    await t.queue.runOnce()
+    const change = kitchen.paper.texts()
+    expect(change).toHaveLength(2)
+    expect(change[1]).toContain('CAMBIO')
+    expect(change[1]).toContain('NOTA: sin sal, término medio')
+    expect(change[1]).toContain('NOTA: bien caliente')
+    expect(change[1]).toContain('NOTA DEL PEDIDO: cumpleaños')
+    expect(change[1]).not.toContain('NOTA NUEVA')
+    // The bar had no dish changes: the note goes on its own «NOTA NUEVA».
+    expect(bar.paper.texts()[1]).toContain('NOTA NUEVA')
+    expect(bar.paper.texts()[1]).not.toContain('Aperol')
+  })
+
+  it('the removed note rides on the «CAMBIO» too', async () => {
+    const { t, kitchen, ana } = setup()
+    const { order, items } = t.orderWith(ana, [{ name: 'Tagliata', station: t.kitchen }])
+    ana.submit(order, 'OrderNoteChanged', { notes: 'alérgico al maní' })
+    t.send(ana, order, items)
+    modify(ana, order, items[0]?.id, 'sin sal')
+    ana.submit(order, 'OrderNoteChanged', { notes: null })
+    ana.submit(order, 'ChangesSent', { item_ids: [items[0]?.id], order_note: true })
+    await t.queue.runOnce()
+    const text = kitchen.paper.texts()[1] as string
+    expect(text).toContain('CAMBIO')
+    expect(text).toContain('SE QUITÓ LA NOTA DEL PEDIDO')
+  })
+
+  it('a change sent from another device is not printed twice', async () => {
+    const { t, kitchen, ana } = setup()
+    const luis = t.device('waiter')
+    const { order, items } = t.orderWith(ana, [{ name: 'Tagliata', station: t.kitchen }])
+    t.send(ana, order, items)
+    modify(ana, order, items[0]?.id, 'sin sal')
+    expect(
+      ana.submit(order, 'ChangesSent', { item_ids: [items[0]?.id], order_note: false }).status,
+    ).toBe('confirmed')
+    expect(
+      luis.submit(order, 'ChangesSent', { item_ids: [items[0]?.id], order_note: false }).status,
+    ).toBe('rejected')
+    await t.queue.runOnce()
+    expect(kitchen.paper.received).toHaveLength(2)
+  })
+
+  it('a void does not wait: it prints at once even with changes waiting', async () => {
+    const { t, kitchen, ana } = setup()
+    const register = t.device('admin', 'register')
+    const { order, items } = t.orderWith(ana, [
+      { name: 'Tagliata', station: t.kitchen },
+      { name: 'Risotto', station: t.kitchen },
+    ])
+    t.send(ana, order, items)
+    modify(ana, order, items[0]?.id, 'sin sal')
+    register.submit(order, 'ItemVoided', {
+      item_id: items[1]?.id,
+      quantity: 1,
+      already_prepared: false,
+      ticket_id: null,
+    })
+    await t.queue.runOnce()
+    expect(kitchen.paper.texts()).toHaveLength(2)
+    expect(kitchen.paper.texts()[1]).toContain('ANULAR')
+    expect(kitchen.paper.texts()[1]).not.toContain('sin sal')
   })
 })

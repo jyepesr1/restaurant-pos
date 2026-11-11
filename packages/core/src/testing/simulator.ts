@@ -24,7 +24,7 @@ export interface Action {
   c: number
 }
 
-export const ACTION_TYPES = 27
+export const ACTION_TYPES = 28
 
 // More weight on adding, sending and charging to reach deep states; closing and canceling weigh
 // little because they end the order.
@@ -576,6 +576,16 @@ export class Service {
               }),
             )
           : null
+      case 26: {
+        // «Enviar» with what changed after the first send; sometimes nothing is waiting.
+        const changed = b % 3 === 0 ? [] : est.unsentChanges.slice(0, 1 + (c % 3))
+        return only(
+          event(id, 'ChangesSent', {
+            item_ids: changed,
+            order_note: changed.length === 0 || b % 2 === 0,
+          }),
+        )
+      }
       default:
         return only(event(id, 'TicketReprinted', { ticket_id: newId() }))
     }

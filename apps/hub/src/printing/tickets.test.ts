@@ -228,7 +228,7 @@ describe('printed tickets', () => {
     expect(queue.status().find((e) => e.id === kitchen.id)?.status).toBe('ready')
   })
 
-  it('changing the order note with dishes in the kitchen prints «NOTA NUEVA» at each station with something pending', async () => {
+  it('the order note changed with dishes in the kitchen prints «NOTA NUEVA» on «Enviar» at each station with something pending', async () => {
     const t = await setup()
     const kitchen = await t.printer('Cocina', [t.kitchen])
     const bar = await t.printer('Barra', [t.bar])
@@ -237,6 +237,8 @@ describe('printed tickets', () => {
     await t.queue.runOnce()
     const r = t.other(sent.aggregate_id, 'OrderNoteChanged', { notes: 'alérgico al maní' })
     expect(r.results[0]?.status).toBe('confirmed')
+    // It waits for «Enviar» (owner, 10-nov-2026).
+    t.other(sent.aggregate_id, 'ChangesSent', { item_ids: [], order_note: true })
     await t.queue.runOnce()
     await kitchen.mockPrinter.wait(2)
     await bar.mockPrinter.wait(2)
@@ -247,6 +249,7 @@ describe('printed tickets', () => {
 
     // Removing it is also announced on paper.
     t.other(sent.aggregate_id, 'OrderNoteChanged', { notes: null })
+    t.other(sent.aggregate_id, 'ChangesSent', { item_ids: [], order_note: true })
     await t.queue.runOnce()
     await kitchen.mockPrinter.wait(3)
     expect(readEscpos(kitchen.mockPrinter.received[2] as Uint8Array).text).toContain(

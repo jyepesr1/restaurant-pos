@@ -70,5 +70,6 @@ export {
   type TableStatus,
   tableStatus,
   timersOf,
+  unsentChangeCount,
   type VisibleOrder,
 } from './views'
