@@ -1131,7 +1131,7 @@ export class Floor {
         }
         return event
       }
-      if (local?.status === 'rejected') throw new Error(reasonInWords(local.reason))
+      if (local?.status === 'rejected') throw new RejectedError(local.reason)
       if (Date.now() > limit)
         throw new Error(
           'La caja no confirmó a tiempo. Quedó pendiente: revisa la cuenta en un momento antes de cobrar otra vez.',
@@ -1154,6 +1154,16 @@ export class Floor {
 }
 
 /** Why the hub rejected a money event, phrased for the register. */
+/** `recordConfirmed` fails with this when the hub rejected the event: `reason` is its code. */
+export class RejectedError extends Error {
+  override readonly name = 'RejectedError'
+  readonly reason: string | undefined
+  constructor(reason: string | undefined) {
+    super(reasonInWords(reason))
+    this.reason = reason
+  }
+}
+
 function reasonInWords(reason: string | undefined): string {
   const texts: Record<string, string> = {
     no_shift: 'La caja no tiene turno abierto: ábrela en «Caja».',
@@ -1171,7 +1181,8 @@ function reasonInWords(reason: string | undefined): string {
     has_payments: 'Ese pedido ya tiene pagos: primero hay que anularlos en caja.',
     has_discounts: 'Tiene descuentos: primero hay que quitarlos en caja.',
     order_split: 'La cuenta está dividida: primero deshaz la división.',
-    unsent_changes: 'Hay cambios sin enviar a cocina: primero toca «Enviar» en esa mesa.',
+    unsent_changes: 'Hubo otro cambio sin enviar en esa mesa: vuelve a intentarlo.',
+    nothing_to_send: 'Otro equipo ya envió esos cambios a cocina.',
     mismatched_copy: 'El pedido cambió mientras tanto: vuelve a intentarlo.',
     total_exceeds: 'La cuenta pasaría del tope permitido.',
     cash_count_not_found: 'La caja no tiene ese conteo: vuelve a contar.',

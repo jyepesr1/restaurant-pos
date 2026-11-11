@@ -172,3 +172,90 @@ describe('a joined dish later', () => {
     expect(r.status).toBe('rejected')
   })
 })
+
+describe('«Enviar y juntar»: what the changes of the other table print', () => {
+  it('only the note of the order waiting: it goes out as «NOTA NUEVA» of table 5 at each station, and the join adds no paper', async () => {
+    const { t, kitchen, bar, ana, target, source } = twoTables()
+    await t.queue.runOnce()
+    const printed = { kitchen: kitchen.paper.received.length, bar: bar.paper.received.length }
+    ana.submit(source.order, 'OrderNoteChanged', { notes: 'alérgico al maní' })
+    expect(ana.submit(source.order, 'ChangesSent', { item_ids: [], order_note: true }).status).toBe(
+      'confirmed',
+    )
+    await t.queue.runOnce()
+    // One ticket for each station that has something of table 5 in the kitchen.
+    expect(kitchen.paper.received).toHaveLength(printed.kitchen + 1)
+    expect(bar.paper.received).toHaveLength(printed.bar + 1)
+    for (const paper of [kitchen.paper.texts().at(-1) ?? '', bar.paper.texts().at(-1) ?? '']) {
+      expect(paper).toContain('Mesa 5')
+      expect(paper).toContain('ALÉRGICO AL MANÍ')
+    }
+    const jobs = t.jobs().length
+    expect(join(t, ana, target.order, source.order).status).toBe('confirmed')
+    await t.queue.runOnce()
+    expect(t.jobs()).toHaveLength(jobs)
+    expect(t.hub.order(target.order)?.notes).toBe('Mesa 5: alérgico al maní')
+    expect(t.hub.order(target.order)?.unsentNote).toBe(false)
+  })
+
+  it('a dish never sent plus a change: only the change goes out as «CAMBIO» of table 5; the dish arrives pending and prints on table 3 later', async () => {
+    const { t, kitchen, bar, ana, target, source } = twoTables()
+    const dessert = t.add(ana, source.order, { name: 'Tiramisú', station: t.kitchen })
+    await t.queue.runOnce()
+    const spritz = source.items[1]
+    expect(
+      ana.submit(source.order, 'ItemModifiedAfterSend', {
+        item_id: spritz?.id,
+        ticket_id: newId(),
+        notes: 'sin hielo',
+      }).status,
+    ).toBe('confirmed')
+    const barBefore = bar.paper.received.length
+    const kitchenBefore = kitchen.paper.received.length
+    // «Enviar» takes only what the kitchen already has: the dessert is not in the list.
+    expect(
+      ana.submit(source.order, 'ChangesSent', { item_ids: [spritz?.id], order_note: false }).status,
+    ).toBe('confirmed')
+    await t.queue.runOnce()
+    expect(bar.paper.received).toHaveLength(barBefore + 1)
+    expect(bar.paper.texts().at(-1)).toContain('Mesa 5')
+    expect(kitchen.paper.received).toHaveLength(kitchenBefore)
+    expect(t.hub.order(source.order)?.items[dessert.id]?.status).toBe('pending')
+
+    const jobs = t.jobs().length
+    expect(join(t, ana, target.order, source.order).status).toBe('confirmed')
+    expect(t.jobs()).toHaveLength(jobs)
+    const joined = t.hub.order(target.order)
+    expect(joined?.items[dessert.id]?.status).toBe('pending')
+    expect(joined?.items[spritz?.id ?? '']?.notes).toBe('sin hielo')
+    expect(joined?.unsentChanges).toEqual([])
+
+    t.send(ana, target.order, [dessert])
+    await t.queue.runOnce()
+    const last = kitchen.paper.texts().at(-1) ?? ''
+    expect(last).toContain('Tiramisú')
+    expect(last).toContain('Mesa 3')
+  })
+
+  it('another phone already sent those changes: the second «Enviar» is rejected without paper, and the join goes through', async () => {
+    const { t, bar, ana, target, source } = twoTables()
+    const luis = t.device('waiter')
+    const spritz = source.items[1]
+    await t.queue.runOnce()
+    ana.submit(source.order, 'ItemModifiedAfterSend', {
+      item_id: spritz?.id,
+      ticket_id: newId(),
+      notes: 'sin hielo',
+    })
+    const send = (d: Device) =>
+      d.submit(source.order, 'ChangesSent', { item_ids: [spritz?.id], order_note: false })
+    expect(send(luis).status).toBe('confirmed')
+    const jobs = t.jobs().length
+    expect(send(ana).result).toMatchObject({ status: 'rejected', reason: 'nothing_to_send' })
+    expect(t.jobs()).toHaveLength(jobs)
+    await t.queue.runOnce()
+    expect(bar.paper.texts().filter((p) => p.includes('SIN HIELO'))).toHaveLength(1)
+    expect(join(t, ana, target.order, source.order).status).toBe('confirmed')
+    expect(t.hub.order(source.order)?.status).toBe('canceled')
+  })
+})

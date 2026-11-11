@@ -1,4 +1,4 @@
-import { joinOrderNotes } from '@pos/core'
+import { joinOrderNotes, newId } from '@pos/core'
 import { describe, expect, it } from 'vitest'
 import { type Device, type PrintingSetup, setupPrinting } from './printing-setup'
 
@@ -150,5 +150,28 @@ describe('joining two checks at the hub', () => {
       reason: 'mismatched_copy',
     })
     expect(t.hub.order(target)?.notes).toBe('sin gluten')
+  })
+
+  it('changes waiting there go out first as «CAMBIO» of table 5, then the join prints nothing', async () => {
+    const { t, ana, target, source, spritz } = twoTables()
+    await t.queue.runOnce()
+    expect(
+      ana.submit(source, 'ItemModifiedAfterSend', {
+        item_id: spritz.id,
+        ticket_id: newId(),
+        notes: 'sin hielo',
+      }).status,
+    ).toBe('confirmed')
+    // What «Enviar y juntar» records: the changes of table 5, then the join.
+    const before = t.jobs().length
+    expect(
+      ana.submit(source, 'ChangesSent', { item_ids: [spritz.id], order_note: false }).status,
+    ).toBe('confirmed')
+    const changes = t.jobs().slice(before)
+    expect(changes).toHaveLength(1)
+    expect(t.content(changes[0])).toMatchObject({ type: 'modification', target: 'Mesa 5' })
+    expect(join(t, ana, target, source).status).toBe('confirmed')
+    expect(t.jobs()).toHaveLength(before + 1)
+    expect(t.hub.order(target)?.items[spritz.id]?.notes).toBe('sin hielo')
   })
 })

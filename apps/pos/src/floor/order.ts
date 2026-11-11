@@ -7,9 +7,11 @@ import {
   type OrderItem,
   type OrderState,
   pendingChangeCount,
+  pendingChanges,
   priceWithExtras,
 } from '@pos/core'
 import type { Catalog } from '@pos/sync'
+import type { Floor } from './engine'
 import { currentItems } from './projection'
 
 // What is stored when taking an order, built from the catalog. The item carries a copy of the
@@ -292,12 +294,15 @@ export function tableLabel(catalog: Pick<Catalog, 'tables'>, order: OrderState):
   const names = [order.tableId, ...order.mergedTables]
     .map((id) => catalog.tables.find((m) => m.id === id)?.name)
     .filter(Boolean)
-  return names.length > 0 ? `Mesa ${names.join(' + ')}` : 'Pedido sin mesa'
+  if (names.length > 0) return `Mesa ${names.join(' + ')}`
+  // A table the plan no longer has is still a table.
+  return order.tableId ? 'Mesa sin nombre' : 'Pedido sin mesa'
 }
 
 /**
  * Why the order of `label` cannot be joined into `target`, in words; null if it can. The same
- * rules as the reducer (`OrdersMerged`), told before confirming and naming the table.
+ * rules as the reducer (`OrdersMerged`), told before confirming and naming the table. Changes
+ * waiting for «Enviar» there do not stop it: the join sends them first (owner, 10-nov-2026).
  */
 export function whyNotJoin(target: OrderState, source: OrderState, label: string): string | null {
   const other = label.toLowerCase()
@@ -312,8 +317,6 @@ export function whyNotJoin(target: OrderState, source: OrderState, label: string
     return `La ${other} tiene descuentos: primero quítalos en caja`
   if (Object.keys(source.items).length > MERGE_MAX_ITEMS)
     return `La ${other} tiene demasiados productos para juntarla: pásalos con «Mover productos»`
-  if (pendingChangeCount(source) > 0)
-    return `La ${other} tiene cambios sin enviar a cocina: ábrela y toca «Enviar» primero`
   if ((joinOrderNotes(target.notes, source.notes, label)?.length ?? 0) > NOTE_MAX)
     return `Las dos notas juntas son muy largas: acorta la de esta mesa o la de la ${other}`
   return null
@@ -335,4 +338,71 @@ export function mergeData(target: OrderState, source: OrderState, label: string)
     order_note: joinOrderNotes(target.notes, source.notes, label),
     source_guests: source.guests,
   }
+}
+
+/**
+ * «Juntar con otra mesa»: the check of `sourceId` joins `targetId`. Changes waiting there for
+ * «Enviar» go to the kitchen first, as its «Enviar» would (owner, 10-nov-2026): the reducer does
+ * not join what the kitchen has not seen. Each step waits for the hub, which may still refuse it
+ * (someone charged it meanwhile). Returns the joined table's name, «Mesa 5». `waitMs` is the
+ * hub's time to confirm each step (tests shorten it).
+ */
+export async function joinChecks(
+  floor: Pick<Floor, 'recordConfirmed' | 'sync'>,
+  catalog: Pick<Catalog, 'tables'>,
+  targetId: string,
+  sourceId: string,
+  waitMs?: number,
+): Promise<string> {
+  /** Both checks as this device has them now, and what would stop the join. */
+  const read = async () => {
+    const target = (await floor.sync?.order(targetId)) ?? null
+    const source = (await floor.sync?.order(sourceId)) ?? null
+    if (!target || !source) throw new Error('El pedido cambió: ciérralo y ábrelo de nuevo')
+    const label = tableLabel(catalog, source)
+    const block = whyNotJoin(target, source, label)
+    if (block) throw new Error(block)
+    return { target, source, label }
+  }
+  let now = await read()
+  const sent = pendingChangeCount(now.source) > 0
+  if (sent) {
+    const pending = pendingChanges(now.source)
+    try {
+      await floor.recordConfirmed(
+        'ChangesSent',
+        now.source.id,
+        { item_ids: pending.itemIds, order_note: pending.note },
+        {},
+        waitMs,
+      )
+    } catch (e) {
+      // Another phone sent them just before: the hub refuses it (`nothing_to_send`) or saves it
+      // unapplied. Nothing waits any more, which is what was wanted. By name: both errors live in
+      // modules that import this one (`engine.ts` through `unapplied.ts`).
+      const already =
+        e instanceof Error &&
+        (e.name === 'UnappliedError' ||
+          (e.name === 'RejectedError' && (e as { reason?: string }).reason === 'nothing_to_send'))
+      if (!already) throw e
+    }
+    // The wait may be long: what either check has now is what goes (a note, a payment).
+    now = await read()
+  }
+  try {
+    await floor.recordConfirmed(
+      'OrdersMerged',
+      now.target.id,
+      mergeData(now.target, now.source, now.label),
+      { related: [now.source.id] },
+      waitMs,
+    )
+  } catch (e) {
+    if (!sent) throw e
+    const why = e instanceof Error ? e.message : ''
+    throw new Error(
+      `Los cambios de la ${now.label.toLowerCase()} ya salieron a cocina, pero no se pudo juntar: ${why}`,
+    )
+  }
+  return now.label
 }

@@ -108,12 +108,12 @@ Al probar «Unir mesas», el dueño preguntó si se pueden juntar dos mesas que 
 - **Las mesas que no se pueden juntar** salen con borde punteado y dicen por qué:
   - tiene pagos («cóbrala aparte en caja, o anula el pago allá»);
   - tiene descuentos;
-  - tiene cambios sin enviar a cocina;
   - tiene la cuenta dividida;
   - tiene más de 200 productos;
   - las dos notas juntas pasan de 500 letras.
 
   Si esta cuenta está dividida, tampoco se puede juntar.
+- **Si la otra mesa tiene cambios sin enviar** a cocina (una nota cambiada después del primer envío), se puede juntar igual. Su tarjeta dice «2 cambios sin enviar (salen al juntar)» y el botón, **Enviar y juntar la mesa 5**. Primero sale el «CAMBIO» a nombre de la mesa 5, como si se hubiera tocado «Enviar» allá, y luego se juntan. Antes había que ir a esa mesa, enviar y volver (unos 12 toques).
 - Si otro celular cambió algo mientras tanto (un pago, la nota de cualquiera de las dos), la caja no lo acepta y el panel dice qué pasó: no se pierde nada.
 - Pide conexión con la caja, como cambiar o unir mesas.
 
@@ -136,8 +136,15 @@ Al probar «Unir mesas», el dueño preguntó si se pueden juntar dos mesas que 
 
 No se probó en el navegador: el hub que corría en este equipo era de otra sesión y no se reinició.
 
+**«Enviar y juntar»** (pedido del dueño después de la primera entrega, el mismo día) lo revisaron `revisor-codigo`, `qa-pruebas` y `revisor-ux`. Se corrigió:
+- después de enviar los cambios se vuelven a leer las dos cuentas: un pago o una nota que llegue mientras tanto se respeta;
+- si otro celular ya había enviado esos cambios, la unión sigue igual;
+- si los cambios salieron pero la unión falla, el aviso lo dice: «Los cambios de la mesa 5 ya salieron a cocina, pero no se pudo juntar: …»;
+- los textos dicen que el cambio sale en papel.
+
+Tiene 31 pruebas nuevas en la app y el hub. Cubren el cobro en medio de los dos pasos, el corte de red entre ellos, el reintento sin repetir el papel, solo la nota pendiente y un plato nunca enviado.
+
 **Queda pendiente:**
-- Si la otra mesa tiene cambios sin enviar, hay que ir a ella, tocar **Enviar** y volver (unos 12 toques). Falta que el dueño decida si un botón «Enviar la mesa 5 y juntar» puede mandar los cambios de otra mesa.
 - Falta que el dueño decida si juntar la mesa de otro mesero debe pedir PIN o avisarle.
 - La lista no agrupa las mesas por zona, y la opción sale aunque no haya otra mesa ocupada.
 - Si la caja tarda más de 10 s en confirmar, la unión queda pendiente en el celular y se aplica al volver la conexión (o se rechaza si algo cambió).
@@ -161,7 +168,10 @@ pnpm --filter @pos/app build && pnpm --filter @pos/hub start
 7. En el salón, la mesa 5 debe verse **libre** y la mesa 3 con el total de las dos.
 8. En la caja toca **Pedidos en cocina**: el Aperol debe aparecer en la **Mesa 3**, con su mismo número de comanda.
 9. Agrega un **Tiramisú** a la mesa 3 y toca **Enviar 1**. La comanda debe llevar «NOTA DEL PEDIDO: CUMPLEAÑOS · MESA 5: ALÉRGICO AL MANÍ».
-10. Para ver un bloqueo: abre otra mesa, agrega algo, envíalo y cambia su nota del pedido **sin tocar Enviar**. Desde la mesa 3, en **Juntar con otra mesa**, esa mesa debe salir con borde punteado y «tiene cambios sin enviar a cocina: ábrela y toca «Enviar» primero», sin dejar elegirla.
+10. Cambios sin enviar: abre la **mesa 7**, agrega un **Aperol Spritz** y toca **Enviar 1**. Toca el Aperol, escribe «sin hielo» en su nota y toca **Guardar**, **sin tocar Enviar**: no debe salir papel.
+11. Vuelve a la mesa 3 y toca **Mesa y pedido → Juntar con otra mesa**. La mesa 7 debe decir «1 cambio sin enviar (salen al juntar)». Tócala: la explicación debe empezar con «Primero sale a cocina, en papel, el cambio que la mesa 7 tenía sin enviar», y el botón debe decir **Enviar y juntar la mesa 7**.
+12. Tócalo. En la barra debe salir **una comanda «CAMBIO» de la Mesa 7** con «NOTA: SIN HIELO», y nada más. La mesa 7 queda libre y el Aperol pasa a la mesa 3 con su nota.
+13. Para ver un bloqueo: en la caja cobra una parte de otra mesa ocupada. Desde la mesa 3, en **Juntar con otra mesa**, esa mesa debe salir con borde punteado y «ya tiene pagos: cóbrala aparte en caja, o anula el pago allá», sin dejar elegirla.
 
 ### Notas y cambios después de la primera comanda (10-nov-2026) ✅
 

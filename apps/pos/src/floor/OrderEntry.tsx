@@ -30,8 +30,8 @@ import {
   courseName,
   courseTickets,
   itemData,
+  joinChecks,
   matchingLine,
-  mergeData,
   missingSelection,
   movedFrom,
   selectedPrice,
@@ -369,30 +369,20 @@ export function OrderEntry() {
       units: unitsOf(currentItems(p.status)),
       total: p.total,
       notes: p.status.notes,
+      changes: unsentChangeCount(p.status),
       block: whyNotJoin(order.status, p.status, label),
     })
   }
   joinOptions.sort((a, b) => a.label.localeCompare(b.label, 'es', { numeric: true }))
 
-  /**
-   * Join another table's check into this one: its products and note pass here and its table
-   * becomes free. It waits for the hub, which may still refuse it (someone charged it meanwhile).
-   */
+  /** Join another table's check into this one (`joinChecks`): its table becomes free. */
   const joinOrders = (sourceId: string) =>
     withoutBlockingQueue(async () => {
       const status = await savedOrder()
-      const source = (await floor.sync?.order(sourceId)) ?? null
-      if (!status || !source) throw new Error('El pedido cambió: ciérralo y ábrelo de nuevo')
-      const label = tableLabel(catalog, source)
-      const block = whyNotJoin(status, source, label)
-      if (block) throw new Error(block)
-      await floor.recordConfirmed('OrdersMerged', status.id, mergeData(status, source, label), {
-        related: [source.id],
-      })
+      if (!status) throw new Error('El pedido cambió: ciérralo y ábrelo de nuevo')
+      const label = (await joinChecks(floor, catalog, status.id, sourceId)).toLowerCase()
       setAction(null)
-      notify(
-        `Juntaste la ${label.toLowerCase()} con esta cuenta: la ${label.toLowerCase()} quedó libre`,
-      )
+      notify(`Juntaste la ${label} con esta cuenta: la ${label} quedó libre`)
     })
 
   /** Void what was sent, with a reason; without the permission the cashier authorizes it by PIN. */

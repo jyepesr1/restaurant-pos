@@ -12,7 +12,7 @@ import {
 } from '@pos/sync'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type Device, Floor, type Session } from './engine'
-import { mergeData, tableLabel } from './order'
+import { joinChecks, mergeData } from './order'
 import { openOrders } from './projection'
 import { DeviceDatabase } from './store'
 import { itemData, testCatalog } from './testing'
@@ -224,14 +224,9 @@ async function table(floor: Floor, name: string, note: string | null = null) {
   return { order, dish: dish.item_id, tableId }
 }
 
-/** What «Juntar con otra mesa» records, as `OrderEntry` does. */
-async function joinOnto(floor: Floor, target: string, source: string, minWait = 10_000) {
-  const t = (await orderOf(floor, target))?.status
-  const s = (await orderOf(floor, source))?.status
-  if (!t || !s) throw new Error('missing order')
-  const data = mergeData(t, s, tableLabel(catalog(), s))
-  return floor.recordConfirmed('OrdersMerged', target, data, { related: [source] }, minWait)
-}
+/** What «Juntar con otra mesa» does, as `OrderEntry` calls it. */
+const joinOnto = (floor: Floor, target: string, source: string, minWait = 10_000) =>
+  joinChecks(floor, catalog(), target, source, minWait)
 
 const settled =
   (...floors: Floor[]) =>
@@ -283,13 +278,42 @@ describe('joining through the engine', () => {
     )
 
     await until(() => result.done)
-    expect(result.text).toMatch(/cambios sin enviar|cambió mientras tanto/)
+    expect(result.text).toMatch(/cambio sin enviar|cambió mientras tanto/)
     expect(h.hub.order(b.order)?.status).toBe('open')
     expect(
       openOrders(await locals(ana.floor))
         .map((p) => p.status.id)
         .sort(),
     ).toEqual([a.order, b.order].sort())
+  })
+})
+
+describe('the other table has changes waiting for «Enviar» (owner, 10-nov-2026)', () => {
+  it('they go to the kitchen first and then the checks join', async () => {
+    const h = setupHub()
+    const ana = await device(h, 'Ana')
+    await until(() => isConnected(ana.floor))
+    const a = await table(ana.floor, 'Pizza')
+    const b = await table(ana.floor, 'Pasta')
+    await ana.floor.record('ItemModifiedAfterSend', b.order, {
+      item_id: b.dish,
+      ticket_id: newId(),
+      notes: 'sin sal',
+    })
+    await ana.floor.record('OrderNoteChanged', b.order, { notes: 'alérgico al maní' })
+    await until(settled(ana.floor))
+    expect(h.hub.order(b.order)?.unsentChanges).toEqual([b.dish])
+
+    const waiting = track(joinOnto(ana.floor, a.order, b.order))
+    await until(() => waiting.done)
+    expect(waiting.text).toBe('joined')
+    // The kitchen got the change and the note before the join: nothing is left waiting.
+    const joined = h.hub.order(a.order)
+    expect(joined?.items[b.dish]?.notes).toBe('sin sal')
+    expect(joined?.notes).toContain('alérgico al maní')
+    expect(joined?.unsentChanges).toEqual([])
+    expect(joined?.unsentNote).toBe(false)
+    expect(h.hub.order(b.order)?.status).toBe('canceled')
   })
 })
 

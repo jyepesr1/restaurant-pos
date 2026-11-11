@@ -187,10 +187,8 @@ describe('whyNotJoin: what the screen refuses before confirming, in words', () =
     ).toBe('La mesa 5 ya tiene pagos: cóbrala aparte en caja, o anula el pago allá')
   })
 
-  it('with changes waiting for «Enviar» on the other table', () => {
-    expect(check((o) => [note(o, 'sin gluten')])).toBe(
-      'La mesa 5 tiene cambios sin enviar a cocina: ábrela y toca «Enviar» primero',
-    )
+  it('changes waiting for «Enviar» on the other table do not stop it: joining sends them', () => {
+    expect(check((o) => [note(o, 'sin gluten')])).toBeNull()
   })
 
   it('with a discount on the other table', () => {

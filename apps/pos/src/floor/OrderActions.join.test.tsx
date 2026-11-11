@@ -33,6 +33,7 @@ const option = (fields: Partial<JoinOption> = {}): JoinOption => ({
   units: 3,
   total: 120_000,
   notes: null,
+  changes: 0,
   block: null,
   ...fields,
 })
@@ -96,6 +97,14 @@ describe('JoinOrdersPanel: what cannot be joined, and empty tables', () => {
     const html = panel([option({ units: 0, total: 0 })])
     expect(html).toContain('Sin productos')
     expect(html).not.toContain('0 productos')
+  })
+})
+
+describe('JoinOrdersPanel: a table with changes waiting for «Enviar»', () => {
+  it('can be chosen, and says its changes go out when joining', () => {
+    const html = panel([option({ changes: 2 })])
+    expect(html).toContain('2 cambios sin enviar (salen al juntar)')
+    expect(html).not.toMatch(/<button[^>]*aria-describedby="join-block-A"/)
   })
 })
 

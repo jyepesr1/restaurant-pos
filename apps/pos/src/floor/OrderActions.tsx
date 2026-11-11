@@ -648,13 +648,16 @@ export interface JoinOption {
   units: number
   total: number
   notes: string | null
+  /** Changes there waiting for «Enviar»: joining sends them to the kitchen first. */
+  changes: number
   /** Why it cannot be joined, in words (`whyNotJoin`); null if it can. */
   block: string | null
 }
 
 /**
  * Join the check of another occupied table into this one (owner, 10-nov-2026): its products and
- * its note pass here, its table becomes free and nothing goes out on paper.
+ * its note pass here and its table becomes free. The join prints nothing; only changes that were
+ * waiting there for «Enviar» go out first, as its «CAMBIO».
  */
 export function JoinOrdersPanel({
   online,
@@ -693,7 +696,11 @@ export function JoinOrdersPanel({
       o.units === 0
         ? `La ${from} todavía no tiene productos: queda libre.`
         : `${o.units === 1 ? 'El producto' : `Los ${o.units} productos`} de la ${from}${o.waiter ? ` (de ${o.waiter})` : ''} ${o.units === 1 ? 'pasa' : 'pasan'} a esta cuenta y la ${from} queda libre.`
-    return `${what}${o.notes ? ' Su nota se suma a la de este pedido.' : ''} No se puede deshacer.`
+    const first =
+      o.changes > 0
+        ? `${o.changes === 1 ? 'Primero sale a cocina, en papel, el cambio' : `Primero salen a cocina, en papel, los ${o.changes} cambios`} que la ${from} tenía sin enviar. `
+        : ''
+    return `${first}${what}${o.notes ? ' Su nota se suma a la de este pedido.' : ''} No se puede deshacer.`
   }
   return (
     <SidePanel
@@ -728,7 +735,9 @@ export function JoinOrdersPanel({
                 : taken
                   ? 'Juntando…'
                   : selected
-                    ? `Sí, juntar la ${other}`
+                    ? selected.changes > 0
+                      ? `Enviar y juntar la ${other}`
+                      : `Sí, juntar la ${other}`
                     : options.some((o) => !o.block)
                       ? 'Elige la mesa'
                       : 'No hay mesa para juntar'}
@@ -767,6 +776,8 @@ export function JoinOrdersPanel({
                     ? 'Sin productos'
                     : `${o.units} ${o.units === 1 ? 'producto' : 'productos'} · ${pesos(o.total)}`,
                   o.notes && `Nota: ${o.notes}`,
+                  o.changes > 0 &&
+                    `${o.changes === 1 ? '1 cambio' : `${o.changes} cambios`} sin enviar (salen al juntar)`,
                 ]
                   .filter(Boolean)
                   .join(' · ')}
