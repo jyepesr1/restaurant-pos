@@ -108,7 +108,7 @@ function parse(bytes: Uint8Array) {
       } else throw new Error(`Unexpected ESC command at ${i}: ${n} ${m}`)
     } else if (b === 0x1d) {
       if (n === 0x42 && (m === 0 || m === 1)) i += 2
-      else if (n === 0x21 && (m === 0 || m === 0x11)) i += 2
+      else if (n === 0x21 && (m === 0 || m === 0x01 || m === 0x11)) i += 2
       else if (n === 0x56 && m === 0x42 && bytes[i + 3] === 0) {
         check.cuts += 1
         i += 3
@@ -446,7 +446,7 @@ describe('void, modification and reprint', () => {
       items: [{ ...tagliata, notes: 'sin sal', options: ['Sin rúgula'] }],
     })
     expect(text).toContain('> Sin rúgula')
-    expect(text).toContain('[NOTA: sin sal]')
+    expect(text).toContain('NOTA: sin sal')
     expect(text.match(/-\d/g)).toHaveLength(1)
   })
 
@@ -459,7 +459,7 @@ describe('void, modification and reprint', () => {
     })
     expect(text.split('\n')[0]).toContain('[CAMBIO · BARRA]')
     expect(text).toContain('> Sin hielo')
-    expect(text).toContain('[NOTA: doble]')
+    expect(text).toContain('NOTA: doble')
     expect(text).toMatch(/MESA 6 +#12/)
   })
 
@@ -576,26 +576,33 @@ describe('courses', () => {
 })
 
 describe('style of what the kitchen cannot miss', () => {
-  it('the header is large, reversed and centered; notes, reversed; options, bold', () => {
+  it('the header is large, reversed and centered; notes, tall and bold; options, bold', () => {
     const lines = ticketLines(
       { ...newTicket, items: [{ ...tagliata, notes: 'alergia al maní' }] },
       f80,
     )
     const t = texts(lines)
     expect(t[0]).toMatchObject({ large: true, reversed: true, center: true, text: 'COCINA' })
-    expect(t.find((l) => l.text.startsWith('NOTA:'))).toMatchObject({ reversed: true })
+    // Without the black background: small reversed text got lost (owner, 10-nov-2026).
+    const noteLine = t.find((l) => l.text.startsWith('NOTA:'))
+    expect(noteLine).toMatchObject({ tall: true, bold: true })
+    expect(noteLine).not.toHaveProperty('reversed')
+    expect(noteLine).not.toHaveProperty('large')
     expect(t.find((l) => l.text.startsWith('> '))).toMatchObject({ bold: true })
     expect(t.find((l) => l.text.includes('x Tagliata'))).toMatchObject({ large: true })
   })
 
-  it('a long note wraps and every chunk stays reversed', () => {
+  it('a long note wraps at the full width and every chunk stays tall', () => {
     const lines = texts(
       ticketLines(
         { ...newTicket, items: [{ ...tagliata, notes: 'palabra '.repeat(20).trim() }] },
         f58,
       ),
-    ).filter((l) => l.reversed && !l.large)
+    ).filter((l) => l.tall)
     expect(lines.length).toBeGreaterThan(1)
+    // Double height only: the 32 columns of 58 mm are used, not 16.
+    expect(Math.max(...lines.map((l) => l.text.length))).toBeGreaterThan(16)
+    for (const l of lines) expect(l.text.length).toBeLessThanOrEqual(32)
   })
 })
 

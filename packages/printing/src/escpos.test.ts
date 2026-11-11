@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { drawerPulse } from './escpos'
+import { drawerPulse, escpos } from './escpos'
 import { readEscpos } from './reader'
 
-// The cash drawer pulse (task 1.13): the exact bytes that open it, and that it prints nothing.
+// The cash drawer pulse (task 1.13): the exact bytes that open it, and that it prints nothing. And
+// the character sizes a line can ask for.
 
 describe('drawerPulse', () => {
   it('is ESC p 0 25 250 and nothing else', () => {
@@ -17,5 +18,21 @@ describe('drawerPulse', () => {
     const first = drawerPulse()
     first[0] = 0
     expect(drawerPulse()[0]).toBe(0x1b)
+  })
+})
+
+describe('character size (GS !)', () => {
+  const sizeOf = (line: { text: string; large?: boolean; tall?: boolean }) => {
+    const bytes = [...escpos([line], { columns: 32, page: 'pc850' })]
+    // The line's own size command comes after the code page; the last one resets it.
+    const at = bytes.findIndex((b, i) => b === 0x1d && bytes[i + 1] === 0x21)
+    return bytes[at + 2]
+  }
+
+  it('normal, double height only (notes) and double height and width', () => {
+    expect(sizeOf({ text: 'a' })).toBe(0x00)
+    expect(sizeOf({ text: 'a', tall: true })).toBe(0x01)
+    expect(sizeOf({ text: 'a', large: true })).toBe(0x11)
+    expect(sizeOf({ text: 'a', large: true, tall: true })).toBe(0x11)
   })
 })

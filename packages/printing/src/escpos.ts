@@ -14,7 +14,12 @@ const codePageTable = (n: number) => [ESC, 0x74, n]
 const align = (center: boolean) => [ESC, 0x61, center ? 1 : 0]
 const bold = (yes: boolean) => [ESC, 0x45, yes ? 1 : 0]
 const reversed = (yes: boolean) => [GS, 0x42, yes ? 1 : 0]
-const size = (large: boolean) => [GS, 0x21, large ? 0x11 : 0x00]
+/** `GS !`: width in the high nibble, height in the low one (0 = normal, 1 = double). */
+const size = (style: { large?: boolean; tall?: boolean } = {}) => [
+  GS,
+  0x21,
+  style.large ? 0x11 : style.tall ? 0x01 : 0x00,
+]
 /** Feeds n lines: the cut lands below the printout and not in the middle of the last product. */
 const advance = (n: number) => [ESC, 0x64, n]
 /** Partial cut (leaves a tab): the paper does not fall on the kitchen floor. */
@@ -65,7 +70,7 @@ export function escpos(
   if (n !== null) bytes.push(...codePageTable(n))
   for (const line of lines) {
     if ('separator' in line) {
-      bytes.push(...align(false), ...size(false), ...bold(false), ...reversed(false))
+      bytes.push(...align(false), ...size(), ...bold(false), ...reversed(false))
       bytes.push(...Array(format.columns).fill(0x2d), LF)
       continue
     }
@@ -79,7 +84,7 @@ export function escpos(
     }
     bytes.push(
       ...align(!!line.center),
-      ...size(!!line.large),
+      ...size(line),
       ...bold(!!line.bold),
       ...reversed(!!line.reversed),
       ...encode(line.text, format.page),
@@ -88,7 +93,7 @@ export function escpos(
       LF,
     )
   }
-  bytes.push(...size(false), ...bold(false), ...align(false), ...advance(4), ...cut)
+  bytes.push(...size(), ...bold(false), ...align(false), ...advance(4), ...cut)
   return Uint8Array.from(bytes)
 }
 

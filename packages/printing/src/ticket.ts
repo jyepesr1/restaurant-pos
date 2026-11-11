@@ -44,6 +44,11 @@ export interface Ticket {
   heldCourses?: TicketCourse[]
   /** The whole-order note («alérgico al maní»): printed at the top, highlighted. */
   orderNote?: string | null
+  /**
+   * The order note was removed and this ticket tells the kitchen (a «NOTA NUEVA» ticket always
+   * does; a «CAMBIO» one when the removal goes out together with dish changes).
+   */
+  orderNoteRemoved?: boolean
   /** On a table change, where it was before («Mesa 5»). */
   before?: string | null
 }
@@ -56,6 +61,9 @@ const TITLE: Record<TicketType, string | null> = {
   note: 'NOTA NUEVA',
   move: 'CAMBIO DE MESA',
 }
+
+/** How every note is printed: the dish's and the whole order's. */
+const NOTE = { tall: true, bold: true } as const
 
 const COURSE_NAME: Record<TicketCourse, string> = {
   starter: 'Entrada',
@@ -71,7 +79,9 @@ function itemLines(item: TicketItem, format: Format, isVoid: boolean): Line[] {
     large: true,
   })
   for (const option of item.options) lines.push(...paragraph(`> ${option}`, format, { bold: true }))
-  if (item.notes) lines.push(...paragraph(`NOTA: ${item.notes}`, format, { reversed: true }))
+  // Tall and bold, without the black background, which made small text hard to read in the
+  // kitchen (owner, 10-nov-2026).
+  if (item.notes) lines.push(...paragraph(`NOTA: ${item.notes}`, format, NOTE))
   return lines
 }
 
@@ -92,12 +102,9 @@ export function ticketLines(ticket: Ticket, format: { columns: number; page: Cod
     ...paragraph(data.join(' · '), format),
     ...(ticket.before ? paragraph(`Antes: ${ticket.before}`, format, { bold: true }) : []),
     ...(ticket.orderNote
-      ? paragraph(`NOTA DEL PEDIDO: ${ticket.orderNote}`, format, {
-          reversed: true,
-          bold: true,
-        })
-      : ticket.type === 'note'
-        ? paragraph('SE QUITÓ LA NOTA DEL PEDIDO', format, { reversed: true, bold: true })
+      ? paragraph(`NOTA DEL PEDIDO: ${ticket.orderNote}`, format, NOTE)
+      : ticket.type === 'note' || ticket.orderNoteRemoved
+        ? paragraph('SE QUITÓ LA NOTA DEL PEDIDO', format, NOTE)
         : []),
     { separator: true },
   ]

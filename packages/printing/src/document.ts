@@ -11,6 +11,11 @@ export const COLUMNS: Record<Width, number> = { 58: 32, 80: 48 }
 export interface Style {
   /** Double height and width: half as many characters fit. */
   large?: boolean
+  /**
+   * Double height, normal width: as many characters fit as in normal text. For notes, which must
+   * stand out without taking twice the paper (owner, 10-nov-2026).
+   */
+  tall?: boolean
   bold?: boolean
   /** White on black: what the kitchen cannot miss. */
   reversed?: boolean
