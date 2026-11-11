@@ -90,6 +90,48 @@ En cada terminal nueva, desde la carpeta del proyecto:
 1. Escribe `nvm use 24`. Debes ver `Now using node v24…`.
 2. Solo la primera vez: escribe `corepack enable pnpm`. No muestra nada; es normal.
 
+### Notas y cambios después de la primera comanda (10-nov-2026) ✅
+
+Pedidos del dueño al probar un servicio con la impresora real. Decisiones del dueño: las anulaciones siguen saliendo al instante; las notas en papel, a doble alto con el ancho normal. Detalle en la [enmienda del 10-nov-2026 del ADR-015](DECISIONES.md#enmienda-del-10-nov-2026-los-cambios-después-del-primer-envío-esperan-a-enviar-y-las-notas-se-leen-mejor).
+
+**Qué cambia:**
+- **Nota de un producto con «Guardar»**, como la nota del pedido. Si cierras el panel con algo escrito sin guardar, pregunta «Hay cambios sin guardar. ¿Salir sin guardarlos?».
+- **Los controles del pedido ya no parecen productos**: personas, «Mesa y pedido» y la nota del pedido van en una franja propia con botones con borde; debajo, el rótulo «Productos» y la lista.
+- **Después de la primera comanda, los cambios esperan**: una nota nueva de un plato en cocina, o la nota del pedido, queda marcada «Cambio sin enviar» y no sale en papel. El botón dice **Enviar** con «2 cambios» debajo (o **Enviar 1** con «+ 1 cambio» si también hay productos nuevos). Al tocarlo sale **una comanda «CAMBIO» por estación** con todos los cambios y la nota del pedido. Anular, cambiar de mesa y mover productos siguen saliendo al instante.
+- **Notas legibles en papel**: «NOTA:» y «NOTA DEL PEDIDO:» salen en negrita y el doble de altas, sin fondo negro. La pantalla de cocina ya las mostraba sin fondo negro: no cambia.
+- La mesa con cambios sin enviar se ve como «Tomando pedido» en el salón.
+
+**Revisado por** `revisor-codigo`, `qa-pruebas` y `revisor-ux`. Se corrigió:
+- un cambio a un plato anulado o entregado ya no queda pendiente para siempre, ni impide unir el pedido;
+- un pedido cancelado no imprime cambios;
+- si un plato se movió de mesa, el resto de los cambios igual sale;
+- una nota que vuelve a ser la que tiene la cocina, o que se pone y se quita antes de enviar, ya no imprime nada;
+- el botón cuenta aparte productos y cambios;
+- quitar la nota del pedido dice «Nota quitada».
+
+**Pruebas:** todas pasan (`pnpm check`, 6.249). Unas 150 nuevas: el núcleo (`ChangesSent`), el hub (dos equipos, sin conexión, caída del hub, cerrado, cancelado, movido), el motor del celular, la vista del salón y el ancho de las notas en 58 y 80 mm. Se probó en el navegador (celular y caja) con la impresora de prueba.
+
+**Queda pendiente:**
+- la pantalla de cocina muestra la nota nueva de un plato apenas se guarda, antes de «Enviar» (el piloto no tiene pantalla de cocina);
+- una estación que solo tiene platos traídos de otra mesa no recibe la «NOTA NUEVA» en papel: se reimprime su comanda desde «Pedidos en cocina»;
+- en el celular, la columna del nombre del plato es angosta cuando la línea tiene «Entregar»: los nombres largos se parten en dos líneas.
+
+**Cómo probarlo** (con la impresora real o la de prueba):
+
+1. Actualiza el hub **sin mesas abiertas que tengan notas cambiadas después de enviar**: cierra el hub (**Ctrl+C**) y arráncalo con la versión nueva:
+
+```bash
+pnpm --filter @pos/app build && pnpm --filter @pos/hub start
+```
+
+2. En el celular abre una mesa y agrega **Polpette d'Amore** y **Aperol Spritz**. Toca **Pedido (2)**. Arriba debe verse una franja con «Sin contar personas», **Mesa y pedido** y **Nota del pedido** como botones con borde, y debajo el rótulo **Productos** con los dos platos.
+3. Toca **Polpette d'Amore**, escribe «sin queso» en la nota y toca la **✕**. Debe preguntar «Hay cambios sin guardar. ¿Salir sin guardarlos?». Toca **No** y luego **Guardar**: la línea muestra «sin queso».
+4. Toca **Nota del pedido**, escribe «cumpleaños» y toca **Guardar**. Toca **Enviar 2**. En papel, las notas deben salir en negrita, el doble de altas y **sin fondo negro**.
+5. Vuelve a la mesa y abre **Pedido**. Toca **Polpette d'Amore**, cambia la nota a «sin queso, bien caliente» y toca **Guardar**. Debe decir «Cambio de Polpette d'Amore guardado: sale a cocina al tocar «Enviar»», y la línea debe mostrar **Cambio sin enviar** en ámbar. **No debe salir papel.**
+6. Toca **Aperol Spritz**, escribe «sin hielo» y **Guardar**. Cambia la nota del pedido a «alérgico al maní» y **Guardar**. El botón debe decir **Enviar** con «3 cambios» debajo. Sigue sin salir papel.
+7. Toca **Enviar**. Debe salir **una comanda «CAMBIO · COCINA»** con la Polpette y su nota nueva, y **una «CAMBIO · BARRA»** con el Aperol, las dos con «NOTA DEL PEDIDO: alérgico al maní».
+8. Anula el Aperol (tócalo → **Anular**): la comanda «ANULAR» sale **de inmediato**, sin esperar a Enviar.
+
 ### 1.13 — Hub en el PC de caja (Windows) ✅
 
 Decisiones del dueño (8-nov-2026): el PC del piloto es Windows 11; las versiones nuevas se instalan a mano con el instalador nuevo; el instalador va **sin firma digital** por ahora; los datos del Mac se traen al PC de Windows; la impresora USB de la caja imprime precuentas y el cierre Z y abre el cajón al cobrar en efectivo. Diseño en [ADR-003](DECISIONES.md#adr-003--el-hub-es-un-servicio-de-windows-en-el-pc-de-caja).
