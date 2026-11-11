@@ -63,6 +63,7 @@ export {
   rebuild,
 } from './order/apply'
 export { inKitchen, pendingChangeCount, pendingChanges } from './order/changes'
+export { joinOrderNotes } from './order/notes'
 export type {
   Check,
   ItemModifier,

@@ -144,12 +144,20 @@ describe('reducer properties with two orders', () => {
         for (const m of service.movements.filter((x) => x.type === 'OrdersMerged')) {
           const before = m.before.map((e) => orderTotals(e))
           const after = m.after.map((e) => orderTotals(e))
-          expect(sum(after.map((t) => t.net)), 'OrdersMerged did not preserve the total').toBe(
-            sum(before.map((t) => t.net)),
+          for (const k of ['net', 'gross', 'voided', 'discount'] as const)
+            expect(sum(after.map((t) => t[k])), `OrdersMerged did not preserve ${k}`).toBe(
+              sum(before.map((t) => t[k])),
+            )
+          // The people at both tables are now one party.
+          expect(m.after[m.target]?.guests).toBe(
+            Math.min(200, (m.before[0]?.guests ?? 0) + (m.before[1]?.guests ?? 0)),
           )
           // The source ends empty and canceled, with no current payments.
           expect(after[m.source]?.net).toBe(0)
           expect(m.after[m.source]?.status).toBe('canceled')
+          // The source's note is not lost: it goes on the target's.
+          const note = m.before[m.source]?.notes
+          if (note) expect(m.after[m.target]?.notes).toContain(note)
         }
       }),
       { ...CONFIG, seed: 20_261_027 },

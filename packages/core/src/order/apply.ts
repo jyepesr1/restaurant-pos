@@ -598,8 +598,33 @@ function apply(status: OrderState | null, event: ApplicableEvent): Result {
               'Primero retira los descuentos del pedido que se une',
             )
           }
+          // The source's note (an allergy) must reach the target: it travels at the end of
+          // `order_note` (`joinOrderNotes`). A merge from before that field (none had a screen)
+          // still replays as it was.
+          const joined = event.data.order_note
+          if (
+            joined !== undefined &&
+            status.notes &&
+            !(joined ?? '').toLowerCase().endsWith(status.notes.toLowerCase())
+          ) {
+            return unchanged(
+              status,
+              'mismatched_copy',
+              'La unión no trae la nota del pedido que se une',
+            )
+          }
+          const guests = event.data.source_guests
+          if (guests !== undefined && guests !== status.guests) {
+            return unchanged(
+              status,
+              'mismatched_copy',
+              'Las personas del pedido que se une cambiaron',
+            )
+          }
+          // Every live line must come; one voided entirely may (it keeps its gross and its void).
+          const copied = new Set(event.data.items.map((m) => m.item.item_id))
           const activeRows = Object.values(status.items).filter((i) => i.status !== 'voided')
-          if (activeRows.length !== event.data.items.length) {
+          if (activeRows.some((i) => !copied.has(i.id))) {
             return unchanged(
               status,
               'mismatched_copy',
@@ -609,7 +634,8 @@ function apply(status: OrderState | null, event: ApplicableEvent): Result {
         }
         for (const moved of event.data.items) {
           const item = fresh.items[moved.item.item_id]
-          if (!item || !ACTIVE_ITEM_STATUSES.includes(item.status)) {
+          const carried = ACTIVE_ITEM_STATUSES.includes(item?.status ?? 'voided') || !move
+          if (!item || !carried) {
             return unchanged(status, 'item_not_found', 'Un ítem que se mueve no está en el pedido')
           }
           if (hasDiscount(fresh, item.id))
@@ -642,6 +668,21 @@ function apply(status: OrderState | null, event: ApplicableEvent): Result {
         fresh.nextPosition += 1
       }
       fresh.emptiedOnMove = false
+      // What arrives makes a printed pre-bill stale, as ordering does.
+      fresh.lastPreBill = null
+      if (!move && event.data.source_guests !== undefined)
+        fresh.guests = Math.min(200, fresh.guests + event.data.source_guests)
+      if (!move && event.data.order_note !== undefined) {
+        // The target's own note goes first: one changed by another phone meanwhile is not
+        // overwritten (the merge is refused and tried again).
+        const joined = event.data.order_note?.trim() || null
+        if (status.notes && !joined?.startsWith(status.notes))
+          return unchanged(status, 'mismatched_copy', 'La nota del pedido cambió mientras tanto')
+        fresh.notes = joined
+        // Nothing goes out on paper (owner, 10-nov-2026): the kitchen screen reads the note as it
+        // is. A note already waiting for «Enviar» keeps waiting, now with both.
+        if (!fresh.unsentNote) fresh.kitchenNote = fresh.notes
+      }
       if (exceedsCap(fresh))
         return unchanged(status, 'total_exceeds', 'El pedido pasaría del tope permitido')
       return ready(fresh)

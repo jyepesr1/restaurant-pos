@@ -39,6 +39,7 @@ Siempre en **pesos con impuesto incluido**. Los porcentajes se convierten a peso
 - Su **reparto** entre líneas es por mayor residuo, en proporción a lo que **le queda a cada línea** después de los descuentos del pedido ya aplicados. Ejemplo: $5.000 sobre 40.900 + 12.900 → **3.801 + 1.199**. Con `descuento ≤ Σ lo que queda`, ninguna línea puede quedar negativa, ni siquiera por residuos empatados (líneas 12.900 + 12.950 + 12.950 con 5 % y luego 95 % → netos 0, 0, 0).
 - **Ninguna línea queda negativa**: se rechaza el descuento que lleve una línea (o el pedido) por debajo de 0. Ejemplo: 3 cervezas en cortesía (44.700) + pizza 40.900, y luego 10 % al pedido: el 10 % se calcula sobre el neto 40.900 → 4.090, todo a la pizza; la cerveza queda en 0, no en −4.470.
 - Mientras una línea tenga descuentos o el pedido esté dividido, cambiar su cantidad, anularla, moverla o agregarle modificadores con precio exige antes `DiscountRemoved` o `SplitUndone`. Así un descuento fijado en pesos nunca queda mayor que su línea.
+- Un descuento al pedido **queda fijo en pesos sobre las líneas que había**: lo que se agrega después, y lo que llega al juntar otra mesa (`OrdersMerged`), no lo recibe. Ejemplo: 10 % sobre $100.000 = $10.000; al juntar una mesa de $50.000 el neto queda en $140.000, no en $135.000. Para que cubra todo, se quita y se vuelve a aplicar.
 - Trato fiscal de cortesías y descuentos al pedido: **(validar)**.
 
 ## Desglose fiscal (documento DIAN, cierre Z)

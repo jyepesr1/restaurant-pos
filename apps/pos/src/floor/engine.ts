@@ -1167,6 +1167,13 @@ function reasonInWords(reason: string | undefined): string {
     no_permission: 'No tienes permiso para hacerlo.',
     register_only: 'Esto solo se hace desde un equipo de caja.',
     order_closed: 'El pedido ya estaba cerrado.',
+    // Joining two checks (owner, 10-nov-2026): what the reducer may still refuse at the hub.
+    has_payments: 'Ese pedido ya tiene pagos: primero hay que anularlos en caja.',
+    has_discounts: 'Tiene descuentos: primero hay que quitarlos en caja.',
+    order_split: 'La cuenta está dividida: primero deshaz la división.',
+    unsent_changes: 'Hay cambios sin enviar a cocina: primero toca «Enviar» en esa mesa.',
+    mismatched_copy: 'El pedido cambió mientras tanto: vuelve a intentarlo.',
+    total_exceeds: 'La cuenta pasaría del tope permitido.',
     cash_count_not_found: 'La caja no tiene ese conteo: vuelve a contar.',
     counted_mismatch: 'Lo contado no coincide con el conteo guardado: vuelve a contar.',
     expected_mismatch:

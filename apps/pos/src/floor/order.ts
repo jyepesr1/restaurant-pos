@@ -1,9 +1,12 @@
 import {
+  hasCurrentPayments,
   itemDiscount,
+  joinOrderNotes,
   type NewEvent,
   newId,
   type OrderItem,
   type OrderState,
+  pendingChangeCount,
   priceWithExtras,
 } from '@pos/core'
 import type { Catalog } from '@pos/sync'
@@ -273,5 +276,63 @@ export function movedFrom(i: OrderItem): MovedData {
     status: i.status as MovedData['status'],
     voided_quantity: i.voidedQuantity,
     added_by: i.addedBy,
+  }
+}
+
+// ── Joining two checks (owner, 10-nov-2026) ───────────────────────────
+
+/** What the hub takes for an order note (`OrderNoteChanged`, `OrdersMerged`). */
+const NOTE_MAX = 500
+
+/** The most lines `OrdersMerged` carries (its schema). */
+const MERGE_MAX_ITEMS = 200
+
+/** «Mesa 5», or «Mesa 5 + 6» for a group of merged tables: how the waiter names the order. */
+export function tableLabel(catalog: Pick<Catalog, 'tables'>, order: OrderState): string {
+  const names = [order.tableId, ...order.mergedTables]
+    .map((id) => catalog.tables.find((m) => m.id === id)?.name)
+    .filter(Boolean)
+  return names.length > 0 ? `Mesa ${names.join(' + ')}` : 'Pedido sin mesa'
+}
+
+/**
+ * Why the order of `label` cannot be joined into `target`, in words; null if it can. The same
+ * rules as the reducer (`OrdersMerged`), told before confirming and naming the table.
+ */
+export function whyNotJoin(target: OrderState, source: OrderState, label: string): string | null {
+  const other = label.toLowerCase()
+  if (target.status !== 'open') return 'Esta cuenta ya está cerrada'
+  if (source.status !== 'open') return `La cuenta de la ${other} ya está cerrada`
+  if (target.checks) return 'Esta cuenta está dividida: primero deshaz la división en la cuenta'
+  if (source.checks)
+    return `La cuenta de la ${other} está dividida: primero deshaz la división en su cuenta`
+  if (hasCurrentPayments(source))
+    return `La ${other} ya tiene pagos: cóbrala aparte en caja, o anula el pago allá`
+  if (Object.keys(source.discounts).length > 0)
+    return `La ${other} tiene descuentos: primero quítalos en caja`
+  if (Object.keys(source.items).length > MERGE_MAX_ITEMS)
+    return `La ${other} tiene demasiados productos para juntarla: pásalos con «Mover productos»`
+  if (pendingChangeCount(source) > 0)
+    return `La ${other} tiene cambios sin enviar a cocina: ábrela y toca «Enviar» primero`
+  if ((joinOrderNotes(target.notes, source.notes, label)?.length ?? 0) > NOTE_MAX)
+    return `Las dos notas juntas son muy largas: acorta la de esta mesa o la de la ${other}`
+  return null
+}
+
+type MergeData = Extract<NewEvent, { type: 'OrdersMerged' }>['data']
+
+/**
+ * The merge of `source` into `target`: a copy of each of its lines, also those voided entirely
+ * (the sales keep their gross and their void), its people, and the two notes joined, so the
+ * source's one is not lost.
+ */
+export function mergeData(target: OrderState, source: OrderState, label: string): MergeData {
+  return {
+    source_order_id: source.id,
+    items: Object.values(source.items)
+      .sort((a, b) => a.position - b.position)
+      .map((i) => ({ ...movedFrom(i), status: i.status })),
+    order_note: joinOrderNotes(target.notes, source.notes, label),
+    source_guests: source.guests,
   }
 }

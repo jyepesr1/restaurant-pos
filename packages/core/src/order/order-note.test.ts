@@ -288,10 +288,7 @@ describe('old orders and rebuilding', () => {
     expect(rebuild([...log].reverse(), order)?.notes).toBe('nueva')
   })
 
-  it('on merging orders, the target keeps ITS note and the source note is lost (known gap)', () => {
-    // Documents the current behavior (apply.ts, OrdersMerged): the note of the order being
-    // merged is lost along with the canceled source. An allergy noted on the source no longer
-    // shows on the target's tickets. Flagged in the QA report.
+  it('on merging orders, the target gets both notes and the source is canceled', () => {
     const source = newId()
     const target = newId()
     const item = itemCopy()
@@ -303,12 +300,18 @@ describe('old orders and rebuilding', () => {
       event(source, 'ItemAdded', item),
     ]
     const eTarget = [opening(target), note(target, 'cumpleaños')]
-    const union = event(target, 'OrdersMerged', {
-      source_order_id: source,
-      items: [{ item, status: 'pending', voided_quantity: 0, added_by: WAITER }],
-    })
+    const union = event(
+      target,
+      'OrdersMerged',
+      {
+        source_order_id: source,
+        items: [{ item, status: 'pending', voided_quantity: 0, added_by: WAITER }],
+        order_note: 'cumpleaños · Mesa 5: alérgico al maní',
+      },
+      { related: [source] },
+    )
     const log = [...eSource, ...eTarget, union]
-    expect(rebuild(log, target)?.notes).toBe('cumpleaños')
+    expect(rebuild(log, target)?.notes).toBe('cumpleaños · Mesa 5: alérgico al maní')
     expect(rebuild(log, source)?.status).toBe('canceled')
   })
 })

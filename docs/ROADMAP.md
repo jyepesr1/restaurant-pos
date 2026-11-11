@@ -90,6 +90,79 @@ En cada terminal nueva, desde la carpeta del proyecto:
 1. Escribe `nvm use 24`. Debes ver `Now using node v24…`.
 2. Solo la primera vez: escribe `corepack enable pnpm`. No muestra nada; es normal.
 
+### Juntar dos mesas con pedido en una cuenta (10-nov-2026) ✅
+
+Al probar «Unir mesas», el dueño preguntó si se pueden juntar dos mesas que ya tienen pedido. Antes solo se podían unir mesas libres al pedido de la mesa, o mover productos de una mesa a otra. Decisiones del dueño (10-nov-2026), en la [fila «Juntar dos cuentas» de las reglas de operación](DECISIONES.md):
+- queda el pedido de la mesa donde está el mesero, con su mesero;
+- las dos notas del pedido se juntan;
+- la otra mesa queda libre;
+- a cocina no sale papel.
+
+**Qué cambia:**
+- En el pedido, **Mesa y pedido → Juntar con otra mesa** muestra las mesas ocupadas, cada una con su mesero, cuántos productos tiene, su total y su nota.
+- Al tocar una, explica qué va a pasar: «Los 3 productos de la mesa 5 (de Ana) pasan a esta cuenta y la mesa 5 queda libre. Su nota se suma a la de este pedido. No se puede deshacer.» Se confirma con **Sí, juntar la mesa 5**, o se vuelve con **Volver**.
+- **Las notas se juntan**: «cumpleaños · Mesa 5: alérgico al maní». La pantalla de cocina las muestra así de una vez, y la próxima comanda las lleva en papel.
+- **Las personas se suman** (2 + 4 = 6), para que el gasto por persona salga bien.
+- Las líneas anuladas de la otra mesa pasan como anuladas, así que las ventas conservan su bruto y lo anulado.
+- Si la cuenta de esta mesa ya tenía precuenta impresa, queda vieja: hay que pedirla otra vez.
+- **Las mesas que no se pueden juntar** salen con borde punteado y dicen por qué:
+  - tiene pagos («cóbrala aparte en caja, o anula el pago allá»);
+  - tiene descuentos;
+  - tiene cambios sin enviar a cocina;
+  - tiene la cuenta dividida;
+  - tiene más de 200 productos;
+  - las dos notas juntas pasan de 500 letras.
+
+  Si esta cuenta está dividida, tampoco se puede juntar.
+- Si otro celular cambió algo mientras tanto (un pago, la nota de cualquiera de las dos), la caja no lo acepta y el panel dice qué pasó: no se pierde nada.
+- Pide conexión con la caja, como cambiar o unir mesas.
+
+**Revisado por** `revisor-codigo`, `qa-pruebas`, `revisor-ux` y `auditor-dinero`. Se corrigió:
+- la nota del destino no se pisa si otro celular la cambió mientras tanto;
+- la nota de la otra mesa debe ir al final de la nota junta (antes bastaba con que apareciera en cualquier parte);
+- «sin maní» y «maní» ya no se toman por la misma nota;
+- las líneas anuladas del todo y las personas de la otra mesa ya no se pierden en los reportes;
+- la precuenta del destino queda vieja, también al mover productos;
+- las mesas bloqueadas dicen por qué sin tocarlas;
+- el aviso dice que la otra mesa quedó libre;
+- el ícono ya no es el de la cuenta.
+
+**Pruebas:** 118 nuevas, todas pasan:
+- núcleo: 35;
+- sincronización: 32, con hub, salón, cocina y reportes;
+- hub: 12, en papel;
+- app: 34, con reglas, panel y motor del celular contra el hub, sin conexión y con el hub caído;
+- nube: 5.
+
+No se probó en el navegador: el hub que corría en este equipo era de otra sesión y no se reinició.
+
+**Queda pendiente:**
+- Si la otra mesa tiene cambios sin enviar, hay que ir a ella, tocar **Enviar** y volver (unos 12 toques). Falta que el dueño decida si un botón «Enviar la mesa 5 y juntar» puede mandar los cambios de otra mesa.
+- Falta que el dueño decida si juntar la mesa de otro mesero debe pedir PIN o avisarle.
+- La lista no agrupa las mesas por zona, y la opción sale aunque no haya otra mesa ocupada.
+- Si la caja tarda más de 10 s en confirmar, la unión queda pendiente en el celular y se aplica al volver la conexión (o se rechaza si algo cambió).
+- Un descuento al pedido del destino no cubre lo que llega ([DINERO.md](DINERO.md#descuentos)): hay que quitarlo y volver a aplicarlo.
+- En la nube, «Mesas abiertas» oculta el pedido unido aunque la unión venga de un PC de caja revocado (`apps/cloud/src/live.ts`, sin el filtro de alcance). El riesgo es bajo.
+- Todos los equipos se actualizan a la vez: un celular viejo no conoce `order_note` ni `source_guests`, y la caja nueva rechaza sus uniones.
+
+**Cómo probarlo:**
+
+1. Cierra el hub (**Ctrl+C**) y arráncalo con la versión nueva:
+
+```bash
+pnpm --filter @pos/app build && pnpm --filter @pos/hub start
+```
+
+2. En el celular abre la **mesa 3**, pon **2 personas**, agrega **Polpette d'Amore** y toca **Enviar 1**. Toca **Nota del pedido**, escribe «cumpleaños» y **Guardar**, y luego **Enviar**.
+3. Abre la **mesa 5**, pon **4 personas**, escribe la nota del pedido «alérgico al maní», agrega **Aperol Spritz** y toca **Enviar 1**.
+4. Vuelve a la mesa 3 y abre **Pedido**. Toca **Mesa y pedido → Juntar con otra mesa**. Debe salir «Mesa 5 · (tu nombre)» con «1 producto», su total y «Nota: alérgico al maní».
+5. Toca la mesa 5. Abajo debe decir «El producto de la mesa 5 (de …) pasa a esta cuenta y la mesa 5 queda libre. Su nota se suma a la de este pedido. No se puede deshacer.» Toca **Sí, juntar la mesa 5**.
+6. Debe salir el aviso «Juntaste la mesa 5 con esta cuenta: la mesa 5 quedó libre». El pedido de la mesa 3 debe tener la Polpette y el Aperol, **6 personas** y la nota «cumpleaños · Mesa 5: alérgico al maní». **No debe salir papel.**
+7. En el salón, la mesa 5 debe verse **libre** y la mesa 3 con el total de las dos.
+8. En la caja toca **Pedidos en cocina**: el Aperol debe aparecer en la **Mesa 3**, con su mismo número de comanda.
+9. Agrega un **Tiramisú** a la mesa 3 y toca **Enviar 1**. La comanda debe llevar «NOTA DEL PEDIDO: CUMPLEAÑOS · MESA 5: ALÉRGICO AL MANÍ».
+10. Para ver un bloqueo: abre otra mesa, agrega algo, envíalo y cambia su nota del pedido **sin tocar Enviar**. Desde la mesa 3, en **Juntar con otra mesa**, esa mesa debe salir con borde punteado y «tiene cambios sin enviar a cocina: ábrela y toca «Enviar» primero», sin dejar elegirla.
+
 ### Notas y cambios después de la primera comanda (10-nov-2026) ✅
 
 Pedidos del dueño al probar un servicio con la impresora real. Decisiones del dueño: las anulaciones siguen saliendo al instante; las notas en papel, a doble alto con el ancho normal. Detalle en la [enmienda del 10-nov-2026 del ADR-015](DECISIONES.md#enmienda-del-10-nov-2026-los-cambios-después-del-primer-envío-esperan-a-enviar-y-las-notas-se-leen-mejor).
@@ -526,7 +599,7 @@ Revisado por `revisor-codigo`, `qa-pruebas` y `revisor-ux`. Se corrigieron:
 **Pruebas:** 241 nuevas (núcleo 80, sincronización 43, impresión 4, hub 53, app 61), todas pasan.
 
 **Queda pendiente:**
-- **Juntar dos cuentas en una** (`OrdersMerged`): el núcleo lo soporta, sin pantalla; al hacerlo, la nota del pedido de origen debe pasar al destino.
+- ~~**Juntar dos cuentas en una**~~: hecho el 10-nov-2026 (sección «Juntar dos mesas con pedido en una cuenta»).
 - **Mover solo una unidad** de una línea de varias: hoy se mueve la línea entera.
 - Un pedido que queda vacío al mover todo sigue abierto sin productos (la mesa se ve libre).
 - Mesas unidas de zonas distintas no llevan franja en el plano: solo el halo y «con la 5 (Terraza)».

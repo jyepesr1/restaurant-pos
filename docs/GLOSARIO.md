@@ -17,6 +17,7 @@ Reglas generales:
 | Pedido | `Order` · tabla `orders` | `PedidoAbierto` → `OrderOpened`, `PedidoCerrado` → `OrderClosed`, `PedidoReabierto` → `OrderReopened`, `PedidoCancelado` → `OrderCanceled` |
 | Pedido de rescate | rescue order | `PedidoRescateCreado` → `RescueOrderCreated` |
 | Pedidos unidos / unir mesas | merged orders / merge tables | `PedidosUnidos` → `OrdersMerged`, mesas unidas → `mergedTables` |
+| Juntar cuentas (dos mesas con pedido) | join orders | pantalla `JoinOrdersPanel`; el evento es `OrdersMerged` y las notas juntas, `joinOrderNotes` |
 | Ítem (línea del pedido) | `Item` · tabla `order_items` | `ItemAgregado` → `ItemAdded`, `ItemCambiado` → `ItemChanged`, `ItemQuitado` → `ItemRemoved`, `ItemBorrado` → `ItemDeleted`, `ItemsMovidos` → `ItemsMoved` |
 | Anulación / anular | void | `ItemAnulado` → `ItemVoided`, `PagoAnulado` → `PaymentVoided` |
 | Cancelación / cancelar | cancellation / cancel | |

@@ -13,6 +13,8 @@ import { FloorFrame } from './FloorFrame'
 import {
   CancelPanel,
   ChangeTablePanel,
+  type JoinOption,
+  JoinOrdersPanel,
   MergeTablesPanel,
   MovePanel,
   OrderActionsPanel,
@@ -29,12 +31,15 @@ import {
   courseTickets,
   itemData,
   matchingLine,
+  mergeData,
   missingSelection,
   movedFrom,
   selectedPrice,
   showsCheck,
+  tableLabel,
   ticketsByStation,
   unitsToSend,
+  whyNotJoin,
 } from './order'
 import {
   currentItems,
@@ -109,7 +114,9 @@ export function OrderEntry() {
   const coursesEnabled = catalog?.restaurant.coursesEnabled ?? false
   const [editingNote, setEditingNote] = useState(false)
   // Table and order (task 1.5): which panel is open, and which item is being voided.
-  const [action, setAction] = useState<'menu' | 'move' | 'table' | 'merge' | 'cancel' | null>(null)
+  const [action, setAction] = useState<
+    'menu' | 'move' | 'table' | 'merge' | 'join' | 'cancel' | null
+  >(null)
   const [voiding, setVoiding] = useState<string | null>(null)
   const permissions = session?.permissions ?? []
 
@@ -345,6 +352,48 @@ export function OrderEntry() {
     for (const m of [p.status.tableId, ...p.status.mergedTables])
       occupiedIds.set(m, waiter ?? 'ocupada')
   }
+
+  /**
+   * The other occupied tables whose check can be joined into this one (owner, 10-nov-2026), with
+   * why not when the reducer would refuse it.
+   */
+  const joinOptions: JoinOption[] = []
+  for (const p of orders ?? []) {
+    if (!order || !p.status.tableId || p.status.id === order.status.id) continue
+    if (!occupiesTable(p.status)) continue
+    const label = tableLabel(catalog, p.status)
+    joinOptions.push({
+      orderId: p.status.id,
+      label,
+      waiter: catalog.staff.find((u) => u.id === p.status.assignedWaiterId)?.name ?? null,
+      units: unitsOf(currentItems(p.status)),
+      total: p.total,
+      notes: p.status.notes,
+      block: whyNotJoin(order.status, p.status, label),
+    })
+  }
+  joinOptions.sort((a, b) => a.label.localeCompare(b.label, 'es', { numeric: true }))
+
+  /**
+   * Join another table's check into this one: its products and note pass here and its table
+   * becomes free. It waits for the hub, which may still refuse it (someone charged it meanwhile).
+   */
+  const joinOrders = (sourceId: string) =>
+    withoutBlockingQueue(async () => {
+      const status = await savedOrder()
+      const source = (await floor.sync?.order(sourceId)) ?? null
+      if (!status || !source) throw new Error('El pedido cambió: ciérralo y ábrelo de nuevo')
+      const label = tableLabel(catalog, source)
+      const block = whyNotJoin(status, source, label)
+      if (block) throw new Error(block)
+      await floor.recordConfirmed('OrdersMerged', status.id, mergeData(status, source, label), {
+        related: [source.id],
+      })
+      setAction(null)
+      notify(
+        `Juntaste la ${label.toLowerCase()} con esta cuenta: la ${label.toLowerCase()} quedó libre`,
+      )
+    })
 
   /** Void what was sent, with a reason; without the permission the cashier authorizes it by PIN. */
   const voidItem = (
@@ -1042,6 +1091,15 @@ export function OrderEntry() {
           onSave={mergeTables}
         />
       )}
+      {order && action === 'join' && (
+        <JoinOrdersPanel
+          online={online}
+          here={title}
+          options={joinOptions}
+          onClose={() => setAction(null)}
+          onJoin={joinOrders}
+        />
+      )}
       {order && action === 'cancel' && (
         <CancelPanel
           table={title}
@@ -1262,7 +1320,7 @@ function Ticket({
                 <Icon name="table" className="size-5 shrink-0" />
                 Mesa y pedido
               </span>
-              <span className="text-sm text-muted">Cambiar, unir, mover, cancelar</span>
+              <span className="text-sm text-muted">Cambiar, unir, juntar, mover, cancelar</span>
             </button>
           )}
           <button

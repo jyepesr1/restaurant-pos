@@ -74,6 +74,25 @@ const MovedItem = z
   })
   .refine((m) => m.voided_quantity < m.item.quantity, 'No se mueve un ítem anulado por completo')
 
+/**
+ * A line as it joins another order (`OrdersMerged`): like a moved one, but a line voided entirely
+ * goes too, so the sales keep its gross and its void (money audit, 10-nov-2026).
+ */
+const MergedItem = z
+  .strictObject({
+    item: ItemCopy,
+    status: z.enum(['held', 'pending', 'sent', 'in_preparation', 'ready', 'served', 'voided']),
+    voided_quantity: z.int().min(0),
+    added_by: Ulid,
+  })
+  .refine(
+    (m) =>
+      m.status === 'voided'
+        ? m.voided_quantity === m.item.quantity
+        : m.voided_quantity < m.item.quantity,
+    'Las unidades anuladas no coinciden con el estado',
+  )
+
 const ItemIds = z.array(Ulid).min(1).max(200)
 const EmptyState = z.strictObject({})
 
@@ -174,9 +193,16 @@ const dataByType = {
   OrdersMerged: z.strictObject({
     source_order_id: Ulid,
     items: z
-      .array(MovedItem)
+      .array(MergedItem)
       .max(200)
       .refine((items) => uniqueIds(items.map((m) => m.item.item_id)), 'Ítems repetidos'),
+    /**
+     * The target's order note after merging: both notes joined (`joinOrderNotes`, owner
+     * 10-nov-2026), so the source's one is not lost. Absent: the target's note does not change.
+     */
+    order_note: z.string().max(500).nullable().optional(),
+    /** The source's people, a copy checked against it: the target adds them. Absent: none. */
+    source_guests: z.int().min(0).max(200).optional(),
   }),
   DiscountApplied: z
     .strictObject({

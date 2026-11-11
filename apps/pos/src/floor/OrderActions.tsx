@@ -2,6 +2,7 @@ import type { OrderItem } from '@pos/core'
 import type { Catalog } from '@pos/sync'
 import { useState } from 'react'
 import { Button } from '../ui/Button'
+import { pesos } from '../ui/format'
 import { Icon, type IconName } from '../ui/icons'
 import { Group, Option } from '../ui/Options'
 import { PinPad } from '../ui/PinPad'
@@ -12,7 +13,8 @@ import type { VisibleOrder } from './projection'
 import { fieldClass } from './SignIn'
 
 // What is done with an order already taken (task 1.5): void what was sent, cancel the order,
-// move products to another table, change tables and merge tables for a large group. Whatever
+// move products to another table, change tables, merge tables for a large group and join the
+// check of another occupied table into this one. Whatever
 // needs a permission the waiter lacks is authorized by the cashier with their PIN on the same
 // phone (ADR-008).
 
@@ -637,6 +639,153 @@ export function CancelPanel({
   )
 }
 
+/** Another table's order that can be joined into this one, as the panel shows it. */
+export interface JoinOption {
+  orderId: string
+  /** «Mesa 5», or «Mesa 5 + 6» for a group. */
+  label: string
+  waiter: string | null
+  units: number
+  total: number
+  notes: string | null
+  /** Why it cannot be joined, in words (`whyNotJoin`); null if it can. */
+  block: string | null
+}
+
+/**
+ * Join the check of another occupied table into this one (owner, 10-nov-2026): its products and
+ * its note pass here, its table becomes free and nothing goes out on paper.
+ */
+export function JoinOrdersPanel({
+  online,
+  here,
+  options,
+  onClose,
+  onJoin,
+}: {
+  online: boolean
+  /** «Mesa 3»: where the check stays. */
+  here: string
+  options: JoinOption[]
+  onClose: () => void
+  onJoin: (orderId: string) => Promise<void>
+}) {
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [taken, setTaken] = useState(false)
+  const selected = options.find((o) => o.orderId === selectedId) ?? null
+  const join = async () => {
+    if (!selected) return
+    setTaken(true)
+    setError(null)
+    try {
+      await onJoin(selected.orderId)
+    } catch (e) {
+      setError(message(e))
+      setTaken(false)
+    }
+  }
+  const other = selected?.label.toLowerCase()
+  /** What happens, said before confirming: what passes, whose it was and that it cannot be undone. */
+  const consequence = (o: JoinOption) => {
+    const from = o.label.toLowerCase()
+    const what =
+      o.units === 0
+        ? `La ${from} todavía no tiene productos: queda libre.`
+        : `${o.units === 1 ? 'El producto' : `Los ${o.units} productos`} de la ${from}${o.waiter ? ` (de ${o.waiter})` : ''} ${o.units === 1 ? 'pasa' : 'pasan'} a esta cuenta y la ${from} queda libre.`
+    return `${what}${o.notes ? ' Su nota se suma a la de este pedido.' : ''} No se puede deshacer.`
+  }
+  return (
+    <SidePanel
+      opened
+      title="Juntar con otra mesa"
+      onClose={onClose}
+      footer={
+        <div className="flex flex-col gap-2">
+          {error && (
+            <p role="alert" className="text-alert-text">
+              {error}
+            </p>
+          )}
+          {selected && <p>{consequence(selected)}</p>}
+          <div className="flex gap-2">
+            <Button
+              large
+              className="flex-1"
+              onClick={() => (selected && !taken ? setSelectedId(null) : onClose())}
+            >
+              Volver
+            </Button>
+            <Button
+              variant="main"
+              large
+              className="flex-1"
+              disabled={!selected || !online || taken}
+              onClick={join}
+            >
+              {!online
+                ? 'Sin conexión'
+                : taken
+                  ? 'Juntando…'
+                  : selected
+                    ? `Sí, juntar la ${other}`
+                    : options.some((o) => !o.block)
+                      ? 'Elige la mesa'
+                      : 'No hay mesa para juntar'}
+            </Button>
+          </div>
+        </div>
+      }
+    >
+      {!online && (
+        <p className="mb-4 rounded-xl bg-alert-soft p-3 text-alert-text">
+          Sin conexión con la caja: para juntar cuentas hay que ver las dos como están de verdad.
+          Revisa el Wi-Fi.
+        </p>
+      )}
+      <p className="mb-4 text-muted">
+        {`Lo que tiene la otra mesa pasa a esta cuenta, en la ${here.toLowerCase()}. Lo que ya está en cocina sigue igual: la pantalla de cocina lo muestra en esta mesa, sin papel.`}
+      </p>
+      {options.length === 0 ? (
+        <p className="text-muted">No hay otra mesa ocupada.</p>
+      ) : (
+        <Group label="Mesas ocupadas" className="flex flex-col gap-2">
+          {options.map((o) => (
+            <div key={o.orderId} className="flex flex-col gap-1">
+              {/* One that cannot be joined shows why without tapping it (dashed and dimmed). */}
+              <Option
+                shape="card"
+                selected={o.orderId === selectedId}
+                disabled={!!o.block || taken}
+                describedBy={o.block ? `join-block-${o.orderId}` : undefined}
+                onChoose={() => {
+                  setError(null)
+                  setSelectedId(o.orderId === selectedId ? null : o.orderId)
+                }}
+                detail={[
+                  o.units === 0
+                    ? 'Sin productos'
+                    : `${o.units} ${o.units === 1 ? 'producto' : 'productos'} · ${pesos(o.total)}`,
+                  o.notes && `Nota: ${o.notes}`,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              >
+                {o.waiter ? `${o.label} · ${o.waiter}` : o.label}
+              </Option>
+              {o.block && (
+                <p id={`join-block-${o.orderId}`} className="px-1 text-alert-text">
+                  {o.block}
+                </p>
+              )}
+            </div>
+          ))}
+        </Group>
+      )}
+    </SidePanel>
+  )
+}
+
 /** What can be done with the whole order (with no order yet, only merging tables). */
 export function OrderActionsPanel({
   withTable,
@@ -647,10 +796,10 @@ export function OrderActionsPanel({
   withTable: boolean
   withOrder: boolean
   onClose: () => void
-  onChoose: (a: 'move' | 'table' | 'merge' | 'cancel') => void
+  onChoose: (a: 'move' | 'table' | 'merge' | 'join' | 'cancel') => void
 }) {
   const options: {
-    action: 'move' | 'table' | 'merge'
+    action: 'move' | 'table' | 'merge' | 'join'
     icon: IconName
     text: string
     detail: string
@@ -672,6 +821,16 @@ export function OrderActionsPanel({
             icon: 'people',
             text: 'Unir mesas',
             detail: 'Un grupo grande ocupa varias mesas',
+          },
+        ] as const)
+      : []),
+    ...(withTable && withOrder
+      ? ([
+          {
+            action: 'join',
+            icon: 'orders',
+            text: 'Juntar con otra mesa',
+            detail: 'Lo que tiene otra mesa ocupada pasa a esta cuenta',
           },
         ] as const)
       : []),

@@ -4,6 +4,7 @@ import type { OrderEvent } from '../events/order'
 import { newId } from '../id'
 import { allocateOrderDiscount, chargedInCash, comp, equalParts, percent } from '../money'
 import { applyEvent } from '../order/apply'
+import { joinOrderNotes } from '../order/notes'
 import type { ItemStatus, OrderItem, OrderState } from '../order/state'
 import { checkBalance, itemTotals, orderTotals } from '../order/totals'
 import { cardPaymentData, cashPaymentData, event, itemCopy, SHIFT, WAITER } from './factory'
@@ -498,7 +499,14 @@ export class Service {
           event: event(
             this.orders[q],
             'OrdersMerged',
-            { source_order_id: id, items: live.map(toMoved) },
+            {
+              source_order_id: id,
+              // Every line, also one voided entirely, with its own status.
+              items: items.map((it) => ({ ...toMoved(it), status: it.status })),
+              source_guests: est.guests,
+              // The label is only text: the simulated orders have no table names.
+              order_note: joinOrderNotes(this.statuses[q]?.notes ?? null, est.notes, 'Mesa 2'),
+            },
             { related: [id] },
           ),
         }
