@@ -414,7 +414,7 @@ describe('reprint, void and change of what was already sent', () => {
     expect(text).toContain('CAMBIO')
     expect(text).toMatch(/Mesa 12 +#1/)
     expect(text).toContain('Risotto')
-    expect(text).toContain('NOTA: sin queso y sin sal')
+    expect(text).toContain('NOTA: SIN QUESO Y SIN SAL')
     expect(text).not.toContain('Tagliata')
   })
 

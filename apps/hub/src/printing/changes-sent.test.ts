@@ -94,8 +94,8 @@ describe('two devices sending the same changes', () => {
     await t.queue.runOnce()
     const texts = kitchen.paper.texts()
     expect(texts).toHaveLength(2)
-    expect(texts[1]).toContain('sin sal')
-    expect(texts[1]).toContain('bien caliente')
+    expect(texts[1]).toContain('SIN SAL')
+    expect(texts[1]).toContain('BIEN CALIENTE')
     expect(t.saveFailures).toEqual([])
   })
 
@@ -147,7 +147,7 @@ describe('two devices sending the same changes', () => {
     expect(enviar(ana, order, [items[0]?.id]).status).toBe('rejected')
     await t.queue.runOnce()
     expect(kitchen.paper.texts()).toHaveLength(2)
-    expect(kitchen.paper.texts()[1]).toContain('NOTA: sin sal y poco cocida')
+    expect(kitchen.paper.texts()[1]).toContain('NOTA: SIN SAL Y POCO COCIDA')
   })
 })
 
@@ -200,7 +200,7 @@ describe('a dish that moved to another table', () => {
     const texts = kitchen.paper.texts()
     expect(texts).toHaveLength(2)
     expect(texts[1]).toContain('CAMBIO DE MESA')
-    expect(texts[1]).toContain('NOTA: sin sal')
+    expect(texts[1]).toContain('NOTA: SIN SAL')
     expect(ofType(t, 'modification')).toHaveLength(0)
   })
 
@@ -220,8 +220,8 @@ describe('a dish that moved to another table', () => {
     await t.queue.runOnce()
     const texts = kitchen.paper.texts()
     expect(texts).toHaveLength(3)
-    expect(texts[2]).toContain('NOTA: dos')
-    expect(texts[2]).not.toContain('NOTA: uno')
+    expect(texts[2]).toContain('NOTA: DOS')
+    expect(texts[2]).not.toContain('NOTA: UNO')
   })
 })
 
@@ -320,8 +320,8 @@ describe('the order note changed, sent and changed again', () => {
     for (const p of [kitchen.paper, bar.paper]) {
       const texts = p.texts()
       expect(texts).toHaveLength(3)
-      expect(texts[1]).toContain('NOTA DEL PEDIDO: primera')
-      expect(texts[2]).toContain('NOTA DEL PEDIDO: segunda')
+      expect(texts[1]).toContain('NOTA DEL PEDIDO: PRIMERA')
+      expect(texts[2]).toContain('NOTA DEL PEDIDO: SEGUNDA')
       expect(texts[2]).not.toContain('primera')
     }
   })
@@ -337,7 +337,7 @@ describe('the order note changed, sent and changed again', () => {
     await t.queue.runOnce()
     const texts = kitchen.paper.texts()
     expect(texts).toHaveLength(2)
-    expect(texts[1]).toContain('NOTA DEL PEDIDO: tres')
+    expect(texts[1]).toContain('NOTA DEL PEDIDO: TRES')
     expect(texts[1]).not.toMatch(/uno|dos/)
   })
 
@@ -354,9 +354,9 @@ describe('the order note changed, sent and changed again', () => {
     await t.queue.runOnce()
     const texts = kitchen.paper.texts()
     expect(texts).toHaveLength(4)
-    expect(texts[1]).toContain('NOTA DEL PEDIDO: sin picante')
+    expect(texts[1]).toContain('NOTA DEL PEDIDO: SIN PICANTE')
     expect(texts[2]).toContain('SE QUITÓ LA NOTA DEL PEDIDO')
-    expect(texts[3]).toContain('NOTA DEL PEDIDO: con picante')
+    expect(texts[3]).toContain('NOTA DEL PEDIDO: CON PICANTE')
   })
 
   it('a note changed after the last «Enviar», with nothing sent for it, does not print by itself', async () => {
@@ -399,7 +399,7 @@ describe('the order note changed, sent and changed again', () => {
     await t.queue.runOnce()
     // Kitchen: the original and the new ticket, which already carries the note.
     expect(kitchen.paper.texts()).toHaveLength(2)
-    expect(kitchen.paper.texts()[1]).toContain('NOTA DEL PEDIDO: cumpleaños')
+    expect(kitchen.paper.texts()[1]).toContain('NOTA DEL PEDIDO: CUMPLEAÑOS')
     expect(kitchen.paper.texts()[1]).not.toContain('NOTA NUEVA')
     // Bar: got no new ticket, so it gets the alert.
     expect(bar.paper.texts()).toHaveLength(2)
@@ -449,8 +449,8 @@ describe('the order is closed with changes waiting', () => {
     await t.queue.runOnce()
     const text = kitchen.paper.texts().at(-1) as string
     expect(text).toContain('CAMBIO')
-    expect(text).toContain('NOTA: sin sal')
-    expect(text).toContain('NOTA DEL PEDIDO: alérgico')
+    expect(text).toContain('NOTA: SIN SAL')
+    expect(text).toContain('NOTA DEL PEDIDO: ALÉRGICO')
     expect(t.saveFailures).toEqual([])
   })
 
@@ -507,8 +507,8 @@ describe('the waiter phone was offline', () => {
     const texts = kitchen.paper.texts()
     expect(texts).toHaveLength(2)
     expect(texts[1]).toContain('CAMBIO')
-    expect(texts[1]).toContain('NOTA: sin sal')
-    expect(texts[1]).toContain('NOTA DEL PEDIDO: alérgico')
+    expect(texts[1]).toContain('NOTA: SIN SAL')
+    expect(texts[1]).toContain('NOTA DEL PEDIDO: ALÉRGICO')
     expect(t.saveFailures).toEqual([])
   })
 

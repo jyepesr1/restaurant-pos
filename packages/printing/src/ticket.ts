@@ -63,7 +63,9 @@ const TITLE: Record<TicketType, string | null> = {
 }
 
 /** How every note is printed: the dish's and the whole order's. */
-const NOTE = { tall: true, bold: true } as const
+const NOTE = { tall: true, bold: true, spaced: true } as const
+/** Notes always in capitals: they read better at a glance (owner, 10-nov-2026). */
+const loud = (text: string) => text.toLocaleUpperCase('es-CO')
 
 const COURSE_NAME: Record<TicketCourse, string> = {
   starter: 'Entrada',
@@ -81,7 +83,7 @@ function itemLines(item: TicketItem, format: Format, isVoid: boolean): Line[] {
   for (const option of item.options) lines.push(...paragraph(`> ${option}`, format, { bold: true }))
   // Tall and bold, without the black background, which made small text hard to read in the
   // kitchen (owner, 10-nov-2026).
-  if (item.notes) lines.push(...paragraph(`NOTA: ${item.notes}`, format, NOTE))
+  if (item.notes) lines.push(...paragraph(`NOTA: ${loud(item.notes)}`, format, NOTE))
   return lines
 }
 
@@ -102,7 +104,7 @@ export function ticketLines(ticket: Ticket, format: { columns: number; page: Cod
     ...paragraph(data.join(' · '), format),
     ...(ticket.before ? paragraph(`Antes: ${ticket.before}`, format, { bold: true }) : []),
     ...(ticket.orderNote
-      ? paragraph(`NOTA DEL PEDIDO: ${ticket.orderNote}`, format, NOTE)
+      ? paragraph(`NOTA DEL PEDIDO: ${loud(ticket.orderNote)}`, format, NOTE)
       : ticket.type === 'note' || ticket.orderNoteRemoved
         ? paragraph('SE QUITÓ LA NOTA DEL PEDIDO', format, NOTE)
         : []),

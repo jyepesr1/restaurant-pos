@@ -244,8 +244,8 @@ describe('printed tickets', () => {
     await bar.mockPrinter.wait(2)
     const note = readEscpos(kitchen.mockPrinter.received[1] as Uint8Array).text
     expect(note).toContain('NOTA NUEVA')
-    expect(note).toContain('NOTA DEL PEDIDO: alérgico al maní')
-    expect(readEscpos(bar.mockPrinter.received[1] as Uint8Array).text).toContain('alérgico al maní')
+    expect(note).toContain('NOTA DEL PEDIDO: ALÉRGICO AL MANÍ')
+    expect(readEscpos(bar.mockPrinter.received[1] as Uint8Array).text).toContain('ALÉRGICO AL MANÍ')
 
     // Removing it is also announced on paper.
     t.other(sent.aggregate_id, 'OrderNoteChanged', { notes: null })

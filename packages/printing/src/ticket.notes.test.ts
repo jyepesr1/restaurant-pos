@@ -90,7 +90,8 @@ describe.each(WIDTHS)('long notes on %i mm paper', (mm) => {
     for (const l of note) expect(l.text.length).toBeLessThanOrEqual(columns)
     // No word is lost in the wrapping.
     const joined = note.map((l) => l.text).join(' ')
-    for (const word of orderNote.split(' ').slice(0, -1)) expect(joined).toContain(word)
+    for (const word of orderNote.split(' ').slice(0, -1))
+      expect(joined).toContain(word.toUpperCase())
   })
 
   it('one word longer than the line is cut at the width, not left to overflow', () => {
@@ -144,8 +145,8 @@ describe.each(WIDTHS)('long notes on %i mm paper', (mm) => {
         ticketLines({ ...base, orderNote: 'sin picante', orderNoteRemoved: true }, format),
         format,
       ),
-    ).text
-    expect(text).toContain('NOTA DEL PEDIDO: sin picante')
+    ).text.replaceAll('\n', ' ')
+    expect(text).toContain('NOTA DEL PEDIDO: SIN PICANTE')
     expect(text).not.toContain('SE QUITÓ')
   })
 
@@ -235,5 +236,50 @@ describe('properties: notes of any size and type never pass the columns', () => 
       }),
       { seed: 1010, numRuns: 300 },
     )
+  })
+})
+
+describe('notes in capitals and with spaced letters (owner, 10-nov-2026)', () => {
+  const ticket: Ticket = {
+    type: 'new',
+    station: 'Cocina',
+    number: 7,
+    target: 'Mesa 6',
+    order: null,
+    waiter: 'Ana',
+    time: '8:42 p. m.',
+    items: [{ quantity: 1, name: 'Tagliata', course: null, options: [], notes: 'término medio' }],
+    orderNote: 'alérgico al maní',
+  }
+
+  it.each(WIDTHS)(
+    '%i mm: always in capitals, with 2 dots between letters, 27 or 41 per line',
+    (mm) => {
+      const format = { columns: COLUMNS[mm], page: 'pc850' as const }
+      const notes = texts(ticketLines(ticket, format)).filter((l) => l.text.startsWith('NOTA'))
+      const joined = texts(ticketLines(ticket, format))
+        .filter((l) => l.spaced)
+        .map((l) => l.text)
+        .join(' ')
+      expect(joined).toContain('NOTA DEL PEDIDO: ALÉRGICO AL MANÍ')
+      expect(joined).toContain('NOTA: TÉRMINO MEDIO')
+      for (const l of notes) {
+        expect(l).toMatchObject({ tall: true, bold: true, spaced: true })
+        expect(l.text).toBe(l.text.toLocaleUpperCase('es-CO'))
+        expect(l.text.length).toBeLessThanOrEqual(mm === 58 ? 27 : 41)
+      }
+      const bytes = [...escpos(ticketLines(ticket, format), format)]
+      const on = bytes.filter((b, i) => b === 0x1b && bytes[i + 1] === 0x20 && bytes[i + 2] === 2)
+      const off = bytes.filter((b, i) => b === 0x1b && bytes[i + 1] === 0x20 && bytes[i + 2] === 0)
+      // Spacing goes on for every note line and off right after it.
+      expect(on.length).toBeGreaterThan(0)
+      expect(off).toHaveLength(on.length)
+    },
+  )
+
+  it('the rest of the ticket is not spaced', () => {
+    const format = { columns: COLUMNS[80], page: 'pc850' as const }
+    for (const l of texts(ticketLines(ticket, format)))
+      if (!l.text.startsWith('NOTA') && l.spaced) throw new Error(`spaced: ${l.text}`)
   })
 })

@@ -51,7 +51,7 @@ describe('ticket', () => {
     expect(text.indexOf('ENTRADA')).toBeLessThan(text.indexOf('FUERTE'))
     expect(text).toContain('2 X BURRATA SPRITZ')
     expect(text).toContain('> Término medio')
-    expect(text).toContain('NOTA: bien caliente')
+    expect(text).toContain('NOTA: BIEN CALIENTE')
     expect(text).not.toContain('[NOTA')
   })
 
@@ -88,7 +88,7 @@ describe('ticket', () => {
 
   it('the order note prints at the top, highlighted', () => {
     const text = asText(ticketLines({ ...ticket, orderNote: 'alérgico al maní' }, format80), 48)
-    expect(text).toContain('NOTA DEL PEDIDO: alérgico al maní')
+    expect(text).toContain('NOTA DEL PEDIDO: ALÉRGICO AL MANÍ')
     expect(text.indexOf('NOTA DEL PEDIDO')).toBeLessThan(text.indexOf('ENTRADA'))
   })
 

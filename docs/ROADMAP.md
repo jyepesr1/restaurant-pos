@@ -98,7 +98,7 @@ Pedidos del dueño al probar un servicio con la impresora real. Decisiones del d
 - **Nota de un producto con «Guardar»**, como la nota del pedido. Si cierras el panel con algo escrito sin guardar, pregunta «Hay cambios sin guardar. ¿Salir sin guardarlos?».
 - **Los controles del pedido ya no parecen productos**: personas, «Mesa y pedido» y la nota del pedido van en una franja propia con botones con borde; debajo, el rótulo «Productos» y la lista.
 - **Después de la primera comanda, los cambios esperan**: una nota nueva de un plato en cocina, o la nota del pedido, queda marcada «Cambio sin enviar» y no sale en papel. El botón dice **Enviar** con «2 cambios» debajo (o **Enviar 1** con «+ 1 cambio» si también hay productos nuevos). Al tocarlo sale **una comanda «CAMBIO» por estación** con todos los cambios y la nota del pedido. Anular, cambiar de mesa y mover productos siguen saliendo al instante.
-- **Notas legibles en papel**: «NOTA:» y «NOTA DEL PEDIDO:» salen en negrita y el doble de altas, sin fondo negro. La pantalla de cocina ya las mostraba sin fondo negro: no cambia.
+- **Notas legibles en papel**: «NOTA:» y «NOTA DEL PEDIDO:» salen **en MAYÚSCULAS**, en negrita, el doble de altas y con las letras un poco separadas (27 letras por línea en 58 mm, 41 en 80 mm), sin fondo negro. La pantalla de cocina ya las mostraba sin fondo negro: no cambia (en pantalla siguen como se escribieron).
 - La mesa con cambios sin enviar se ve como «Tomando pedido» en el salón.
 
 **Revisado por** `revisor-codigo`, `qa-pruebas` y `revisor-ux`. Se corrigió:
@@ -126,7 +126,7 @@ pnpm --filter @pos/app build && pnpm --filter @pos/hub start
 
 2. En el celular abre una mesa y agrega **Polpette d'Amore** y **Aperol Spritz**. Toca **Pedido (2)**. Arriba debe verse una franja con «Sin contar personas», **Mesa y pedido** y **Nota del pedido** como botones con borde, y debajo el rótulo **Productos** con los dos platos.
 3. Toca **Polpette d'Amore**, escribe «sin queso» en la nota y toca la **✕**. Debe preguntar «Hay cambios sin guardar. ¿Salir sin guardarlos?». Toca **No** y luego **Guardar**: la línea muestra «sin queso».
-4. Toca **Nota del pedido**, escribe «cumpleaños» y toca **Guardar**. Toca **Enviar 2**. En papel, las notas deben salir en negrita, el doble de altas y **sin fondo negro**.
+4. Toca **Nota del pedido**, escribe «cumpleaños» y toca **Guardar**. Toca **Enviar 2**. En papel, las notas deben salir **en MAYÚSCULAS** («NOTA: SIN QUESO»), en negrita, el doble de altas, con las letras un poco separadas y **sin fondo negro**.
 5. Vuelve a la mesa y abre **Pedido**. Toca **Polpette d'Amore**, cambia la nota a «sin queso, bien caliente» y toca **Guardar**. Debe decir «Cambio de Polpette d'Amore guardado: sale a cocina al tocar «Enviar»», y la línea debe mostrar **Cambio sin enviar** en ámbar. **No debe salir papel.**
 6. Toca **Aperol Spritz**, escribe «sin hielo» y **Guardar**. Cambia la nota del pedido a «alérgico al maní» y **Guardar**. El botón debe decir **Enviar** con «3 cambios» debajo. Sigue sin salir papel.
 7. Toca **Enviar**. Debe salir **una comanda «CAMBIO · COCINA»** con la Polpette y su nota nueva, y **una «CAMBIO · BARRA»** con el Aperol, las dos con «NOTA DEL PEDIDO: alérgico al maní».

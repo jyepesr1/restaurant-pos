@@ -89,7 +89,7 @@ describe('the new ticket carries the order note', () => {
     expect(t.content(t.jobs()[0]).orderNote).toBe('alérgico al maní')
     await t.queue.runOnce()
     const text = kitchen.paper.texts()[0] as string
-    expect(text).toContain('NOTA DEL PEDIDO: alérgico al maní')
+    expect(text).toContain('NOTA DEL PEDIDO: ALÉRGICO AL MANÍ')
     // At the top, before the items.
     expect(text.indexOf('NOTA DEL PEDIDO')).toBeLessThan(text.indexOf('Tagliata'))
   })
@@ -113,7 +113,10 @@ describe('the new ticket carries the order note', () => {
     t.send(ana, order, items)
     await t.queue.runOnce()
     for (const p of [kitchen.paper, bar.paper]) {
-      expect(p.texts()[0]).toContain('NOTA DEL PEDIDO: cumpleaños: velita en el postre')
+      // Long notes wrap: compared on one line.
+      expect(p.texts()[0]?.replace(/\s+/g, ' ')).toContain(
+        'NOTA DEL PEDIDO: CUMPLEAÑOS: VELITA EN EL POSTRE',
+      )
     }
   })
 
@@ -124,7 +127,7 @@ describe('the new ticket carries the order note', () => {
     t.send(ana, order, items)
     expect(t.content(t.jobs()[0]).orderNote).toBe('sin sal')
     await t.queue.runOnce()
-    expect(asNote(kitchen.paper.texts()[0] as string)).toBe('sin sal')
+    expect(asNote(kitchen.paper.texts()[0] as string)).toBe('SIN SAL')
   })
 
   it('a note of only spaces or empty is the same as no note', async () => {
@@ -162,9 +165,9 @@ describe('the new ticket carries the order note', () => {
     await t.queue.runOnce()
     const texts = kitchen.paper.texts()
     expect(texts).toHaveLength(2)
-    expect(asNote(texts[0] as string)).toBe('primera')
+    expect(asNote(texts[0] as string)).toBe('PRIMERA')
     expect(texts[1]).not.toContain('NOTA NUEVA')
-    expect(asNote(texts[1] as string)).toBe('segunda')
+    expect(asNote(texts[1] as string)).toBe('SEGUNDA')
   })
 
   it('setting the note with dishes in the kitchen waits for «Enviar», then prints a «NOTA NUEVA» ticket without items', async () => {
@@ -180,7 +183,7 @@ describe('the new ticket carries the order note', () => {
     expect(texts).toHaveLength(2)
     expect(texts[0]).not.toContain('NOTA DEL PEDIDO')
     expect(texts[1]).toContain('NOTA NUEVA')
-    expect(texts[1]).toContain('NOTA DEL PEDIDO: tarde')
+    expect(texts[1]).toContain('NOTA DEL PEDIDO: TARDE')
     expect(texts[1]).not.toContain('Tagliata')
     expect(t.content(t.jobs()[1])).toMatchObject({
       type: 'note',
@@ -202,7 +205,7 @@ describe('the new ticket carries the order note', () => {
     // Original without a note and the new Risotto ticket, which takes the note to that station.
     expect(texts).toHaveLength(2)
     expect(texts[0]).not.toContain('NOTA DEL PEDIDO')
-    expect(texts[1]).toContain('NOTA DEL PEDIDO: tarde')
+    expect(texts[1]).toContain('NOTA DEL PEDIDO: TARDE')
     expect(texts[1]).not.toContain('NOTA NUEVA')
     expect(texts[1]).toContain('Risotto')
   })
@@ -222,7 +225,7 @@ describe('the new ticket carries the order note', () => {
     await t.queue.runOnce()
     const texts = kitchen.paper.texts()
     expect(texts.length).toBeGreaterThan(0)
-    for (const text of texts) expect(text).toContain('NOTA DEL PEDIDO: sin picante')
+    for (const text of texts) expect(text).toContain('NOTA DEL PEDIDO: SIN PICANTE')
   })
 
   it('a reprint carries the current note, not the one there at send time', async () => {
@@ -237,7 +240,7 @@ describe('the new ticket carries the order note', () => {
     expect(texts).toHaveLength(2)
     expect(texts[0]).not.toContain('NOTA DEL PEDIDO')
     expect(texts[1]).toContain('REIMPRESIÓN')
-    expect(texts[1]).toContain('NOTA DEL PEDIDO: cambió después')
+    expect(texts[1]).toContain('NOTA DEL PEDIDO: CAMBIÓ DESPUÉS')
   })
 
   it('the void ticket does not repeat the order note (it already printed with the original)', async () => {
@@ -268,7 +271,8 @@ describe('the new ticket carries the order note', () => {
     t.send(ana, order, items)
     await t.queue.runOnce()
     expect((kitchen.paper.texts()[0] as string).replace(/\s+/g, ' ')).toContain(
-      'Alérgico al maní; ñandú ¡ya! (rápido)',
+      // Notes go in capitals (owner, 10-nov-2026).
+      'ALÉRGICO AL MANÍ; ÑANDÚ ¡YA! (RÁPIDO)',
     )
   })
 
@@ -283,7 +287,7 @@ describe('the new ticket carries the order note', () => {
     await t.queue.runOnce()
     const text = (kitchen.paper.texts()[0] as string).replace(/\s+/g, ' ')
     const completeWords = long.split(' ').slice(0, -1) // the last one may be cut by the slice
-    for (const word of completeWords) expect(text, word).toContain(word)
+    for (const word of completeWords) expect(text, word).toContain(word.toUpperCase())
   })
 })
 
@@ -426,9 +430,9 @@ describe('«Enviar» with several changes after the first send (owner, 10-nov-20
     const change = kitchen.paper.texts()
     expect(change).toHaveLength(2)
     expect(change[1]).toContain('CAMBIO')
-    expect(change[1]).toContain('NOTA: sin sal, término medio')
-    expect(change[1]).toContain('NOTA: bien caliente')
-    expect(change[1]).toContain('NOTA DEL PEDIDO: cumpleaños')
+    expect(change[1]).toContain('NOTA: SIN SAL, TÉRMINO MEDIO')
+    expect(change[1]).toContain('NOTA: BIEN CALIENTE')
+    expect(change[1]).toContain('NOTA DEL PEDIDO: CUMPLEAÑOS')
     expect(change[1]).not.toContain('NOTA NUEVA')
     // The bar had no dish changes: the note goes on its own «NOTA NUEVA».
     expect(bar.paper.texts()[1]).toContain('NOTA NUEVA')

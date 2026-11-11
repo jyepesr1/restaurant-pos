@@ -1,4 +1,4 @@
-import type { Line, RasterImage } from './document'
+import { type Line, type RasterImage, SPACING } from './document'
 import { CODE_PAGE_NUMBER, type CodePage, encode } from './encoding'
 
 // ESC/POS commands from Epson's basic set, which generic thermal printers understand.
@@ -20,6 +20,8 @@ const size = (style: { large?: boolean; tall?: boolean } = {}) => [
   0x21,
   style.large ? 0x11 : style.tall ? 0x01 : 0x00,
 ]
+/** `ESC SP n`: n dots of space after each letter. */
+const spacing = (dots: number) => [ESC, 0x20, dots]
 /** Feeds n lines: the cut lands below the printout and not in the middle of the last product. */
 const advance = (n: number) => [ESC, 0x64, n]
 /** Partial cut (leaves a tab): the paper does not fall on the kitchen floor. */
@@ -87,7 +89,10 @@ export function escpos(
       ...size(line),
       ...bold(!!line.bold),
       ...reversed(!!line.reversed),
+      // Only on a spaced line, and off again before the next: nothing else changes.
+      ...(line.spaced ? spacing(SPACING) : []),
       ...encode(line.text, format.page),
+      ...(line.spaced ? spacing(0) : []),
       // Turned off before the line feed: reversed mode does not paint the rest of the line black.
       ...reversed(false),
       LF,

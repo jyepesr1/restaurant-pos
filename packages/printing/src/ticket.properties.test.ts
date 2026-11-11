@@ -12,6 +12,7 @@ import {
   type Line,
   paragraph,
   readEscpos,
+  SPACING,
   type Ticket,
   type TicketCourse,
   type TicketItem,
@@ -102,6 +103,7 @@ function parse(bytes: Uint8Array) {
         check.codePageTable += 1
         i += 2
       } else if ((n === 0x61 || n === 0x45) && (m === 0 || m === 1)) i += 2
+      else if (n === 0x20 && (m === 0 || m === SPACING)) i += 2
       else if (n === 0x64 && m === 4) {
         check.feed += 1
         i += 2
@@ -380,7 +382,9 @@ describe('properties: reading what was printed returns the text', () => {
             .replace(/ +/g, ' ')
           expect(flattened).toContain(`${quantity} x ${name}`)
           expect(flattened).toContain(`> ${name}`)
-          expect(flattened).toContain(`NOTA: Ñandú ${name}`)
+          // Notes go in capitals; a capital the code page lacks (È in pc850) prints without its accent.
+          const note = characters(`Ñandú ${name}`.toLocaleUpperCase('es-CO'), p).join('')
+          expect(flattened).toContain(`NOTA: ${note}`)
           expect(flattened).toContain('Mesa 6')
           expect(flattened).toContain('#7')
         },
@@ -446,7 +450,7 @@ describe('void, modification and reprint', () => {
       items: [{ ...tagliata, notes: 'sin sal', options: ['Sin rúgula'] }],
     })
     expect(text).toContain('> Sin rúgula')
-    expect(text).toContain('NOTA: sin sal')
+    expect(text).toContain('NOTA: SIN SAL')
     expect(text.match(/-\d/g)).toHaveLength(1)
   })
 
@@ -459,7 +463,7 @@ describe('void, modification and reprint', () => {
     })
     expect(text.split('\n')[0]).toContain('[CAMBIO · BARRA]')
     expect(text).toContain('> Sin hielo')
-    expect(text).toContain('NOTA: doble')
+    expect(text).toContain('NOTA: DOBLE')
     expect(text).toMatch(/MESA 6 +#12/)
   })
 

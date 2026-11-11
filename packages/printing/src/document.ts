@@ -5,6 +5,11 @@ import { type CodePage, characters } from './encoding'
 
 export type Width = 58 | 80
 
+/** Width of a letter of the normal font (font A), in dots. */
+const LETTER_DOTS = 12
+/** Dots added after each letter of a `spaced` line: 32 → 27 letters at 58 mm, 48 → 41 at 80 mm. */
+export const SPACING = 2
+
 /** Characters per line with the normal font (font A, 12 × 24 dots). */
 export const COLUMNS: Record<Width, number> = { 58: 32, 80: 48 }
 
@@ -16,6 +21,11 @@ export interface Style {
    * stand out without taking twice the paper (owner, 10-nov-2026).
    */
   tall?: boolean
+  /**
+   * A little space after each letter (`SPACING` dots): wider-looking text, for notes (owner,
+   * 10-nov-2026). Thermal printers only scale letters by whole multiples.
+   */
+  spaced?: boolean
   bold?: boolean
   /** White on black: what the kitchen cannot miss. */
   reversed?: boolean
@@ -43,7 +53,10 @@ export interface Format {
 
 /** Characters that fit on a line with that style. */
 export const widthOf = (format: Format, style: Style) =>
-  style.large ? Math.floor(format.columns / 2) : format.columns
+  Math.floor(
+    ((style.large ? format.columns / 2 : format.columns) * LETTER_DOTS) /
+      (LETTER_DOTS + (style.spaced ? SPACING : 0)),
+  )
 
 /**
  * Wraps a text into lines of that width, by words; a word longer than the line is cut.

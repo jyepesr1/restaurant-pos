@@ -5,6 +5,7 @@ export {
   type Line,
   paragraph,
   type RasterImage,
+  SPACING,
   type Style,
   toSides,
   type Width,
