@@ -109,7 +109,7 @@ Pedidos del dueño al probar un servicio con la impresora real. Decisiones del d
 - el botón cuenta aparte productos y cambios;
 - quitar la nota del pedido dice «Nota quitada».
 
-**Pruebas:** todas pasan (`pnpm check`, 6.249). Unas 150 nuevas: el núcleo (`ChangesSent`), el hub (dos equipos, sin conexión, caída del hub, cerrado, cancelado, movido), el motor del celular, la vista del salón y el ancho de las notas en 58 y 80 mm. Se probó en el navegador (celular y caja) con la impresora de prueba.
+**Pruebas:** todas pasan (`pnpm check`, 6.249). Unas 105 nuevas: el núcleo (`ChangesSent`), el hub (dos equipos, sin conexión, caída del hub, cerrado, cancelado, movido), el motor del celular, la vista del salón y el ancho de las notas en 58 y 80 mm. Se probó en el navegador (celular y caja) con la impresora de prueba.
 
 **Queda pendiente:**
 - la pantalla de cocina muestra la nota nueva de un plato apenas se guarda, antes de «Enviar» (el piloto no tiene pantalla de cocina);
