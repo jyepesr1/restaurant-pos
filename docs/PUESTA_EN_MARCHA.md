@@ -12,7 +12,7 @@ Pasos para dejar Faro funcionando en el local, en orden, con lo que se debe ver 
 ## Qué se necesita
 
 - **El PC de caja:** Windows 10 u 11 de 64 bits, prendido todo el servicio.
-- **El instalador de Faro:** un archivo como `Faro-PC-de-caja-0.11.exe`, que te doy yo (por ejemplo en una memoria USB).
+- **El instalador de Faro:** un archivo como `Faro-PC-de-caja-0.12.exe`, que te doy yo (por ejemplo en una memoria USB).
 - **El router del local,** con un **Wi-Fi solo para el personal**. La app viaja sin cifrar dentro del local ([ADR-001](DECISIONES.md#adr-001--los-dispositivos-abren-la-app-por-la-ip-del-hub-con-http-y-sin-instalar-nada)), así que los clientes no deben estar en esa red.
 - **Las impresoras** (Jaltech de 80 mm), conectadas por cable de red al router: una para cocina y otra para barra. La de precuentas puede ser una de esas o una tercera.
 - **Los celulares de los meseros:** Android con Chrome o iPhone con Safari. No se instala nada.
@@ -33,7 +33,7 @@ Después, en el PC de caja:
 1. Copia el instalador al escritorio y ábrelo con doble clic.
 2. Windows dice **«Windows protegió su PC»**: toca **Más información** y luego **Ejecutar de todas formas**. Sale porque el instalador aún no tiene firma digital; es normal.
 3. Windows pregunta **«¿Quieres permitir que esta aplicación haga cambios en el dispositivo?»**: toca **Sí**.
-4. En **«Faro 0.11 para el PC de caja»**, toca **Siguiente**.
+4. En **«Faro 0.12 para el PC de caja»**, toca **Siguiente**.
 5. En **«Datos del restaurante»**:
    - si trajiste los datos: elige **«Traer los datos de otro PC de caja»**, toca **Buscar…**, elige la carpeta `data` de la memoria USB y toca **Siguiente**;
    - si es un restaurante nuevo: deja **«Empezar de cero»** y toca **Siguiente**.

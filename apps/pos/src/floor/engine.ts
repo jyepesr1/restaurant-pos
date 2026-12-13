@@ -33,7 +33,7 @@ import { needsNotice, UnappliedError, unappliedText } from './unapplied'
 // saved catalog and sync (SyncClient over IndexedDB and a WebSocket kept by
 // ConnectionManager). The screen reads it with `useFloor` and creates events with `record`.
 
-export const VERSION_APP = '0.11'
+export const VERSION_APP = '0.12'
 
 export interface Device {
   deviceId: string
