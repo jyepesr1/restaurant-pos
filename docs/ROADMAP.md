@@ -58,6 +58,13 @@ Orden aprobado por el dueño el 24-oct-2026.
 
 Los **avisos en el celular** (anulaciones grandes, cierre Z, cocina con demora) quedan para una tarea posterior, sin fecha.
 
+**Operar sin instalar nada (13-dic-2026):** el dueño preguntó si se puede trabajar solo con la nube, entrando desde el navegador en los equipos del local y sin instalar el hub. Hoy no se puede: el hub imprime las comandas y es la autoridad del salón ([ADR-016](DECISIONES.md#adr-016--nube-primero-postgres-en-neon-como-base-oficial-y-el-pc-de-caja-como-puente-local)). Construirlo pediría tres cosas:
+- servir la app de meseros y caja desde la nube, con la nube como autoridad del salón;
+- imprimir sin PC, con impresoras que reciben trabajos desde el navegador (Epson ePOS-Print, Star WebPRNT) o desde internet (Star CloudPRNT, Epson Server Direct Print);
+- aceptar que, sin internet, ese restaurante se detiene.
+
+**Decisión:** seguir con el hub para el piloto. Esta opción queda para después, como alternativa por restaurante: se investiga y se decide con un ADR antes de construirla.
+
 **Código en inglés (26-oct-2026):** el dueño decidió que el código y los commits vayan en inglés; la interfaz, lo impreso, la documentación y la conversación siguen en español ([ADR-010](DECISIONES.md#adr-010--idioma-código-y-commits-en-inglés-interfaz-y-documentación-en-español), [glosario](GLOSARIO.md)). Se reescribió todo el código sin cambiar la lógica antes de seguir con la 1.11 (sección «Código en inglés» más abajo).
 
 ### 0.1 — Prueba de conexión en dispositivos reales ✅
