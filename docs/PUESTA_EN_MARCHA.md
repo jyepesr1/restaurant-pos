@@ -22,6 +22,8 @@ Pasos para dejar Faro funcionando en el local, en orden, con lo que se debe ver 
 
 ## 1. Instalar Faro en el PC de caja (una sola vez)
 
+> **Esta sección va a cambiar** ([ADR-018](DECISIONES.md#adr-018--los-datos-de-cada-restaurante-viven-en-la-nube-un-pc-de-caja-nuevo-se-instala-entrando-con-la-cuenta), 13-dic-2026): el PC de caja se instalará entrando con el correo de quien administra, y bajará todo de la nube. No se pasarán datos con una memoria USB. El piloto se instala cuando esté la tarea 1.12; los pasos de abajo son los de hoy y quedan solo de referencia.
+
 **Si ya tenías Faro funcionando en otro computador** (el Mac del piloto), primero trae sus datos, para no configurar todo otra vez:
 
 1. En ese computador, cierra Faro: **Ctrl+C** en su ventana. Debe volver a aparecer la línea de comandos.

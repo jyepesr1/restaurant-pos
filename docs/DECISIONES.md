@@ -698,3 +698,49 @@ Decisión del dueño del 29-oct-2026. Quiere ver en vivo lo que pasa en el resta
 - **Publicación en orden:** primero la nube, después el hub y al final **recargar cada equipo** ([PUESTA_EN_MARCHA.md](PUESTA_EN_MARCHA.md)). La app sube a la versión 0.11.
 - **Riesgo aceptado:** una app vieja en caché sigue contando el dinero no aplicado; el hub rechaza su cierre (`expected_mismatch`) y no avisa al cajero. Se mitiga recargando los equipos al actualizar.
 - **Riesgo aceptado:** un hub restaurado de un respaldo vuelve a juzgar lo que los equipos reenvían y el veredicto puede cambiar; la nube conserva la primera copia y la otra va a `divergent_events` para revisión.
+
+---
+
+## ADR-018 · Los datos de cada restaurante viven en la nube: un PC de caja nuevo se instala entrando con la cuenta
+
+**Fecha:** 13-dic-2026 · **Estado:** aceptada · **Tarea:** 1.12 · **Amplía:** [ADR-016](#adr-016--nube-primero-postgres-en-neon-como-base-oficial-y-el-pc-de-caja-como-puente-local) · **Cambia:** [ADR-013](#adr-013--acceso-por-rol-meseros-con-pin-desde-la-ip-caja-con-usuario-y-contraseña) (cómo se identifica a quien administra)
+
+Decisión del dueño del 13-dic-2026. Faro es **multirestaurante**: todos los datos de un restaurante deben estar en la nube. Al instalar el hub e iniciar sesión, Faro reconoce a qué restaurante pertenece el usuario y baja sus datos. Lo pidió al ver que la guía de instalación del piloto pasaba la carpeta de datos del Mac al PC de Windows con una memoria USB.
+
+### Decisión
+
+- **La nube es la fuente de todos los datos del restaurante**, no solo de los eventos:
+  - la carta (productos, variantes, opciones y precios);
+  - el plano (zonas, mesas y elementos);
+  - la configuración (medios de pago, propina, redondeo, umbrales, día operativo);
+  - las estaciones, las impresoras y los datáfonos;
+  - el personal y los roles.
+
+  El hub guarda una copia de trabajo para operar sin internet ([ADR-016](#adr-016--nube-primero-postgres-en-neon-como-base-oficial-y-el-pc-de-caja-como-puente-local)). Esto adelanta la parte de la tarea 1.11b que lleva esos datos a la nube.
+- **Quien administra entra con su correo.** El correo es único en todo Faro y está asociado a uno o varios restaurantes (y sus sedes). Así el usuario ya dice de qué restaurante es. El resto del personal sigue como en [ADR-013](#adr-013--acceso-por-rol-meseros-con-pin-desde-la-ip-caja-con-usuario-y-contraseña): meseros con PIN y caja con usuario y contraseña, únicos dentro de su restaurante.
+- **Los PIN de los meseros también van a la nube**, protegidos igual que las contraseñas (huella que no se puede leer). En un PC de caja nuevo cada mesero entra con su PIN de siempre.
+- **Instalar un PC de caja:**
+  1. el instalador ya no pregunta «Traer los datos de otro PC de caja»;
+  2. al abrir Faro por primera vez, pide **correo y contraseña** de alguien con permiso para administrar equipos;
+  3. si esa cuenta tiene varios restaurantes o sedes, se elige cuál;
+  4. la nube registra el hub de esa sede (reemplaza el código de un solo uso de la tarea 1.10) y le baja todo;
+  5. los pedidos abiertos y el turno de caja abierto se reconstruyen con los eventos guardados en la nube;
+  6. un restaurante nuevo, sin datos en la nube, empieza vacío y se configura en la caja.
+- **Una caja por sede:** si la sede ya tenía un hub registrado, el nuevo lo reemplaza y el anterior queda revocado. Así no hay dos cajas pisándose los datos.
+- **Las impresoras** bajan con sus direcciones, pero las direcciones son del local: si en el PC nuevo no responden, la caja lo avisa para corregirlas.
+
+### Alternativas descartadas
+
+| Alternativa | Por qué no |
+|---|---|
+| Copiar la carpeta de datos de otro PC (memoria USB) | Depende de tener el PC viejo a mano y de una copia que solo está en el local. Con muchos restaurantes no escala. |
+| Código del restaurante + usuario para entrar | Un dato más que recordar; el dueño prefiere que el usuario ya diga de qué restaurante es. |
+| No guardar los PIN en la nube y reasignarlos | Cada cambio de PC obligaría a repartir PIN nuevos a todos los meseros. |
+| Instalar el piloto ya con la memoria y migrar después | El dueño prefiere que el piloto arranque desde el primer día con el flujo definitivo. |
+
+### Consecuencias
+
+- **Cuentas con correo:** hace falta una cuenta global por persona administradora, con su correo, ligada a uno o varios restaurantes y sedes. También hay que definir cómo se crea la primera cuenta de un restaurante y cómo se recupera la contraseña **(validar al implementar)**.
+- **Hay que revisar quién manda sobre la carta y el personal** cuando se editan en la caja con internet: se editan en la nube y bajan al hub (camino nube → hub de ADR-017). Sin internet no se editan ([ADR-016](#adr-016--nube-primero-postgres-en-neon-como-base-oficial-y-el-pc-de-caja-como-puente-local)).
+- **El piloto se instala con este flujo.** Primero se suben a la nube los datos que hoy tiene el hub del Mac; después se instala el PC de Windows entrando con la cuenta.
+- La guía [PUESTA_EN_MARCHA.md](PUESTA_EN_MARCHA.md) cambia la sección 1 cuando esté la tarea 1.12.
