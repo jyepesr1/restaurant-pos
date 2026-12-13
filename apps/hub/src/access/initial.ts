@@ -186,10 +186,9 @@ export function ensureAdmin(
   }
   const result: Admin = { pin: null, user: null, password: null, alerts: [] }
   const adminId = String(admin.id)
-  const credentials = db
-    .prepare('SELECT count(*) AS n FROM user_credentials WHERE restaurant_id = ?')
-    .get(restaurantId)
-  if (newKey && Number(credentials?.n) > 0) {
+  // Since task 1.12 the PINs are verifiers that do not depend on the key: only those still stored
+  // as the old HMAC, which this new key cannot open, are lost.
+  if (newKey && access.unconvertedPins() > 0) {
     result.pin = access.regeneratePin(adminId)
     result.alerts.push(
       'The PIN key is missing (was the database restored without it?). The old PINs no longer work:',

@@ -68,7 +68,7 @@ Reglas generales:
 |---|---|---|
 | Caja (puesto y rol) | `Register` | `/api/caja/...` → `/api/register/...` |
 | Cajero | cashier | |
-| Turno | `Shift` | `TurnoAbierto` → `ShiftOpened`, `TurnoCerrado` → `ShiftClosed` |
+| Turno | `Shift` | `TurnoAbierto` → `ShiftOpened`, `TurnoCerrado` → `ShiftClosed`, `CajaDelTurnoCambiada` → `ShiftRegisterChanged` |
 | Apertura / cierre de turno | shift opening / shift close | |
 | Arqueo | cash count | `ArqueoRegistrado` → `CashCountRecorded` |
 | Cuadre | reconciliation | `CuadreTurno` → `ShiftReconciliation` |

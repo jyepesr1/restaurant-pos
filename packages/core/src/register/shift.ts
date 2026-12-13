@@ -316,6 +316,8 @@ export function shiftReconciliation(
   const movements: ShiftMovement[] = []
   const cashCounts: ShiftCashCount[] = []
   let closed: ShiftReconciliation['closed'] = null
+  // The register it belongs to now: another one may have gone on with it (task 1.12).
+  let registerId = opening.data.register_id
 
   for (const e of events) {
     // Money the hub did not apply goes apart (`unapplied`), never into the expected cash.
@@ -351,6 +353,9 @@ export function shiftReconciliation(
         })
         break
       }
+      case 'ShiftRegisterChanged':
+        if (e.aggregate_id === shiftId) registerId = e.data.register_id
+        break
       case 'CashCountRecorded':
         if (e.aggregate_id === shiftId)
           cashCounts.push({
@@ -388,7 +393,7 @@ export function shiftReconciliation(
   const base = opening.data.base
   return {
     shiftId,
-    registerId: opening.data.register_id,
+    registerId,
     base,
     openedAt: timeOf(opening),
     byMethod: chargedInShift(events, shiftId),

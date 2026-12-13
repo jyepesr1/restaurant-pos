@@ -24,6 +24,15 @@ function run(): number {
     )
     return 1
   }
+  // A register PC still waiting to be installed from the cloud (task 1.12) has no admin to reset,
+  // and creating a local restaurant here would skip the installation with the Faro account.
+  if (!db.prepare('SELECT 1 FROM restaurants LIMIT 1').get()) {
+    console.error(
+      'Nothing was changed: this register PC has no restaurant yet. Open Faro and sign in with your Faro account.',
+    )
+    db.close()
+    return 1
+  }
   try {
     const { access, restaurantId, admin, alerts } = prepareAccess(db, dataDir)
     for (const alert of alerts) console.warn(`⚠ ${alert}`)

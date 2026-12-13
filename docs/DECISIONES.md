@@ -740,7 +740,60 @@ Decisión del dueño del 13-dic-2026. Faro es **multirestaurante**: todos los da
 
 ### Consecuencias
 
-- **Cuentas con correo:** hace falta una cuenta global por persona administradora, con su correo, ligada a uno o varios restaurantes y sedes. También hay que definir cómo se crea la primera cuenta de un restaurante y cómo se recupera la contraseña **(validar al implementar)**.
+- **Cuentas con correo:** hace falta una cuenta global por persona administradora, con su correo, ligada a uno o varios restaurantes y sedes. Cómo se crea la primera y cómo se recupera la contraseña quedó decidido abajo, en «Cómo quedó».
 - **Hay que revisar quién manda sobre la carta y el personal** cuando se editan en la caja con internet: se editan en la nube y bajan al hub (camino nube → hub de ADR-017). Sin internet no se editan ([ADR-016](#adr-016--nube-primero-postgres-en-neon-como-base-oficial-y-el-pc-de-caja-como-puente-local)).
 - **El piloto se instala con este flujo.** Primero se suben a la nube los datos que hoy tiene el hub del Mac; después se instala el PC de Windows entrando con la cuenta.
 - La guía [PUESTA_EN_MARCHA.md](PUESTA_EN_MARCHA.md) cambia la sección 1 cuando esté la tarea 1.12.
+
+### Cómo quedó (tarea 1.12, 13-dic-2026)
+
+Decisiones del dueño del mismo día, preguntadas al implementar:
+
+| Pregunta | Decisión |
+|---|---|
+| ¿Cómo se crea la primera cuenta de un restaurante? | **La crea Faro** con el comando de administración (`admin account <correo> "<nombre>"`). Sale una contraseña temporal, que se ve una sola vez; al entrar por primera vez, la persona pone la suya. |
+| ¿Cómo se recupera la contraseña de la cuenta? | **La restablece Faro** con el mismo comando (`admin reset-password <correo>`): otra contraseña temporal. El enlace por correo queda para cuando haya dominio propio y envío de correos. |
+| ¿La contraseña de la cuenta y la del usuario de la caja son la misma? | **Separadas.** La cuenta sirve para instalar PC de caja (y más adelante el panel). En la caja cada uno entra con su usuario. En un restaurante nuevo, el administrador de la caja nace con el mismo nombre, un usuario sacado del correo (`ana.gomez@…` → `ana.gomez`) y la misma contraseña; después cada una cambia por su lado. |
+| ¿Qué historia baja un PC nuevo? | **Lo que la operación necesita sin internet**, palabras del dueño: «los reportes, historial de ventas y eso que no es para la operación pueden consultarse por internet». Baja todos los eventos de los pedidos abiertos, los del turno de caja abierto (desde el día en que se abrió) y los de ayer y hoy. Los reportes de días anteriores se ven en el panel del dueño, y la pantalla de Reportes de la caja lo avisa. |
+
+**Quién escribe los datos.** Se eligió **ampliar las instantáneas** y no hacer todavía de la nube la autoridad de la edición (eso sigue en la tarea 1.11b). El hub sigue siendo el que edita la carta, el plano y el personal, y sube a la nube una **copia completa de la sede** (instantánea `copy`) cada vez que cambia: todas las filas de esas tablas, con sus versiones e historial del catálogo, y las credenciales solo como verificadores `scrypt`. Como hay una sola caja por sede, hay un solo escritor y no hay nada que mezclar. Hacer de la nube la autoridad habría exigido que la caja no pudiera editar sin internet y llevar a la nube toda la validación de la edición (personal, roles, carta). Era mucho más trabajo y más riesgo para el piloto, sin ganar nada mientras haya una caja por sede.
+
+**PIN portables.** Antes el PIN se guardaba como HMAC con la clave del PC (`pin-key`), así que otro PC no podía comprobarlo. Ahora es un verificador `scrypt` determinista con una sal por restaurante (`restaurants.pin_salt`): se puede buscar a la persona por su PIN y viaja en la copia. Al arrancar, el hub convierte los PIN viejos (prueba los 10 000 posibles con la clave) y desde entonces perder `pin-key` ya no invalida los PIN.
+
+**Riesgos aceptados (revisión del 13-dic-2026).**
+- **Los PIN se pueden adivinar con su verificador.** Un PIN de 4 dígitos se adivina en unos 8 minutos con su verificador, y el PIN de un supervisor autoriza anulaciones y descuentos. Los verificadores solo están en el PC de caja y en la copia de la nube, que solo lee el hub de esa sede. Además, un PIN solo sirve desde un equipo que ya entró en el local. Si se exige más, la solución es no subir los PIN de quien autoriza y pedirles otro paso en el PC nuevo.
+- **La contraseña del administrador de un restaurante nuevo es la de la cuenta** (decisión del dueño). Su verificador queda en ese PC y en su copia: quien robe el PC puede intentar adivinar la contraseña de la cuenta sin conexión. Por eso conviene una contraseña larga. Si se cambia en la caja, deja de ser la misma.
+- **Calcular un PIN tarda.** scrypt bloquea el hub unas decenas de milisegundos por PIN. Cada PIN se calcula una vez por arranque y queda en memoria, así que la hora pico no traba la sincronización.
+
+**El turno de caja abierto (decisión del dueño, 13-dic-2026): la caja nueva lo sigue.**
+- **Qué pasaba:** el turno queda atado al equipo de caja donde se abrió. Como los equipos no viajan al PC nuevo, nadie podía cobrar en ese turno ni cerrarlo.
+- **Cómo queda:** con el evento `ShiftRegisterChanged`, quien tenga el permiso de cerrar caja lo sigue desde la caja nueva. Cobra y cierra con lo que ya tiene, y el cierre Z da lo mismo que en el PC viejo.
+- **Cuándo lo acepta el hub:** solo si la caja anterior ya no está en uso aquí, para que no queden dos cajones con un mismo arqueo.
+- **Alternativas descartadas:**
+  - solo arquear y cerrar en la nueva: obliga a abrir otro turno en medio del servicio;
+  - exigir cerrar la caja antes del cambio: no sirve si el PC se dañó.
+- **De paso:** una tableta de caja dañada se resuelve igual, retirándola en **Personal y roles → Equipos**.
+
+**Lo que baja.** La auditoría de dinero encontró que bajar solo los días recientes deja cuentas incompletas:
+- un pago anulado hoy que se cobró la semana pasada;
+- el primer cierre de una cuenta reabierta;
+- un turno abierto ayer y cerrado en la madrugada de hoy.
+
+Por eso la bajada se completa: cada turno que toca la ventana baja desde su apertura, y cada pedido baja entero.
+
+**Corte en cada paso.**
+1. Antes de registrarse en la nube, el hub guarda qué eligió la persona (`setup-pending.json`, etapa `claim`). Si el PC se apaga sin saber si la nube lo registró, al volver la persona entra otra vez con su correo y el hub repite el mismo registro: la nube lo acepta con otra sesión de la misma cuenta, para el mismo hub y la misma sede.
+2. Registrado, sigue la etapa `download`, que continúa sin volver a entrar.
+3. Un restaurante nuevo se crea con su administrador en una sola transacción.
+4. Restablecer la contraseña de una cuenta anula sus sesiones abiertas.
+5. Las rutas de instalación solo aceptan el encabezado `Host` de este PC, contra páginas que se hagan pasar por él (DNS rebinding).
+
+**Cómo se registra el hub nuevo.**
+- La cuenta entra (`POST /v1/accounts/sign-in`) y recibe un ticket de 30 minutos. Con él elige restaurante y sede, y registra el hub (`POST /v1/hubs/claim`). El código de un solo uso de la tarea 1.10 sigue existiendo, pero ya no hace falta para instalar.
+- Si la sede ya tiene un PC de caja, la caja pide confirmar el reemplazo. El anterior queda revocado y su credencial deja de servir.
+- **La secuencia sigue donde la dejó el PC anterior:** el hub nuevo arranca desde la última secuencia que la nube tiene seguida del anterior (`start_sequence`). Los eventos bajados conservan sus secuencias originales. Lo que el PC viejo no alcanzó a subir no llega al nuevo; la pantalla de reemplazo lo dice.
+- Si la instalación se corta después de registrar el hub, el siguiente arranque ofrece «Seguir bajando los datos» sin volver a entrar (`setup-pending.json`). La importación va en una sola transacción: nunca queda a medias.
+- Los equipos (celulares, cocina) no viajan: cada uno vuelve a entrar en el PC nuevo. Las fotos de la carta todavía no suben a la nube (pendiente en el ROADMAP).
+- Al terminar, la caja prueba cada impresora de red. Las que no responden aparecen en el resumen, con qué revisar.
+
+**Solo desde el propio PC.** El modo instalación solo existe con `FARO_SETUP=cloud`, que pone el servicio de Windows. Atiende la instalación únicamente desde el mismo PC (127.0.0.1): un celular de la red ve que la caja todavía no está instalada. En desarrollo y en las pruebas, una carpeta vacía sigue creando un restaurante local, como antes.

@@ -4,12 +4,14 @@ import { fileURLToPath } from 'node:url'
 import { currentVersion, type SqliteDatabase } from '@pos/db'
 import type { FloorSync } from '@pos/sync'
 import { phoneAddresses } from './addresses'
-import { CloudConnection } from './cloud/connection'
+import { CloudConnection, checkCloudUrl, DEFAULT_CLOUD_URL } from './cloud/connection'
 import { readSnapshots } from './cloud/snapshots'
 import { CashDrawer } from './printing/cash-drawer'
 import { PrintQueue } from './printing/queue'
 import { jobsForEvent } from './printing/tickets'
 import { createAppServer } from './server'
+import { type Installed, SetupCloud } from './setup/install'
+import { createSetupServer } from './setup/server'
 import {
   adminLines,
   dataDirOf,
@@ -128,8 +130,56 @@ function prepareAll(db: SqliteDatabase) {
   }
 }
 
+/**
+ * A register PC installed with the Windows installer (`FARO_SETUP=cloud`) and still without a
+ * restaurant: it serves the installation screen until someone signs in with their Faro account and
+ * the cloud gives it the location (task 1.12, ADR-018). Elsewhere (development, tests) an empty
+ * folder creates a new local restaurant, as before.
+ */
+async function setUpFromCloud(db: SqliteDatabase, port: number): Promise<Installed | null> {
+  const empty = !db.prepare('SELECT 1 FROM restaurants LIMIT 1').get()
+  if (!empty || process.env.FARO_SETUP !== 'cloud') return null
+  const url = checkCloudUrl(process.env.CLOUD_URL || DEFAULT_CLOUD_URL)
+  let done: (installed: Installed) => void = () => {}
+  const installed = new Promise<Installed>((resolve) => {
+    done = resolve
+  })
+  const setup = createSetupServer({
+    db,
+    dataDir,
+    cloud: new SetupCloud({ url }),
+    instance: hubInstance(dataDir),
+    appDir,
+    onInstalled: (result) => done(result),
+    logger: true,
+  })
+  const stop = async () => {
+    await setup.close()
+    db.close()
+    process.exit(0)
+  }
+  process.once('SIGINT', stop)
+  process.once('SIGTERM', stop)
+  try {
+    await setup.listen({ host: '0.0.0.0', port })
+  } catch (error) {
+    console.error('Could not start the hub:', error)
+    process.exit(1)
+  }
+  console.log(
+    `\nThis register PC has no restaurant yet. Open http://127.0.0.1:${port} on this PC and sign in with your Faro account.`,
+  )
+  const result = await installed
+  await setup.close()
+  process.removeListener('SIGINT', stop)
+  process.removeListener('SIGTERM', stop)
+  console.log(`Installed from the cloud: ${result.restaurant} (${result.location}).`)
+  return result
+}
+
 const port = readPort()
 const db = prepareDatabase()
+await setUpFromCloud(db, port)
 const { access, restaurantId, floor, queue, drawer, timeZone, cloud, admin, alerts } =
   prepareAll(db)
 const app = createAppServer({

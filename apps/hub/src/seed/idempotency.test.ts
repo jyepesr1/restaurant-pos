@@ -37,8 +37,17 @@ const SEED_TABLES = [
   'product_modifier_groups',
 ] as const
 
+/** Without the PIN salt: each hub draws its own when it first starts. */
 const dump = (db: SqliteDatabase, sqlTables: readonly string[]) =>
-  Object.fromEntries(sqlTables.map((t) => [t, db.prepare(`SELECT * FROM ${t} ORDER BY 1`).all()]))
+  Object.fromEntries(
+    sqlTables.map((t) => [
+      t,
+      db
+        .prepare(`SELECT * FROM ${t} ORDER BY 1`)
+        .all()
+        .map(({ pin_salt: _salt, ...row }) => row),
+    ]),
+  )
 
 const count = (db: SqliteDatabase, sql: string, ...p: string[]) =>
   Number(db.prepare(sql).get(...p)?.n)

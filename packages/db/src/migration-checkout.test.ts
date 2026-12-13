@@ -6,6 +6,7 @@ import { openDatabase } from './node'
 import { COMMON_COLUMNS, VERSIONED_TABLES } from './schema'
 import type { SqliteDatabase } from './sqlite'
 import { insertIntoTable, insertVersioned, NOW, seed } from './testing/utils'
+import { ALL_VERSIONS } from './testing-versions'
 
 // Checkout (task 1.6): card terminals and pre-bills in the print queue.
 
@@ -46,8 +47,8 @@ describe('checkout', () => {
   it('the initial migration is applied and recorded with its name and hash', () => {
     const { db, applied } = migratedDatabase()
     expect(MIGRATIONS[0]?.name).toBe('initial')
-    expect(applied).toEqual([1, 2])
-    expect(currentVersion(db)).toBe(2)
+    expect(applied).toEqual(ALL_VERSIONS)
+    expect(currentVersion(db)).toBe(ALL_VERSIONS.length)
     expect(db.prepare('SELECT name, hash FROM migrations WHERE version = 1').get()).toEqual({
       name: 'initial',
       hash: sqlFingerprint(MIGRATIONS[0]?.sql as string),

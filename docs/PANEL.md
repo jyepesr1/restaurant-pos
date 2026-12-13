@@ -49,6 +49,8 @@ La nube aún no tiene la carta, la configuración ni el personal: viven en el hu
 | `roles` | `[{ id, name, permissions: string[], active }]` |
 | `remote_users` | `[{ user_id, username, name, verifier, permissions: string[] }]`: solo las personas activas con usuario y contraseña cuyo rol tiene `remote_access` |
 
+| `copy` | La copia completa de la sede para instalar un PC de caja nuevo (tarea 1.12): `{ format: 1, catalog_version, tables: { <tabla>: filas }, credentials: [{ user_id, pin_hash, pin_generated_at, current, username, password_hash, password_changed_at }] }`, hasta 4 MB. Va a `location_copies` (una por sede), no a `snapshots`; el panel no la usa. `pin_hash` y `password_hash` son verificadores scrypt |
+
 `verifier` es el mismo hash scrypt que guarda el hub (`scrypt$cost$r$p$salt$hash`, `apps/hub/src/access/secrets.ts`): la nube lo verifica con `node:crypto` (medido: unos 31 ms en workerd). No viaja ningún PIN, ni contraseñas en claro, ni las credenciales de los dispositivos. Por qué es aceptable: [ADR-013, enmienda del 29-oct-2026](DECISIONES.md#adr-013--acceso-por-rol-meseros-con-pin-desde-la-ip-caja-con-usuario-y-contraseña).
 
 ### Latido
@@ -80,6 +82,17 @@ En `apps/cloud/src/migrations.ts`, con el mismo estilo de la 1: seguridad por fi
 | `panel_sessions` | `(id, restaurant_id, user_id, secret_hash, verifier_fingerprint, created_at, last_used_at, expires_at, revoked_at)` |
 | `panel_attempts` | `(restaurant_id, key, failures, blocked_until)` |
 | Índices | Los que piden los reportes por día operativo, agregado y turno de caja |
+
+### Migración 3 (tarea 1.12)
+
+| Cambio | Detalle |
+|---|---|
+| `accounts` | Cuentas con correo, únicas en todo Faro: `(id, email UNIQUE, name, password_hash, must_change_password, created_at, password_changed_at)`. Sin seguridad por fila: no son de un restaurante |
+| `account_restaurants` | `(account_id, restaurant_id, created_at, revoked_at)`: qué restaurantes administra cada cuenta |
+| `account_tickets` | El ticket de 30 minutos tras entrar con la cuenta (solo su huella), y el hub que registró |
+| `account_attempts` | Fallos por correo y por IP, con la misma espera creciente del panel |
+| `location_copies` | `(restaurant_id, location_id, fingerprint, content jsonb, hub_id, uploaded_at)`: la última copia de cada sede, con seguridad por fila |
+| `hubs` | `predecessor_id`, `start_sequence` y `account_id`: de qué hub siguió, desde qué secuencia y con qué cuenta se instaló |
 
 ### Reportes con el mismo código
 

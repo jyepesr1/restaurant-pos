@@ -5,6 +5,7 @@ import { MIGRATIONS } from './migrations'
 import { openDatabase } from './node'
 import type { SqliteDatabase } from './sqlite'
 import { insertIntoTable, insertVersioned, NOW, seed } from './testing/utils'
+import { ALL_VERSIONS } from './testing-versions'
 
 // The print queue with real data: re-running the migrations must not lose or move anything
 // that is already there, and the table keeps all its rules.
@@ -267,7 +268,7 @@ describe('print queue with jobs in every status', () => {
 describe('print queue: edge cases', () => {
   it('with an empty queue, re-running also works and leaves it empty', () => {
     const db = openDatabase(':memory:')
-    expect(applyMigrations(db)).toEqual([1, 2])
+    expect(applyMigrations(db)).toEqual(ALL_VERSIONS)
     seed(db)
     expect(applyMigrations(db)).toEqual([])
     expect(rows(db)).toEqual([])
@@ -277,7 +278,7 @@ describe('print queue: edge cases', () => {
     const db = openDatabase(':memory:')
     expect(applyMigrations(db)).toEqual(MIGRATIONS.map((m) => m.version))
     expect(applyMigrations(db)).toEqual([])
-    expect(currentVersion(db)).toBe(2)
+    expect(currentVersion(db)).toBe(ALL_VERSIONS.length)
   })
 
   it('re-running the migrations does nothing and does not touch the jobs', () => {

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { applyMigrations } from './migrate'
 import { openDatabase } from './node'
 import { insertIntoTable, insertVersioned, NOW, seed } from './testing/utils'
+import { ALL_VERSIONS } from './testing-versions'
 
 // The print queue beyond the basics: what it must keep (constraints, triggers, indexes and keys)
 // and that re-running the migrations does nothing.
@@ -41,7 +42,7 @@ describe('print queue: what it keeps', () => {
   it('re-running does nothing and the database has no broken keys', () => {
     const { db, applied, job } = migratedDatabase()
     job()
-    expect(applied).toEqual([1, 2])
+    expect(applied).toEqual(ALL_VERSIONS)
     expect(applyMigrations(db)).toEqual([])
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
     expect(db.prepare('SELECT count(*) AS n FROM print_jobs').get()?.n).toBe(1)

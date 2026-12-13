@@ -51,6 +51,7 @@ export const LOCAL_TABLES = [
   'quarantined_events',
   'migrations',
   'print_jobs',
+  'hub_settings',
 ] as const
 
 export const COMMON_COLUMNS = [

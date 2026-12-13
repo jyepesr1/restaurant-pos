@@ -32,9 +32,47 @@ export function generatePin(random: (max: number) => number = (max) => randomInt
 export const isWellFormedPin = (pin: unknown): pin is string =>
   typeof pin === 'string' && new RegExp(`^\\d{${PIN_DIGITS}}$`).test(pin)
 
-/** PIN hash: HMAC-SHA256 with the hub key. Without the key, the hash is useless. */
+/**
+ * The PIN hash from before task 1.12: HMAC-SHA256 with the hub key. Only to convert the PINs of a hub
+ * that still has them (`pinFromLegacyHash`); new ones are scrypt verifiers (`pinVerifier`).
+ */
 export const pinHash = (key: Buffer, restaurantId: string, pin: string) =>
   createHmac('sha256', key).update(`${restaurantId}:${pin}`).digest('hex')
+
+/** The PIN behind an old HMAC hash: with the key, there are only 10 000 to try. Null if none. */
+export function pinFromLegacyHash(key: Buffer, restaurantId: string, hash: string): string | null {
+  for (let n = 0; n < 10 ** PIN_DIGITS; n++) {
+    const pin = String(n).padStart(PIN_DIGITS, '0')
+    if (sameHash(pinHash(key, restaurantId, pin), hash)) return pin
+  }
+  return null
+}
+
+/** A restaurant's PIN salt (`restaurants.pin_salt`): 16 random bytes in base64url. */
+export const newPinSalt = () => randomBytes(16).toString('base64url')
+
+/**
+ * The PIN verifier (task 1.12, ADR-018): scrypt of `restaurant:PIN` with the restaurant's salt, in the
+ * password format (`scrypt$cost$r$p$salt$hash`). The salt is the same for all the restaurant's people,
+ * so the hub finds whose PIN it is by computing it once; and it does not depend on the hub key, so
+ * the verifier travels in the location's copy and a new register PC accepts the same PINs. A 4-digit
+ * PIN is still guessable by whoever gets a verifier (10 000 tries, about 8 minutes at cost 15), and
+ * a supervisor's PIN authorizes voids and discounts. Accepted risk (ADR-018, «Cómo quedó»): the
+ * verifiers are only in the register PC and in the cloud copy, which only that location's hub reads,
+ * and a PIN works only on a device signed in at the restaurant.
+ */
+export function pinVerifier(salt: string, restaurantId: string, pin: string, cost = PASSWORD_COST) {
+  const fingerprint = scryptSync(
+    `${restaurantId}:${pin}`,
+    Buffer.from(salt, 'base64url'),
+    32,
+    scryptOptions(cost),
+  )
+  return ['scrypt', cost, 8, 1, salt, fingerprint.toString('base64url')].join('$')
+}
+
+/** Whether a stored PIN hash is already a verifier (and not an old HMAC). */
+export const isPinVerifier = (hash: string) => hash.startsWith('scrypt$')
 
 /** Device token: 256 random bits. */
 export const newSecret = () => randomBytes(32).toString('base64url')

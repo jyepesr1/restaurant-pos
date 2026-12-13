@@ -83,7 +83,7 @@ erDiagram
 
 | Entidad | Fase | Cat. | Campos principales |
 |---|---|---|---|
-| `restaurants` | 0 | V | `name`, `nit`, `config` (ver [Configuración](#configuración-del-restaurante)) |
+| `restaurants` | 0 | V | `name`, `nit`, `config` (ver [Configuración](#configuración-del-restaurante)). `pin_salt` (migración 3): la sal de los PIN de todo el restaurante |
 | `locations` | 0 | V | `name`, `address`, `time_zone` (`America/Bogota`) |
 | `zones` | 0 | V | `location_id`, `name`, `position`, `level` |
 | `dining_tables` | 0 | V | `zone_id`, `name` ("12", único entre las mesas activas del restaurante), `shape` (`round`, `square`, `rectangular`, `bar`), `x`, `y` (esquina superior izquierda), `width`, `height`, todo en **centímetros enteros**; `rotation` (grados enteros, alrededor del centro), `capacity` |
@@ -100,7 +100,7 @@ El estado de una mesa (libre, ocupada, con pedido enviado, precuenta, por pagar,
 | Entidad | Fase | Cat. | Campos principales |
 |---|---|---|---|
 | `users` | 0 | V | `name`, `role_id`, `screen` (1 en el usuario técnico de una pantalla de cocina: no es una persona, no sale en Personal ni entra con PIN o contraseña, ADR-015) |
-| `user_credentials` | 0 | L (hub) | `user_id`, `pin_hash` (HMAC-SHA256 del PIN con la clave del hub; única entre usuarios activos), `pin_generated_at`. Desde la tarea 1.3b (hoy parte del esquema de la migración 1): `username` (en minúsculas, único entre los activos **de cada restaurante**) y `password_hash` (scrypt con sal), que van juntos, y `password_changed_at`. Sin usuario, la persona entra con su PIN; con usuario, entra con usuario y contraseña y su PIN solo autoriza ([ADR-013](DECISIONES.md#adr-013--acceso-por-rol-meseros-con-pin-desde-la-ip-caja-con-usuario-y-contraseña)). Ni el PIN ni la contraseña escritos se guardan o se registran. |
+| `user_credentials` | 0 | L (hub) | `user_id`, `pin_hash` (desde la tarea 1.12, verificador scrypt determinista del PIN con la sal del restaurante, `restaurants.pin_salt`: no depende del PC y viaja en la copia de la nube; el HMAC con la clave del hub de antes se convierte al arrancar; único entre usuarios activos), `pin_generated_at`. Desde la tarea 1.3b (hoy parte del esquema de la migración 1): `username` (en minúsculas, único entre los activos **de cada restaurante**) y `password_hash` (scrypt con sal), que van juntos, y `password_changed_at`. Sin usuario, la persona entra con su PIN; con usuario, entra con usuario y contraseña y su PIN solo autoriza ([ADR-013](DECISIONES.md#adr-013--acceso-por-rol-meseros-con-pin-desde-la-ip-caja-con-usuario-y-contraseña)). Ni el PIN ni la contraseña escritos se guardan o se registran. |
 | `roles` | 0 | V | `name`, `system` (los de fábrica no se renombran ni se archivan; sus permisos sí cambian), `hidden` (el rol «Pantalla de cocina», con `SCREEN_PERMISSIONS`: no se ve, no se edita ni se asigna a personas) |
 | `role_permissions` | 0 | V | `role_id`, `permission` |
 | `sessions` | 0 | L (hub) | `user_id`, `device_id`, `secret_hash`, `start`, `last_used` (avanza también con los eventos recibidos), `closed_at` |
@@ -248,6 +248,7 @@ Cada tipo tiene su esquema Zod en `packages/core` (tarea 0.5). Los montos que sa
 | `MesaMarcadaSucia` / `MesaLimpia` | table | — | `take_order` |
 | `ProductSoldOut` / `ProductAvailable` | product | `product_id`, `variant_id` | `mark_product_sold_out` |
 | `ShiftOpened` | register_shift | `register_id`, `base` (pesos). Desde la tarea 1.6 la caja es el equipo de caja donde se abre (`register_id` = su `device_id`). El hub no deja abrir un segundo turno en una caja que ya tiene uno, y un pago, anulación o reembolso solo cae en un turno abierto de la caja que lo registra | `open_register_shift` |
+| `ShiftRegisterChanged` | register_shift | `register_id` (la caja que lo sigue, que es el equipo que lo registra), `previous_register_id`. Desde la tarea 1.12: otra caja sigue un turno abierto cuyo equipo de caja ya no está en el hub (el PC de caja se reemplazó y los equipos no viajan, o el equipo se retiró). El hub lo rechaza si esa caja sigue en uso (`register_in_use`) o si la caja nueva ya tiene un turno abierto. Desde ahí, los pagos, movimientos y el cierre de ese turno salen de la caja nueva | `close_register_shift` |
 | `CashMovementRecorded` | register_shift | `movement_id`, `type` (desde la 1.7: `cash_in`, `cash_out`, `tip_payout`; después `partial_withdrawal` y `apertura_cajon`), `amount`, `description`; en `tip_payout`, `to_whom` y los `days` del fondo | `cash_movement` o `open_drawer_no_sale` |
 | `CatalogChanged` | catalog | `entity`, `record_id`, `before`, `after`, `catalog_version`. Se guarda en `catalog_changes`, no en `events` (ver [Catálogo](#catálogo)) | `edit_catalog`, o `edit_prices` si solo cambian precios |
 | `CashCountRecorded` | register_shift | `cash_count_id`, `tally` (`[{ value, quantity }]`, el billete y la moneda del mismo valor juntos) y `counted_cash`, que debe sumar el conteo; desde la 1.8, `others` con lo que dice el cierre de cada medio que no es efectivo (`method`, `custom_method_id`, `reported`). Cada conteo queda, aunque se vuelva a contar | `close_register_shift` |
@@ -350,5 +351,6 @@ El costo teórico de un plato se calcula con fracciones exactas y se redondea **
 | `Auditoria` | 0 | E | Evento `AccionAuditada` para lo que no es de un pedido: `action` (`inicio_sesion`, `pines_fallidos` (conteo agregado por ventana de 10 min, nunca el PIN escrito), `apertura_cajon`, `dispositivo_revocado`, `config_cambiada`, …), `entity`, `entidad_id`, `before`, `after` |
 | `rejected_events` | 0 | L (hub) | Eventos rechazados con su motivo y contenido, para revisión y rescate |
 | `quarantined_events` | 0 | L (hub) | Eventos de un dispositivo revocado con `hub_estimated_time` anterior a la revocación, o con una sesión que el hub ya no conoce tras restaurarse; esperan a que la caja los acepte o descarte |
+| `hub_settings` | 1.12 | L (hub) | Ajustes propios de este PC, `(restaurant_id, name, value)`. Hoy solo `history_from`: desde qué día operativo tiene todos los eventos un PC instalado desde la nube (antes de ese día, los reportes están en el panel). En `counters` del mismo PC: `sequence_start`, la secuencia desde la que sigue en la nube |
 | `ColaSalida` | 0 | L | En cada dispositivo (IndexedDB) y en el hub hacia la nube: `event_id`, `status` (`pending`, `enviado`, `confirmed`, `rejected`), `attempts`, `last_error` |
 | `CursorSync` | 0 | L | `hub_instance`, último `until` recibido, desfase del reloj con el hub y versión de catálogo, por nodo |

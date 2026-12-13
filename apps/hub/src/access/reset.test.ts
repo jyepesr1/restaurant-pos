@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { newId } from '@pos/core'
@@ -6,7 +6,7 @@ import { type AccessControl, HubSync } from '@pos/sync'
 import { SqliteStore } from '@pos/sync/sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { authorizeEvent, hubInDir, item, OPEN_ORDER, sign, voidData } from './hub-setup'
-import { KEY_FILE } from './secrets'
+import { KEY_FILE, pinHash } from './secrets'
 import type { AccessService } from './service'
 
 // The hub crashes or restarts with the same data folder (database + PIN key):
@@ -215,7 +215,7 @@ describe('hub restarts and crashes', () => {
   })
 
   describe('with the key deleted', () => {
-    it('no stored PIN works; the admin gets a new one and an alert; devices stay paired', () => {
+    it('the PINs do not depend on the key (task 1.12): they still work, with no alert; devices stay paired', () => {
       const { h, adminPin, fresh, credentials } = firstStartup()
       const ana = h.access.createUser({ name: 'Ana', roleId: h.roles.waiter })
       const phone = fresh('waiter', 'Celular')
@@ -226,35 +226,58 @@ describe('hub restarts and crashes', () => {
       const after = hubs.spinUp()
       expect(after.newKey).toBe(true)
       expect(existsSync(join(folder, 'data', KEY_FILE))).toBe(true)
-      expect(after.admin.pin).toMatch(/^\d{4}$/)
-      expect(after.admin.alerts.join(' ')).toMatch(/PIN key/)
+      expect(after.admin).toEqual(NO_CHANGE)
       const connection = after.access.authenticate(phone.token) as NonNullable<
         typeof phone.connection
       >
       expect(connection.deviceId).toBe(phone.connection.deviceId)
 
-      // The old PINs do not sign in; the new admin one does.
+      // Ana's PIN of always signs in; the admin still signs in with the password.
       hubs.advance(60_000)
-      if (after.admin.pin !== adminPin)
-        expect(after.access.startSession(connection, adminPin)).toMatchObject({
-          code: 'wrong_pin',
-        })
+      expect(after.access.startSession(connection, ana.pin)).toMatchObject({
+        ok: true,
+        user: { name: 'Ana' },
+      })
       hubs.advance(60_000)
-      if (after.admin.pin !== ana.pin)
-        expect(after.access.startSession(connection, ana.pin)).toMatchObject({
-          code: 'wrong_pin',
-        })
-      // The password does not depend on the PIN key: the admin still signs in, and their new PIN
-      // authorizes.
-      hubs.advance(60_000)
-      expect(after.admin.password).toBeNull()
       expect(after.access.signIn(credentials, connection, '10.0.0.9')).toMatchObject({
         ok: true,
         user: { name: 'Administrador' },
       })
-      // The session Ana had open belongs to the device, not the key: it closed when the admin
-      // signed in.
+      // The session Ana had open was signed with the old key: it closed when someone signed in.
       expect(after.access.closeSession(connection, opened)).toMatchObject({ ok: false })
+      expect(adminPin).toMatch(/^\d{4}$/)
+    })
+
+    it('a PIN still stored as the old HMAC is converted on startup and keeps working', () => {
+      const { h, fresh } = firstStartup()
+      const ana = h.access.createUser({ name: 'Ana', roleId: h.roles.waiter })
+      const phone = fresh('waiter', 'Celular')
+      // As a hub from before task 1.12 left it.
+      const key = readFileSync(join(folder, 'data', KEY_FILE))
+      h.db
+        .prepare('UPDATE user_credentials SET pin_hash = ? WHERE user_id = ?')
+        .run(pinHash(key, h.access.restaurant, ana.pin), ana.userId)
+      hubs.shutDown()
+      const after = hubs.spinUp()
+      const stored = after.db
+        .prepare('SELECT pin_hash FROM user_credentials WHERE user_id = ?')
+        .get(ana.userId)
+      expect(String(stored?.pin_hash)).toMatch(/^scrypt\$/)
+      hubs.advance(60_000)
+      expect(after.access.startSession(phone.connection, ana.pin)).toMatchObject({ ok: true })
+    })
+
+    it('an old HMAC PIN with the key lost cannot be converted: the admin gets a new PIN and an alert', () => {
+      const { h } = firstStartup()
+      const ana = h.access.createUser({ name: 'Ana', roleId: h.roles.waiter })
+      h.db
+        .prepare('UPDATE user_credentials SET pin_hash = ? WHERE user_id = ?')
+        .run(pinHash(Buffer.alloc(32, 9), h.access.restaurant, ana.pin), ana.userId)
+      hubs.shutDown()
+      rmSync(join(folder, 'data', KEY_FILE))
+      const after = hubs.spinUp()
+      expect(after.admin.pin).toMatch(/^\d{4}$/)
+      expect(after.admin.alerts.join(' ')).toMatch(/PIN key/)
     })
 
     it('what a phone signed with the session from before the key was lost goes to quarantine: neither accepted nor lost', () => {
@@ -276,36 +299,12 @@ describe('hub restarts and crashes', () => {
       expect(Number(after.db.prepare('SELECT count(*) AS n FROM events').get()?.n)).toBe(0)
     })
 
-    it('with the new admin PIN each person PIN is regenerated, and the old one stops working', () => {
-      const { h, fresh } = firstStartup()
-      const ana = h.access.createUser({ name: 'Ana', roleId: h.roles.waiter })
+    it('the new key stays in the folder: on restarting again nothing changes and the PINs work', () => {
+      const { fresh, adminPin } = firstStartup()
       const register = fresh('register', 'Caja')
       hubs.shutDown()
       rmSync(join(folder, 'data', KEY_FILE))
-
-      const after = hubs.spinUp()
-      const newPin = after.access.regeneratePin(ana.userId)
-      const c = after.access.createPairing(
-        { pin: after.admin.pin as string, name: 'Cel', type: 'waiter' },
-        after.access.authenticate(register.token),
-      )
-      if (!c.ok) throw new Error(c.message)
-      const e = after.access.pair(c.code, 'ip')
-      if (!e.ok) throw new Error(e.message)
-      const connection = after.access.authenticate(e.token) as never
-      expect(after.access.startSession(connection, newPin)).toMatchObject({
-        ok: true,
-        user: { name: 'Ana' },
-      })
-    })
-
-    it('the new key stays in the folder: on restarting again the regenerated PINs work', () => {
-      const { fresh } = firstStartup()
-      const register = fresh('register', 'Caja')
-      hubs.shutDown()
-      rmSync(join(folder, 'data', KEY_FILE))
-      const regenerated = hubs.spinUp()
-      const pin = regenerated.admin.pin as string
+      hubs.spinUp()
       hubs.shutDown()
 
       const another = hubs.spinUp()
@@ -313,7 +312,7 @@ describe('hub restarts and crashes', () => {
       expect(another.admin).toEqual(NO_CHANGE)
       expect(
         another.access.createPairing(
-          { pin, name: 'X', type: 'register' },
+          { pin: adminPin, name: 'X', type: 'register' },
           another.access.authenticate(register.token),
         ),
       ).toMatchObject({

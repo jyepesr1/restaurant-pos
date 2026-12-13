@@ -144,7 +144,7 @@ describe('access with the real hub process', () => {
     expect(await close.json()).toMatchObject({ error: 'invalid_session' })
   })
 
-  it('with the key deleted: new authorization PIN and an alert on startup; the password and the device still work', async () => {
+  it('with the key deleted: the PINs do not depend on it, so nothing is regenerated or alerted', async () => {
     const env = await environment()
     hub = await startHub(env)
     const initial = fileData()
@@ -158,19 +158,13 @@ describe('access with the real hub process', () => {
     rmSync(join(dataDir(), KEY_FILE))
 
     hub = await startHub({ ...env, PORT: String(await freePort()) })
-    // The alert goes through another stream than the ready line: it may arrive just after.
-    const end = Date.now() + 5_000
-    while (!/The PIN key is missing/.test(hub.output()) && Date.now() < end)
-      await new Promise((r) => setTimeout(r, 10))
-    expect(hub.output()).toMatch(/The PIN key is missing/)
-    const newer = fileData()
-    expect(newer.pin).toMatch(/^\d{4}$/)
-    // The password does not depend on that key: it is not changed or shown again.
-    expect(newer.password).toBeUndefined()
     expect(existsSync(join(dataDir(), KEY_FILE))).toBe(true)
+    // No new PIN or password to show: the admin's file is not written again.
+    expect(existsSync(pinPath())).toBe(false)
     const another = await signIn(hub, { user: initial.user, password: initial.password }, token)
     expect(another.status).toBe(201)
     expect(((await another.json()) as { user: { role: string } }).user.role).toBe('Administrador')
+    expect(hub.output()).not.toMatch(/The PIN key is missing/)
   })
 
   it('a corrupted key stops startup with a clear message', async () => {

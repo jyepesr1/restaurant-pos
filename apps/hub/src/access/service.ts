@@ -22,13 +22,15 @@ import {
   isValidPassword,
   isWellFormedPin,
   newPairingCode,
+  newPinSalt,
   newSecret,
   normalizeUsername,
   PASSWORD_COST,
   PASSWORD_MAX_LENGTH,
   passwordHash,
   passwordMatches,
-  pinHash,
+  pinFromLegacyHash,
+  pinVerifier,
   sameHash,
   secretHash,
   sessionSecretFor,
@@ -167,6 +169,10 @@ export class AccessService implements AccessControl {
   private readonly onRevoke: AccessOptions['onRevoke']
   private readonly keyFrom: number
   private readonly passwordCost: number
+  /** The restaurant's PIN salt (`restaurants.pin_salt`, task 1.12). */
+  private readonly pinSalt: string
+  /** Each PIN's verifier, once computed (the salt does not change while the service lives). */
+  private readonly pinVerifiers = new Map<string, string>()
   /**
    * Something to compare against when the user does not exist or is archived, with the same cost as
    * a real password: so it takes the same time and does not reveal which users exist.
@@ -184,6 +190,75 @@ export class AccessService implements AccessControl {
     this.onRevoke = o.onRevoke
     this.keyFrom = o.keyFrom ? Date.parse(o.keyFrom) : 0
     this.passwordCost = o.passwordCost ?? PASSWORD_COST
+    this.pinSalt = this.ensurePinSalt()
+    this.upgradePins()
+  }
+
+  /** The restaurant's PIN salt; created the first time (a hub from before task 1.12 has none). */
+  private ensurePinSalt(): string {
+    const row = this.db
+      .prepare('SELECT pin_salt FROM restaurants WHERE id = ?')
+      .get(this.restaurantId)
+    if (typeof row?.pin_salt === 'string' && row.pin_salt) return row.pin_salt
+    const salt = newPinSalt()
+    this.db
+      .prepare('UPDATE restaurants SET pin_salt = ? WHERE id = ? AND pin_salt IS NULL')
+      .run(salt, this.restaurantId)
+    const saved = this.db
+      .prepare('SELECT pin_salt FROM restaurants WHERE id = ?')
+      .get(this.restaurantId)
+    return typeof saved?.pin_salt === 'string' && saved.pin_salt ? saved.pin_salt : salt
+  }
+
+  /**
+   * Converts the PINs still stored as the old HMAC (before task 1.12) into verifiers: with the hub
+   * key each PIN is found among the 10 000 possible ones. A hash this key does not open (the key was
+   * lost) stays as it was: that PIN already did not work.
+   */
+  private upgradePins() {
+    const old = this.db
+      .prepare(
+        "SELECT user_id, pin_hash FROM user_credentials WHERE restaurant_id = ? AND pin_hash NOT LIKE 'scrypt$%'",
+      )
+      .all(this.restaurantId)
+    if (old.length === 0) return
+    const update = this.db.prepare(
+      'UPDATE user_credentials SET pin_hash = ? WHERE restaurant_id = ? AND user_id = ?',
+    )
+    inTransaction(this.db, () => {
+      for (const row of old) {
+        const pin = pinFromLegacyHash(this.key, this.restaurantId, String(row.pin_hash))
+        if (pin) update.run(this.pinOf(pin), this.restaurantId, String(row.user_id))
+      }
+    })
+  }
+
+  /** What is stored for a PIN in this restaurant (its verifier): for the tests. */
+  pinFingerprint(pin: string): string {
+    return this.pinOf(pin)
+  }
+
+  /**
+   * How a PIN is stored and looked up: its verifier with the restaurant's salt. scrypt blocks the
+   * hub for some tens of milliseconds, so each PIN's verifier is computed once per process (there
+   * are only 10 000 PINs): the waiters' sign-ins at rush hour do not stall the sync or the printing.
+   */
+  private pinOf(pin: string): string {
+    let verifier = this.pinVerifiers.get(pin)
+    if (verifier === undefined) {
+      verifier = pinVerifier(this.pinSalt, this.restaurantId, pin, this.passwordCost)
+      this.pinVerifiers.set(pin, verifier)
+    }
+    return verifier
+  }
+
+  /** How many stored PINs are still the old HMAC that this key could not convert. */
+  unconvertedPins(): number {
+    return this.db
+      .prepare(
+        "SELECT user_id FROM user_credentials WHERE restaurant_id = ? AND pin_hash NOT LIKE 'scrypt$%'",
+      )
+      .all(this.restaurantId).length
   }
 
   // ── Devices ──────────────────────────────────────────────────────────
@@ -758,7 +833,7 @@ export class AccessService implements AccessControl {
         `INSERT INTO user_credentials (user_id, restaurant_id, pin_hash, pin_generated_at)
          VALUES (?, ?, ?, ?)`,
       )
-      .run(userId, this.restaurantId, pinHash(this.key, this.restaurantId, pin), now)
+      .run(userId, this.restaurantId, this.pinOf(pin), now)
     if (data.user !== undefined && data.password !== undefined)
       this.setPassword(userId, data.user, data.password)
     return { userId, pin }
@@ -840,7 +915,7 @@ export class AccessService implements AccessControl {
           `UPDATE user_credentials SET pin_hash = ?, pin_generated_at = ?
            WHERE restaurant_id = ? AND user_id = ?`,
         )
-        .run(pinHash(this.key, this.restaurantId, pin), now, this.restaurantId, userId)
+        .run(this.pinOf(pin), now, this.restaurantId, userId)
       if (Number(change.changes) === 0) throw new Error('Ese usuario no tiene credencial')
       this.closeSessions('user_id = ?', userId, now)
       return pin
@@ -947,7 +1022,7 @@ export class AccessService implements AccessControl {
          JOIN roles r ON r.id = u.role_id
          WHERE c.restaurant_id = ? AND c.pin_hash = ? AND c.current = 1`,
       )
-      .get(this.restaurantId, pinHash(this.key, this.restaurantId, pin))
+      .get(this.restaurantId, this.pinOf(pin))
     return f ? { id: String(f.id), name: String(f.name), role: String(f.role) } : undefined
   }
 
@@ -1092,7 +1167,7 @@ export class AccessService implements AccessControl {
         .prepare(
           'SELECT 1 FROM user_credentials WHERE restaurant_id = ? AND pin_hash = ? AND current = 1',
         )
-        .get(this.restaurantId, pinHash(this.key, this.restaurantId, pin))
+        .get(this.restaurantId, this.pinOf(pin))
       if (!taken) return pin
     }
     throw new DataError('No quedan PIN libres: archiva usuarios que ya no trabajen')

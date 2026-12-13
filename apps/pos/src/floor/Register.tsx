@@ -19,7 +19,13 @@ import { Group, Option } from '../ui/Options'
 import { navigate } from '../ui/route'
 import { SidePanel } from '../ui/SidePanel'
 import { useNotify } from '../ui/toasts'
-import { type CheckoutRules, methodName, registerReconciliation, rulesOf } from './checks'
+import {
+  type CheckoutRules,
+  methodName,
+  registerReconciliation,
+  rulesOf,
+  type VisibleShift,
+} from './checks'
 import { pendingOnClose } from './cloud'
 import { floor, useFloor, useLocalView } from './context'
 import { FloorFrame } from './FloorFrame'
@@ -193,6 +199,15 @@ export function Register() {
       if (back?.startsWith('/check?')) navigate(back)
     })
 
+  // Another register's shift goes on here (task 1.12): the hub only accepts it if that register is
+  // no longer in use (the register PC was replaced, or the device was withdrawn).
+  const take = (other: VisibleShift) =>
+    act(async () => {
+      await floor.takeShift(other.id, other.registerId)
+      setClosed(null)
+      notify('Seguiste el turno en esta caja')
+    })
+
   const noNetwork = !online && (
     <p className="rounded-xl bg-alert-soft p-3 text-alert-text">{NO_NETWORK}</p>
   )
@@ -298,6 +313,30 @@ export function Register() {
         ) : (
           <>
             {closed && <Result reconciliation={closed} rules={rules} />}
+            {canClose &&
+              view.otherShifts.map((other) => (
+                <section
+                  key={other.id}
+                  className="flex flex-col gap-3 rounded-2xl border border-divider bg-surface p-4 shadow-float"
+                >
+                  <h2 className="text-lg font-semibold">{`Hay un turno abierto desde ${when(other.openedAt)}`}</h2>
+                  <p className="figures text-muted">{`Base: ${pesos(other.base)}`}</p>
+                  <p>
+                    Se abrió en otra caja. Si esa caja era del PC de caja anterior o ya no se usa,
+                    sigue el turno aquí: cobras y cierras con lo que ya tiene, sin abrir uno nuevo.
+                  </p>
+                  {noNetwork}
+                  <Button
+                    variant="main"
+                    large
+                    icon="bill"
+                    disabled={taken || !online}
+                    onClick={() => take(other)}
+                  >
+                    Seguir este turno aquí
+                  </Button>
+                </section>
+              ))}
             {!canOpen ? (
               <p className="rounded-2xl bg-progress-soft p-4 text-progress-text">
                 La caja está cerrada. Pídele a quien tenga el permiso que la abra.

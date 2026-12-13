@@ -45,7 +45,7 @@ Orden aprobado por el dueño el 24-oct-2026.
 | 1.11d | Acciones a distancia desde el panel: agotar un producto, autorizar anulaciones, descuentos y cortesías, y cerrar sesiones o bloquear un usuario | ⏳ |
 | 1.11b | Carta, configuración y personal editados en la nube (también desde el panel) y bajando al hub | ⏳ |
 | 1.7b | Dinero de eventos guardados como conflicto: aviso al cajero, renglón aparte en el cierre, alerta en el panel y veredicto guardado por el hub | ✅ (nube publicada el 4-nov-2026; falta actualizar el hub) |
-| 1.12 | PC de caja desde la nube ([ADR-018](DECISIONES.md#adr-018--los-datos-de-cada-restaurante-viven-en-la-nube-un-pc-de-caja-nuevo-se-instala-entrando-con-la-cuenta)): todos los datos del restaurante en la nube (carta, plano, configuración, impresoras, datáfonos, personal, roles y PIN protegidos); quien administra entra con su correo; al instalar el hub e iniciar sesión baja todo, incluidos pedidos y caja abiertos. **Va antes de instalar el piloto** | ⏳ |
+| 1.12 | PC de caja desde la nube ([ADR-018](DECISIONES.md#adr-018--los-datos-de-cada-restaurante-viven-en-la-nube-un-pc-de-caja-nuevo-se-instala-entrando-con-la-cuenta)): todos los datos del restaurante en la nube (carta, plano, configuración, impresoras, datáfonos, personal, roles y PIN protegidos); quien administra entra con su correo; al instalar el hub e iniciar sesión baja todo, incluidos pedidos y caja abiertos. **Va antes de instalar el piloto** | ✅ (falta publicar) |
 | 1.13 | Hub en el PC de caja (Windows): instalador, servicio, impresora USB y cajón | ✅ (falta probarlo en el PC piloto) |
 | 1.14 | Prueba de aceptación: servicio de 2 horas con un corte de internet y la sincronización al volver (y la e2e de la Fase 0) | ⏳ |
 
@@ -222,14 +222,78 @@ pnpm --filter @pos/app build && pnpm --filter @pos/hub start
 7. Toca **Enviar**. Debe salir **una comanda «CAMBIO · COCINA»** con la Polpette y su nota nueva, y **una «CAMBIO · BARRA»** con el Aperol, las dos con «NOTA DEL PEDIDO: alérgico al maní».
 8. Anula el Aperol (tócalo → **Anular**): la comanda «ANULAR» sale **de inmediato**, sin esperar a Enviar.
 
+### 1.12 — PC de caja desde la nube ✅
+
+Decisiones del dueño (13-dic-2026), detalladas en [ADR-018, «Cómo quedó»](DECISIONES.md#adr-018--los-datos-de-cada-restaurante-viven-en-la-nube-un-pc-de-caja-nuevo-se-instala-entrando-con-la-cuenta):
+- la primera cuenta de un restaurante la crea Faro, con una contraseña temporal;
+- la contraseña olvidada también la restablece Faro;
+- la contraseña de la cuenta y la del usuario de la caja van separadas;
+- un PC nuevo solo baja lo que la operación necesita sin internet; los reportes viejos se ven en el panel.
+
+**Qué trae:**
+- **Cuentas con correo** en la nube (migración 3): `admin account <correo> "<nombre>" [restaurante]`, `admin reset-password <correo>` y `admin new-restaurant "<nombre>"`. Entrar con la cuenta tiene la misma espera creciente que el panel ante fallos.
+- **Copia completa de la sede** en la nube: el hub sube la instantánea `copy` cada vez que cambia algo. Lleva la carta con su historial, el plano, la configuración, las estaciones, las impresoras, los datáfonos, el personal y los roles, con PIN y contraseñas solo como verificadores. En **Copia en la nube**, la caja dice si ya está arriba: «Datos para un PC nuevo: Sí…».
+- **PIN que sirven en otro PC:** se guardan con un verificador scrypt y una sal por restaurante, ya no con la clave del PC. Los de antes se convierten solos al arrancar. Perder `pin-key` ya no invalida los PIN.
+- **Instalar entrando con la cuenta:** el servicio de Windows arranca en modo instalación (`FARO_SETUP=cloud`) mientras no haya restaurante. La caja pide correo y contraseña, la contraseña nueva si es temporal, el restaurante y la sede, y confirma si reemplaza al PC actual. Después baja la copia y los eventos de los pedidos abiertos, del turno de caja abierto, de ayer y de hoy, en una sola transacción, y muestra el resumen. Solo atiende desde el propio PC.
+- **El PC anterior queda revocado.** El nuevo sigue la secuencia donde la nube la tenía, así que la subida continúa sin huecos.
+- **Si se corta a mitad**, al abrir de nuevo sale «Seguir bajando los datos», sin volver a entrar.
+- **Restaurante sin datos:** el PC empieza vacío. Quien entra queda de administrador de la caja, con un usuario sacado de su correo, la misma contraseña de la cuenta y un PIN nuevo que se muestra una vez.
+- **El turno de caja abierto sigue en la caja nueva** (decisión del dueño, 13-dic-2026): en **Caja**, «Hay un turno abierto desde…» → **Seguir este turno aquí** (evento `ShiftRegisterChanged`, permiso de cerrar caja). El hub lo acepta solo si la caja anterior ya no está en uso. Sirve también para una tableta de caja dañada: se retira en **Personal y roles → Equipos** y la nueva sigue el turno.
+- **La bajada se completa:** un turno tocado en los días que bajan trae los días desde su apertura, y un pedido tocado baja entero (un pago anulado hoy que se cobró antes, una cuenta reabierta). Los reportes desde `history_from` dan lo mismo que en el PC viejo.
+- **Impresoras:** al terminar se prueba cada impresora de red, y las que no responden salen en el resumen.
+- **Reportes:** si el período empieza antes de lo que el PC bajó, la pantalla avisa que esos días están en el panel.
+- **El instalador ya no ofrece «Traer los datos de otro PC de caja»** y no muestra la contraseña del administrador. «Nueva contraseña del administrador» no hace nada en un PC todavía sin instalar.
+- **Arreglo del instalador (visto en el PC piloto con la 0.12):** decía «Faro quedó instalado pero no responde todavía» aunque Faro ya corría. Preguntaba a `localhost`, que en Windows intenta IPv6 primero, y el hub solo escucha en IPv4; además esperaba solo 60 s. Ahora pregunta a `127.0.0.1` (también el ícono de Faro), espera unos 3 minutos y, si aún no responde, dice con calma que Faro sigue arrancando y que lo abra en un rato con el ícono.
+- Versión de la app: 0.13.
+
+**Revisado por** `revisor-codigo`, `qa-pruebas` (66 pruebas nuevas: cortes en cada paso, procesos matados a mitad de la importación, reconstrucción de pedidos y turno, la copia del piloto), `revisor-ux` y `auditor-dinero`. Se corrigió:
+- el turno de caja que quedaba sin dueño;
+- la bajada que dejaba pagos y cierres incompletos;
+- el trigger de secuencia que impedía importar con huecos;
+- un corte justo al registrarse en la nube, que dejaba el PC sin poder instalarse;
+- un restaurante nuevo a medio crear;
+- el ticket usable dos veces;
+- las sesiones vigentes tras restablecer la contraseña;
+- el DNS rebinding;
+- un día inexistente en `from_day`;
+- un evento bajado reenviado con otros datos;
+- el foco y los textos de la instalación.
+
+**Queda pendiente:**
+- **Las fotos de la carta** no suben a la nube: en un PC nuevo los productos quedan sin foto (tarea 1.11c-3).
+- **La cocina (KDS) y los celulares** tienen que volver a entrar en el PC nuevo: sus credenciales eran del PC viejo.
+- **Reportes viejos desde la caja por internet:** hoy se ven en el panel del dueño; la caja solo avisa.
+- **Editar la carta y el personal en la nube** (tarea 1.11b). Hoy los edita el hub y sube la copia; con una caja por sede alcanza.
+- **El código de un solo uso** de la tarea 1.10 sigue sirviendo para reconectar un PC revocado. Si ese PC vuelve a una sede que ya tiene otro PC activo, la nube los acepta a los dos: falta impedirlo.
+- **Lo que el PC viejo no alcanzó a subir** antes del reemplazo no llega al nuevo. La pantalla de reemplazo lo advierte.
+- **Enlace por correo** para recuperar la contraseña de la cuenta, cuando haya dominio propio y envío de correos.
+- **La cuenta todavía no entra al panel del dueño:** el panel sigue con los usuarios del local.
+- **La copia crece con el historial de la carta** (`catalog_changes`). Si pasa de 4 MB, deja de subir y la caja dice «Datos para un PC nuevo: Todavía no». Más adelante hay que recortar ese historial o subir la copia en partes.
+- **Bajar los eventos en un Worker:** cada página recalcula la lista completa. Para el piloto alcanza; con miles de eventos conviene paginar en SQL.
+- **`admin account` sobre un vínculo anulado** lo reactiva, pero la consola dice «ya administraba».
+- **Riesgos aceptados** (ADR-018, «Cómo quedó»): los verificadores de PIN se pueden adivinar, y en un restaurante nuevo la contraseña del administrador es la de la cuenta.
+
+**Cómo probarlo** (pasos completos en [PUESTA_EN_MARCHA.md §1](PUESTA_EN_MARCHA.md#1-instalar-faro-en-el-pc-de-caja-una-sola-vez)):
+
+1. En el Mac, con la versión nueva: `pnpm --filter @pos/app build && pnpm --filter @pos/hub start`. Debe decir «Database updated to version 3.».
+2. En la caja, como administrador, **Copia en la nube**: «Nube al día» y «Datos para un PC nuevo: Sí…». Cierra Faro en el Mac.
+3. Crea tu cuenta: `CLOUD_URL=https://faro-api.johanyepes.workers.dev pnpm --filter @pos/cloud admin account tu@correo.com "Tu nombre"`. Anota la contraseña temporal.
+4. En el PC de Windows, instala `Faro-PC-de-caja-0.13.exe` (sin página de datos). Al terminar sale «Ahora abre Faro en este PC y entra con el correo…».
+5. Faro abre **«Instalar este PC de caja»**: correo y contraseña temporal → **«Pon tu contraseña»** → La Spritzzería, sede Envigado → **Instalar aquí** → **Reemplazar ese PC de caja**.
+6. Debe salir **«Listo»** con 98 productos, 25 mesas, 6 personas y 2 impresoras. Si una impresora no responde, también sale.
+7. **Entrar** → entra con tu usuario y contraseña de la caja de siempre. Un mesero entra con su PIN de siempre desde su celular (con la dirección nueva).
+8. En **Reportes**, elige un período que empiece antes del que dice el resumen: arriba sale el aviso «Estos totales solo cuentan desde el…».
+9. **Con la caja abierta en el Mac** antes del cambio: en **Caja** del PC nuevo sale «Hay un turno abierto desde…» → **Seguir este turno aquí**. Cobra una mesa y cierra la caja: el esperado incluye lo cobrado en el Mac.
+10. Abre otro pedido en la caja nueva: en el panel del dueño aparece en segundos.
+
 ### 1.13 — Hub en el PC de caja (Windows) ✅
 
 Decisiones del dueño (8-nov-2026): el PC del piloto es Windows 11; las versiones nuevas se instalan a mano con el instalador nuevo; el instalador va **sin firma digital** por ahora; los datos del Mac se traen al PC de Windows; la impresora USB de la caja imprime precuentas y el cierre Z y abre el cajón al cobrar en efectivo. Diseño en [ADR-003](DECISIONES.md#adr-003--el-hub-es-un-servicio-de-windows-en-el-pc-de-caja).
 
 **Qué trae:**
 - **Instalador `Faro-PC-de-caja-<versión>.exe`** (`pnpm --filter @pos/hub installer`, armado en el Mac con NSIS): deja Faro como **servicio de Windows** que arranca solo con el PC, sin ventana, y se reinicia si se cae. Instalar encima es la actualización: conserva los datos.
-- **Datos de otro PC de caja:** en una instalación nueva, el instalador pregunta si se empieza de cero o se trae la carpeta `data` de otro equipo (la base, la llave de los PIN, la identidad del hub, la conexión a la nube y las fotos; nunca los archivos con PIN o contraseñas).
-- **Primera vez:** el instalador muestra una sola vez el usuario y la contraseña del administrador y borra el archivo.
+- ~~**Datos de otro PC de caja**~~ (traer la carpeta `data` en una memoria): reemplazado en la 1.12 por instalar entrando con la cuenta de Faro.
+- ~~**Primera vez:** el instalador muestra una sola vez el usuario y la contraseña del administrador~~: desde la 1.12 el PC baja su restaurante de la nube y no crea un administrador local.
 - **La caja** abre Faro en su propia ventana de Edge (ícono en el escritorio y, si se elige, al iniciar sesión). **«Nueva contraseña del administrador»** y **«Registros de Faro»** en el menú Inicio.
 - **El PC no se duerme** con corriente (opcional, marcado) y el **firewall** deja entrar a los celulares solo desde la red local.
 - **«Para conectar un celular»** en **Personal y roles → Equipos**: la dirección que antes salía en la ventana del hub.

@@ -4,6 +4,7 @@ import { applyMigrations, currentVersion } from './migrate'
 import { MIGRATIONS } from './migrations'
 import { openDatabase } from './node'
 import { insertIntoTable, insertVersioned, NOW, seed } from './testing/utils'
+import { ALL_VERSIONS } from './testing-versions'
 
 // `print_jobs` accepts the Z report (`report`, task 1.9) without losing rows.
 
@@ -44,7 +45,7 @@ describe('report print jobs', () => {
     const before = rows(db)
     expect(MIGRATIONS[0]?.name).toBe('initial')
     expect(applyMigrations(db)).toEqual([])
-    expect(currentVersion(db)).toBe(2)
+    expect(currentVersion(db)).toBe(ALL_VERSIONS.length)
     expect(rows(db)).toEqual(before)
   })
 

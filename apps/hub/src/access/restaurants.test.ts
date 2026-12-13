@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import { createAppServer } from '../server'
 import { ensureAdmin, ensureRoles } from './initial'
 import { insertVersioned, SYSTEM } from './records'
-import { pinHash } from './secrets'
 import { AccessService } from './service'
 import { setupAccess } from './setup'
 import { readStaff, StaffError, saveRole, saveStaffMember } from './staff'
@@ -211,7 +210,7 @@ describe('the same PIN in two restaurants', () => {
         .prepare(
           'SELECT 1 FROM user_credentials WHERE restaurant_id = ? AND pin_hash = ? AND current = 1',
         )
-        .get(restaurant, pinHash(KEY, restaurant, pin))
+        .get(restaurant, (restaurant === m.idA ? m.accessA : m.accessB).pinFingerprint(pin))
     for (let code = 4821; ; code++) {
       const pin = String(code)
       if (!held(m.idA, pin) && !held(m.idB, pin)) return pin
@@ -221,7 +220,7 @@ describe('the same PIN in two restaurants', () => {
   const setPin = (m: TwoRestaurants, restaurant: string, userId: string, pin: string) =>
     m.db
       .prepare('UPDATE user_credentials SET pin_hash = ? WHERE user_id = ?')
-      .run(pinHash(KEY, restaurant, pin), userId)
+      .run((restaurant === m.idA ? m.accessA : m.accessB).pinFingerprint(pin), userId)
 
   /** Forces two people from different restaurants to have the same 4 digits. */
   function samePin() {
@@ -236,7 +235,7 @@ describe('the same PIN in two restaurants', () => {
 
   it("the PIN leads to the person of that restaurant, and one's fingerprint is not the other's", () => {
     const m = samePin()
-    expect(pinHash(KEY, m.idA, m.pin)).not.toBe(pinHash(KEY, m.idB, m.pin))
+    expect(m.accessA.pinFingerprint(m.pin)).not.toBe(m.accessB.pinFingerprint(m.pin))
     expect(m.accessA.signIn({ pin: m.pin }, null, '10.0.1.1')).toMatchObject({
       ok: true,
       user: { name: 'Mesera A' },

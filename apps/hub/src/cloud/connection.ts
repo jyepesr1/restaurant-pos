@@ -1,9 +1,14 @@
 import { newId } from '@pos/core'
 import type { SqliteDatabase } from '@pos/db'
-import type { CloudStatus } from '@pos/sync'
+import { type CloudStatus, fingerprint } from '@pos/sync'
 import { SqliteStore } from '@pos/sync/sqlite'
 import { type CloudLink, readLink, saveLink } from './link'
-import { type Snapshots, SnapshotUploader, type SnapshotUploaderOptions } from './snapshots'
+import {
+  readAccepted,
+  type Snapshots,
+  SnapshotUploader,
+  type SnapshotUploaderOptions,
+} from './snapshots'
 import { CloudUploader, REQUEST_TIMEOUT_MS, type UploaderOptions } from './uploader'
 
 // This register PC with the cloud (task 1.11): registering it with the single-use code the
@@ -148,6 +153,17 @@ export class CloudConnection {
 
   status(): CloudStatus {
     return this.uploader.current()
+  }
+
+  /**
+   * Whether the cloud has this location's copy as it is now (task 1.12): then a new register PC can
+   * be installed from it. null if this PC does not upload snapshots.
+   */
+  copyUploaded(): boolean | null {
+    if (!this.o.snapshots) return null
+    const hubId = this.link?.hubId
+    if (!hubId || !this.link?.credential) return false
+    return readAccepted(this.o.dataDir, hubId).copy === fingerprint(this.o.snapshots().copy)
   }
 
   private writeConfirmed(sequence: number) {

@@ -39,7 +39,8 @@ const ROUTES_WITH_BODY: Route[] = [
     httpMethod: 'POST',
     route: '/v1/admin/restaurants',
     token: () => ADMIN,
-    valid: () => ({ id: newId(), name: 'R' }),
+    // Without an id it is a new restaurant (task 1.12): only the name is required.
+    valid: () => ({ name: 'R' }),
   },
   {
     name: 'create code',

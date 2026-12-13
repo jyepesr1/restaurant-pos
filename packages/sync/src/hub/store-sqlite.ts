@@ -39,6 +39,11 @@ function toEvent(f: Row): OrderEvent {
   } as OrderEvent
 }
 
+/** Local counter: the sequence a hub installed from the cloud goes on from (task 1.12). */
+export const SEQUENCE_START = 'sequence_start'
+
+export { IMPORTED_FINGERPRINT } from './store'
+
 /** Hub store over the `@pos/db` tables (events, event_aggregates, rejected_events, conflicts). */
 export class SqliteStore implements HubStore {
   private readonly db: SqliteDatabase
@@ -53,10 +58,20 @@ export class SqliteStore implements HubStore {
     return inTransaction(this.db, job)
   }
 
+  /**
+   * The last sequence given. A hub installed from the cloud (task 1.12) goes on from where the
+   * location's previous PC left off (`counters.sequence_start`), even if it did not download that
+   * event: the cloud takes its events only right after that one.
+   */
   maxSequence(): number {
     const row = this.db
-      .prepare('SELECT max(sequence) AS m FROM events WHERE restaurant_id = ?')
-      .get(this.restaurantId)
+      .prepare(
+        `SELECT max(
+           coalesce((SELECT max(sequence) FROM events WHERE restaurant_id = ?), 0),
+           coalesce((SELECT value FROM counters WHERE restaurant_id = ? AND name = ?), 0)
+         ) AS m`,
+      )
+      .get(this.restaurantId, this.restaurantId, SEQUENCE_START)
     return Number(row?.m ?? 0)
   }
 

@@ -17,8 +17,8 @@ import { appVersion, DOWNLOADS } from './build'
 import { bundleHub } from './bundle'
 
 // The installed hub runs from a bundle, not from the TypeScript sources: these tests build it and
-// start it as the Windows service does (DATA_DIR, APP_DIR, no window), so a dependency that does
-// not survive bundling fails here and not on the register PC.
+// start it as the Windows service does (DATA_DIR, APP_DIR, FARO_SETUP, no window), so a
+// dependency that does not survive bundling fails here and not on the register PC.
 
 const here = (path: string) => fileURLToPath(new URL(`./${path}`, import.meta.url))
 const read = (path: string) => readFileSync(here(path), 'utf8')
@@ -60,14 +60,14 @@ describe('installer files', () => {
     expect(read('../src/main.ts')).toContain('const DEFAULT_PORT = 4000')
     expect(nsis).toContain('!define PORT "4000"')
     expect(read('tools/reset-admin.cmd')).toContain('set "DATA_DIR=%ProgramData%\\Faro\\data"')
+    // A new register PC waits for the Faro account instead of creating a local restaurant.
+    expect(service).toContain('<env name="FARO_SETUP" value="cloud"/>')
   })
 
-  it('never copies the sign-in files of the other register PC', () => {
-    const copies = read('faro.nsi')
-      .split('\n')
-      .filter((line) => line.includes('CopyFiles'))
-    expect(copies.length).toBeGreaterThan(0)
-    for (const line of copies) expect(line).not.toMatch(/pines|admin-pin|\$ImportDir\\\*/)
+  it('copies no data folder from another register PC: a new one downloads it from the cloud', () => {
+    const nsis = read('faro.nsi')
+    expect(nsis.split('\n').filter((line) => line.includes('CopyFiles'))).toEqual([])
+    expect(nsis).not.toMatch(/\$ImportDir|Traer los datos/)
   })
 })
 
@@ -88,20 +88,26 @@ describe('bundled hub', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  const environment = (port: number) => ({
+  /** What the Windows service sets (`faro-hub.xml`), on a data folder of its own. */
+  const service = (data: string, port: number) => ({
     ...process.env,
-    DATA_DIR: join(dir, 'data'),
+    DATA_DIR: join(dir, data),
     APP_DIR: join(dir, 'app'),
+    NODE_ENV: 'production',
+    FARO_SETUP: 'cloud',
     PORT: String(port),
     CLOUD_URL: '',
   })
+  /** Development and the other tests: no FARO_SETUP, so an empty folder gets a local restaurant. */
+  const local = (data: string, port: number) => ({ ...service(data, port), FARO_SETUP: '' })
 
-  it('starts like the service, serves the app and stops cleanly', async () => {
-    const port = await freePort()
+  /** Starts `hub.mjs` and waits for its health check to answer. */
+  async function startBundled(env: NodeJS.ProcessEnv, port: number) {
+    output = ''
     hub = spawn(
       process.execPath,
       ['--disable-warning=ExperimentalWarning', join(dir, 'hub/hub.mjs')],
-      { env: environment(port), stdio: ['ignore', 'pipe', 'pipe'] },
+      { env, stdio: ['ignore', 'pipe', 'pipe'] },
     )
     hub.stdout?.on('data', (chunk) => {
       output += String(chunk)
@@ -110,26 +116,48 @@ describe('bundled hub', () => {
       output += String(chunk)
     })
     const exited = new Promise<number | null>((resolve) => hub?.once('exit', resolve))
-
     let health: Response | null = null
     for (let i = 0; i < 100 && !health; i++) {
       health = await fetch(`http://127.0.0.1:${port}/api/health`).catch(() => null)
       if (!health) await new Promise((r) => setTimeout(r, 200))
     }
     expect(health?.status, output).toBe(200)
-    expect(await health?.json()).toMatchObject({ status: 'ok', service: 'hub' })
-    expect(await (await fetch(`http://127.0.0.1:${port}/`)).text()).toContain('<title>Faro</title>')
+    return { health: health as Response, exited }
+  }
 
-    // With no window, the new admin's details go to a file the installer shows and deletes.
-    for (let i = 0; i < 50 && !output.includes('Hub running'); i++)
-      await new Promise((r) => setTimeout(r, 100))
-    expect(existsSync(join(dir, 'data/admin-pin.txt')), output).toBe(true)
-    expect(output).not.toMatch(/Password:/)
-
-    // WinSW stops the service with Ctrl+C, which Node receives as SIGINT.
-    hub.kill('SIGINT')
+  /** WinSW stops the service with Ctrl+C, which Node receives as SIGINT. */
+  async function stop(exited: Promise<number | null>) {
+    hub?.kill('SIGINT')
     expect(await exited, output).toBe(0)
     hub = null
+  }
+
+  it('starts like the service on a new PC: serves the app and the installation screen, and stops cleanly', async () => {
+    const port = await freePort()
+    const { health, exited } = await startBundled(service('data-new', port), port)
+    expect(await health.json()).toMatchObject({ status: 'setup', service: 'hub' })
+    expect(await (await fetch(`http://127.0.0.1:${port}/`)).text()).toContain('<title>Faro</title>')
+    expect(await (await fetch(`http://127.0.0.1:${port}/api/setup`)).json()).toMatchObject({
+      state: 'setup',
+      local: true,
+    })
+    // No local restaurant, so no admin and no sign-in file: the owner signs in with their Faro
+    // account.
+    expect(existsSync(join(dir, 'data-new/admin-pin.txt')), output).toBe(false)
+    expect(output).not.toMatch(/Password:/)
+    await stop(exited)
+  }, 60_000)
+
+  it('without FARO_SETUP (development) an empty folder still gets a local admin, in a file', async () => {
+    const port = await freePort()
+    const { health, exited } = await startBundled(local('data', port), port)
+    expect(await health.json()).toMatchObject({ status: 'ok', service: 'hub' })
+    for (let i = 0; i < 50 && !output.includes('Hub running'); i++)
+      await new Promise((r) => setTimeout(r, 100))
+    // With no window, the new admin's details go to a file, never to the log.
+    expect(existsSync(join(dir, 'data/admin-pin.txt')), output).toBe(true)
+    expect(output).not.toMatch(/Password:/)
+    await stop(exited)
   }, 60_000)
 
   it('gives the admin a new password with the hub stopped', () => {
@@ -137,7 +165,7 @@ describe('bundled hub', () => {
     const result = spawnSync(
       process.execPath,
       ['--disable-warning=ExperimentalWarning', join(dir, 'hub/reset.mjs')],
-      { env: environment(1), encoding: 'utf8' },
+      { env: local('data', 1), encoding: 'utf8' },
     )
     expect(result.status, result.stderr).toBe(0)
     const created = readdirSync(join(dir, 'data')).filter((f) => !before.includes(f))

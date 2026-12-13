@@ -52,3 +52,31 @@ export function normalizeUsername(user: string): string | null {
     .toLowerCase()
   return /^[a-z0-9._-]{3,40}$/.test(u) ? u : null
 }
+
+/** The cost of the verifiers the cloud creates (account passwords): the hub's (2^15). */
+export const PASSWORD_COST = 15
+export const PASSWORD_MIN_LENGTH = 8
+export const PASSWORD_MAX_LENGTH = 200
+
+/** Length is counted as stored (NFC), as in the hub. */
+export const isValidPassword = (c: string) => {
+  const n = c.normalize('NFC').length
+  return n >= PASSWORD_MIN_LENGTH && n <= PASSWORD_MAX_LENGTH
+}
+
+/** A new verifier in the hub's format (`scrypt$cost$r$p$salt$hash`), with a random salt. */
+export async function passwordHash(password: string, cost = PASSWORD_COST): Promise<string> {
+  const salt = Buffer.from(crypto.getRandomValues(new Uint8Array(16)))
+  const key = await derive(password, salt, 32, cost)
+  return ['scrypt', cost, 8, 1, salt.toString('base64url'), key.toString('base64url')].join('$')
+}
+
+/** No look-alike letters: a temporary password is read aloud or copied by hand. */
+const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789'
+
+/** Three groups of four (`k7mp-x9rt-4hwa`), as the hub's first admin password. */
+export function temporaryPassword(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(12))
+  const letters = [...bytes].map((b) => ALPHABET[b % ALPHABET.length]).join('')
+  return `${letters.slice(0, 4)}-${letters.slice(4, 8)}-${letters.slice(8)}`
+}

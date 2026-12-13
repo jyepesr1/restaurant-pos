@@ -20,8 +20,9 @@ import { bundleHub, ENTRIES } from './bundle'
 
 // Checks on the files of the Windows installer that cannot run on this machine (task 1.13):
 // `faro.nsi`, `faro-hub.xml` and `tools/reset-admin.cmd`. They catch the mistakes that only show
-// on a customer's PC: a folder resolved for the wrong user, the sign-in files of another PC
-// copied, the firewall opened to the internet, the data deleted by the uninstaller.
+// on a customer's PC: a folder resolved for the wrong user, files of another PC copied by hand
+// (since task 1.12 a new register PC gets its data from the cloud), the firewall opened to the
+// internet, the data deleted by the uninstaller.
 
 const here = (path: string) => fileURLToPath(new URL(`./${path}`, import.meta.url))
 const read = (path: string) => readFileSync(here(path), 'utf8')
@@ -91,7 +92,7 @@ describe('faro.nsi: folders and permissions', () => {
     expect(nsi).toContain('$APPDATA\\Faro\\logs')
   })
 
-  it('restricts the data folder to SYSTEM and administrators by SID, before copying data in', () => {
+  it('restricts the data folder to SYSTEM and administrators by SID, before the hub can write to it', () => {
     const icacls = at(/icacls "\$Data"/)
     expect(icacls).toBeGreaterThanOrEqual(0)
     const text = lines[icacls]?.text ?? ''
@@ -101,8 +102,8 @@ describe('faro.nsi: folders and permissions', () => {
     expect(text).toContain('*S-1-5-32-544')
     expect(text).not.toMatch(/Administrators|Everyone|Users|Authenticated/i)
     expect(text).not.toMatch(/\/grant(?!:r)/)
-    const firstCopy = at(/CopyFiles/)
-    expect(icacls).toBeLessThan(firstCopy)
+    // Before the service exists: the hub is what creates the database and the PIN key.
+    expect(icacls).toBeLessThan(at(/faro-hub\.exe" install/))
     // The folder exists before the permissions are applied to it.
     expect(at(/CreateDirectory "\$Data"/)).toBeLessThan(icacls)
   })
@@ -115,122 +116,90 @@ describe('faro.nsi: folders and permissions', () => {
   })
 })
 
-describe('faro.nsi: the data of another PC', () => {
-  const copies = lines.filter((l) => /CopyFiles/.test(l.text))
-
-  it('copies only an allow-list of files, never the sign-in files or the shared-memory file', () => {
-    const copied = copies.map((l) => /"\$ImportDir\\([^"]+)"/.exec(l.text)?.[1])
-    expect(copied.every(Boolean), 'every copy names one file or folder of $ImportDir').toBe(true)
-    expect([...new Set(copied)].sort()).toEqual(
-      [
-        'cloud-link.json',
-        'cloud-snapshots.json',
-        'hub-instance',
-        'photos\\*.*',
-        'pin-key',
-        'pos.sqlite',
-        'pos.sqlite-wal',
-      ].sort(),
-    )
-    for (const l of copies) {
-      expect(l.text).not.toMatch(/pines|admin-pin|reset-|-shm/)
-      // The destination is the data folder, never somewhere else.
-      expect(l.text).toMatch(/"\$Data(\\photos)?"\s*$/)
-      expect(l.text).toContain('/SILENT')
-    }
-    expect(nsi).not.toMatch(/\$ImportDir\\\*/)
+describe('faro.nsi: a new register PC gets its data from the cloud (task 1.12)', () => {
+  it('no longer offers to bring the data folder of another register PC', () => {
+    expect(nsi).not.toMatch(/ImportDir|RadioNew|RadioImport|DirField/)
+    expect(nsi).not.toMatch(/ImportPage|BrowseImport/)
+    expect(nsi).not.toContain('Traer los datos')
+    expect(nsi).not.toMatch(/^\s*Page custom/m)
+    expect(nsi).not.toContain('nsDialogs')
+    expect(nsi).not.toContain('SelectFolderDialog')
   })
 
-  it('only copies on a PC with no database yet, and only when a folder was chosen', () => {
-    const guard = at(/\$ImportDir != ""/)
-    expect(guard).toBeGreaterThanOrEqual(0)
-    expect(lines[guard + 1]?.text).toMatch(/\$\{AndIf\} \$FreshData == 1/)
-    expect(guard).toBeLessThan(at(/CopyFiles/))
-    // FreshData is decided before the program is copied and before anything creates the database.
+  it('copies nothing into the data folder: the hub creates or downloads everything in it', () => {
+    expect(lines.filter((l) => /CopyFiles|CopyFile\b|Rename /.test(l.text))).toEqual([])
+    // None of the files the old import page brought is named by the script any more.
+    for (const file of [
+      'pos.sqlite-wal',
+      'pin-key',
+      'hub-instance',
+      'cloud-link.json',
+      'cloud-snapshots.json',
+      'photos',
+      'pines',
+    ])
+      expect(
+        lines.filter((l) => l.text.includes(file)),
+        file,
+      ).toEqual([])
+  })
+
+  it('does not handle admin-pin.txt: there is no local admin to show on a new PC', () => {
+    // Only the uninstaller still deletes one an older version may have left (a silent install).
+    const uninstall = uninstallSection()
+    const mentions = lines.filter((l) => l.text.includes('admin-pin'))
+    expect(mentions.map((l) => l.text.trim())).toEqual([
+      'Delete "$APPDATA\\Faro\\data\\admin-pin.txt"',
+    ])
+    expect(uninstall).toContainEqual(mentions[0])
+    expect(nsi).not.toMatch(/ShowAdmin/)
+    expect(nsi).not.toContain('WordFunc')
+    expect(nsi).not.toContain('WordReplace')
+    expect(nsi).not.toMatch(/FileOpen|FileRead/)
+  })
+
+  it('decides whether the PC is new before the program is copied and before anything creates the database', () => {
     const fresh = at(/StrCpy \$FreshData 1/)
     expect(fresh).toBeGreaterThanOrEqual(0)
-    expect(fresh).toBeLessThan(at(/File \/r/))
-    expect(fresh).toBeLessThan(guard)
     expect(lines[fresh - 1]?.text).toContain('FileExists} "$Data\\pos.sqlite"')
+    expect(fresh).toBeLessThan(at(/File \/r/))
+    expect(fresh).toBeLessThan(at(/faro-hub\.exe" install/))
+    expect(fresh).toBeLessThan(at(/faro-hub\.exe" start/))
   })
 
-  it('refuses a folder without pos.sqlite and skips the question when there is a database', () => {
-    const page = block(/^Function ImportPage$/, /^FunctionEnd/)
-    expect(page[1]?.text).toContain('FileExists} "$Data\\pos.sqlite"')
-    expect(page[2]?.text.trim()).toBe('Abort')
-    const leave = block(/^Function ImportPageLeave/, /^FunctionEnd/)
-    expect(leave.some((l) => l.text.includes('FileExists} "$1\\pos.sqlite"'))).toBe(true)
+  it('only on a new PC, tells the person to open Faro and sign in with their Faro account', () => {
+    const messages = lines
+      .map((l, i) => ({ ...l, i }))
+      .filter((l) => /MessageBox/.test(l.text) && /cuenta de Faro/.test(l.text))
+    expect(messages).toHaveLength(1)
+    const message = messages[0] as (typeof messages)[number]
+    expect(message.text).toMatch(/correo/)
+    expect(message.text).toMatch(/contraseña/)
+    expect(message.text).toMatch(/abre Faro/)
+    // Informative, and a silent install (/S) does not wait on it.
+    expect(message.text).toContain('MB_ICONINFORMATION')
+    expect(message.text.trimEnd()).toMatch(/\/SD IDOK$/)
+    // Inside `${If} $FreshData == 1 … ${EndIf}` and nothing else: an update over existing data
+    // keeps working with the restaurant it has and does not ask to sign in again.
+    expect(lines[message.i - 1]?.text.trim()).toBe('${If} $FreshData == 1')
+    expect(lines[message.i + 1]?.text.trim()).toBe('${EndIf}')
+    expect(nsi.match(/\$FreshData == 1/g)).toHaveLength(1)
+    expect(nsi).not.toMatch(/\$FreshData == 0/)
   })
 
-  it('shows the new admin only on a fresh PC that did not import data, and deletes the file after', () => {
-    const show = at(/Call ShowAdmin/)
-    expect(lines[show - 1]?.text).toMatch(/AndIf\} \$ImportDir == ""/)
-    expect(lines[show - 2]?.text).toMatch(/\$FreshData == 1/)
-    const fn = block(/^Function ShowAdmin/, /^FunctionEnd/)
-    const shown = fn.findIndex((l) => l.text.includes('MessageBox'))
-    const deleted = fn.findIndex((l) => l.text.includes('Delete "$Data\\admin-pin.txt"'))
-    expect(shown).toBeGreaterThanOrEqual(0)
-    expect(deleted).toBeGreaterThan(shown)
-    expect(fn.some((l) => l.text.includes('FileOpen $0 "$Data\\admin-pin.txt" r'))).toBe(true)
-  })
-})
-
-describe('faro.nsi: the admin sign-in details and the copy check', () => {
-  it('a silent install keeps admin-pin.txt: it returns before reading or deleting the file', () => {
-    const fn = block(/^Function ShowAdmin/, /^FunctionEnd/)
-    const silent = fn.findIndex((l) => l.text.includes('${Silent}'))
-    expect(silent).toBe(1)
-    expect(fn[silent + 1]?.text.trim()).toBe('Return')
-    expect(silent).toBeLessThan(fn.findIndex((l) => l.text.includes('FileOpen')))
-    expect(silent).toBeLessThan(fn.findIndex((l) => l.text.includes('Delete ')))
-  })
-
-  it('never deletes the file if it could not show it (it gives up with a message instead)', () => {
-    const fn = block(/^Function ShowAdmin/, /^FunctionEnd/)
-    const giveUp = fn.findIndex((l) => l.text.includes('No apareció la contraseña'))
-    expect(giveUp).toBeGreaterThanOrEqual(0)
-    expect(fn[giveUp + 1]?.text.trim()).toBe('Return')
-    const deletes = fn.filter((l) => l.text.includes('Delete '))
-    expect(deletes).toHaveLength(1)
-    expect(fn.findIndex((l) => l.text.includes('Delete '))).toBeGreaterThan(
-      fn.findIndex((l) => l.text.includes('MessageBox MB_ICONINFORMATION')),
-    )
-  })
-
-  it('translates exactly the labels the hub writes, and includes WordFunc to do it', () => {
-    expect(nsi).toContain('!include "WordFunc.nsh"')
-    const labels = [...nsi.matchAll(/\$\{WordReplace\} "\$3" "([^"]+)" "([^"]+)"/g)].map(
-      (m) => m[1] as string,
-    )
-    expect(labels.sort()).toEqual(['PIN to authorize:', 'Password:', 'Username:'])
-    const startup = read('../src/startup.ts')
-    for (const label of labels) expect(startup, label).toContain(label)
-    // The message does not leave a English label behind for the user to read.
-    for (const m of nsi.matchAll(/\$\{WordReplace\} "\$3" "[^"]+" "([^"]+)"/g))
-      expect(m[1]).toMatch(/^(Usuario|Contraseña|PIN para autorizar):$/)
-  })
-
-  it('still shows the admin when the hub was slow to answer (a separate check after the wait)', () => {
+  it('shows that message after the hub was started and waited for (the setup screen is up)', () => {
     const section = installSection()
     const wait = section.findIndex((l) => l.text.includes('Call WaitForHub'))
     const warn = section.findIndex((l, i) => i > wait && l.text.includes('${EndIf}'))
-    const show = section.findIndex((l) => l.text.includes('Call ShowAdmin'))
+    const message = section.findIndex((l) => l.text.includes('cuenta de Faro'))
+    expect(wait).toBeGreaterThan(section.findIndex((l) => /faro-hub\.exe" start/.test(l.text)))
     expect(warn).toBeGreaterThan(wait)
-    expect(show).toBeGreaterThan(warn)
+    // A separate check: it is shown even if the hub was slow to answer.
+    expect(message).toBeGreaterThan(warn)
   })
+})
 
-  it('after copying data it aborts if there is still no pos.sqlite (the hub would start empty)', () => {
-    const section = installSection()
-    const lastCopy = section.map((l) => /CopyFiles/.test(l.text)).lastIndexOf(true)
-    const check = section.findIndex(
-      (l, i) => i > lastCopy && l.text.includes('${IfNot} ${FileExists} "$Data\\pos.sqlite"'),
-    )
-    expect(check).toBeGreaterThan(lastCopy)
-    const after = section.slice(check, check + 5).map((l) => l.text.trim())
-    expect(after.some((t) => t === 'Abort')).toBe(true)
-    expect(check).toBeLessThan(section.findIndex((l) => l.text.includes('faro-hub.exe" install')))
-  })
-
+describe('faro.nsi: the finish of the installation', () => {
   it('shows the installation details and the shortcut without Edge opens the browser through Explorer', () => {
     expect(nsi).toContain('ShowInstDetails show')
     expect(nsi).toContain('"$WINDIR\\explorer.exe" "${URL}"')
@@ -301,9 +270,32 @@ describe('faro.nsi: the service and the firewall', () => {
     expect(lines[add]?.text).toContain('name="${FIREWALL_RULE}"')
   })
 
+  it('the health check and the window go to 127.0.0.1, never localhost (Windows tries ::1 first)', () => {
+    const code = lines.filter((l) => !l.text.trim().startsWith(';'))
+    expect(code.some((l) => l.text.includes('localhost'))).toBe(false)
+    const wait = block(/^Function WaitForHub$/, /^FunctionEnd/)
+    expect(wait.some((l) => l.text.includes('${URL}/api/health'))).toBe(true)
+    // About 3 minutes: 90 checks, 2 s apart (the first start on Windows can be slow).
+    expect(wait.some((l) => /\$\{If\} \$1 >= 90$/.test(l.text.trim()))).toBe(true)
+    expect(wait.some((l) => l.text.includes('Sleep 2000'))).toBe(true)
+    for (const shortcut of block(/^!macro FaroShortcut/, /^!macroend/))
+      expect(shortcut.text).not.toContain('localhost')
+  })
+
+  it('if the hub is still starting, the message is calm: open it later, logs only if it does not open', () => {
+    const section = installSection()
+    const wait = section.findIndex((l) => l.text.includes('Call WaitForHub'))
+    const message = section.find((l, i) => i > wait && l.text.includes('MessageBox'))?.text ?? ''
+    expect(message).toContain('todavía está arrancando')
+    expect(message).toContain('ícono Faro')
+    expect(message).toMatch(/Si no abre.*Registros de Faro/)
+    expect(message).not.toContain('Reinicia el PC')
+    expect(message).toContain('MB_ICONINFORMATION')
+  })
+
   it('the port is one value used by the rule, the health check, the shortcut and the hub', () => {
     expect(nsi).toContain('!define PORT "4000"')
-    expect(nsi).toContain('!define URL "http://localhost:${PORT}"')
+    expect(nsi).toContain('!define URL "http://127.0.0.1:${PORT}"')
     expect(nsi.match(/\b400\d\b/g)?.length).toBe(1)
     expect(service).not.toMatch(/name="PORT"/)
     expect(read('../src/main.ts')).toContain('const DEFAULT_PORT = 4000')
@@ -315,7 +307,7 @@ describe('faro.nsi: uninstalling and updating never delete the restaurant data',
   it('nothing deletes the data folder, ProgramData or the PC-wide folders', () => {
     for (const l of lines) {
       if (/(RMDir|Delete)\b/.test(l.text)) {
-        // The only thing deleted in the data folder is the sign-in file the installer just showed.
+        // The only thing deleted in the data folder is a sign-in file an older version left.
         const target = l.text.replace(/Delete "(\$Data|\$APPDATA\\Faro\\data)\\admin-pin\.txt"/, '')
         expect(target, `line ${l.line}`).not.toMatch(/\$Data\b|\$APPDATA\\Faro\\data|\\data\b/)
         if (/RMDir \/r/.test(l.text))
@@ -334,8 +326,7 @@ describe('faro.nsi: uninstalling and updating never delete the restaurant data',
       .map((l) => l.text)
       .join('\n')
     // $Data, $Edge… are set by the installer's callbacks: in the uninstaller they are empty.
-    for (const v of ['$Data', '$Edge', '$ImportDir', '$FreshData', '$RadioNew', '$DirField'])
-      expect(text, v).not.toContain(v)
+    for (const v of ['$Data', '$Edge', '$FreshData']) expect(text, v).not.toContain(v)
     const fns = lines.filter((l) => /^Function un\./.test(l.text))
     expect(fns.map((l) => l.text)).toEqual(['Function un.onInit'])
   })
@@ -419,6 +410,15 @@ describe('faro-hub.xml (WinSW)', () => {
     expect(service).toContain('<env name="APP_DIR" value="%BASE%\\app"/>')
     expect(service).toContain('<env name="NODE_ENV" value="production"/>')
     expect(service).not.toMatch(/name="(TEST_PRINTER|CLOUD_URL|PORT)"/)
+  })
+
+  it('sets FARO_SETUP=cloud: a PC without a restaurant asks for the Faro account (task 1.12)', () => {
+    const body = service.replace(/<!--[\s\S]*?-->/g, '')
+    expect(body.match(/<env name="FARO_SETUP" value="([^"]*)"\/>/g)).toEqual([
+      '<env name="FARO_SETUP" value="cloud"/>',
+    ])
+    // The value the hub checks for.
+    expect(read('../src/main.ts')).toContain("process.env.FARO_SETUP !== 'cloud'")
   })
 
   it('keeps a bounded rolling log', () => {

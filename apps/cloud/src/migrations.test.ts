@@ -27,9 +27,9 @@ const sqlTables = async (db: ReturnType<typeof emptyDatabase>['db']) =>
   ).rows.map((r) => r.t)
 
 describe('apply', () => {
-  it('on an empty database applies 1 and 2 and leaves the registry with their fingerprints', async () => {
+  it('on an empty database applies them all and leaves the registry with their fingerprints', async () => {
     const { sql, db } = emptyDatabase()
-    expect(await migrate(sql)).toEqual([1, 2])
+    expect(await migrate(sql)).toEqual([1, 2, 3])
     const rows = (
       await db.query<{ version: number; name: string; fingerprint: string }>(
         'SELECT version, name, fingerprint FROM migrations',
@@ -38,6 +38,7 @@ describe('apply', () => {
     expect(rows).toEqual([
       { version: 1, name: 'initial', fingerprint: sqlFingerprint(m1.sql) },
       { version: 2, name: 'panel', fingerprint: sqlFingerprint(panel.sql) },
+      { version: 3, name: 'accounts', fingerprint: sqlFingerprint(CLOUD_MIGRATIONS[2]?.sql ?? '') },
     ])
     expect(await sqlTables(db)).toEqual(
       expect.arrayContaining([
@@ -100,7 +101,7 @@ describe('apply', () => {
   it('if the faro_data role already exists on the server (another database), the migration neither fails nor duplicates it', async () => {
     const { sql, db } = emptyDatabase()
     await db.exec('CREATE ROLE faro_data NOLOGIN NOBYPASSRLS')
-    await expect(migrate(sql)).resolves.toEqual([1, 2])
+    await expect(migrate(sql)).resolves.toEqual([1, 2, 3])
     expect(
       (await db.query("SELECT count(*)::int AS n FROM pg_roles WHERE rolname = 'faro_data'")).rows,
     ).toEqual([{ n: 1 }])
@@ -146,10 +147,17 @@ describe('apply', () => {
     // are cleared: the only DELETEs.
     expect(src('remote_users')).toEqual(['DELETE', 'INSERT', 'SELECT'])
     expect(src('panel_attempts')).toEqual(['DELETE', 'INSERT', 'SELECT'])
+    expect(src('account_attempts')).toEqual(['DELETE', 'INSERT', 'SELECT'])
+    expect(src('accounts')).toEqual(['INSERT', 'SELECT'])
+    expect(src('account_restaurants')).toEqual(['INSERT', 'SELECT'])
+    expect(src('account_tickets')).toEqual(['INSERT', 'SELECT'])
+    expect(src('location_copies')).toEqual(['INSERT', 'SELECT'])
     // The hubs are read by column: never the credential fingerprint.
     expect(src('hubs')).toEqual(['INSERT'])
     expect(src('migrations')).toEqual([])
-    for (const t of permissions.filter((x) => !['remote_users', 'panel_attempts'].includes(x.t)))
+    for (const t of permissions.filter(
+      (x) => !['remote_users', 'panel_attempts', 'account_attempts'].includes(x.t),
+    ))
       expect(['DELETE', 'TRUNCATE']).not.toContain(t.p)
     // UPDATE only on the columns the API changes.
     const columns = (
@@ -159,11 +167,25 @@ describe('apply', () => {
       )
     ).rows.map((r) => `${r.t}.${r.c}`)
     expect(columns).toEqual([
+      'account_attempts.blocked_until',
+      'account_attempts.failures',
+      'account_attempts.last_failure_at',
+      'account_restaurants.revoked_at',
+      'account_tickets.hub_id',
+      'account_tickets.used_at',
+      'accounts.must_change_password',
+      'accounts.name',
+      'accounts.password_changed_at',
+      'accounts.password_hash',
       'hubs.contiguous_sequence',
       'hubs.credential_hash',
       'hubs.hub_max_sequence',
       'hubs.last_seen_at',
       'hubs.revoked_at',
+      'location_copies.content',
+      'location_copies.fingerprint',
+      'location_copies.hub_id',
+      'location_copies.uploaded_at',
       'panel_attempts.blocked_until',
       'panel_attempts.failures',
       'panel_attempts.last_failure_at',

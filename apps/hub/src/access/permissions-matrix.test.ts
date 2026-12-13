@@ -81,6 +81,7 @@ const EVENT_DOC: Record<string, Permission | null> = {
   ProductAvailable: 'mark_product_sold_out',
   // Opening the register with the float (task 1.6): a shift event, not an order event.
   ShiftOpened: 'open_register_shift',
+  ShiftRegisterChanged: 'close_register_shift',
   // Cash movements, cash count and register close (task 1.7).
   CashMovementRecorded: 'cash_movement',
   CashCountRecorded: 'close_register_shift',
@@ -89,6 +90,7 @@ const EVENT_DOC: Record<string, Permission | null> = {
 
 const REGISTER_ONLY_DOC = [
   'ShiftOpened',
+  'ShiftRegisterChanged',
   'CashMovementRecorded',
   'CashCountRecorded',
   'ShiftClosed',

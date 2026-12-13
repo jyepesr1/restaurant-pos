@@ -10,10 +10,8 @@ ManifestDPIAware true
 SetCompressor /SOLID lzma
 
 !include "MUI2.nsh"
-!include "nsDialogs.nsh"
 !include "LogicLib.nsh"
 !include "x64.nsh"
-!include "WordFunc.nsh"
 
 !ifndef VERSION
   !error "Run build.ts: it passes VERSION, STAGE and OUT"
@@ -27,7 +25,9 @@ SetCompressor /SOLID lzma
 
 !define SERVICE "faro-hub"
 !define PORT "4000"
-!define URL "http://localhost:${PORT}"
+; 127.0.0.1 and not localhost: on Windows «localhost» tries IPv6 (::1) first, and the hub listens
+; only on IPv4; with a 2 s timeout each check could expire before trying IPv4 (pilot, 13-dec-2026).
+!define URL "http://127.0.0.1:${PORT}"
 !define FIREWALL_RULE "Faro (PC de caja)"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Faro"
 
@@ -51,15 +51,10 @@ VIAddVersionKey /LANG=1034 "LegalCopyright" "Faro"
 Var Data           ; ProgramData\Faro\data
 Var Edge           ; msedge.exe, or empty
 Var FreshData      ; 1 when there was no database before this install
-Var ImportDir      ; the data folder brought from another register PC, or empty
-Var RadioNew
-Var RadioImport
-Var DirField
 
 !define MUI_WELCOMEPAGE_TITLE "Faro ${VERSION} para el PC de caja"
 !define MUI_WELCOMEPAGE_TEXT "Este programa deja Faro funcionando en este PC: arranca solo al prender el equipo, atiende a los celulares de los meseros y a las impresoras, y sube cada cambio a la nube.$\r$\n$\r$\nSi Faro ya estaba instalado, esto lo actualiza y conserva todos los datos. Hazlo después del cierre de caja: Faro se detiene unos segundos."
 !insertmacro MUI_PAGE_WELCOME
-Page custom ImportPage ImportPageLeave
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "Faro quedó instalado"
@@ -81,67 +76,11 @@ Function .onInit
   SetShellVarContext all
   SetRegView 64
   StrCpy $Data "$APPDATA\Faro\data"
-  StrCpy $ImportDir ""
 FunctionEnd
 
 Function un.onInit
   SetShellVarContext all
   SetRegView 64
-FunctionEnd
-
-; Only on a PC without Faro data: start from scratch or bring the folder of another register PC.
-Function ImportPage
-  ${If} ${FileExists} "$Data\pos.sqlite"
-    Abort
-  ${EndIf}
-  !insertmacro MUI_HEADER_TEXT "Datos del restaurante" "¿Empiezas de cero o traes los datos de otro PC de caja?"
-  nsDialogs::Create 1018
-  Pop $0
-  ${NSD_CreateRadioButton} 0 0 100% 12u "Empezar de cero (un restaurante nuevo)"
-  Pop $RadioNew
-  ${NSD_CreateRadioButton} 0 18u 100% 12u "Traer los datos de otro PC de caja (la carpeta «data» que copiaste)"
-  Pop $RadioImport
-  ${NSD_CreateDirRequest} 12u 36u 216u 12u "$ImportDir"
-  Pop $DirField
-  ${NSD_CreateBrowseButton} 232u 35u 64u 14u "Buscar…"
-  Pop $0
-  ${NSD_OnClick} $0 BrowseImport
-  ${NSD_CreateLabel} 0 60u 100% 48u "Si traes los datos: cierra Faro en el otro PC antes de copiar la carpeta y no lo vuelvas a abrir allá. Desde ahora este PC es la caja del restaurante y sigue con la misma conexión a la nube."
-  Pop $0
-  ${If} $ImportDir == ""
-    ${NSD_Check} $RadioNew
-  ${Else}
-    ${NSD_Check} $RadioImport
-  ${EndIf}
-  nsDialogs::Show
-FunctionEnd
-
-Function BrowseImport
-  nsDialogs::SelectFolderDialog "Elige la carpeta «data» del otro PC de caja" ""
-  Pop $0
-  ${If} $0 != "error"
-    ${NSD_SetText} $DirField $0
-    ${NSD_Uncheck} $RadioNew
-    ${NSD_Check} $RadioImport
-  ${EndIf}
-FunctionEnd
-
-Function ImportPageLeave
-  ${NSD_GetState} $RadioImport $0
-  ${If} $0 == ${BST_CHECKED}
-    ${NSD_GetText} $DirField $1
-    ${If} $1 == ""
-      MessageBox MB_ICONEXCLAMATION "Elige primero la carpeta con «Buscar…»."
-      Abort
-    ${EndIf}
-    ${IfNot} ${FileExists} "$1\pos.sqlite"
-      MessageBox MB_ICONEXCLAMATION "En esa carpeta no está «pos.sqlite». Elige la carpeta «data» que copiaste del otro PC de caja."
-      Abort
-    ${EndIf}
-    StrCpy $ImportDir $1
-  ${Else}
-    StrCpy $ImportDir ""
-  ${EndIf}
 FunctionEnd
 
 Function FindEdge
@@ -182,7 +121,8 @@ Function StopService
   ${EndIf}
 FunctionEnd
 
-; Waits up to 60 s for the hub to answer on /api/health. Leaves 1 or 0 on the stack.
+; Waits up to about 3 minutes for the hub to answer on /api/health (the first start on Windows can
+; be slow, with the antivirus checking every file). Leaves 1 or 0 on the stack.
 Function WaitForHub
   StrCpy $1 0
   ${Do}
@@ -195,48 +135,12 @@ Function WaitForHub
       Return
     ${EndIf}
     IntOp $1 $1 + 1
-    ${If} $1 >= 30
+    ${If} $1 >= 90
       Push 0
       Return
     ${EndIf}
     Sleep 2000
   ${Loop}
-FunctionEnd
-
-; On a fresh database the hub creates the admin and, with no window, writes its sign-in details to
-; admin-pin.txt (readable only by administrators): they are shown here once and the file deleted.
-; A silent install (/S) shows nothing, so the file stays for whoever installs to read it.
-Function ShowAdmin
-  ${If} ${Silent}
-    Return
-  ${EndIf}
-  StrCpy $1 0
-  ${DoUntil} ${FileExists} "$Data\admin-pin.txt"
-    IntOp $1 $1 + 1
-    ${If} $1 > 15
-      MessageBox MB_ICONEXCLAMATION "No apareció la contraseña del administrador. Cuando Faro esté funcionando, crea una nueva: menú Inicio → Faro → Nueva contraseña del administrador."
-      Return
-    ${EndIf}
-    Sleep 1000
-  ${Loop}
-  Sleep 500
-  StrCpy $3 ""
-  ClearErrors
-  FileOpen $0 "$Data\admin-pin.txt" r
-  ${Do}
-    FileRead $0 $2
-    ${If} ${Errors}
-      ${Break}
-    ${EndIf}
-    StrCpy $3 "$3$2"
-  ${Loop}
-  FileClose $0
-  ; The hub writes the labels in English (ADR-010); the owner reads them in Spanish.
-  ${WordReplace} "$3" "PIN to authorize:" "PIN para autorizar:" "+" $3
-  ${WordReplace} "$3" "Username:" "Usuario:" "+" $3
-  ${WordReplace} "$3" "Password:" "Contraseña:" "+" $3
-  MessageBox MB_ICONINFORMATION "Estos son los datos del administrador para entrar en la caja. Guárdalos en un lugar seguro (por ejemplo, el gestor de contraseñas): no se vuelven a mostrar. Puedes copiar este mensaje con Ctrl+C.$\r$\n$\r$\n$3" /SD IDOK
-  Delete "$Data\admin-pin.txt"
 FunctionEnd
 
 Section "Faro" SecFaro
@@ -262,37 +166,8 @@ Section "Faro" SecFaro
   nsExec::ExecToLog 'icacls "$Data" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F'
   Pop $0
 
-  ; Data from another register PC: the database and what goes with it, never the sign-in files
-  ; (pines-*.txt, admin-pin.txt) left there.
-  ${If} $ImportDir != ""
-  ${AndIf} $FreshData == 1
-    DetailPrint "Copiando los datos de $ImportDir…"
-    CopyFiles /SILENT "$ImportDir\pos.sqlite" "$Data"
-    ${If} ${FileExists} "$ImportDir\pos.sqlite-wal"
-      CopyFiles /SILENT "$ImportDir\pos.sqlite-wal" "$Data"
-    ${EndIf}
-    ${If} ${FileExists} "$ImportDir\pin-key"
-      CopyFiles /SILENT "$ImportDir\pin-key" "$Data"
-    ${EndIf}
-    ${If} ${FileExists} "$ImportDir\hub-instance"
-      CopyFiles /SILENT "$ImportDir\hub-instance" "$Data"
-    ${EndIf}
-    ${If} ${FileExists} "$ImportDir\cloud-link.json"
-      CopyFiles /SILENT "$ImportDir\cloud-link.json" "$Data"
-    ${EndIf}
-    ${If} ${FileExists} "$ImportDir\cloud-snapshots.json"
-      CopyFiles /SILENT "$ImportDir\cloud-snapshots.json" "$Data"
-    ${EndIf}
-    ${If} ${FileExists} "$ImportDir\photos\*.*"
-      CreateDirectory "$Data\photos"
-      CopyFiles /SILENT "$ImportDir\photos\*.*" "$Data\photos"
-    ${EndIf}
-    ; Without the database the hub would start empty, linked to the restaurant's cloud.
-    ${IfNot} ${FileExists} "$Data\pos.sqlite"
-      MessageBox MB_ICONSTOP "No se pudieron copiar los datos de $ImportDir. Revisa la memoria USB y vuelve a abrir el instalador." /SD IDOK
-      Abort
-    ${EndIf}
-  ${EndIf}
+  ; A PC without data asks, when Faro opens, for the Faro account of whoever manages the
+  ; restaurant and downloads it from the cloud (task 1.12, ADR-018): nothing is copied by hand.
 
   DetailPrint "Instalando el servicio de Faro…"
   nsExec::ExecToLog '"$INSTDIR\faro-hub.exe" install'
@@ -315,11 +190,10 @@ Section "Faro" SecFaro
   Call WaitForHub
   Pop $0
   ${If} $0 != 1
-    MessageBox MB_ICONEXCLAMATION "Faro quedó instalado pero no responde todavía. Reinicia el PC; si sigue igual, mándale a Faro los archivos de menú Inicio → Faro → Registros de Faro." /SD IDOK
+    MessageBox MB_ICONINFORMATION "Faro quedó instalado y todavía está arrancando: la primera vez puede tardar unos minutos. Ábrelo en un rato con el ícono Faro del escritorio. Si no abre, mándale a Faro los archivos de menú Inicio → Faro → Registros de Faro." /SD IDOK
   ${EndIf}
   ${If} $FreshData == 1
-  ${AndIf} $ImportDir == ""
-    Call ShowAdmin
+    MessageBox MB_ICONINFORMATION "Ahora abre Faro en este PC y entra con el correo y la contraseña de tu cuenta de Faro: elige tu restaurante y la sede, y Faro baja la carta, el plano, el personal y lo que esté abierto." /SD IDOK
   ${EndIf}
 
   Call FindEdge

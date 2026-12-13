@@ -336,14 +336,16 @@ export interface VisibleShift {
   id: string
   base: number
   openedAt: string
+  /** The register it belongs to now (another one may have gone on with it, task 1.12). */
+  registerId: string
+  /** Who opened it. */
+  userId: string
   /** Not yet confirmed by the hub. */
   pendingConfirmation: boolean
 }
 
-export function shiftOfRegister(
-  locals: readonly LocalEvent[],
-  registerId: string,
-): VisibleShift | null {
+/** The shifts that are open, with the register each one belongs to now. */
+export function openShifts(locals: readonly LocalEvent[]): VisibleShift[] {
   // A shift whose close is confirmed is no longer open (task 1.7); a pending one stays open
   // until the hub accepts it, in case it rejects it.
   const closedIds = new Set(
@@ -351,22 +353,50 @@ export function shiftOfRegister(
       .filter((l) => l.event.type === 'ShiftClosed' && l.status === 'confirmed')
       .map((l) => l.event.aggregate_id),
   )
-  let shift: VisibleShift | null = null
+  const shifts = new Map<string, VisibleShift>()
   for (const l of locals) {
     if (closedIds.has(l.event.aggregate_id)) continue
-    const e = l.event
-    if (e.type !== 'ShiftOpened' || e.data.register_id !== registerId) continue
     if (l.status !== 'confirmed' && l.status !== 'pending') continue
-    const candidate = {
-      id: e.aggregate_id,
-      base: e.data.base,
-      openedAt: e.received_at ?? e.hub_estimated_time,
-      pendingConfirmation: l.status === 'pending',
+    const e = l.event
+    if (e.type === 'ShiftOpened')
+      shifts.set(e.aggregate_id, {
+        id: e.aggregate_id,
+        base: e.data.base,
+        openedAt: e.received_at ?? e.hub_estimated_time,
+        registerId: e.data.register_id,
+        userId: e.user_id,
+        pendingConfirmation: l.status === 'pending',
+      })
+    else if (e.type === 'ShiftRegisterChanged') {
+      const shift = shifts.get(e.aggregate_id)
+      if (shift)
+        shifts.set(shift.id, {
+          ...shift,
+          registerId: e.data.register_id,
+          pendingConfirmation: shift.pendingConfirmation || l.status === 'pending',
+        })
     }
-    if (!shift || candidate.openedAt > shift.openedAt) shift = candidate
   }
+  return [...shifts.values()]
+}
+
+export function shiftOfRegister(
+  locals: readonly LocalEvent[],
+  registerId: string,
+): VisibleShift | null {
+  let shift: VisibleShift | null = null
+  for (const candidate of openShifts(locals))
+    if (candidate.registerId === registerId && (!shift || candidate.openedAt > shift.openedAt))
+      shift = candidate
   return shift
 }
+
+/**
+ * The confirmed open shifts of other registers: if one's register was on the PC that was replaced
+ * (or was withdrawn), this register can go on with it (task 1.12). The hub checks that it is so.
+ */
+export const otherRegistersShifts = (locals: readonly LocalEvent[], registerId: string) =>
+  openShifts(locals).filter((t) => t.registerId !== registerId && !t.pendingConfirmation)
 
 /** What was charged in a shift, by payment method (calculated by `@pos/core`, same as the hub). */
 export interface ShiftSummary {

@@ -20,6 +20,7 @@ import {
   inEqualParts,
   linesOf,
   methodName,
+  otherRegistersShifts,
   outstanding,
   paymentTip,
   rulesOf,
@@ -837,8 +838,32 @@ describe('shiftOfRegister', () => {
       id: t.event.aggregate_id,
       base: 200_000,
       openedAt: TIME,
+      registerId: REGISTER,
+      userId: t.event.user_id,
       pendingConfirmation: false,
     })
+  })
+
+  it("another register goes on with it (task 1.12): it is now that register's", () => {
+    const OLD = newId()
+    const t = shiftEvent(OLD, 200_000)
+    expect(otherRegistersShifts([t], REGISTER).map((x) => x.id)).toEqual([t.event.aggregate_id])
+    const taken = local(
+      'ShiftRegisterChanged',
+      t.event.aggregate_id,
+      { register_id: REGISTER, previous_register_id: OLD },
+      'confirmed',
+      { aggregate_type: 'register_shift' } as never,
+    )
+    expect(shiftOfRegister([t, taken], REGISTER)).toMatchObject({
+      base: 200_000,
+      registerId: REGISTER,
+    })
+    expect(shiftOfRegister([t, taken], OLD)).toBeNull()
+    expect(otherRegistersShifts([t, taken], REGISTER)).toEqual([])
+    // Rejected by the hub (the old register is still in use): still the old register's.
+    const refused = { ...taken, status: 'rejected' as const }
+    expect(shiftOfRegister([t, refused], REGISTER)).toBeNull()
   })
 
   it('a pending shift already counts (it was saved here) and is marked to be confirmed', () => {

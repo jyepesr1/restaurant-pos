@@ -33,8 +33,13 @@ const connectionOf = (m: Setup, node: NetNode) => {
 }
 
 /** A hub with the restaurant's checkout rules over the setup's store. */
-function hubWithRules(m: Setup, rules: () => Rules = () => RULES) {
+function hubWithRules(
+  m: Setup,
+  rules: () => Rules = () => RULES,
+  registerInUse?: (deviceId: string) => boolean,
+) {
   return new HubSync(m.store, {
+    ...(registerInUse ? { registerInUse } : {}),
     restaurantId: m.restaurantId,
     timeZone: 'America/Bogota',
     businessDayStart: '06:00',
@@ -45,13 +50,13 @@ function hubWithRules(m: Setup, rules: () => Rules = () => RULES) {
   })
 }
 
-function device(options: { rules?: boolean } = {}) {
+function device(options: { rules?: boolean; registerInUse?: (deviceId: string) => boolean } = {}) {
   const m = setup()
   const register = m.network.device('register')
   const register2 = m.network.device('register2')
   const ana = m.network.device('ana')
   const status: { hub: HubSync } = {
-    hub: options.rules === false ? m.hub() : hubWithRules(m),
+    hub: options.rules === false ? m.hub() : hubWithRules(m, undefined, options.registerInUse),
   }
 
   const raw = (
@@ -64,7 +69,8 @@ function device(options: { rules?: boolean } = {}) {
     id: newId(),
     type,
     schema_version: 1,
-    aggregate_type: type === 'ShiftOpened' ? 'register_shift' : 'order',
+    aggregate_type:
+      type === 'ShiftOpened' || type === 'ShiftRegisterChanged' ? 'register_shift' : 'order',
     aggregate_id: aggregate,
     related: [],
     data,
@@ -1146,5 +1152,106 @@ describe('with the simulated network: register offline, hub down and duplicate m
     })
     await m.network.settle()
     expect(Object.keys(m.hub().order(order)?.payments ?? {})).toHaveLength(1)
+  })
+})
+
+describe('another register goes on with an open shift (ShiftRegisterChanged, task 1.12)', () => {
+  // The register PC was replaced: register (on the old PC) no longer exists here.
+  const change = (
+    t: ReturnType<typeof device>,
+    shift: string,
+    previous = t.register.deviceId,
+    node = t.register2,
+  ) =>
+    t.one(
+      node,
+      t.raw(node, 'ShiftRegisterChanged', shift, {
+        register_id: node.deviceId,
+        previous_register_id: previous,
+      }),
+    )
+
+  it('register 2 takes the shift: it charges and closes in it; register 1 no longer can', () => {
+    const d = device({ registerInUse: () => false })
+    const order = d.openOrder(d.register, 40_900)
+    const { shift } = d.openShift(d.register, 150_000)
+    expect(
+      stateOf(
+        d.one(
+          d.register,
+          d.raw(d.register, 'PaymentRecorded', order, d.cardPaymentData(shift, 20_000)),
+        ),
+      ),
+    ).toBe('confirmed')
+    expect(stateOf(change(d, shift))).toBe('confirmed')
+    expect(d.status.hub.openShift(d.register2.deviceId)?.id).toBe(shift)
+    expect(d.status.hub.openShift(d.register.deviceId)).toBeNull()
+    expect(
+      stateOf(
+        d.one(
+          d.register2,
+          d.raw(d.register2, 'PaymentRecorded', order, d.cardPaymentData(shift, 20_900)),
+        ),
+      ),
+    ).toBe('confirmed')
+    expect(
+      reason(
+        d.one(d.register, d.raw(d.register, 'PaymentRecorded', order, d.cardPaymentData(shift, 1))),
+      ),
+    ).toBe('other_register_shift')
+    // The reconciliation keeps both payments and says whose the shift is now.
+    const r = d.status.hub.reconciliation(shift)
+    expect(r?.registerId).toBe(d.register2.deviceId)
+    expect(r?.base).toBe(150_000)
+    expect(r?.byMethod.find((l) => l.method === 'card')).toMatchObject({
+      sale: 40_900,
+      payments: 2,
+    })
+  })
+
+  it('not while the other register is still in use here: register_in_use', () => {
+    const d = device({ registerInUse: () => true })
+    const { shift } = d.openShift(d.register)
+    expect(reason(change(d, shift))).toBe('register_in_use')
+    expect(d.status.hub.openShift(d.register.deviceId)?.id).toBe(shift)
+  })
+
+  it('without knowing which registers are in use, the hub refuses it', () => {
+    const d = device()
+    const { shift } = d.openShift(d.register)
+    expect(reason(change(d, shift))).toBe('register_in_use')
+  })
+
+  it('not with a shift of its own open, nor naming another previous register, nor a closed shift', () => {
+    const d = device({ registerInUse: () => false })
+    const { shift } = d.openShift(d.register)
+    d.openShift(d.register2)
+    expect(reason(change(d, shift))).toBe('shift_already_open')
+    const e = device({ registerInUse: () => false })
+    const { shift: other } = e.openShift(e.register)
+    expect(reason(change(e, other, e.ana.deviceId))).toBe('register_mismatch')
+    expect(reason(change(e, newId()))).toBe('no_shift')
+    // Recorded by a device for another register.
+    expect(
+      reason(
+        e.one(
+          e.register2,
+          e.raw(e.register2, 'ShiftRegisterChanged', other, {
+            register_id: e.ana.deviceId,
+            previous_register_id: e.register.deviceId,
+          }),
+        ),
+      ),
+    ).toBe('register_mismatch')
+  })
+
+  it("after a restart the shift is still register 2's", () => {
+    const inUse = (id: string) => id === 'nobody'
+    const e = device({ registerInUse: inUse })
+    const { shift } = e.openShift(e.register)
+    expect(stateOf(change(e, shift))).toBe('confirmed')
+    e.status.hub = hubWithRules(e.m, undefined, inUse)
+    expect(e.status.hub.openShift(e.register2.deviceId)?.id).toBe(shift)
+    expect(e.status.hub.openShift(e.register.deviceId)).toBeNull()
   })
 })

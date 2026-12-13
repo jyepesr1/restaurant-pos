@@ -505,6 +505,8 @@ export function periodReport(
     closings: data.registerClosings.map(closingJson),
     users,
     printer: false,
+    // The cloud has every day: the same answer as a register PC that was never reinstalled.
+    history_from: null,
   }
 }
 

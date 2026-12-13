@@ -83,7 +83,7 @@ describe('applying it', () => {
     await insertRestaurant(db, r, 'La Spritzzería')
     const hub = await insertHub(db, r)
     await insertEvent(db, r, hub.id, flatEvent(1) as never)
-    expect(await migrate(sql)).toEqual([2])
+    expect(await migrate(sql)).toEqual([2, 3])
     const snapshot = async () => ({
       slugs: (await db.query('SELECT id, slug FROM restaurants ORDER BY id')).rows,
       aggregates: await aggregateRows(db),
@@ -92,7 +92,7 @@ describe('applying it', () => {
     const first = await snapshot()
     for (let i = 0; i < 10; i++) expect(await migrate(sql)).toEqual([])
     expect(await snapshot()).toEqual(first)
-    expect(first.registry).toHaveLength(2)
+    expect(first.registry).toHaveLength(3)
     expect(first.aggregates).toHaveLength(1)
   })
 
@@ -132,7 +132,7 @@ describe('applying it', () => {
       expect(tables, gone).not.toContain(gone)
     // Once the obstacle is gone, it applies cleanly.
     await db.query('DROP TABLE panel_attempts')
-    expect(await migrate(sql)).toEqual([2])
+    expect(await migrate(sql)).toEqual([2, 3])
     expect((await db.query('SELECT slug FROM restaurants')).rows).toEqual([
       { slug: 'la-spritzzeria' },
     ])
@@ -178,7 +178,7 @@ describe('the orders of the events already stored', () => {
     await insertRestaurant(migrated.db, r1, 'Migrado')
     const hub1 = await insertHub(migrated.db, r1)
     for (const e of list) await insertEvent(migrated.db, r1, hub1.id, e as never)
-    expect(await migrate(migrated.sql)).toEqual([2])
+    expect(await migrate(migrated.sql)).toEqual([2, 3])
 
     // Live: a fresh database receiving the same events.
     const live = await createWorld()
@@ -232,7 +232,7 @@ describe('the orders of the events already stored', () => {
        FROM generate_series(1, 5000) n`,
       [r, hub.id],
     )
-    expect(await migrate(sql)).toEqual([2])
+    expect(await migrate(sql)).toEqual([2, 3])
     const [row] = (await db.query<{ n: number }>('SELECT count(*)::int AS n FROM event_aggregates'))
       .rows
     // Each event touches its aggregate and the next one's (500 different ones ring around).
@@ -332,7 +332,11 @@ describe('the slugs given to the restaurants already there', () => {
       { sql, adminToken: 'admin' },
     )
     expect(response.status).toBe(201)
-    expect(await response.json()).toEqual({ status: 'created', slug: 'la-spritzzeria-2' })
+    expect(await response.json()).toEqual({
+      status: 'created',
+      slug: 'la-spritzzeria-2',
+      id: expect.any(String),
+    })
   })
 })
 

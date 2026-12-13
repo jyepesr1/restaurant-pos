@@ -291,9 +291,91 @@ CREATE POLICY panel_attempts_of_restaurant ON panel_attempts TO faro_data
   WITH CHECK (restaurant_id = current_setting('faro.restaurant_id', true));
 `
 
+// A register PC from the cloud (task 1.12, ADR-018): accounts with an email for whoever
+// administers, the full copy of each location's data and the chain of hubs of a location.
+const accounts = `
+-- Whoever administers one or more restaurants signs in with an email that is unique in all of
+-- Faro. Only the password's scrypt verifier is stored. A Faro admin creates the account with a
+-- temporary password (must_change_password) and restores it the same way.
+CREATE TABLE accounts (
+  id text PRIMARY KEY CHECK (length(id) = 26),
+  email text NOT NULL UNIQUE
+    CHECK (length(email) BETWEEN 3 AND 254 AND email = lower(email) AND email ~ '^[^[:space:]@]+@[^[:space:]@]+$'),
+  name text NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+  password_hash text NOT NULL,
+  must_change_password boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  password_changed_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- The restaurants an account administers (all their locations). Taking it away is revoking it.
+CREATE TABLE account_restaurants (
+  account_id text NOT NULL REFERENCES accounts (id),
+  restaurant_id text NOT NULL REFERENCES restaurants (id),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  revoked_at timestamptz,
+  PRIMARY KEY (account_id, restaurant_id)
+);
+CREATE INDEX account_restaurants_by_restaurant ON account_restaurants (restaurant_id);
+
+-- What a good sign-in gives: a ticket that lasts minutes, to choose the location and register the
+-- register PC. Only its SHA-256 is stored; registering a hub uses it up.
+CREATE TABLE account_tickets (
+  hash text PRIMARY KEY,
+  account_id text NOT NULL REFERENCES accounts (id),
+  created_at timestamptz NOT NULL,
+  expires_at timestamptz NOT NULL,
+  used_at timestamptz,
+  hub_id text
+);
+CREATE INDEX account_tickets_by_account ON account_tickets (account_id);
+
+-- Failed account sign-ins, per email and per IP: a wait that grows with each failure.
+CREATE TABLE account_attempts (
+  key text PRIMARY KEY CHECK (length(key) BETWEEN 1 AND 300),
+  failures integer NOT NULL CHECK (failures >= 0),
+  last_failure_at timestamptz NOT NULL,
+  blocked_until timestamptz NOT NULL
+);
+
+-- The full copy of a location's data, as its hub has it: menu, floor plan, configuration,
+-- stations, printers, card terminals, staff and roles, with the PINs and passwords only as
+-- scrypt verifiers. A new register PC of the location starts from here.
+CREATE TABLE location_copies (
+  restaurant_id text NOT NULL REFERENCES restaurants (id),
+  location_id text NOT NULL CHECK (length(location_id) = 26),
+  fingerprint text NOT NULL,
+  content jsonb NOT NULL,
+  hub_id text NOT NULL REFERENCES hubs (id),
+  uploaded_at timestamptz NOT NULL,
+  PRIMARY KEY (restaurant_id, location_id)
+);
+
+-- A location's hubs form a chain: a new register PC replaces the previous one (revoked) and goes on
+-- with its sequence, from the last one the cloud had with no gaps (start_sequence).
+ALTER TABLE hubs ADD COLUMN predecessor_id text REFERENCES hubs (id);
+ALTER TABLE hubs ADD COLUMN start_sequence bigint NOT NULL DEFAULT 0 CHECK (start_sequence >= 0);
+ALTER TABLE hubs ADD COLUMN account_id text REFERENCES accounts (id);
+
+GRANT SELECT, INSERT, UPDATE (name, password_hash, must_change_password, password_changed_at)
+  ON accounts TO faro_data;
+GRANT SELECT, INSERT, UPDATE (revoked_at) ON account_restaurants TO faro_data;
+GRANT SELECT, INSERT, UPDATE (used_at, hub_id) ON account_tickets TO faro_data;
+GRANT SELECT, INSERT, DELETE, UPDATE (failures, last_failure_at, blocked_until)
+  ON account_attempts TO faro_data;
+GRANT SELECT, INSERT, UPDATE (fingerprint, content, hub_id, uploaded_at) ON location_copies TO faro_data;
+GRANT SELECT (predecessor_id, start_sequence, account_id) ON hubs TO faro_data;
+
+ALTER TABLE location_copies ENABLE ROW LEVEL SECURITY;
+CREATE POLICY location_copies_of_restaurant ON location_copies TO faro_data
+  USING (restaurant_id = current_setting('faro.restaurant_id', true))
+  WITH CHECK (restaurant_id = current_setting('faro.restaurant_id', true));
+`
+
 export const CLOUD_MIGRATIONS: readonly CloudMigration[] = [
   { version: 1, name: 'initial', sql: initial },
   { version: 2, name: 'panel', sql: panel },
+  { version: 3, name: 'accounts', sql: accounts },
 ]
 
 /** 64-bit FNV-1a fingerprint of the SQL (the same idea as in `@pos/db`). */

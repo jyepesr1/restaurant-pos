@@ -286,6 +286,7 @@ function contents(): Snapshots {
         permissions: ['remote_access'],
       },
     ],
+    copy: { format: 1, catalog_version: 1, tables: {}, credentials: [] },
   }
 }
 
@@ -324,7 +325,7 @@ function setup(options: Partial<SnapshotUploaderOptions> = {}) {
 }
 
 describe('uploading the snapshots', () => {
-  it('the first time, all five go up with the credential, each with its fingerprint', async () => {
+  it('the first time, all six go up with the credential, each with its fingerprint', async () => {
     const h = setup()
     await h.check()
     expect(h.putKinds()).toEqual([...SNAPSHOT_KINDS])
@@ -344,9 +345,9 @@ describe('uploading the snapshots', () => {
     const h = setup()
     await h.check()
     await h.check()
-    expect(h.cloud.puts()).toHaveLength(5)
+    expect(h.cloud.puts()).toHaveLength(6)
     await h.check(true, h.make())
-    expect(h.cloud.puts()).toHaveLength(5)
+    expect(h.cloud.puts()).toHaveLength(6)
   })
 
   it('only what changed goes up', async () => {
@@ -354,11 +355,11 @@ describe('uploading the snapshots', () => {
     await h.check()
     h.change('roles', [{ id: 'R1', name: 'Dueña', permissions: ['remote_access'], active: true }])
     await h.check()
-    expect(h.putKinds().slice(5)).toEqual(['roles'])
+    expect(h.putKinds().slice(6)).toEqual(['roles'])
     // The order of the keys does not change the fingerprint.
     h.change('config', { time_zone: 'America/Bogota', config: { business_day_start: '06:00' } })
     await h.check()
-    expect(h.putKinds().slice(5)).toEqual(['roles'])
+    expect(h.putKinds().slice(6)).toEqual(['roles'])
   })
 
   it('a new registration (another hub id) gets everything again', async () => {
@@ -366,7 +367,7 @@ describe('uploading the snapshots', () => {
     await h.check()
     h.state.hubId = '01JBHUB0000000000000000001'
     await h.check()
-    expect(h.cloud.puts()).toHaveLength(10)
+    expect(h.cloud.puts()).toHaveLength(12)
   })
 
   it('a damaged file only means uploading everything again', async () => {
@@ -374,7 +375,7 @@ describe('uploading the snapshots', () => {
     await h.check()
     writeFileSync(join(h.dir, SNAPSHOTS_FILE), '{ roto')
     await h.check()
-    expect(h.cloud.puts()).toHaveLength(10)
+    expect(h.cloud.puts()).toHaveLength(12)
     expect(JSON.parse(readFileSync(join(h.dir, SNAPSHOTS_FILE), 'utf8')).hub_id).toBe(HUB)
   })
 
@@ -397,19 +398,19 @@ describe('uploading the snapshots', () => {
     // remote_users goes up, roles finds no internet, the rest go up.
     h.cloud.plan.push(() => undefined, new TypeError('no internet'))
     await h.check()
-    expect(h.putKinds()).toEqual(['remote_users', 'roles', 'people', 'config', 'catalog'])
+    expect(h.putKinds()).toEqual(['remote_users', 'roles', 'people', 'config', 'catalog', 'copy'])
     expect(h.cloud.snapshots.has('roles')).toBe(false)
-    expect(h.cloud.snapshots.size).toBe(4)
+    expect(h.cloud.snapshots.size).toBe(5)
     expect(h.failures).toEqual([])
     // Before its wait, neither a routine nor a forced check sends it again.
     h.clock.ms += 4999
     await h.check(false)
     await h.check(true)
-    expect(h.cloud.puts()).toHaveLength(5)
+    expect(h.cloud.puts()).toHaveLength(6)
     h.clock.ms += 1
     await h.check(false)
-    expect(h.putKinds().slice(5)).toEqual(['roles'])
-    expect(h.cloud.snapshots.size).toBe(5)
+    expect(h.putKinds().slice(6)).toEqual(['roles'])
+    expect(h.cloud.snapshots.size).toBe(6)
   })
 
   it('a server error or «wait» from the cloud: the wait grows with each failure in a row', async () => {
@@ -421,7 +422,7 @@ describe('uploading the snapshots', () => {
         )
       for (let i = 0; i < 5; i++) fail()
       await h.check()
-      expect(h.cloud.snapshots.size, String(status)).toBe(4)
+      expect(h.cloud.snapshots.size, String(status)).toBe(5)
       const catalogPuts = () => h.putKinds().filter((k) => k === 'catalog').length
       expect(catalogPuts()).toBe(1)
       h.clock.ms += 5000
@@ -513,17 +514,17 @@ describe('uploading the snapshots', () => {
   it('a cloud that does not know the route yet (404) is asked again after a while, logged once', async () => {
     const h = setup({ refusedRetryMs: 60_000 })
     const answer404 = () => jsonResponse({ error: 'not_found' }, 404)
-    for (let i = 0; i < 5; i++) h.cloud.plan.push(answer404())
+    for (let i = 0; i < SNAPSHOT_KINDS.length; i++) h.cloud.plan.push(answer404())
     await h.check()
-    expect(h.putKinds()).toHaveLength(5)
-    expect(h.failures).toHaveLength(5)
+    expect(h.putKinds()).toHaveLength(6)
+    expect(h.failures).toHaveLength(6)
     await h.check()
-    expect(h.putKinds()).toHaveLength(5)
+    expect(h.putKinds()).toHaveLength(6)
     h.clock.ms += 60_000
     await h.check()
-    expect(h.putKinds()).toHaveLength(10)
-    expect(h.cloud.snapshots.size).toBe(5)
-    expect(h.failures).toHaveLength(5)
+    expect(h.putKinds()).toHaveLength(12)
+    expect(h.cloud.snapshots.size).toBe(6)
+    expect(h.failures).toHaveLength(6)
   })
 
   it('too big: not even sent, and logged', async () => {
@@ -531,7 +532,7 @@ describe('uploading the snapshots', () => {
     h.change('catalog', { products: 'x'.repeat(400) })
     await h.check()
     expect(h.putKinds()).not.toContain('catalog')
-    expect(h.putKinds()).toHaveLength(4)
+    expect(h.putKinds()).toHaveLength(5)
     expect(String(h.failures[0])).toContain('catalog')
   })
 
@@ -556,7 +557,7 @@ describe('uploading the snapshots', () => {
     await h.uploader.idle()
     expect(h.cloud.state.maxInFlight).toBe(1)
     expect(h.state.builds).toBe(2)
-    expect(h.cloud.puts()).toHaveLength(5)
+    expect(h.cloud.puts()).toHaveLength(6)
   })
 
   it('a failure building them goes to the log and does not take anything down', async () => {
@@ -622,7 +623,7 @@ describe('with the cloud connection', () => {
     expect(users.map((u) => u.username).sort()).toEqual(['admin', 'gloria'])
   })
 
-  it('a role saved afterwards: only roles and remote_users go up again', async () => {
+  it('a role saved afterwards: only roles, remote_users and the copy go up again', async () => {
     const h = connected()
     h.connection.uploader.wake()
     await h.settle()
@@ -637,14 +638,15 @@ describe('with the cloud connection', () => {
     )
     h.connection.checkSnapshots()
     await h.settle()
-    // The catalog carries the version counter, which every saved record moves.
+    // The catalog carries the version counter, which every saved record moves; the location's
+    // copy (task 1.12) carries the roles and the counter too.
     expect(
       h.cloud
         .puts()
         .slice(before)
         .map((c) => c.route.replace('/v1/snapshots/', ''))
         .sort(),
-    ).toEqual(['catalog', 'remote_users', 'roles'])
+    ).toEqual(['catalog', 'copy', 'remote_users', 'roles'])
   })
 
   it('right after registering the PC, they go up', async () => {
@@ -654,7 +656,7 @@ describe('with the cloud connection', () => {
     )
     expect(await h.connection.register('abcd-efgh-jkmn')).toEqual({ ok: true })
     await h.settle()
-    expect(h.cloud.snapshots.size).toBe(5)
+    expect(h.cloud.snapshots.size).toBe(SNAPSHOT_KINDS.length)
   })
 
   it('revoked: nothing goes up, even if something changes', async () => {

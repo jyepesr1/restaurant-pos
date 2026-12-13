@@ -3,6 +3,7 @@ import { applyMigrations, currentVersion } from './migrate'
 import { MIGRATIONS } from './migrations'
 import { openDatabase } from './node'
 import { insertIntoTable, insertVersioned, NOW, seed } from './testing/utils'
+import { ALL_VERSIONS } from './testing-versions'
 
 // Username and password in the hub credential (task 1.3b, ADR-013).
 
@@ -40,8 +41,8 @@ describe('username and password', () => {
   it('someone with only a PIN has no username (still signs in with the PIN), also after re-running', () => {
     const { db, applied, ana } = migratedDatabase()
     expect(MIGRATIONS[0]?.name).toBe('initial')
-    expect(applied).toEqual([1, 2])
-    expect(currentVersion(db)).toBe(2)
+    expect(applied).toEqual(ALL_VERSIONS)
+    expect(currentVersion(db)).toBe(ALL_VERSIONS.length)
     const credential = () => db.prepare('SELECT * FROM user_credentials WHERE user_id = ?').get(ana)
     expect(credential()).toMatchObject({
       pin_hash: 'huella-ana',

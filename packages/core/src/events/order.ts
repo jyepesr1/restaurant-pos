@@ -355,6 +355,10 @@ const dataByType = {
   // Open the register with the cash float (task 1.6). The aggregate is the shift; `register_id` is,
   // for now, the register device where it is opened.
   ShiftOpened: z.strictObject({ register_id: Ulid, base: Pesos }),
+  // Another register goes on with an open shift (task 1.12, ADR-018): its register PC was replaced
+  // (the register devices do not travel to the new one) or its device was withdrawn. From here on
+  // the shift belongs to `register_id`, which is the device recording it.
+  ShiftRegisterChanged: z.strictObject({ register_id: Ulid, previous_register_id: Ulid }),
   // Cash going into or out of the drawer during the shift (task 1.7), with its reason. A tip
   // payout says who received them and which days of the pool they come from (docs/DINERO.md).
   CashMovementRecorded: z
@@ -463,6 +467,7 @@ export const PRODUCT_EVENT_TYPES: readonly OrderEventType[] = ['ProductSoldOut',
 /** The events whose aggregate is a register shift. */
 export const SHIFT_EVENT_TYPES: readonly OrderEventType[] = [
   'ShiftOpened',
+  'ShiftRegisterChanged',
   'CashMovementRecorded',
   'CashCountRecorded',
   'ShiftClosed',

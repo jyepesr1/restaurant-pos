@@ -3,6 +3,7 @@ import { reportData } from '@pos/sync'
 import { SqliteStore } from '@pos/sync/sqlite'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
+import { historyFrom } from '../cloud/copy'
 import { deviceGuards, type PrintingOptions } from '../printing/routes'
 import { configOf, enqueueZReport, userNames, zReportPrinter } from './z-report'
 
@@ -76,6 +77,9 @@ export async function reportRoutes(app: FastifyInstance, o: PrintingOptions) {
       })),
       users,
       printer: zReportPrinter(options) !== null,
+      // A PC installed from the cloud (task 1.12) has the events from this day on: before it, the
+      // report is in the owner's panel.
+      history_from: historyFrom(db, restaurantId),
     }
   })
 

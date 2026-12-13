@@ -33,7 +33,7 @@ import { needsNotice, UnappliedError, unappliedText } from './unapplied'
 // saved catalog and sync (SyncClient over IndexedDB and a WebSocket kept by
 // ConnectionManager). The screen reads it with `useFloor` and creates events with `record`.
 
-export const VERSION_APP = '0.12'
+export const VERSION_APP = '0.13'
 
 export interface Device {
   deviceId: string
@@ -248,6 +248,11 @@ export interface PeriodReport {
   users: Record<string, string>
   /** Whether there is a pre-bill printer to reprint the Z report. */
   printer: boolean
+  /**
+   * A register PC installed from the cloud (task 1.12) has every event from this business day on;
+   * before it, the reports are in the owner's panel. null: it has always had them.
+   */
+  history_from?: string | null
 }
 
 /** A ticket that has not come out of its printer (`POST /api/printing/pending`). */
@@ -678,9 +683,19 @@ export class Floor {
 
   // ── Cloud (task 1.11) ────────────────────────────────────────────────
 
-  /** Asks the hub how the upload is going (the settings screen, on opening). */
-  async cloudStatus(): Promise<CloudStatus> {
-    return this.askCloud('/api/cloud/status', {})
+  /**
+   * Asks the hub how the upload is going (the settings screen, on opening), and whether the cloud
+   * has the location's copy for installing a new register PC (task 1.12).
+   */
+  async cloudStatus(): Promise<CloudStatus & { copy_uploaded?: boolean | null }> {
+    const before = this.cloudNotices
+    const raw = await this.withSession<CloudStatus & { copy_uploaded?: boolean | null }>(
+      '/api/cloud/status',
+      {},
+    )
+    const { copy_uploaded, ...cloud } = raw
+    if (this.cloudNotices === before) this.patch({ cloud })
+    return { ...(this.status.cloud ?? cloud), copy_uploaded }
   }
 
   /** Connects this restaurant's register PC to the cloud with the code Faro gave. */
@@ -816,6 +831,19 @@ export class Floor {
     const shiftId = newId()
     await this.record('ShiftOpened', shiftId, { register_id: device.deviceId, base })
     return shiftId
+  }
+
+  /**
+   * This register goes on with another register's open shift (`ShiftRegisterChanged`, task 1.12):
+   * the register PC was replaced or that device was withdrawn. The hub rejects it if the other
+   * register is still in use.
+   */
+  async takeShift(shiftId: string, previousRegisterId: string): Promise<void> {
+    const device = this.currentDevice()
+    await this.recordConfirmed('ShiftRegisterChanged', shiftId, {
+      register_id: device.deviceId,
+      previous_register_id: previousRegisterId,
+    })
   }
 
   /**
@@ -1169,6 +1197,8 @@ function reasonInWords(reason: string | undefined): string {
     no_shift: 'La caja no tiene turno abierto: ábrela en «Caja».',
     other_register_shift: 'Ese turno es de otra caja: cobra desde la caja donde se abrió.',
     shift_already_open: 'Esta caja ya tiene un turno abierto.',
+    register_in_use:
+      'Esa caja sigue funcionando: cobra y cierra el turno allá, o retírala primero en Personal y roles → Equipos.',
     rounding_mismatch: 'Cambió la regla del redondeo del efectivo: vuelve a abrir el cobro.',
     method_not_enabled: 'Ese medio de pago no está habilitado en «Caja y pagos».',
     unknown_card_terminal: 'Ese datáfono ya no está: elige otro.',

@@ -148,7 +148,14 @@ describe('the same report as the hub', () => {
     const { data } = await fromCloud(scopeOf(hub), DAYS[0], DAYS[2])
     const names = new Map([[h.events[0]?.user_id as string, 'Caja']])
     const r = periodReport(data, configFrom({}), names, '2026-10-29')
-    expect(Object.keys(r).sort()).toEqual(['closings', 'printer', 'report', 'today', 'users'])
+    expect(Object.keys(r).sort()).toEqual([
+      'closings',
+      'history_from',
+      'printer',
+      'report',
+      'today',
+      'users',
+    ])
     expect(r.printer).toBe(false)
     expect(r.today).toBe('2026-10-29')
     expect(r.closings).toHaveLength(data.registerClosings.length)

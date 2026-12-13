@@ -28,7 +28,8 @@ export async function cloudRoutes(app: FastifyInstance, { access, cloud }: Cloud
     const data = Read.safeParse(req.body)
     if (!data.success) return invalidData(reply)
     if (!who(req, reply, data.data, ['manage_devices'])) return
-    return cloud.status()
+    // Whether a new register PC can already be installed from the cloud (task 1.12).
+    return { ...cloud.status(), copy_uploaded: cloud.copyUploaded() }
   })
 
   app.post('/api/cloud/register', withDevice, async (req, reply) => {

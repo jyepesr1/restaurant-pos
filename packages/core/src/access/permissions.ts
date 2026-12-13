@@ -228,6 +228,7 @@ const PERMISSION_BY_TYPE: Record<OrderEventType, Permission | null> = {
   ProductSoldOut: 'mark_product_sold_out',
   ProductAvailable: 'mark_product_sold_out',
   ShiftOpened: 'open_register_shift',
+  ShiftRegisterChanged: 'close_register_shift',
   CashMovementRecorded: 'cash_movement',
   CashCountRecorded: 'close_register_shift',
   ShiftClosed: 'close_register_shift',
@@ -254,6 +255,7 @@ export function permissionFor(event: NewEvent, order: OrderState | null = null):
 /** Payments and closes only come from a register device (docs/MODELO_DATOS.md#permisos). */
 export const ONLY_FROM_REGISTER: ReadonlySet<OrderEventType> = new Set([
   'ShiftOpened',
+  'ShiftRegisterChanged',
   'CashMovementRecorded',
   'CashCountRecorded',
   'ShiftClosed',

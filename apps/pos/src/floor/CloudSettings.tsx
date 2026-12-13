@@ -39,6 +39,7 @@ export function CloudSettings() {
   const [error, setError] = useState<string | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const [copyUploaded, setCopyUploaded] = useState<boolean | null>(null)
   const statusSection = useRef<HTMLElement>(null)
 
   const load = useCallback(() => {
@@ -46,6 +47,7 @@ export function CloudSettings() {
     setLoadError(null)
     floor
       .cloudStatus()
+      .then((s) => setCopyUploaded(s.copy_uploaded ?? null))
       .catch((e) => {
         setLoadError(e instanceof Error ? e.message : 'No se pudo leer el estado de la nube')
       })
@@ -122,6 +124,16 @@ export function CloudSettings() {
                     ? time.format(new Date(cloud.last_upload_at))
                     : 'Todavía no'}
                 </dd>
+                {copyUploaded !== null && (
+                  <>
+                    <dt>Datos para un PC nuevo</dt>
+                    <dd className="text-foreground">
+                      {copyUploaded
+                        ? 'Sí: puedes instalar otro PC de caja con tu cuenta de Faro'
+                        : 'Todavía no: se suben solos cuando hay internet. Vuelve a abrir esta pantalla en unos minutos'}
+                    </dd>
+                  </>
+                )}
               </dl>
             )}
           </section>

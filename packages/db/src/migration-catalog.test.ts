@@ -5,6 +5,7 @@ import { MIGRATIONS } from './migrations'
 import { openDatabase } from './node'
 import { inTransaction, type SqliteDatabase } from './sqlite'
 import { insertIntoTable, insertVersioned, NOW } from './testing/utils'
+import { ALL_VERSIONS } from './testing-versions'
 
 // The catalog history (`catalog_changes`) on a real migrated database: one row per change of a
 // catalog record, kept as written across re-running the migrations, and never rewritten.
@@ -121,8 +122,8 @@ describe('catalog history on a migrated database', () => {
     const db = openDatabase(':memory:')
     expect(MIGRATIONS[0]?.name).toBe('initial')
     expect(currentVersion(db)).toBe(0)
-    expect(applyMigrations(db)).toEqual([1, 2])
-    expect(currentVersion(db)).toBe(2)
+    expect(applyMigrations(db)).toEqual(ALL_VERSIONS)
+    expect(currentVersion(db)).toBe(ALL_VERSIONS.length)
     expect(
       db
         .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'catalog_changes'")
@@ -241,7 +242,7 @@ describe('catalog history on a migrated database', () => {
 
   it('a new database without a catalog starts with an empty history', () => {
     const db = openDatabase(':memory:')
-    expect(applyMigrations(db)).toEqual([1, 2])
+    expect(applyMigrations(db)).toEqual(ALL_VERSIONS)
     expect(history(db)).toEqual([])
   })
 
@@ -274,7 +275,7 @@ describe('catalog history on a migrated database', () => {
     const { db, restaurant } = catalogDatabase()
     insertVersioned(db, 'stations', restaurant, { name: 'Repetida', version: 1 })
     expect(() => recordAllHistory(db)).toThrow(/no se reemplazan/)
-    expect(currentVersion(db)).toBe(2)
+    expect(currentVersion(db)).toBe(ALL_VERSIONS.length)
     expect(history(db)).toEqual([])
   })
 })

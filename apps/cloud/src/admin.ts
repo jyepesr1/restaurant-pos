@@ -9,17 +9,47 @@ import { secret } from './console'
 //
 //   restaurant [slug] creates this hub's restaurant in the cloud, with the short name the panel
 //                     asks for (by default from its name: `La Spritzzería` → `la-spritzzeria`)
+//   new-restaurant "<name>" [slug]
+//                     creates a restaurant with no hub yet (task 1.12): its first register PC is
+//                     installed by signing in with the account
+//   account <email> "<name>" [restaurant_id]
+//                     creates the account of whoever administers the restaurant (this hub's if no
+//                     id is given) and shows its temporary password once; an email that already has
+//                     an account only gets the restaurant
+//   reset-password <email>
+//                     a new temporary password for whoever forgot theirs (shown once)
 //   code             gives a code to register the register PC (single use, 24 hours)
 //   revoke <hub>     voids a register PC's credential
 //
 // Needs CLOUD_URL (the Worker's address) and the admin token (asks for it without showing it).
 
-const [command, argument] = process.argv.slice(2)
+const [command, argument, second, third] = process.argv.slice(2)
+const COMMANDS = ['restaurant', 'new-restaurant', 'account', 'reset-password', 'code', 'revoke']
 const cloud = process.env.CLOUD_URL?.replace(/\/$/, '')
-if (!cloud || !['restaurant', 'code', 'revoke'].includes(command ?? '')) {
+if (!cloud || !COMMANDS.includes(command ?? '')) {
   console.error(
-    'Usage: CLOUD_URL=https://faro-api.<your-account>.workers.dev pnpm --filter @pos/cloud admin restaurant [slug] | code | revoke <hub_id>',
+    [
+      'Usage: CLOUD_URL=https://faro-api.<your-account>.workers.dev pnpm --filter @pos/cloud admin <command>',
+      '  restaurant [slug]',
+      '  new-restaurant "<name>" [slug]',
+      '  account <email> "<name>" [restaurant_id]',
+      '  reset-password <email>',
+      '  code',
+      '  revoke <hub_id>',
+    ].join('\n'),
   )
+  process.exit(1)
+}
+if (command === 'new-restaurant' && !argument) {
+  console.error('Missing the name: admin new-restaurant "<name>" [slug]')
+  process.exit(1)
+}
+if (command === 'account' && (!argument || !second)) {
+  console.error('Missing the email or the name: admin account <email> "<name>" [restaurant_id]')
+  process.exit(1)
+}
+if (command === 'reset-password' && !argument) {
+  console.error('Missing the email: admin reset-password <email>')
   process.exit(1)
 }
 
@@ -66,6 +96,43 @@ if (command === 'restaurant') {
     r.slug
       ? `Slug to sign in to the panel: ${r.slug}`
       : 'This restaurant has no slug for the panel yet.',
+  )
+} else if (command === 'new-restaurant') {
+  const r = await request('/v1/admin/restaurants', {
+    name: argument,
+    ...(second ? { slug: second.trim().toLowerCase() } : {}),
+  })
+  console.log(`Done: "${argument}" was created in the cloud (id ${r.id}).`)
+  console.log(`Slug to sign in to the panel: ${r.slug}`)
+  console.log(
+    `Next: pnpm --filter @pos/cloud admin account <email> "<name>" ${r.id}, and install its register PC signing in with that email.`,
+  )
+} else if (command === 'account') {
+  const restaurantId = third ?? localRestaurant().id
+  const r = await request('/v1/admin/accounts', {
+    email: argument,
+    name: second,
+    restaurant_id: restaurantId,
+  })
+  if (r.status === 'created') {
+    console.log(
+      `Done: the account ${argument} was created and administers restaurant ${restaurantId}.`,
+    )
+    console.log(`Temporary password: ${r.temporary_password}`)
+    console.log(
+      'Give it to the person: they will choose their own the first time they sign in. It is not shown again.',
+    )
+  } else
+    console.log(
+      r.status === 'linked'
+        ? `Done: the account ${argument} already existed and now also administers restaurant ${restaurantId}.`
+        : `The account ${argument} already administered restaurant ${restaurantId}. Nothing was changed.`,
+    )
+} else if (command === 'reset-password') {
+  const r = await request('/v1/admin/accounts/reset', { email: argument })
+  console.log(`New temporary password for ${argument}: ${r.temporary_password}`)
+  console.log(
+    'The old one no longer works. They will choose their own the next time they sign in. It is not shown again.',
   )
 } else if (command === 'code') {
   const rest = localRestaurant()

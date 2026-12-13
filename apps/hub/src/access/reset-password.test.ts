@@ -59,29 +59,21 @@ describe('passwords after restarting the hub or losing the PIN key', () => {
       ok: true,
       user: { name: 'Rita' },
     })
-    // The admin got a new PIN to authorize and was not given another password.
-    expect(d.admin.pin).toMatch(/^\d{4}$/)
+    // Since task 1.12 the PINs do not depend on the key either: nothing is regenerated.
+    expect(d.admin.pin).toBeNull()
     expect(d.admin.password).toBeNull()
-    expect(d.admin.alerts.join(' ')).toMatch(/PIN key/)
+    expect(d.admin.alerts).toEqual([])
   })
 
-  it('with the key lost, the waiter PIN and the cashier authorize PIN stop working until regenerated', () => {
-    const { h, cashier, ana } = withPeople()
+  it('with the key lost, the waiter PIN and the cashier authorize PIN still work (task 1.12)', () => {
+    const { cashier, ana } = withPeople()
     hubs.shutDown()
     rmSync(join(folder, 'data', KEY_FILE))
     const d = hubs.spinUp()
-    expect(d.access.signIn({ pin: ana.pin }, null, '10.0.1.1')).toMatchObject({
-      ok: false,
-      code: 'wrong_pin',
-    })
-
-    // The admin regenerates Ana's (signs in) and the cashier's (authorizes).
-    const pinAna = d.access.regeneratePin(ana.userId)
-    const pinCarlos = d.access.regeneratePin(cashier.userId)
-    const anaSession = d.access.signIn({ pin: pinAna }, null, '10.0.1.2')
+    const anaSession = d.access.signIn({ pin: ana.pin }, null, '10.0.1.1')
     if (!anaSession.ok || !anaSession.device) throw new Error('Ana did not sign in')
     const connection = d.access.authenticate(anaSession.device.token) as never
-    const withOldPin = d.access.authorize(connection, {
+    const authorized = d.access.authorize(connection, {
       sessionId: anaSession.sessionId,
       secret: anaSession.secret,
       pin: cashier.pin,
@@ -90,18 +82,7 @@ describe('passwords after restarting the hub or losing the PIN key', () => {
       eventId: '1'.repeat(26),
       fingerprint: 'a'.repeat(64),
     })
-    if (cashier.pin !== pinCarlos) expect(withOldPin).toMatchObject({ ok: false })
-    const fresh = d.access.authorize(connection, {
-      sessionId: anaSession.sessionId,
-      secret: anaSession.secret,
-      pin: pinCarlos,
-      action: 'void_sent_item',
-      aggregateId: '0'.repeat(26),
-      eventId: '2'.repeat(26),
-      fingerprint: 'b'.repeat(64),
-    })
-    expect(fresh).toMatchObject({ ok: true, supervisor: { name: 'Carlos' } })
-    void h
+    expect(authorized).toMatchObject({ ok: true, supervisor: { name: 'Carlos' } })
   })
 
   it('the lost key changes nothing in the stored passwords: the fingerprints stay identical', () => {

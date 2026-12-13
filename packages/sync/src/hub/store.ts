@@ -1,5 +1,11 @@
 import type { OrderEvent } from '@pos/core'
 
+/**
+ * The stored fingerprint of an event downloaded from the cloud (task 1.12): its device's original
+ * content is not known, so a device that sends it again gets it confirmed with the hub's version.
+ */
+export const IMPORTED_FINGERPRINT = 'imported'
+
 /** Conflict types the `conflicts` table accepts (docs/MODELO_DATOS.md). */
 export type ConflictType =
   | 'duplicate_table'

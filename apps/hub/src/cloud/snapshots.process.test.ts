@@ -217,15 +217,15 @@ const call = (p: Person, route: string, body: object = {}) =>
 const lastOf = (kind: string) => cloud.state.puts.filter((p) => p.kind === kind).at(-1)
 
 describe('the hub process uploads the snapshots for the panel', () => {
-  it('registering the PC sends the five, remote_users first, with the credential and without any secret', async () => {
+  it('registering the PC sends the six, remote_users first, with the credential and without any secret', async () => {
     const env = await environment()
     hub = await startHub(env)
     const admin = await signIn(env)
     expect(cloud.state.puts).toEqual([])
     expect((await call(admin, '/api/cloud/register', { code: 'AAAA-BBBB-CCCC' })).status).toBe(200)
-    await until(() => new Set(cloud.kinds()).size === SNAPSHOT_KINDS.length, 'all five snapshots')
+    await until(() => new Set(cloud.kinds()).size === SNAPSHOT_KINDS.length, 'all six snapshots')
 
-    expect(cloud.kinds().slice(0, 5)).toEqual([...SNAPSHOT_KINDS])
+    expect(cloud.kinds().slice(0, SNAPSHOT_KINDS.length)).toEqual([...SNAPSHOT_KINDS])
     expect(cloud.kinds()[0]).toBe('remote_users')
     for (const p of cloud.state.puts)
       expect(p.authorization, p.kind).toBe(`Bearer ${cloud.state.credential}`)
@@ -242,7 +242,28 @@ describe('the hub process uploads the snapshots for the panel', () => {
     const everything = cloud.state.puts.map((p) => p.raw).join('\n')
     expect(everything).not.toContain(admin.pin)
     expect(everything).not.toContain(admin.password)
-    expect(everything).not.toMatch(/pin_hash|"pin"|"password"/)
+    // The panel's snapshots carry no PIN at all, and passwords only as remote_users' verifiers.
+    const panel = cloud.state.puts
+      .filter((p) => p.kind !== 'copy')
+      .map((p) => p.raw)
+      .join('\n')
+    expect(panel).not.toMatch(/pin_hash|password_hash|"pin"|"password"/)
+    // The location's copy (task 1.12) carries the credentials a new register PC needs, but like
+    // remote_users only as scrypt verifiers: never a PIN or a password field in clear, and never a
+    // PIN still stored with this PC's key (HMAC), which would be useless elsewhere.
+    const copyRaw = lastOf('copy')?.raw as string
+    expect(copyRaw).not.toMatch(/"pin"|"password"/)
+    const copy = lastOf('copy')?.content as {
+      credentials: { user_id: string; pin_hash: string; password_hash: string | null }[]
+    }
+    expect(copy.credentials.length).toBeGreaterThan(0)
+    for (const c of copy.credentials) {
+      expect(c.pin_hash, c.user_id).toMatch(/^scrypt\$15\$8\$1\$[\w-]+\$[\w-]+$/)
+      if (c.password_hash !== null)
+        expect(c.password_hash, c.user_id).toMatch(/^scrypt\$15\$8\$1\$[\w-]+\$[\w-]+$/)
+    }
+    // The admin's password verifier is the same one remote_users carries.
+    expect(copy.credentials.map((c) => c.password_hash)).toContain(users[0]?.verifier)
     // Nor does the hub's output show a hash.
     expect(hub.output()).not.toContain('scrypt$')
   })
@@ -321,9 +342,10 @@ describe('the hub process uploads the snapshots for the panel', () => {
     const sent = cloud.state.puts.length
     hub = await startHub(env)
     const again = await signIn(env)
-    // A barrier instead of a wait: a new person (PIN only) changes `people` and the catalog's
-    // version, and the checks go one at a time, so once both arrive, any earlier check is done.
-    // `catalog` is the last kind of a check: waiting only for `people` would look before it goes.
+    // A barrier instead of a wait: a new person (PIN only) changes `people`, the catalog's version
+    // and the location's copy (which carries the users and that version), and the checks go one at
+    // a time, so once they arrive, any earlier check is done. `copy` is the last kind of a check:
+    // waiting only for `people` would look before it goes.
     const staff = (await (await call(again, '/api/staff/read')).json()) as {
       roles: { id: string; name: string }[]
     }
@@ -344,11 +366,11 @@ describe('the hub process uploads the snapshots for the panel', () => {
       'the barrier reaching the cloud',
     )
     await until(
-      () => cloud.state.puts.slice(sent).some((p) => p.kind === 'catalog'),
+      () => cloud.state.puts.slice(sent).some((p) => p.kind === 'copy'),
       'the end of that check',
     )
     // Nothing else was sent again: not the users, nor the roles, nor the configuration.
-    expect(new Set(cloud.kinds().slice(sent))).toEqual(new Set(['people', 'catalog']))
+    expect(new Set(cloud.kinds().slice(sent))).toEqual(new Set(['people', 'catalog', 'copy']))
   })
 
   it('a cloud that does not know the route yet (404) does not bother the hub: events keep going up and it logs once', async () => {
@@ -361,7 +383,9 @@ describe('the hub process uploads the snapshots for the panel', () => {
     const status = (await (await call(admin, '/api/cloud/status')).json()) as { state: string }
     expect(status.state).toBe('up_to_date')
     await until(
-      () => (hub?.output().match(/La nube no aceptó la instantánea/g) ?? []).length === 5,
+      () =>
+        (hub?.output().match(/La nube no aceptó la instantánea/g) ?? []).length ===
+        SNAPSHOT_KINDS.length,
       'one line per snapshot in the log',
     )
     // The file of fingerprints only keeps what the cloud accepted: nothing.

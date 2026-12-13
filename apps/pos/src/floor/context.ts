@@ -1,6 +1,7 @@
 import type { ShiftReconciliation } from '@pos/core'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
+  otherRegistersShifts,
   pendingMoneyOf,
   registerReconciliation,
   shiftOfRegister,
@@ -28,6 +29,11 @@ export interface LocalView {
   tickets: KitchenTicket[]
   /** The open shift of this device's register, if any (task 1.6). */
   shift: VisibleShift | null
+  /**
+   * Without its own shift, the open shifts of other registers: one from the replaced register PC
+   * can go on here (task 1.12).
+   */
+  otherShifts: VisibleShift[]
   /** That shift's reconciliation: what was charged per method, movements, counts and expected. */
   reconciliation: ShiftReconciliation | null
   /** That shift's money events this device still has to get confirmed by the hub (task 1.7b). */
@@ -54,6 +60,7 @@ export function useLocalView(): LocalView | null {
           moreOrders: moreOrders(locals),
           tickets: kitchenTickets(locals, orders),
           shift,
+          otherShifts: device && !shift ? otherRegistersShifts(locals, device) : [],
           reconciliation: shift ? registerReconciliation(locals, shift.id) : null,
           pendingMoney: shift ? pendingMoneyOf(locals, shift.id) : 0,
         })

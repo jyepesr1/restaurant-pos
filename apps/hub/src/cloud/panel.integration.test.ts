@@ -543,8 +543,9 @@ describe('cuts and refusals while the snapshots go up', () => {
   it('a cut: what can go up goes up, the person-removing snapshot waits and is retried, and the revocation arrives when the internet does', async () => {
     const w = await connected(false)
     const session = await w.asAdmin()
-    // A role (moves catalog, roles and remote_users) and a password change, with the cloud
-    // unreachable exactly for `remote_users`.
+    // A role (moves catalog, roles, remote_users and the location's copy, which carries the roles
+    // and the credentials) and a password change, with the cloud unreachable exactly for
+    // `remote_users`.
     saveRole(
       w.t.db,
       w.t.restaurantId,
@@ -565,7 +566,7 @@ describe('cuts and refusals while the snapshots go up', () => {
         .slice(before)
         .map((c) => [c.path.replace('/v1/snapshots/', ''), c.outcome]),
     )
-    expect(outcomes).toEqual({ remote_users: 'cut', roles: 204, catalog: 204 })
+    expect(outcomes).toEqual({ remote_users: 'cut', roles: 204, catalog: 204, copy: 204 })
     // The one that takes access away is tried first (docs: «remote_users first»).
     expect(w.net.puts()[before]?.path).toBe('/v1/snapshots/remote_users')
     // While it is cut the cloud still has the old verifier: the old session and password live.

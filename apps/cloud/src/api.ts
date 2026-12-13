@@ -1,4 +1,7 @@
+import { newId } from '@pos/core'
 import { z } from 'zod'
+import { Accounts, Claim, Email, type SignInResult } from './accounts'
+import { bootstrapEvents } from './bootstrap'
 import {
   type AuthenticatedHub,
   Cloud,
@@ -8,6 +11,7 @@ import {
   Registration,
   sha256,
 } from './cloud'
+import { MAX_COPY_BYTES, readCopy, saveCopy } from './copies'
 import {
   EXPIRES_HEADER,
   type LiveReason,
@@ -193,11 +197,13 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
       if (body === TOO_LARGE) return tooLarge()
       if (route === 'POST /v1/admin/restaurants') {
         const data = NewRestaurant.safeParse(body)
-        if (!data.success) return error(400, 'invalid_data', 'Falta el id o el nombre')
-        const r = await cloud.createRestaurant(data.data)
+        if (!data.success) return error(400, 'invalid_data', 'Falta el nombre')
+        // Without an id it is a new restaurant with no hub yet (task 1.12): the cloud gives it one.
+        const id = data.data.id ?? newId()
+        const r = await cloud.createRestaurant({ ...data.data, id })
         if (r.status === 'slug_taken')
           return error(409, 'slug_taken', 'Ese nombre corto ya es de otro restaurante')
-        return json(r.status === 'created' ? 201 : 200, r)
+        return json(r.status === 'created' ? 201 : 200, { ...r, id })
       }
       if (route === 'POST /v1/admin/codes') {
         const data = z.strictObject({ restaurant_id: z.string().length(26) }).safeParse(body)
@@ -205,6 +211,35 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
         const r = await cloud.createCode(data.data.restaurant_id)
         if (!r) return error(404, 'no_restaurant', 'Ese restaurante no existe')
         return json(201, { code: r.code, expires_at: r.expiresAt })
+      }
+      if (route === 'POST /v1/admin/accounts') {
+        const data = z
+          .strictObject({
+            email: Email,
+            name: z.string().trim().min(1).max(120),
+            restaurant_id: z.string().length(26),
+          })
+          .safeParse(body)
+        if (!data.success)
+          return error(400, 'invalid_data', 'Falta el correo, el nombre o el restaurante')
+        const r = await new Accounts(environment.sql, environment.clock).create({
+          email: data.data.email,
+          name: data.data.name,
+          restaurantId: data.data.restaurant_id,
+        })
+        if (!r) return error(404, 'no_restaurant', 'Ese restaurante no existe')
+        return r.status === 'created'
+          ? json(201, { status: r.status, temporary_password: r.temporaryPassword })
+          : json(200, { status: r.status })
+      }
+      if (route === 'POST /v1/admin/accounts/reset') {
+        const data = z.strictObject({ email: Email }).safeParse(body)
+        if (!data.success) return error(400, 'invalid_data', 'Falta el correo')
+        const r = await new Accounts(environment.sql, environment.clock).resetPassword(
+          data.data.email,
+        )
+        if (!r) return error(404, 'no_account', 'Ese correo no tiene cuenta')
+        return json(200, { temporary_password: r.temporaryPassword })
       }
       if (route === 'POST /v1/admin/hubs/revoke') {
         const data = z.strictObject({ hub_id: z.string().length(26) }).safeParse(body)
@@ -241,16 +276,89 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
       return json(201, { credential: r.credential, restaurant_id: r.restaurantId })
     }
 
+    // ── Accounts with an email: installing a register PC (task 1.12) ──
+    if (route === 'POST /v1/accounts/sign-in' || route === 'POST /v1/accounts/password')
+      return await accountRoute(req, route, environment)
+    if (route === 'POST /v1/hubs/claim') {
+      const body = await jsonBody(req, 8 * 1024)
+      if (body === TOO_LARGE) return tooLarge()
+      const data = Claim.safeParse(body)
+      if (!data.success) return error(400, 'invalid_data', 'Datos con formato inesperado')
+      const r = await new Accounts(environment.sql, environment.clock).claim(data.data)
+      if (r.ok) {
+        const { ok: _ok, ...answer } = r
+        return json(201, answer)
+      }
+      switch (r.reason) {
+        case 'invalid_ticket':
+          return error(401, 'invalid_ticket', 'La sesión venció. Vuelve a entrar con tu correo.')
+        case 'no_access':
+          return error(403, 'no_access', 'Tu cuenta no administra ese restaurante.')
+        case 'not_empty':
+          return error(409, 'not_empty', 'Ese restaurante ya tiene datos: elige una de sus sedes.')
+        case 'no_copy':
+          return error(
+            409,
+            'no_copy',
+            'El PC de caja de esa sede todavía no subió sus datos a la nube. Actualízalo y ábrelo con internet, y vuelve a intentar.',
+          )
+        case 'location_has_hub':
+          return json(409, {
+            error: 'location_has_hub',
+            message: 'Esa sede ya tiene un PC de caja. Si sigues, ese PC deja de funcionar.',
+            hub: r.hub,
+          })
+        default:
+          return error(409, 'hub_already_registered', 'Este PC de caja ya está registrado')
+      }
+    }
+
     // ── The owner's panel (session cookie) ──
     if (pathname.startsWith('/v1/panel/')) return await panelRoute(req, route, environment)
 
     // ── What a registered hub does ──
     const snapshotKind = /^PUT \/v1\/snapshots\/([a-z_]{1,30})$/.exec(route)?.[1]
-    if (route === 'POST /v1/events' || route === 'GET /v1/events/last' || snapshotKind) {
+    if (
+      route === 'POST /v1/events' ||
+      route === 'GET /v1/events/last' ||
+      route === 'GET /v1/hubs/copy' ||
+      route === 'GET /v1/hubs/events' ||
+      snapshotKind
+    ) {
       const credential = bearer(req)
       const hub = credential ? await cloud.authenticate(credential) : null
       if (!hub)
         return error(401, 'invalid_credential', 'Este PC de caja no está registrado o fue revocado')
+      if (snapshotKind === 'copy') {
+        const body = await jsonBody(req, MAX_COPY_BYTES)
+        if (body === TOO_LARGE) return error(413, 'too_large', 'La copia pasa de 4 MB')
+        const r = await saveCopy(environment.sql, hub, body, clock())
+        if (typeof r === 'object') return error(400, 'invalid_data', r.invalid)
+        if (r === 'revoked')
+          return error(
+            401,
+            'invalid_credential',
+            'Este PC de caja no está registrado o fue revocado',
+          )
+        return noContent()
+      }
+      if (route === 'GET /v1/hubs/copy') {
+        const copy = await readCopy(environment.sql, hub)
+        return copy ? json(200, copy) : error(404, 'no_copy', 'Esta sede no tiene copia en la nube')
+      }
+      if (route === 'GET /v1/hubs/events') {
+        const query = new URL(req.url).searchParams
+        const fromDay = query.get('from_day') ?? ''
+        const after = Number(query.get('after') ?? '0')
+        // A real calendar day (2026-02-30 is not): Postgres would refuse it with a 500.
+        const realDay =
+          /^\d{4}-\d{2}-\d{2}$/.test(fromDay) &&
+          !Number.isNaN(Date.parse(`${fromDay}T12:00:00Z`)) &&
+          new Date(`${fromDay}T12:00:00Z`).toISOString().slice(0, 10) === fromDay
+        if (!realDay || !Number.isSafeInteger(after) || after < 0)
+          return error(400, 'invalid_data', 'Falta el día o la secuencia')
+        return json(200, await bootstrapEvents(environment.sql, hub, fromDay, after))
+      }
       if (snapshotKind !== undefined) {
         if (!isSnapshotKind(snapshotKind))
           return error(400, 'invalid_data', 'Ese tipo de instantánea no existe')
@@ -310,6 +418,62 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
     console.error('Cloud API error:', { route, code, constraint, message })
     return error(500, 'internal_error', 'La nube tuvo un problema. Se reintentará.')
   }
+}
+
+// ── Accounts ───────────────────────────────────────────────────────────
+
+const AccountSignIn = z.strictObject({
+  email: z.string().min(1).max(254),
+  password: z.string().min(1).max(200),
+})
+const NewPassword = z.strictObject({
+  ticket: z.string().min(1).max(100),
+  password: z.string().min(1).max(200),
+})
+
+const signedIn = (r: Extract<SignInResult, { ok: true }>) =>
+  json(200, {
+    ticket: r.ticket,
+    account: { email: r.account.email, name: r.account.name },
+    must_change_password: r.must_change_password,
+    restaurants: r.restaurants,
+  })
+
+/** The same for everything: it does not say whether the email has an account. */
+const INVALID_ACCOUNT = 'Revisa el correo y la contraseña.'
+
+async function accountRoute(req: Request, route: string, environment: ApiEnv): Promise<Response> {
+  const accounts = new Accounts(environment.sql, environment.clock)
+  const body = await jsonBody(req, 4 * 1024)
+  if (body === TOO_LARGE) return tooLarge()
+  if (route === 'POST /v1/accounts/sign-in') {
+    const data = AccountSignIn.safeParse(body)
+    if (!data.success) return error(400, 'invalid_data', 'Faltan el correo o la contraseña')
+    const ip = req.headers.get('cf-connecting-ip')
+    if (environment.limiter) {
+      const keys = [
+        ...(ip ? [`ip:${ip}`] : []),
+        `email:${data.data.email.trim().toLowerCase().slice(0, 254)}`,
+      ]
+      for (const key of keys)
+        if (!(await environment.limiter.limit({ key })).success) return waitResponse(60_000)
+    }
+    const r = await accounts.signIn({ ...data.data, ip })
+    if (r.ok) return signedIn(r)
+    if (r.reason === 'wait') return waitResponse(r.waitMs)
+    return json(401, {
+      error: 'invalid_credentials',
+      message: INVALID_ACCOUNT,
+      ...(r.waitMs > 0 ? { wait_ms: r.waitMs } : {}),
+    })
+  }
+  const data = NewPassword.safeParse(body)
+  if (!data.success) return error(400, 'invalid_data', 'Falta la contraseña nueva')
+  const r = await accounts.changePassword(data.data.ticket, data.data.password)
+  if (r.ok) return signedIn(r)
+  if (r.reason === 'invalid_password')
+    return error(400, 'invalid_password', 'La contraseña debe tener al menos 8 caracteres.')
+  return error(401, 'invalid_ticket', 'La sesión venció. Vuelve a entrar con tu correo.')
 }
 
 // ── Panel ──────────────────────────────────────────────────────────────

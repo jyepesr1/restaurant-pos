@@ -3,6 +3,7 @@ import { applyMigrations, currentVersion, sqlFingerprint } from './migrate'
 import { MIGRATIONS } from './migrations'
 import { openDatabase } from './node'
 import { insertEvent, seed } from './testing/utils'
+import { ALL_VERSIONS } from './testing-versions'
 
 // Migration 0002 (task 1.7b): the hub's verdict on each event, `events.unapplied`.
 
@@ -28,9 +29,10 @@ describe('migration 0002: the verdict of each event', () => {
     expect(MIGRATIONS.map((m) => [m.version, m.name])).toEqual([
       [1, 'initial'],
       [2, 'event_verdict'],
+      [3, 'cloud_setup'],
     ])
-    expect(applyMigrations(db)).toEqual([1, 2])
-    expect(currentVersion(db)).toBe(2)
+    expect(applyMigrations(db)).toEqual(ALL_VERSIONS)
+    expect(currentVersion(db)).toBe(ALL_VERSIONS.length)
     expect(db.prepare('SELECT name, hash FROM migrations WHERE version = 2').get()).toEqual({
       name: 'event_verdict',
       hash: sqlFingerprint(MIGRATIONS[1]?.sql as string),
@@ -40,7 +42,7 @@ describe('migration 0002: the verdict of each event', () => {
   it('on a database with events, every saved event stays applied (0) and keeps its columns', () => {
     const { db } = beforeTheVerdict()
     const before = db.prepare('SELECT * FROM events ORDER BY sequence').all()
-    expect(applyMigrations(db)).toEqual([2])
+    expect(applyMigrations(db)).toEqual(ALL_VERSIONS.slice(1))
     const after = db.prepare('SELECT * FROM events ORDER BY sequence').all()
     expect(after).toEqual(before.map((row) => ({ ...row, unapplied: 0 })))
     expect(applyMigrations(db)).toEqual([])
@@ -91,6 +93,6 @@ describe('migration 0002: the verdict of each event', () => {
   it('a hub with only the first migration does not open a database already at version 2', () => {
     const db = openDatabase(':memory:')
     applyMigrations(db)
-    expect(() => applyMigrations(db, MIGRATIONS.slice(0, 1))).toThrow(/version 2, newer/)
+    expect(() => applyMigrations(db, MIGRATIONS.slice(0, 1))).toThrow(/version \d+, newer/)
   })
 })

@@ -5,6 +5,7 @@ import { MIGRATIONS } from './migrations'
 import { openDatabase } from './node'
 import type { SqliteDatabase, SqlValue } from './sqlite'
 import { insertVersioned, NOW } from './testing/utils'
+import { ALL_VERSIONS } from './testing-versions'
 
 // `floor_plan_elements` (task 1.2) on a real migrated database: re-running the migrations does
 // not touch anything already there, and the table has its rules (CHECK), its trigger against
@@ -98,8 +99,8 @@ describe('floor plan elements on a migrated database', () => {
     const db = openDatabase(':memory:')
     expect(MIGRATIONS[0]?.name).toBe('initial')
     expect(currentVersion(db)).toBe(0)
-    expect(applyMigrations(db)).toEqual([1, 2])
-    expect(currentVersion(db)).toBe(2)
+    expect(applyMigrations(db)).toEqual(ALL_VERSIONS)
+    expect(currentVersion(db)).toBe(ALL_VERSIONS.length)
     expect(
       db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'floor_plan_elements'").get(),
     ).toBeDefined()
@@ -216,7 +217,7 @@ describe('floor plan elements on a migrated database', () => {
       db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'floor_plan_elements'").get(),
     ).toBeUndefined()
     // And it can be retried with the good one.
-    expect(applyMigrations(db)).toEqual([1, 2])
+    expect(applyMigrations(db)).toEqual(ALL_VERSIONS)
   })
 })
 

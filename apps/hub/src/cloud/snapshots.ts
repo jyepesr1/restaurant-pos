@@ -15,6 +15,7 @@ import { z } from 'zod'
 import { readCatalog } from '../catalog'
 import { configOf } from '../reports/z-report'
 import { timeZoneOf } from '../startup'
+import { buildCopy } from './copy'
 import { REQUEST_TIMEOUT_MS } from './uploader'
 
 // Read-only snapshots for the owner's panel (task 1.11c, docs/PANEL.md#instantáneas): until the
@@ -27,15 +28,25 @@ import { REQUEST_TIMEOUT_MS } from './uploader'
 
 /**
  * In upload order: `remote_users` first, because it is the one that takes access away (a person
- * archived, a permission removed, a password changed).
+ * archived, a permission removed, a password changed); `copy`, the location's full copy for a new
+ * register PC (task 1.12), last: it is the largest and the panel does not use it.
  */
-export const SNAPSHOT_KINDS = ['remote_users', 'roles', 'people', 'config', 'catalog'] as const
+export const SNAPSHOT_KINDS = [
+  'remote_users',
+  'roles',
+  'people',
+  'config',
+  'catalog',
+  'copy',
+] as const
 export type SnapshotKind = (typeof SNAPSHOT_KINDS)[number]
 export type Snapshots = Record<SnapshotKind, unknown>
 
 export const SNAPSHOTS_FILE = 'cloud-snapshots.json'
 /** What the cloud takes per snapshot; anything bigger is not even sent. */
 export const MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024
+/** The location's full copy (task 1.12) is larger: the cloud takes up to 4 MB of it. */
+export const MAX_COPY_BYTES = 4 * 1024 * 1024
 /**
  * A routine check (each time the upload is left up to date) is done at most this often: the
  * changes that matter already ask for one right away.
@@ -121,6 +132,8 @@ export function readSnapshots(db: SqliteDatabase, restaurantId: string): Snapsho
     people,
     roles,
     remote_users: remoteUsers,
+    // Everything a new register PC of the location starts from (task 1.12, ADR-018).
+    copy: buildCopy(db, restaurantId),
   }
 }
 
@@ -303,7 +316,8 @@ export class SnapshotUploader {
         continue
       const body = JSON.stringify({ fingerprint: print, content })
       const bytes = encoder.encode(body).length
-      if (bytes > (this.o.maxBytes ?? MAX_SNAPSHOT_BYTES)) {
+      const limit = this.o.maxBytes ?? (kind === 'copy' ? MAX_COPY_BYTES : MAX_SNAPSHOT_BYTES)
+      if (bytes > limit) {
         this.refuse(kind, print, null, `pesa ${bytes} bytes`)
         continue
       }

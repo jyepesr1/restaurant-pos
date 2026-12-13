@@ -14,7 +14,7 @@ import {
   shiftReconciliation,
   validateNewEvent,
 } from '@pos/core'
-import { eventFingerprint } from '../fingerprint'
+import { eventFingerprint, fingerprint } from '../fingerprint'
 import { ordersOf } from '../orders'
 import { type DeviceType, type EventResult, type HubMessage, PAGE_SIZE } from '../protocol'
 import {
@@ -24,7 +24,7 @@ import {
   savedReconciliation,
   shiftClose,
 } from './report'
-import type { ConflictType, HubStore } from './store'
+import { type ConflictType, type HubStore, IMPORTED_FINGERPRINT } from './store'
 
 export interface ConfigHub {
   restaurantId: string
@@ -68,6 +68,11 @@ export interface ConfigHub {
     /** Variance from which the register close asks for a justification (task 1.7). */
     varianceThreshold?: number
   }
+  /**
+   * Whether a register device is still in use here (active and not withdrawn): another register
+   * goes on with its open shift (`ShiftRegisterChanged`) only if it is not. Without it, none can.
+   */
+  registerInUse?: (deviceId: string) => boolean
 }
 
 /** An open register shift (tasks 1.6 and 1.7): closed with `ShiftClosed`. */
@@ -423,6 +428,12 @@ export class HubSync {
         add(event.data.register_shift_id, event)
         break
       }
+      case 'ShiftRegisterChanged': {
+        const shift = this.shifts.get(event.aggregate_id)
+        if (shift) this.shifts.set(shift.id, { ...shift, registerId: event.data.register_id })
+        add(event.aggregate_id, event)
+        break
+      }
       case 'CashMovementRecorded':
       case 'CashCountRecorded':
         add(event.aggregate_id, event)
@@ -467,6 +478,17 @@ export class HubSync {
       )
         return 'shift_already_exists'
       if (this.openShift(event.data.register_id)) return 'shift_already_open'
+      return null
+    }
+    if (event.type === 'ShiftRegisterChanged') {
+      // This register goes on with a shift whose register is no longer here (task 1.12): never
+      // with one still in use, which would leave two drawers on one count.
+      if (event.data.register_id !== event.device_id) return 'register_mismatch'
+      const shift = this.shifts.get(event.aggregate_id)
+      if (!shift) return 'no_shift'
+      if (shift.registerId !== event.data.previous_register_id) return 'register_mismatch'
+      if (this.openShift(event.device_id)) return 'shift_already_open'
+      if (this.config.registerInUse?.(shift.registerId) ?? true) return 'register_in_use'
       return null
     }
     if (
@@ -587,6 +609,11 @@ export class HubSync {
     const saved = id ? this.store.byId(id) : undefined
     if (saved) {
       if (saved.fingerprint === content)
+        return { result: this.confirmed(saved.event), accepted: null }
+      // An event downloaded from the cloud (task 1.12) has no device fingerprint: the device that
+      // sends it again gets it confirmed if it says the same (type, aggregate and data: an amount
+      // that differs is another event, not a resend).
+      if (saved.fingerprint === IMPORTED_FINGERPRINT && sameAction(raw, saved.event))
         return { result: this.confirmed(saved.event), accepted: null }
       return this.reject(connection, data, 'duplicate_id', receivedAt)
     }
@@ -829,5 +856,19 @@ export class HubSync {
       receivedAt,
     })
     return { result: { id: data.id, status: 'rejected', reason }, accepted: null }
+  }
+}
+
+/** Whether a resent event says the same as the stored one: type, aggregate and data. */
+function sameAction(raw: unknown, saved: OrderEvent): boolean {
+  if (typeof raw !== 'object' || raw === null) return false
+  const r = raw as Record<string, unknown>
+  try {
+    return (
+      fingerprint([r.type, r.aggregate_id, r.data]) ===
+      fingerprint([saved.type, saved.aggregate_id, saved.data])
+    )
+  } catch {
+    return false
   }
 }

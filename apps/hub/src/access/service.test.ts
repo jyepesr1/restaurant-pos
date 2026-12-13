@@ -35,18 +35,25 @@ describe('startup', () => {
     expect(new Set(versions.map((f) => f.version)).size).toBe(versions.length)
   })
 
-  it("if the PIN key was lost, it regenerates the admin's PIN and alerts", () => {
+  it("if the PIN key was lost and a PIN is still the old HMAC, it regenerates the admin's PIN and alerts", () => {
     const m = setupAccess()
+    // A hash no key opens: as an old PIN whose key was lost.
+    m.db
+      .prepare('UPDATE user_credentials SET pin_hash = ? WHERE user_id = ?')
+      .run('f'.repeat(64), m.people.waiter.userId)
     const r = ensureAdmin(m.db, m.access, m.roles.admin, true)
 
     expect(r.pin).toMatch(/^\d{4}$/)
     expect(r.alerts.join(' ')).toMatch(/PIN key/)
     expect(
-      m.access.createPairing({ pin: m.people.admin.pin, name: 'X', type: 'register' }, null),
-    ).toMatchObject({ ok: false })
-    expect(
       m.access.createPairing({ pin: r.pin as string, name: 'X', type: 'register' }, null),
     ).toMatchObject({ ok: true })
+  })
+
+  it('with the key lost but every PIN a verifier, nothing is regenerated (task 1.12)', () => {
+    const m = setupAccess()
+    const r = ensureAdmin(m.db, m.access, m.roles.admin, true)
+    expect(r).toMatchObject({ pin: null, alerts: [] })
   })
 })
 

@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { setupApi } from './api-setup'
 import { add, OPEN_ORDER, setupHub } from './hub-setup'
 import { SYSTEM } from './records'
-import { pinHash } from './secrets'
 import { admins, saveRole, saveStaffMember } from './staff'
 
 // Races and mid-operation failures in staff, roles and self-registered devices (task 1.3b). The hub
@@ -640,7 +639,7 @@ describe('reactivating someone who was archived', () => {
     const cora = (await person(x, { name: 'Cora', role_id: m.roles.waiter })).json()
     m.db
       .prepare('UPDATE user_credentials SET pin_hash = ? WHERE user_id = ?')
-      .run(pinHash(Buffer.alloc(32, 7), m.restaurantId, bea.pin), cora.id)
+      .run(m.access.pinFingerprint(bea.pin), cora.id)
     const r = await person(x, { id: bea.id, name: 'Bea', role_id: m.roles.waiter, active: true })
     expect(r.statusCode).toBe(200)
     expect(r.json().pin).toMatch(/^\d{4}$/)

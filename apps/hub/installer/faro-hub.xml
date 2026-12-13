@@ -12,6 +12,8 @@
   <env name="DATA_DIR" value="%ProgramData%\Faro\data"/>
   <env name="APP_DIR" value="%BASE%\app"/>
   <env name="NODE_ENV" value="production"/>
+  <!-- Without a restaurant yet, it asks for the owner's Faro account and downloads it (task 1.12). -->
+  <env name="FARO_SETUP" value="cloud"/>
   <startmode>Automatic</startmode>
   <onfailure action="restart" delay="5 sec"/>
   <onfailure action="restart" delay="10 sec"/>

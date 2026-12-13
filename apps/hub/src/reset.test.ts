@@ -53,10 +53,14 @@ describe('pnpm reset-admin (real process)', { timeout: 60_000 }, () => {
     expect(r.output).not.toContain(newPassword)
   })
 
-  it('with a freshly installed hub (no database) it creates the admin and shows their password', () => {
+  it('a register PC not installed yet (no restaurant) is left untouched: it waits for the Faro account', () => {
     folder = mkdtempSync(join(tmpdir(), 'pos-reset-'))
     const r = run('src/reset.ts', folder)
-    expect(r.code).toBe(0)
-    expect(passwordMatches(passwordOf(folder, /^reset-/), savedHash(folder))).toBe(true)
+    expect(r.code).toBe(1)
+    expect(r.output).toMatch(/no restaurant yet/)
+    const db = openDatabase(join(folder, 'pos.sqlite'))
+    expect(db.prepare('SELECT count(*) AS n FROM restaurants').get()?.n).toBe(0)
+    ;(db as unknown as { close(): void }).close()
+    expect(readdirSync(folder).some((f) => /^reset-/.test(f))).toBe(false)
   })
 })

@@ -91,6 +91,9 @@ export function createAppServer({
     ...(dbVersion === undefined ? {} : { db_version: dbVersion }),
   }))
 
+  // The app asks it on opening: this hub already has its restaurant (task 1.12).
+  app.get('/api/setup', async () => ({ state: 'ready' }))
+
   if (addresses) {
     app.get('/api/addresses', async () => ({ addresses: addresses() }))
   }

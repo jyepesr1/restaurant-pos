@@ -52,7 +52,7 @@ describe('on a database with migration 1 and data', () => {
          VALUES ($1, $2, $3, 'ItemsMoved', 'order', $4, $5, '2026-10-26', now(), $6, 'f')`,
         [r1, e.id, hubId, e.aggregate_id, i + 1, JSON.stringify(e)],
       )
-    expect(await migrate(sql)).toEqual([2])
+    expect(await migrate(sql)).toEqual([2, 3])
     const slugs = (await db.query<{ id: string; slug: string }>('SELECT id, slug FROM restaurants'))
       .rows
     expect(slugs.find((x) => x.id === r1)?.slug).toBe('la-spritzzeria')
@@ -117,7 +117,7 @@ describe('slugs', () => {
     const slug = `ruta-${id.toLowerCase().slice(-8)}`
     const r = await m.request('POST', '/v1/admin/restaurants', { id, name: 'R', slug }, ADMIN)
     expect(r.status).toBe(201)
-    expect(await r.json()).toEqual({ status: 'created', slug })
+    expect(await r.json()).toEqual({ status: 'created', slug, id })
     const taken = await m.request(
       'POST',
       '/v1/admin/restaurants',

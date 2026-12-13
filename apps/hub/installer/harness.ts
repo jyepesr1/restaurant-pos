@@ -6,6 +6,13 @@ import { join } from 'node:path'
 // Test utilities for the installed hub (task 1.13): start the bundled `hub.mjs` / `reset.mjs`
 // the way the Windows service does (DATA_DIR and APP_DIR, no window, output to pipes), wait for
 // things to happen with a limit instead of sleeping, and talk to it over HTTP.
+//
+// The service also sets FARO_SETUP=cloud (task 1.12): a PC without a restaurant waits for the
+// owner's Faro account instead of creating a local one. `run` leaves it off unless a test passes
+// it, so a stray value in the developer's shell does not change what a test checks.
+
+/** What the hub prints when it serves the installation screen (FARO_SETUP=cloud, no restaurant). */
+export const SETUP_READY = 'This register PC has no restaurant yet'
 
 export const freePort = () =>
   new Promise<number>((resolve, reject) => {
@@ -48,7 +55,7 @@ export function run(
   cwd?: string,
 ): Proc {
   const child = spawn(process.execPath, [...NODE_ARGS, ...extraArgs, script], {
-    env: { ...process.env, TEST_PRINTER: '', ...env },
+    env: { ...process.env, TEST_PRINTER: '', FARO_SETUP: '', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
     cwd,
   })
@@ -81,11 +88,15 @@ export interface Running extends Proc {
   url: string
 }
 
-/** Starts `hub.mjs` and waits until it says it is running; fails if it exits first. */
+/**
+ * Starts `hub.mjs` and waits until it says it is running (or, with `ready`, prints that text
+ * instead, like the installation screen's line); fails if it exits first.
+ */
 export async function startHub(
   hubFile: string,
   env: Record<string, string>,
   port?: number,
+  ready = 'Hub running',
 ): Promise<Running> {
   const chosen = port ?? (await freePort())
   const proc = run(hubFile, { CLOUD_URL: '', ...env, PORT: String(chosen) })
@@ -94,7 +105,7 @@ export async function startHub(
   })
   early.catch(() => {})
   await Promise.race([
-    until(() => proc.output().includes('Hub running'), 'the hub running').catch((error) => {
+    until(() => proc.output().includes(ready), `the hub printing «${ready}»`).catch((error) => {
       proc.kill()
       throw new Error(`${error.message}\n${proc.output()}`)
     }),

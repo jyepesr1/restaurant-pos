@@ -5,47 +5,99 @@ Pasos para dejar Faro funcionando en el local, en orden, con lo que se debe ver 
 **Para quién es hoy:** el piloto, **La Spritzzería**. El PC de caja es un Windows con el **instalador de Faro** (tarea 1.13): Faro corre como un servicio de Windows, arranca solo al prender el PC y no depende de ninguna ventana abierta.
 
 **Lo que no cubre todavía:**
-- **Otro restaurante:** solo La Spritzzería tiene sus datos listos. Un restaurante nuevo se instala con «Empezar de cero» y su carta y su plano se arman a mano en la caja; cargarlos de un archivo necesita una tarea propia.
-- **Restaurar el PC de caja desde la nube** si se daña: tarea 1.12.
+- **Otro restaurante:** se instala igual, con su cuenta (paso 1.2), y empieza vacío: su carta y su plano se arman a mano en la caja; cargarlos de un archivo necesita una tarea propia.
+- **Las fotos de la carta** todavía no suben a la nube: en un PC nuevo los productos quedan sin foto hasta subirlas otra vez en la caja.
 - **Editar la carta desde el panel:** tarea 1.11b. Hoy se edita en la caja.
 
 ## Qué se necesita
 
 - **El PC de caja:** Windows 10 u 11 de 64 bits, prendido todo el servicio.
-- **El instalador de Faro:** un archivo como `Faro-PC-de-caja-0.12.exe`, que te doy yo (por ejemplo en una memoria USB).
+- **El instalador de Faro:** un archivo como `Faro-PC-de-caja-0.13.exe`, que te doy yo (por ejemplo en una memoria USB).
 - **El router del local,** con un **Wi-Fi solo para el personal**. La app viaja sin cifrar dentro del local ([ADR-001](DECISIONES.md#adr-001--los-dispositivos-abren-la-app-por-la-ip-del-hub-con-http-y-sin-instalar-nada)), así que los clientes no deben estar en esa red.
 - **Las impresoras** (Jaltech de 80 mm), conectadas por cable de red al router: una para cocina y otra para barra. La de precuentas puede ser una de esas o una tercera.
 - **Los celulares de los meseros:** Android con Chrome o iPhone con Safari. No se instala nada.
 - **Un gestor de contraseñas** para guardar:
   - la contraseña del administrador;
-  - el **token de administración de Faro**: solo lo usa el dueño, para crear el restaurante en la nube y pedir códigos.
+  - la contraseña de tu **cuenta de Faro** (tu correo), con la que se instala el PC de caja;
+  - el **token de administración de Faro**: solo lo usa el dueño, para crear restaurantes y cuentas en la nube.
 
 ## 1. Instalar Faro en el PC de caja (una sola vez)
 
-> **Esta sección va a cambiar** ([ADR-018](DECISIONES.md#adr-018--los-datos-de-cada-restaurante-viven-en-la-nube-un-pc-de-caja-nuevo-se-instala-entrando-con-la-cuenta), 13-dic-2026): el PC de caja se instalará entrando con el correo de quien administra, y bajará todo de la nube. No se pasarán datos con una memoria USB. El piloto se instala cuando esté la tarea 1.12; los pasos de abajo son los de hoy y quedan solo de referencia.
+Los datos de cada restaurante viven en la nube ([ADR-018](DECISIONES.md#adr-018--los-datos-de-cada-restaurante-viven-en-la-nube-un-pc-de-caja-nuevo-se-instala-entrando-con-la-cuenta)). Un PC de caja se instala entrando con el **correo de quien administra el restaurante**, y baja de la nube la carta, el plano, el personal con sus mismos PIN y contraseñas, la configuración, las impresoras y las cuentas de las mesas abiertas. No se pasa nada con una memoria USB.
 
-**Si ya tenías Faro funcionando en otro computador** (el Mac del piloto), primero trae sus datos, para no configurar todo otra vez:
+### 1.1 Solo el piloto: subir a la nube los datos del Mac
 
-1. En ese computador, cierra Faro: **Ctrl+C** en su ventana. Debe volver a aparecer la línea de comandos.
-2. Copia la carpeta `restaurant-pos/apps/hub/data` completa a una memoria USB.
-3. **No vuelvas a abrir Faro en ese computador.** Desde ahora la caja es el PC de Windows, con la misma conexión a la nube; dos cajas con los mismos datos se pisan.
+Hazlo antes de instalar el PC de Windows. El Mac ya está conectado a la nube; con la versión nueva sube también la copia completa del restaurante.
 
-Después, en el PC de caja:
+1. En el Mac, cierra Faro si está abierto: **Ctrl+C** en su ventana.
+2. En una terminal, en la carpeta `restaurant-pos` (`nvm use 24` primero):
 
-1. Copia el instalador al escritorio y ábrelo con doble clic.
+```bash
+pnpm install
+```
+
+3. Compila la app y abre Faro:
+
+```bash
+pnpm --filter @pos/app build && pnpm --filter @pos/hub start
+```
+
+   Debes ver «Database updated to version 3.» y «Hub running.».
+4. En la caja del Mac, entra como administrador y abre **Copia en la nube**. Debes ver:
+   - **«Nube al día»** y «Por subir: 0 cambios»;
+   - **Datos para un PC nuevo: «Sí: puedes instalar otro PC de caja con tu cuenta de Faro»**. Si dice «Todavía no…», espera unos minutos con internet y vuelve a abrir la pantalla.
+5. Cierra Faro en el Mac (**Ctrl+C**) y **no lo vuelvas a abrir**: desde ahora la caja es el PC de Windows. Lo que el Mac guarde después ya no llega al PC nuevo.
+
+### 1.2 Crear tu cuenta de Faro (una vez por persona)
+
+La cuenta es tu correo, único en todo Faro. Sirve para instalar los PC de caja de tus restaurantes. En la caja cada uno sigue entrando con su usuario y contraseña, o con su PIN.
+
+1. **Solo para un restaurante nuevo** (no para La Spritzzería, que ya está en la nube), créalo en la nube:
+
+```bash
+CLOUD_URL=https://faro-api.johanyepes.workers.dev pnpm --filter @pos/cloud admin new-restaurant "Nombre del restaurante"
+```
+
+   Pega el token de administración (no se ve al pegarlo) y presiona Enter. Debes ver «Done: "…" was created in the cloud (id …)». Copia ese id.
+2. Crea la cuenta. Para La Spritzzería, en el Mac, sin id (toma el restaurante del Mac):
+
+```bash
+CLOUD_URL=https://faro-api.johanyepes.workers.dev pnpm --filter @pos/cloud admin account tu@correo.com "Tu nombre"
+```
+
+   Para un restaurante nuevo, agrega su id al final. Pega el token. Debes ver «Done: the account … was created» y una **contraseña temporal** como `ab3k-9xpq-m2rt`. Anótala: no se vuelve a mostrar, y la cambias al entrar la primera vez.
+3. **Si olvidas la contraseña de la cuenta:**
+
+```bash
+CLOUD_URL=https://faro-api.johanyepes.workers.dev pnpm --filter @pos/cloud admin reset-password tu@correo.com
+```
+
+   Debes ver una contraseña temporal nueva; la de antes deja de servir.
+
+### 1.3 Instalar el PC de caja
+
+1. Copia el instalador (`Faro-PC-de-caja-0.13.exe`) al escritorio del PC de Windows y ábrelo con doble clic.
 2. Windows dice **«Windows protegió su PC»**: toca **Más información** y luego **Ejecutar de todas formas**. Sale porque el instalador aún no tiene firma digital; es normal.
 3. Windows pregunta **«¿Quieres permitir que esta aplicación haga cambios en el dispositivo?»**: toca **Sí**.
-4. En **«Faro 0.12 para el PC de caja»**, toca **Siguiente**.
-5. En **«Datos del restaurante»**:
-   - si trajiste los datos: elige **«Traer los datos de otro PC de caja»**, toca **Buscar…**, elige la carpeta `data` de la memoria USB y toca **Siguiente**;
-   - si es un restaurante nuevo: deja **«Empezar de cero»** y toca **Siguiente**.
-6. En los componentes, deja todo marcado y toca **Instalar**:
+4. En **«Faro 0.13 para el PC de caja»**, toca **Siguiente**.
+5. En los componentes, deja todo marcado y toca **Instalar**:
    - **Que el PC no se duerma:** si el PC se duerme, los celulares pierden la caja y la cocina deja de imprimir;
    - **Abrir Faro al iniciar sesión:** la caja aparece sola al entrar a Windows.
-7. Espera la barra. Al terminar:
-   - **con «Empezar de cero»**, sale un mensaje con el **Usuario**, la **Contraseña** y el **PIN para autorizar** del administrador. Guárdalos en tu gestor de contraseñas (puedes copiar el mensaje con **Ctrl+C**) y toca **Aceptar**: no se vuelven a mostrar;
-   - **con los datos traídos**, el administrador sigue con su contraseña de siempre.
-8. Toca **Finalizar** con «Abrir Faro» marcado. Faro se abre en su propia ventana, sin barra de direcciones. Debes ver la pantalla de entrar a Faro, con usuario y contraseña o con PIN.
+6. Espera la barra. Sale un mensaje: **«Ahora abre Faro en este PC y entra con el correo y la contraseña de tu cuenta de Faro…»**. Toca **Aceptar**.
+7. Toca **Finalizar** con «Abrir Faro» marcado. Faro se abre en su propia ventana. Debes ver **«Instalar este PC de caja»**.
+8. Escribe tu **correo** y la **contraseña temporal** y toca **Entrar**. Debes ver **«Pon tu contraseña»**: escribe la tuya dos veces (mínimo 8 caracteres) y toca **Guardar y seguir**.
+9. Debes ver **«Hola, tu nombre»** con el restaurante y sus sedes. En La Spritzzería, la sede **Envigado** ya viene marcada, con «PC de caja actual: …» (el Mac). Toca **Instalar aquí**.
+10. Sale **«Esa sede ya tiene un PC de caja»**, con el nombre del Mac y cuándo se conectó. Toca **Reemplazar ese PC de caja**. Desde ahí el Mac queda desconectado de la nube.
+11. Espera **«Bajando La Spritzzería…»** (menos de un minuto). Si se corta el internet, sale **«La instalación quedó a medias»**: revisa el internet y toca **Seguir bajando los datos**. Debes ver **«Listo: este PC de caja quedó instalado»**, con cuántos productos, mesas, personas e impresoras bajaron.
+    - Si dice que **una impresora no responde**, revisa que esté prendida y con su cable en el router. Si cambió de dirección, corrígela en **Cocina e impresoras** (paso 5, «Las impresoras»).
+    - Si sale tu **PIN para autorizar** (solo en un restaurante nuevo), anótalo.
+    - **«En este PC los reportes van desde el …»**: los días anteriores se ven en el panel del dueño (paso 8).
+12. Toca **Entrar**. Debes ver la pantalla de entrar a Faro. Entra con tu usuario y contraseña de la caja de siempre (no los de la cuenta): son los mismos que en el Mac.
+13. **Si la caja quedó abierta en el PC anterior,** abre **Caja**. Debes ver «Hay un turno abierto desde…» con su base. Toca **Seguir este turno aquí**: cobras y cierras con lo que ya tenía, y el cierre de caja da lo mismo.
+
+**En un restaurante nuevo**, en el paso 9 dice que el restaurante todavía no tiene datos: escribe el nombre de la sede (por ejemplo «Principal») y toca **Instalar aquí**. En **«Listo»** sale tu **usuario** de la caja (lo de tu correo antes de la @), tu contraseña es la misma de la cuenta, y un **PIN para autorizar**: anótalo, no se vuelve a mostrar. La carta y el plano se arman en la caja.
+
+**Si la instalación se corta** (se fue el internet después del paso 10), al volver a abrir Faro sale **«La instalación quedó a medias»**: toca **Seguir bajando los datos**.
 
 En el escritorio queda el ícono **Faro**, y en el menú Inicio la carpeta **Faro**, con **Nueva contraseña del administrador** y **Registros de Faro**.
 
@@ -72,7 +124,7 @@ Faro arranca solo con Windows, aunque nadie inicie sesión: los celulares se con
 
 En el PC de caja abre Faro (el ícono **Faro** del escritorio) y entra con el usuario y la contraseña del administrador. Debes ver el salón y el menú a la izquierda.
 
-Con los datos traídos del Mac, todo lo de este paso ya está hecho: solo revísalo. Lo nuevo es la impresora USB de la caja y el cajón monedero (pasos 9 y 10).
+Con los datos bajados de la nube (paso 1.3), todo lo de este paso ya está hecho: solo revísalo. Lo nuevo es la impresora USB de la caja y el cajón monedero (pasos 9 y 10).
 
 ### Personal y roles
 
@@ -125,27 +177,9 @@ Con los datos traídos del Mac, todo lo de este paso ya está hecho: solo revís
 
 Quien cobra desde un celular o tablet toca «Caja, administración o reportes: entrar con usuario y contraseña». Ese equipo queda como caja y aparece en **Personal y roles → Equipos**, donde se puede retirar.
 
-## 7. Conectar el PC de caja a la nube (una sola vez)
+## 7. Revisar la conexión con la nube
 
-Con los datos traídos del Mac, este paso ya está hecho: la barra de la caja debe decir **«Nube al día»**. Para un PC nuevo:
-
-Así cada venta queda guardada también en la nube y se ve desde el panel del dueño. En una terminal del computador donde tienes el proyecto (`nvm use 24` primero):
-
-1. **Crea el restaurante en la nube.** Para La Spritzzería ya está hecho; repetirlo no hace daño:
-
-```bash
-CLOUD_URL=https://faro-api.johanyepes.workers.dev pnpm --filter @pos/cloud admin restaurant
-```
-
-   Pega el token de administración (no se ve al pegarlo) y presiona Enter. Debes ver «was already in the cloud» (o «Done: "La Spritzzería" was created in the cloud»).
-2. **Pide un código para el PC de caja:**
-
-```bash
-CLOUD_URL=https://faro-api.johanyepes.workers.dev pnpm --filter @pos/cloud admin code
-```
-
-   Pega otra vez el token. Debes ver un código como `K7PM-QX2R-9DHT` y hasta cuándo sirve (24 horas). Sirve para un solo PC.
-3. En la caja, como administrador: **Copia en la nube**. Escribe el código y toca **Conectar a la nube**. Debes ver «El PC de caja quedó conectado a la nube» y, en segundos, **«Nube al día»** en la barra de arriba.
+El PC de caja quedó conectado a la nube al instalarlo con tu cuenta (paso 1.3): no hay que escribir ningún código. En la caja, como administrador, abre **Copia en la nube**. Debes ver **«Nube al día»** en la barra de arriba y **Datos para un PC nuevo: «Sí…»**.
 
 Desde ahí la caja sube cada cambio sola. Sin internet, el salón sigue igual: la barra dice «N cambios por subir · sin internet», en gris, y los sube al volver.
 
@@ -206,7 +240,7 @@ Hazla con una mesa de prueba, de principio a fin:
 | En **Equipos** no sale «Para conectar un celular» o dice «No pudimos leer la dirección» | Toca **Intentar de nuevo**. Si sigue, la dirección es la IP fija del paso 2 con `:4000` al final |
 | Arriba sale en rojo «Barra no imprime» (o Cocina) | Revisa el cable de red y que la impresora tenga papel. Al volver, la comanda sale sola; mientras tanto va a la de respaldo |
 | La barra dice «N cambios por subir · sin internet» | No es urgente: el salón sigue normal y los cambios suben solos al volver el internet |
-| La barra dice en rojo «La nube no acepta esta caja» | El PC de caja fue desconectado de la nube. Pide un código nuevo (paso 7.2) y conéctalo otra vez: sube todo sin duplicar |
+| La barra dice en rojo «La nube no acepta esta caja» | Otro PC de caja reemplazó a este en la sede (paso 1.3), o Faro lo desconectó. Si este debe ser la caja, pide a Faro un código (`admin code`) y escríbelo en **Copia en la nube**: sube lo pendiente sin duplicar |
 | La barra dice en rojo «N cambios sin subir · avisa a Faro» | La nube rechazó un cambio. Todo sigue guardado en el PC. Avisa a Faro |
 | El panel dice «Usuario o contraseña incorrectos» | Revisa el usuario de la caja y que su rol tenga «Entrar desde fuera del local». Tras varios intentos fallidos pide esperar unos segundos |
 | El panel dice «Sin noticias del restaurante» | El PC de caja está apagado o el local no tiene internet |

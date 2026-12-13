@@ -88,7 +88,47 @@ export interface LiveOrders {
 export async function liveOrders(tx: Sql, scope: Scope, since: string): Promise<LiveOrders> {
   if (scope.hubIds.length === 0)
     return { orders: [], tickets: [], closedNet: new Map(), asOf: null, rounds: 0 }
-  const start = await candidates(tx, scope, since)
+  const { events, rounds } = await openOrderEvents(tx, scope, since)
+  const locals: LocalEvent[] = events.map((event, position) => ({
+    event,
+    status: 'confirmed',
+    own: false,
+    position,
+  }))
+  const orders = openOrders(locals)
+  return {
+    orders,
+    tickets: kitchenTickets(locals, orders),
+    closedNet: closedNets(events, orders),
+    asOf: latestReceipt(events),
+    rounds,
+  }
+}
+
+/**
+ * Every event of the open orders (their last lifecycle event since `since`) and of the orders those
+ * events touch, round after round until nothing is missing, in the hub's order. Also what a new
+ * register PC downloads to go on with the open checks (task 1.12).
+ */
+export async function openOrderEvents(
+  tx: Sql,
+  scope: Scope,
+  since: string,
+): Promise<{ events: OrderEvent[]; rounds: number }> {
+  if (scope.hubIds.length === 0) return { events: [], rounds: 0 }
+  return orderClosure(tx, scope, await candidates(tx, scope, since))
+}
+
+/**
+ * Every event of the orders `start` and of the orders their events reach (moved dishes, merged
+ * tables), read until nothing new appears.
+ */
+export async function orderClosure(
+  tx: Sql,
+  scope: Scope,
+  start: readonly string[],
+): Promise<{ events: OrderEvent[]; rounds: number }> {
+  if (scope.hubIds.length === 0) return { events: [], rounds: 0 }
   const store = new CloudStore()
   await loadAggregates(tx, scope, store, start)
   const { result: events, rounds } = await untilComplete(
@@ -116,20 +156,7 @@ export async function liveOrders(tx: Sql, scope: Scope, since: string): Promise<
     },
     'El salón en vivo',
   )
-  const locals: LocalEvent[] = events.map((event, position) => ({
-    event,
-    status: 'confirmed',
-    own: false,
-    position,
-  }))
-  const orders = openOrders(locals)
-  return {
-    orders,
-    tickets: kitchenTickets(locals, orders),
-    closedNet: closedNets(events, orders),
-    asOf: latestReceipt(events),
-    rounds,
-  }
+  return { events, rounds }
 }
 
 /** Each reopened order's net at its last close (as the reports' `closings`, `reportData`). */

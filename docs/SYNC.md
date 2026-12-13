@@ -229,7 +229,18 @@ Cuando el hub guarda un evento como conflicto **que su pedido no aplica** (uno d
 - **Instantáneas** (1.11c-1, [PANEL.md](PANEL.md)): mientras la carta, la configuración y el personal vivan en el hub, el hub sube una copia de solo lectura de cada cosa cuando cambia (`PUT /v1/snapshots/:kind`): `catalog`, `config`, `people`, `roles` y `remote_users`. Esta última sale primero, porque es la que da o quita el acceso al panel. Solo sube lo que cambió (huella en `cloud-snapshots.json`). Si un tipo falla, los demás siguen, y el que falló se reintenta cada vez más espaciado.
 - Desde la 1.11b, la carta, la configuración y el personal los escribe la nube y el hub los baja (al conectarse y cuando cambian).
 - Sin internet, el salón no nota nada: la cola del hub crece y se vacía al volver la conexión. La caja muestra cuántos cambios faltan por subir.
-- Un hub nuevo (PC cambiado o dañado) se registra con una credencial de su restaurante y sede y baja de la nube la carta, la configuración, el personal y los pedidos abiertos.
+- **Instantánea `copy` (tarea 1.12, [ADR-018](DECISIONES.md#adr-018--los-datos-de-cada-restaurante-viven-en-la-nube-un-pc-de-caja-nuevo-se-instala-entrando-con-la-cuenta)):** la copia completa de la sede para un PC nuevo. Tiene todas las filas de la carta, el plano, la configuración, las estaciones, las impresoras, los datáfonos, el personal, los roles y el historial del catálogo, más las credenciales como verificadores `scrypt`. Los equipos no van. Sube la última, de hasta 4 MB.
+- **Un hub nuevo** (PC cambiado o dañado) se instala con la cuenta de quien administra:
+  1. entra (`POST /v1/accounts/sign-in`), elige restaurante y sede, y se registra (`POST /v1/hubs/claim`);
+  2. si la sede tenía otro hub, la persona confirma el reemplazo y el anterior queda revocado;
+  3. baja la copia (`GET /v1/hubs/copy`) y los eventos que la operación necesita sin internet (`GET /v1/hubs/events?from_day=…&after=…`, en páginas de 1000), en una sola transacción. Son los de los pedidos abiertos (todos sus días), los del turno de caja abierto (desde el día en que se abrió) y los de ayer y hoy;
+  4. los eventos bajados conservan su `sequence`. El hub nuevo sigue desde la última secuencia que la nube tiene seguida de la sede (`start_sequence`, guardada en `counters.sequence_start` y `cloud_confirmed`), así la nube recibe su siguiente evento justo después;
+  5. guarda esos eventos con la huella `imported`: un equipo que reenvíe uno recibe la versión del hub, sin rechazo por `duplicate_id`;
+  6. desde `hub_settings.history_from` tiene todos los eventos: los reportes de antes se ven en el panel.
+- Lo que el hub anterior no alcanzó a subir no llega al nuevo.
+- **El turno de caja abierto sigue en la caja nueva.** Los equipos no viajan, así que el turno quedaba atado a la caja del PC viejo. En **Caja**, quien tenga «Cerrar la caja» ve «Hay un turno abierto desde…» y toca **Seguir este turno aquí** (`ShiftRegisterChanged`). El hub lo acepta solo si la caja anterior ya no está en uso, es decir, si no existe en este hub o fue retirada.
+- **La bajada se completa sola.** Un turno tocado en la ventana baja desde el día en que se abrió. Un pedido tocado baja con todos sus eventos, como un pago viejo anulado hoy o el primer cierre de una cuenta reabierta. Desde `history_from`, los reportes y la caja dan lo mismo que en el PC viejo.
+- **Secuencia:** los eventos bajados no siguen la regla «sin huecos» (huella `imported`). Los nuevos siguen desde `sequence_start`. Un equipo que reenvía uno bajado lo ve confirmado solo si dice lo mismo (tipo, agregado y datos).
 
 ## Pruebas de aceptación (tarea 0.6)
 

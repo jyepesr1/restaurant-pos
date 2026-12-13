@@ -60,7 +60,8 @@ export const Slug = z
   .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/)
 
 export const NewRestaurant = z.strictObject({
-  id: Ulid,
+  /** The id it has in its hub; without it, a new restaurant (task 1.12): the cloud gives it one. */
+  id: Ulid.optional(),
   name: z.string().trim().min(1).max(120),
   /** Without it, it comes from the name (`La Spritzzería` → `la-spritzzeria`). */
   slug: Slug.optional(),
@@ -224,7 +225,7 @@ export class Cloud {
    * is taken is not changed: `slug_taken`.
    */
   async createRestaurant(
-    data: z.infer<typeof NewRestaurant>,
+    data: z.infer<typeof NewRestaurant> & { id: string },
   ): Promise<
     | { status: 'created'; slug: string }
     | { status: 'already_existed'; slug: string | null }

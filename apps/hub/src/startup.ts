@@ -155,6 +155,14 @@ export function prepareSync(
           .map((f) => String(f.id)),
       }
     },
+    // A register device of another PC (it does not exist here) or withdrawn is no longer in use:
+    // another register can go on with its open shift (task 1.12).
+    registerInUse: (deviceId) =>
+      db
+        .prepare(
+          'SELECT 1 FROM devices WHERE restaurant_id = ? AND id = ? AND active = 1 AND revoked_at IS NULL',
+        )
+        .get(restaurantId, deviceId) !== undefined,
     ...extra,
   })
   return new FloorSync(hub, access.authenticate)

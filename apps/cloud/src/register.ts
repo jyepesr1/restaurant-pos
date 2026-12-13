@@ -19,7 +19,7 @@ import type { Sql } from './sql'
 // open shifts: they come out of the events.
 
 /** The shifts whose last open or close since `since` (a business day) is an open. */
-async function openShiftIds(tx: Sql, scope: Scope, since: string): Promise<string[]> {
+export async function openShiftIds(tx: Sql, scope: Scope, since: string): Promise<string[]> {
   const f = scopeFilter(scope, 4)
   const rows = await tx.query<{ aggregate_id: string }>(
     `SELECT x.aggregate_id FROM (

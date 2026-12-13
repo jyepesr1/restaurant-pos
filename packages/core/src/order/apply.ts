@@ -938,6 +938,7 @@ function apply(status: OrderState | null, event: ApplicableEvent): Result {
     case 'ProductSoldOut':
     case 'ProductAvailable':
     case 'ShiftOpened':
+    case 'ShiftRegisterChanged':
     case 'CashMovementRecorded':
     case 'CashCountRecorded':
     case 'ShiftClosed':

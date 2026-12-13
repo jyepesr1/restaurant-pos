@@ -6,6 +6,7 @@ import { openDatabase } from './node'
 import { COMMON_COLUMNS, LOCAL_TABLES, VERSIONED_TABLES } from './schema'
 import type { SqliteDatabase, SqlValue } from './sqlite'
 import { insertIntoTable, insertVersioned, NOW, seed } from './testing/utils'
+import { ALL_VERSIONS } from './testing-versions'
 
 // Printers, print queue and kitchen screens (task 1.4, ADR-015).
 
@@ -114,8 +115,8 @@ describe('tickets: overview', () => {
     const db = openDatabase(':memory:')
     expect(MIGRATIONS[0]?.name).toBe('initial')
     expect(currentVersion(db)).toBe(0)
-    expect(applyMigrations(db)).toEqual([1, 2])
-    expect(currentVersion(db)).toBe(2)
+    expect(applyMigrations(db)).toEqual(ALL_VERSIONS)
+    expect(currentVersion(db)).toBe(ALL_VERSIONS.length)
     const entry = db.prepare('SELECT * FROM migrations WHERE version = 1').get()
     expect(entry).toMatchObject({
       name: 'initial',

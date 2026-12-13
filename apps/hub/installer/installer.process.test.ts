@@ -1,5 +1,4 @@
 import {
-  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -15,7 +14,6 @@ import { fileURLToPath } from 'node:url'
 import { applyMigrations, MIGRATIONS } from '@pos/db'
 import { openDatabase } from '@pos/db/node'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { prepareAccess } from '../src/startup'
 import { bundleHub } from './bundle'
 import {
   adminFrom,
@@ -24,6 +22,7 @@ import {
   type Proc,
   type Running,
   run,
+  SETUP_READY,
   signIn,
   signInRaw,
   startHub,
@@ -33,7 +32,8 @@ import {
 // The hub as the Windows service runs it (task 1.13): the bundled `hub.mjs` with DATA_DIR and
 // APP_DIR, no window. What happens when the service restarts, when a second copy starts on the
 // same data folder, when it is stopped with a job in the printer queue, when the admin password
-// is reset, and when the data comes from the unbundled hub of another PC.
+// is reset, when the data folder was left by another version or by the unbundled hub, and how a
+// new register PC waits for the owner's Faro account (FARO_SETUP=cloud, task 1.12).
 
 const LATEST = MIGRATIONS.length
 const HUB_DIR = fileURLToPath(new URL('..', import.meta.url))
@@ -72,6 +72,10 @@ function newData(): string {
   return join(base, 'data')
 }
 
+// Without FARO_SETUP (the harness leaves it off): an empty folder gets a local restaurant and
+// admin, as in development. These tests are about the service's lifecycle on a restaurant's data
+// (restarts, locks, printing, reset-admin, migrations), not about how the restaurant got there;
+// the installed service's FARO_SETUP=cloud has its own tests below.
 const environment = (dataDir: string, extra: Record<string, string> = {}) => ({
   DATA_DIR: dataDir,
   APP_DIR: join(dir, 'app'),
@@ -79,8 +83,13 @@ const environment = (dataDir: string, extra: Record<string, string> = {}) => ({
   ...extra,
 })
 
-async function start(dataDir: string, extra: Record<string, string> = {}, port?: number) {
-  const hub = await startHub(hubFile, environment(dataDir, extra), port)
+async function start(
+  dataDir: string,
+  extra: Record<string, string> = {},
+  port?: number,
+  ready?: string,
+) {
+  const hub = await startHub(hubFile, environment(dataDir, extra), port, ready)
   live.push(hub)
   return hub
 }
@@ -485,23 +494,111 @@ describe('reset.mjs (a new admin password)', () => {
   })
 })
 
-describe('bringing the data of another PC (the Mac or a former register)', () => {
-  /** What the installer copies: never `-shm`, never the sign-in files (`pines-*`, `admin-pin`). */
-  const COPIED = ['pos.sqlite', 'pos.sqlite-wal', 'pin-key', 'hub-instance']
-  const copyLikeTheInstaller = (from: string, to: string) => {
-    mkdirSync(to, { recursive: true })
-    for (const file of COPIED)
-      if (existsSync(join(from, file))) copyFileSync(join(from, file), join(to, file))
-  }
+describe('a register PC without a restaurant (FARO_SETUP=cloud, as the service sets it)', () => {
+  const service = { FARO_SETUP: 'cloud' }
+  const get = (hub: Running, route: string) => fetch(`${hub.url}${route}`)
 
+  it('a new data folder serves the installation screen and creates no local restaurant or admin', async () => {
+    const dataDir = newData()
+    const hub = await start(dataDir, service, undefined, SETUP_READY)
+    expect(hub.output()).not.toContain('Hub running')
+
+    const setup = await get(hub, '/api/setup')
+    expect(setup.status).toBe(200)
+    expect(await setup.json()).toEqual({
+      state: 'setup',
+      local: true,
+      pending: null,
+      session: null,
+    })
+    // The installer waits on this route: it answers while the hub waits for the account.
+    const health = await get(hub, '/api/health')
+    expect(health.status).toBe(200)
+    expect(await health.json()).toMatchObject({ status: 'setup', service: 'hub' })
+    // The app is served (it shows the installation screen).
+    expect(await (await get(hub, '/')).text()).toContain('<title>Faro</title>')
+    // Everything else waits for the installation.
+    for (const route of ['/api/addresses', '/api/catalog', '/api/printers/windows']) {
+      const r = await get(hub, route)
+      expect(r.status, route).toBe(503)
+      expect(((await r.json()) as { error: string }).error, route).toBe('setup_required')
+    }
+    expect((await signInRaw(hub.url, 'admin', 'whatever')).status).toBe(503)
+    // From this PC the setup routes are reachable (a bad request, not «only from the register»).
+    const signIn = await fetch(`${hub.url}/api/setup/sign-in`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    })
+    expect(signIn.status).toBe(400)
+
+    await stopCleanly(hub)
+    expect(existsSync(join(dataDir, 'admin-pin.txt'))).toBe(false)
+    expect(readdirSync(dataDir).filter((f) => /^(pines|reset)-/.test(f))).toEqual([])
+    expect(versionOf(dataDir)).toBe(LATEST)
+    expect(count(dataDir, 'restaurants')).toBe(0)
+    expect(count(dataDir, 'users')).toBe(0)
+  })
+
+  it('restarting it before anyone signs in stays in setup mode (nothing local was created)', async () => {
+    const dataDir = newData()
+    await stopCleanly(await start(dataDir, service, undefined, SETUP_READY))
+    const again = await start(dataDir, service, undefined, SETUP_READY)
+    expect(
+      ((await (await fetch(`${again.url}/api/setup`)).json()) as { state: string }).state,
+    ).toBe('setup')
+    await stopCleanly(again)
+    expect(count(dataDir, 'restaurants')).toBe(0)
+    expect(existsSync(join(dataDir, 'admin-pin.txt'))).toBe(false)
+  })
+
+  it('a second copy in setup mode on the same folder fails cleanly and leaves the first serving', async () => {
+    const dataDir = newData()
+    const first = await start(dataDir, service, undefined, SETUP_READY)
+    const second = run(hubFile, {
+      ...environment(dataDir, service),
+      CLOUD_URL: '',
+      PORT: String(await freePort()),
+    })
+    live.push(second)
+    expect(await second.exited, second.output()).toBe(1)
+    expect(second.output()).toContain('Another hub is already using this database')
+    expect((await fetch(`${first.url}/api/health`)).status).toBe(200)
+    await stopCleanly(first)
+  })
+
+  it('a data folder that already has a restaurant starts normally, with its admin, even with FARO_SETUP=cloud', async () => {
+    const dataDir = newData()
+    // A restaurant made before (here: a local one, as an older installer or development leaves it).
+    const first = await start(dataDir)
+    const admin = adminFrom(join(dataDir, 'admin-pin.txt'))
+    rmSync(join(dataDir, 'admin-pin.txt'))
+    await stopCleanly(first)
+
+    const hub = await start(dataDir, service)
+    expect(hub.output()).toContain(`Database at version ${LATEST}.`)
+    expect(hub.output()).not.toContain(SETUP_READY)
+    expect(await (await fetch(`${hub.url}/api/setup`)).json()).toEqual({ state: 'ready' })
+    const health = await fetch(`${hub.url}/api/health`)
+    expect(await health.json()).toMatchObject({ status: 'ok', service: 'hub' })
+    expect((await fetch(`${hub.url}/api/addresses`)).status).toBe(200)
+    expect((await signInRaw(hub.url, admin.user, admin.password)).status).toBe(201)
+    await stopCleanly(hub)
+    expect(existsSync(join(dataDir, 'admin-pin.txt'))).toBe(false)
+    expect(count(dataDir, 'restaurants')).toBe(1)
+    expect(count(dataDir, 'users')).toBe(1)
+  })
+})
+
+describe('a data folder left by another version or by the unbundled hub', () => {
   it('a database made by the unbundled hub (killed with its WAL still there) opens in the bundle with the same admin and data', async () => {
-    const source = newData()
+    const dataDir = newData()
     const port = await freePort()
     const unbundled = run(
       join(HUB_DIR, 'src/main.ts'),
       {
-        ...environment(source),
-        APP_DIR: join(source, 'no-app'),
+        ...environment(dataDir),
+        APP_DIR: join(dataDir, 'no-app'),
         CLOUD_URL: '',
         PORT: String(port),
       },
@@ -515,7 +612,8 @@ describe('bringing the data of another PC (the Mac or a former register)', () =>
       'the unbundled hub',
     )
     expect(unbundled.hasExited(), unbundled.output()).toBe(false)
-    const admin = adminFrom(join(source, 'admin-pin.txt'))
+    const admin = adminFrom(join(dataDir, 'admin-pin.txt'))
+    rmSync(join(dataDir, 'admin-pin.txt'))
     const person = await signIn(`http://127.0.0.1:${port}`, admin.user, admin.password)
     const saved = await call(person, '/api/printers', {
       printer: {
@@ -533,47 +631,93 @@ describe('bringing the data of another PC (the Mac or a former register)', () =>
     expect(saved.status).toBe(200)
     unbundled.kill('SIGKILL')
     await unbundled.exited
-    expect(existsSync(join(source, 'pos.sqlite-wal'))).toBe(true)
+    expect(existsSync(join(dataDir, 'pos.sqlite-wal'))).toBe(true)
+    const instance = readFileSync(join(dataDir, 'hub-instance'), 'utf8')
 
-    const target = newData()
-    copyLikeTheInstaller(source, target)
-    const hub = await start(target)
+    // As the service runs it: it has a restaurant, so FARO_SETUP=cloud changes nothing.
+    const hub = await start(dataDir, { FARO_SETUP: 'cloud' })
     expect(hub.output()).toContain(`Database at version ${LATEST}.`)
-    // The admin is the Mac's, not a new one: no new sign-in file.
-    expect(existsSync(join(target, 'admin-pin.txt'))).toBe(false)
+    // The admin is the one it had, not a new one: no new sign-in file.
+    expect(existsSync(join(dataDir, 'admin-pin.txt'))).toBe(false)
     expect((await signInRaw(hub.url, admin.user, admin.password)).status).toBe(201)
     await stopCleanly(hub)
-    expect(rows(target, 'SELECT name, connection, address FROM printers')).toEqual([
+    expect(rows(dataDir, 'SELECT name, connection, address FROM printers')).toEqual([
       { name: 'Caja del Mac', connection: 'usb', address: 'POS-80' },
     ])
-    expect(readFileSync(join(target, 'hub-instance'), 'utf8')).toBe(
-      readFileSync(join(source, 'hub-instance'), 'utf8'),
-    )
+    expect(readFileSync(join(dataDir, 'hub-instance'), 'utf8')).toBe(instance)
   }, 60_000)
 
-  it('a database from before the latest migrations is brought up to date and keeps its events', async () => {
-    const source = newData()
-    mkdirSync(source, { recursive: true })
-    const db = openDatabase(join(source, 'pos.sqlite'), { exclusive: true })
-    expect(applyMigrations(db, MIGRATIONS.slice(0, 1))).toEqual([1])
-    const { admin } = prepareAccess(db, source)
-    expect(admin.password).toBeTruthy()
-    ;(db as unknown as { close(): void }).close()
+  it('a database from before the latest migrations is brought up to date and keeps its restaurant and events', async () => {
+    // Built at version 1 with plain SQL, as that schema was: running today's startup code on it
+    // would need columns that only later migrations add (`restaurants.pin_salt`).
+    const dataDir = newData()
+    mkdirSync(dataDir, { recursive: true })
+    const NOW = '2026-10-24T15:00:00.000Z'
+    const restaurant = '01JA0000000000000000000001'
+    const event = (sequence: number, id: string, type: string, data: string) => ({
+      restaurant_id: restaurant,
+      id,
+      type,
+      schema_version: 1,
+      aggregate_type: 'order',
+      aggregate_id: '01JA00000000000000000000A1',
+      data,
+      user_id: '01JA00000000000000000000U1',
+      device_id: '01JA00000000000000000000D1',
+      device_time: NOW,
+      hub_estimated_time: NOW,
+      base_sequence: sequence - 1,
+      sequence,
+      received_at: NOW,
+      business_day: '2026-10-24',
+      content_hash: `hash-${sequence}`,
+    })
+    const db = openDatabase(join(dataDir, 'pos.sqlite'), { exclusive: true })
+    try {
+      expect(applyMigrations(db, MIGRATIONS.slice(0, 1))).toEqual([1])
+      db.prepare(
+        `INSERT INTO restaurants (id, restaurant_id, created_at, updated_at, version, name, config)
+         VALUES (?, ?, ?, ?, 1, 'La de antes', '{}')`,
+      ).run(restaurant, restaurant, NOW, NOW)
+      db.prepare("INSERT INTO counters (restaurant_id, name, value) VALUES (?, 'catalog', 2)").run(
+        restaurant,
+      )
+      db.prepare(
+        `INSERT INTO locations (id, restaurant_id, created_at, updated_at, version, name, time_zone)
+         VALUES ('01JA00000000000000000000L1', ?, ?, ?, 2, 'Principal', 'America/Bogota')`,
+      ).run(restaurant, NOW, NOW)
+      for (const row of [
+        event(1, '01JA00000000000000000000E1', 'OrderOpened', '{"channel":"dine_in"}'),
+        event(2, '01JA00000000000000000000E2', 'OrderClosed', '{}'),
+      ]) {
+        const columns = Object.keys(row)
+        db.prepare(
+          `INSERT INTO events (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+        ).run(...Object.values(row))
+      }
+    } finally {
+      ;(db as unknown as { close(): void }).close()
+    }
+    expect(versionOf(dataDir)).toBe(1)
+    const eventsBefore = rows(dataDir, 'SELECT * FROM events ORDER BY sequence')
 
-    const target = newData()
-    copyLikeTheInstaller(source, target)
-    expect(versionOf(target)).toBe(1)
-
-    const hub = await start(target)
+    // As the service runs it: the folder has a restaurant, so it starts normally.
+    const hub = await start(dataDir, { FARO_SETUP: 'cloud' })
     expect(hub.output()).toContain(`Database updated to version ${LATEST}.`)
-    expect(existsSync(join(target, 'admin-pin.txt'))).toBe(false)
-    expect((await signInRaw(hub.url, admin.user as string, admin.password as string)).status).toBe(
-      201,
-    )
+    expect(hub.output()).not.toContain(SETUP_READY)
+    // That old restaurant had nobody yet: startup gives it an admin, who can sign in.
+    const admin = adminFrom(join(dataDir, 'admin-pin.txt'))
+    expect((await signInRaw(hub.url, admin.user, admin.password)).status).toBe(201)
     await stopCleanly(hub)
-    expect(versionOf(target)).toBe(LATEST)
-    // The columns the migrations added are there with their default.
-    expect(rows(target, 'SELECT count(*) AS n FROM events WHERE unapplied <> 0')[0]?.n).toBe(0)
+
+    expect(versionOf(dataDir)).toBe(LATEST)
+    expect(rows(dataDir, 'SELECT id, name FROM restaurants')).toEqual([
+      { id: restaurant, name: 'La de antes' },
+    ])
+    // The events are the same, with the column the migrations added at its default.
+    expect(rows(dataDir, 'SELECT * FROM events ORDER BY sequence')).toEqual(
+      eventsBefore.map((row) => ({ ...row, unapplied: 0 })),
+    )
   })
 
   it('a database newer than the program does not start and is not touched', async () => {
@@ -606,7 +750,7 @@ describe('bringing the data of another PC (the Mac or a former register)', () =>
     )
     const before = readFileSync(join(dataDir, 'pos.sqlite'))
     const hub = run(hubFile, {
-      ...environment(dataDir),
+      ...environment(dataDir, { FARO_SETUP: 'cloud' }),
       CLOUD_URL: '',
       PORT: String(await freePort()),
     })
@@ -617,20 +761,19 @@ describe('bringing the data of another PC (the Mac or a former register)', () =>
     expect(existsSync(join(dataDir, 'admin-pin.txt'))).toBe(false)
   })
 
-  it('copying only the database (the PIN key forgotten) still starts and loses no data', async () => {
-    const source = newData()
-    const first = await start(source)
-    const admin = adminFrom(join(source, 'admin-pin.txt'))
+  it('a data folder that lost its PIN key and instance file still starts and loses no data', async () => {
+    const dataDir = newData()
+    const first = await start(dataDir)
+    const admin = adminFrom(join(dataDir, 'admin-pin.txt'))
+    rmSync(join(dataDir, 'admin-pin.txt'))
     await stopCleanly(first)
-    const target = newData()
-    mkdirSync(target, { recursive: true })
-    copyFileSync(join(source, 'pos.sqlite'), join(target, 'pos.sqlite'))
+    for (const file of ['pin-key', 'hub-instance']) rmSync(join(dataDir, file), { force: true })
 
-    const hub = await start(target)
+    const hub = await start(dataDir, { FARO_SETUP: 'cloud' })
     expect(hub.output()).toContain(`Database at version ${LATEST}.`)
     expect((await signInRaw(hub.url, admin.user, admin.password)).status).toBe(201)
     await stopCleanly(hub)
-    expect(count(target, 'restaurants')).toBe(1)
-    expect(count(target, 'users')).toBe(1)
+    expect(count(dataDir, 'restaurants')).toBe(1)
+    expect(count(dataDir, 'users')).toBe(1)
   })
 })

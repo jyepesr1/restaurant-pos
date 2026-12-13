@@ -89,6 +89,7 @@ describe('permissions', () => {
         'OrderClosed',
         'RefundRecorded',
         'ShiftOpened',
+        'ShiftRegisterChanged',
         'CashMovementRecorded',
         'CashCountRecorded',
         'ShiftClosed',

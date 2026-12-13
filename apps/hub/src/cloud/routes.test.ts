@@ -251,11 +251,17 @@ describe('how each outcome answers', () => {
     return w.post('/api/cloud/register', withCode(admin.body), admin.token)
   }
 
-  it('status: the three fields and nothing else', async () => {
+  it('status: the four fields and nothing else', async () => {
     const w = world()
     const admin = w.device('admin')
     const r = await w.post('/api/cloud/status', admin.body, admin.token)
-    expect(r.json()).toEqual({ state: 'not_connected', pending: 0, last_upload_at: null })
+    // `copy_uploaded`: whether a new register PC can be installed from the cloud (task 1.12).
+    expect(r.json()).toEqual({
+      state: 'not_connected',
+      pending: 0,
+      last_upload_at: null,
+      copy_uploaded: null,
+    })
   })
 
   it('a code accepted answers with the status, not the credential nor the hub id', async () => {

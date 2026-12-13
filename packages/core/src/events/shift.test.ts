@@ -98,6 +98,7 @@ describe('ShiftOpened: schema', () => {
     expect(aggregateOf('ShiftOpened')).toBe('register_shift')
     expect([...SHIFT_EVENT_TYPES]).toEqual([
       'ShiftOpened',
+      'ShiftRegisterChanged',
       'CashMovementRecorded',
       'CashCountRecorded',
       'ShiftClosed',
