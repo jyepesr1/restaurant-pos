@@ -45,7 +45,7 @@ Orden aprobado por el dueño el 24-oct-2026.
 | 1.11d | Acciones a distancia desde el panel: agotar un producto, autorizar anulaciones, descuentos y cortesías, y cerrar sesiones o bloquear un usuario | ⏳ |
 | 1.11b | Carta, configuración y personal editados en la nube (también desde el panel) y bajando al hub | ⏳ |
 | 1.7b | Dinero de eventos guardados como conflicto: aviso al cajero, renglón aparte en el cierre, alerta en el panel y veredicto guardado por el hub | ✅ (nube publicada el 4-nov-2026; falta actualizar el hub) |
-| 1.12 | PC de caja desde la nube ([ADR-018](DECISIONES.md#adr-018--los-datos-de-cada-restaurante-viven-en-la-nube-un-pc-de-caja-nuevo-se-instala-entrando-con-la-cuenta)): todos los datos del restaurante en la nube (carta, plano, configuración, impresoras, datáfonos, personal, roles y PIN protegidos); quien administra entra con su correo; al instalar el hub e iniciar sesión baja todo, incluidos pedidos y caja abiertos. **Va antes de instalar el piloto** | ✅ (falta publicar) |
+| 1.12 | PC de caja desde la nube ([ADR-018](DECISIONES.md#adr-018--los-datos-de-cada-restaurante-viven-en-la-nube-un-pc-de-caja-nuevo-se-instala-entrando-con-la-cuenta)): todos los datos del restaurante en la nube (carta, plano, configuración, impresoras, datáfonos, personal, roles y PIN protegidos); quien administra entra con su correo; al instalar el hub e iniciar sesión baja todo, incluidos pedidos y caja abiertos. **Va antes de instalar el piloto** | ✅ (falta publicar el Worker) |
 | 1.13 | Hub en el PC de caja (Windows): instalador, servicio, impresora USB y cajón | ✅ (falta probarlo en el PC piloto) |
 | 1.14 | Prueba de aceptación: servicio de 2 horas con un corte de internet y la sincronización al volver (y la e2e de la Fase 0) | ⏳ |
 
@@ -245,6 +245,11 @@ Decisiones del dueño (13-dic-2026), detalladas en [ADR-018, «Cómo quedó»](D
 - **El instalador ya no ofrece «Traer los datos de otro PC de caja»** y no muestra la contraseña del administrador. «Nueva contraseña del administrador» no hace nada en un PC todavía sin instalar.
 - **Arreglo del instalador (visto en el PC piloto con la 0.12):** decía «Faro quedó instalado pero no responde todavía» aunque Faro ya corría. Preguntaba a `localhost`, que en Windows intenta IPv6 primero, y el hub solo escucha en IPv4; además esperaba solo 60 s. Ahora pregunta a `127.0.0.1` (también el ícono de Faro), espera unos 3 minutos y, si aún no responde, dice con calma que Faro sigue arrancando y que lo abra en un rato con el ícono.
 - Versión de la app: 0.13.
+
+**Publicación (13-dic-2026):**
+- **Neon:** migración 3 (`accounts`) aplicada en el proyecto `faro`.
+- **Instalador:** `Faro-PC-de-caja-0.13.exe` armado (SHA-256 `1d885401cb8218bc85e109274bf7c43d3befd391b02b8c0872ec19e398ac80f5`).
+- **Falta el Worker `faro-api`:** wrangler no tenía sesión. En una terminal, dentro de `apps/cloud`, corre `npx wrangler login`, autoriza en el navegador y luego `pnpm --filter @pos/cloud run deploy`. Al terminar debe decir `Deployed faro-api`. Mientras tanto, el Worker anterior sigue funcionando con la migración 3, pero la instalación con cuenta no anda hasta publicarlo.
 
 **Revisado por** `revisor-codigo`, `qa-pruebas` (66 pruebas nuevas: cortes en cada paso, procesos matados a mitad de la importación, reconstrucción de pedidos y turno, la copia del piloto), `revisor-ux` y `auditor-dinero`. Se corrigió:
 - el turno de caja que quedaba sin dueño;
