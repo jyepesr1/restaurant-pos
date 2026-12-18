@@ -12,7 +12,7 @@ Pasos para dejar Faro funcionando en el local, en orden, con lo que se debe ver 
 ## Qué se necesita
 
 - **El PC de caja:** Windows 10 u 11 de 64 bits, prendido todo el servicio.
-- **El instalador de Faro:** un archivo como `Faro-PC-de-caja-0.13.exe`, que te doy yo (por ejemplo en una memoria USB).
+- **El instalador de Faro:** un archivo como `Faro-PC-de-caja-0.14.exe`, que te doy yo (por ejemplo en una memoria USB).
 - **El router del local,** con un **Wi-Fi solo para el personal**. La app viaja sin cifrar dentro del local ([ADR-001](DECISIONES.md#adr-001--los-dispositivos-abren-la-app-por-la-ip-del-hub-con-http-y-sin-instalar-nada)), así que los clientes no deben estar en esa red.
 - **Las impresoras** (Jaltech de 80 mm), conectadas por cable de red al router: una para cocina y otra para barra. La de precuentas puede ser una de esas o una tercera.
 - **Los celulares de los meseros:** Android con Chrome o iPhone con Safari. No se instala nada.
@@ -42,7 +42,7 @@ pnpm install
 pnpm --filter @pos/app build && pnpm --filter @pos/hub start
 ```
 
-   Debes ver «Database updated to version 3.» y «Hub running.».
+   Debes ver «Database updated to version 5.» y «Hub running.».
 4. En la caja del Mac, entra como administrador y abre **Copia en la nube**. Debes ver:
    - **«Nube al día»** y «Por subir: 0 cambios»;
    - **Datos para un PC nuevo: «Sí: puedes instalar otro PC de caja con tu cuenta de Faro»**. Si dice «Todavía no…», espera unos minutos con internet y vuelve a abrir la pantalla.
@@ -76,16 +76,16 @@ CLOUD_URL=https://faro-api.johanyepes.workers.dev pnpm --filter @pos/cloud admin
 
 ### 1.3 Instalar el PC de caja
 
-1. Copia el instalador (`Faro-PC-de-caja-0.13.exe`) al escritorio del PC de Windows y ábrelo con doble clic.
+1. Copia el instalador (`Faro-PC-de-caja-0.14.exe`) al escritorio del PC de Windows y ábrelo con doble clic.
 2. Windows dice **«Windows protegió su PC»**: toca **Más información** y luego **Ejecutar de todas formas**. Sale porque el instalador aún no tiene firma digital; es normal.
 3. Windows pregunta **«¿Quieres permitir que esta aplicación haga cambios en el dispositivo?»**: toca **Sí**.
-4. En **«Faro 0.13 para el PC de caja»**, toca **Siguiente**.
+4. En **«Faro 0.14 para el PC de caja»**, toca **Siguiente**.
 5. En los componentes, deja todo marcado y toca **Instalar**:
    - **Que el PC no se duerma:** si el PC se duerme, los celulares pierden la caja y la cocina deja de imprimir;
    - **Abrir Faro al iniciar sesión:** la caja aparece sola al entrar a Windows.
 6. Espera la barra. Sale un mensaje: **«Ahora abre Faro en este PC y entra con el correo y la contraseña de tu cuenta de Faro…»**. Toca **Aceptar**.
 7. Toca **Finalizar** con «Abrir Faro» marcado. Faro se abre en su propia ventana. Debes ver **«Instalar este PC de caja»**.
-8. Escribe tu **correo** y la **contraseña temporal** y toca **Entrar**. Debes ver **«Pon tu contraseña»**: escribe la tuya dos veces (mínimo 8 caracteres) y toca **Guardar y seguir**.
+8. Escribe tu **correo** y la **contraseña temporal** y toca **Entrar**. Debes ver **«Pon tu contraseña»**: escribe la tuya dos veces (mínimo 10 caracteres) y toca **Guardar y seguir**.
 9. Debes ver **«Hola, tu nombre»** con el restaurante y sus sedes. En La Spritzzería, la sede **Envigado** ya viene marcada, con «PC de caja actual: …» (el Mac). Toca **Instalar aquí**.
 10. Sale **«Esa sede ya tiene un PC de caja»**, con el nombre del Mac y cuándo se conectó. Toca **Reemplazar ese PC de caja**. Desde ahí el Mac queda desconectado de la nube.
 11. Espera **«Bajando La Spritzzería…»** (menos de un minuto). Si se corta el internet, sale **«La instalación quedó a medias»**: revisa el internet y toca **Seguir bajando los datos**. Debes ver **«Listo: este PC de caja quedó instalado»**, con cuántos productos, mesas, personas e impresoras bajaron.
@@ -143,7 +143,7 @@ El administrador, «Caja» y «Reportes» del piloto entraban con usuario. Sigue
 
 1. Entra a la caja con tu usuario y contraseña de siempre.
 2. En **Personal y roles**, abre tu persona (el administrador), elige **«Con su correo»**, escribe **el correo de tu cuenta de Faro** y una contraseña temporal cualquiera de 10 caracteres, y guarda. Debes ver «Debe entrar una vez con su contraseña de Faro».
-3. Sal y entra con tu correo y **tu contraseña de Faro** (no la temporal). La primera vez dice «Correo o contraseña incorrectos»: espera dos segundos y vuelve a intentar. Debes entrar. Desde ahí tu persona dice «Cuenta de Faro lista» y la contraseña vieja de la caja ya no sirve.
+3. Sal y entra con tu correo y **tu contraseña de Faro** (no la temporal). La primera vez dice «Correo o contraseña incorrectos»: espera dos segundos y vuelve a intentar. Debes entrar. Desde ahí tu persona dice «Lista» y la contraseña vieja de la caja ya no sirve.
 4. Haz lo mismo con «Caja» y «Reportes», con sus correos. Si su correo no tenía cuenta, se crea con la temporal y al entrar les pide una nueva.
 5. Crea al **Supervisor** con su PIN (paso 1). El administrador ya no tiene PIN para autorizar.
 
