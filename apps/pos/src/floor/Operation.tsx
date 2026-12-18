@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Button } from '../ui/Button'
 import { applyBrand, isBrand } from '../ui/brand'
+import { Account, NewPassword } from './Account'
 import { Brand } from './Brand'
 import { Check } from './Check'
 import { CloudSettings } from './CloudSettings'
 import { floor, useFloor } from './context'
-import { FloorFrame } from './FloorFrame'
+import { FloorFrame, signedInWithPassword } from './FloorFrame'
 import { FloorPlanEditor } from './FloorPlanEditor'
 import { KitchenScreen, OrdersInKitchen, ReadyAlert } from './Kitchen'
 import { KitchenSettings } from './KitchenSettings'
@@ -54,6 +55,8 @@ export function Operation({ route, params }: { route: string; params: URLSearchP
     return <RejectedDevice message={status.hubError.message} code={status.hubError.code} />
   // With no device yet, signing in registers it with the hub (it is no longer paired first).
   if (!status.device || !status.session) return <SignIn />
+  // A temporary password: the person puts their own before anything else (ADR-019).
+  if (status.session.mustChangePassword) return <NewPassword />
   if (!status.catalog) return <NoCatalog />
   // A kitchen screen sees nothing else (ADR-015).
   if (status.device.type === 'kds') return <KitchenScreen />
@@ -79,6 +82,7 @@ function Screen({
   if (route === '/register/settings' && permissions.includes('manage_devices'))
     return <RegisterSettings />
   if (route === '/cloud' && permissions.includes('manage_devices')) return <CloudSettings />
+  if (route === '/account' && signedInWithPassword(floor.snapshot().session)) return <Account />
   if (route === '/register') return <Register />
   if (route === '/reports' && permissions.includes('view_reports')) return <Reports />
   if (route === '/check') return <Check key={params.get('order')} />

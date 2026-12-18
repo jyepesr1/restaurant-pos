@@ -1,3 +1,4 @@
+import { EMAIL_PERMISSIONS, type Permission } from '@pos/core'
 import type { ConnectionState } from '@pos/sync'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Button, buttonClass } from '../ui/Button'
@@ -12,7 +13,8 @@ import { navigate, useRoute } from '../ui/route'
 import { useTheme } from '../ui/theme'
 import { cloudLabel, SEES_CLOUD } from './cloud'
 import { floor, useFloor } from './context'
-import type { UnappliedNotice } from './engine'
+import type { Session, UnappliedNotice } from './engine'
+import { roleName } from './people'
 
 // The frame of the operation screens (task 1.3c): a sidebar with the sections the role can use,
 // and at the top the title, the connection and dark mode. On the register and the tablet the
@@ -51,6 +53,8 @@ interface Section {
   permissions?: readonly string[]
   /** Other routes that are part of this section (the order is part of the dining room). */
   also?: readonly string[]
+  /** Only for whoever signed in with a password (ADR-019: their Faro account). */
+  withPassword?: boolean
 }
 
 const SECTIONS: readonly { group: string; sections: readonly Section[] }[] = [
@@ -110,7 +114,20 @@ const SECTIONS: readonly { group: string; sections: readonly Section[] }[] = [
       { route: '/cloud', name: 'Copia en la nube', icon: 'cloud', permissions: ['manage_devices'] },
     ],
   },
+  {
+    group: 'Mi cuenta',
+    sections: [{ route: '/account', name: 'Cambiar contraseña', icon: 'key', withPassword: true }],
+  },
 ]
+
+/**
+ * Whether the session was opened with a password. A session saved before ADR-019 does not say:
+ * whoever has a permission that asks for an email signed in with one.
+ */
+export const signedInWithPassword = (session: Session | null) =>
+  session?.withPassword ??
+  session?.permissions.some((p) => EMAIL_PERMISSIONS.has(p as Permission)) ??
+  false
 
 const initials = (name: string) =>
   name
@@ -164,7 +181,9 @@ export function FloorFrame({
   const groups = SECTIONS.map((g) => ({
     ...g,
     sections: g.sections.filter(
-      (s) => !s.permissions || s.permissions.some((p) => permissions.includes(p)),
+      (s) =>
+        (!s.permissions || s.permissions.some((p) => permissions.includes(p))) &&
+        (!s.withPassword || signedInWithPassword(session)),
     ),
   })).filter((g) => g.sections.length > 0)
   const withNavigation = session !== null && groups.length > 0
@@ -253,7 +272,7 @@ export function FloorFrame({
       </span>
       <span className="flex min-w-0 flex-col leading-tight">
         <span className="truncate font-semibold">{session.user.name}</span>
-        <span className="truncate text-sm text-muted">{session.user.role}</span>
+        <span className="truncate text-sm text-muted">{roleName(session.user.role)}</span>
       </span>
     </div>
   )

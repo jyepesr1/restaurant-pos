@@ -1,32 +1,67 @@
 import { describe, expect, it } from 'vitest'
 import {
+  accountState,
   adminStaff,
-  asksPassword,
+  asksEmail,
+  authorizes,
   draftOf,
   issuesOf,
-  normalizeUsername,
+  newEmail,
+  PASSWORD_MIN_LENGTH,
+  PERMISSION_GROUPS,
+  roleName,
   roleSummary,
   type StaffMember,
+  type StaffRole,
   staffMemberData,
-  suggestedUsername,
+  temporaryPassword,
+  withoutEmail,
 } from './people'
 
-// The logic of the staff and roles screen (task 1.3b).
+// The logic of the staff and roles screen (task 1.3b, ADR-019): waiters and supervisors sign in
+// with a PIN, everyone else with the email of their Faro account and a temporary password.
 
-const ana: StaffMember = {
-  id: 'A',
-  name: 'Ana',
-  roleId: 'MESERO',
-  active: true,
-  user: null,
-}
-const carla: StaffMember = {
+const person = (p: Partial<StaffMember> & Pick<StaffMember, 'id' | 'name' | 'roleId'>) =>
+  ({
+    active: true,
+    user: null,
+    email: null,
+    account: 'local',
+    mustChangePassword: false,
+    onlyThisPc: false,
+    ...p,
+  }) satisfies StaffMember
+
+const ana = person({ id: 'A', name: 'Ana', roleId: 'MESERO' })
+const carla = person({
   id: 'C',
   name: 'Carla',
   roleId: 'CAJERO',
+  email: 'carla@spritz.co',
+  account: 'linked',
+})
+/** From before ADR-019: a username and no email. */
+const gloria = person({ id: 'G', name: 'Gloria', roleId: 'ADMIN', user: 'gloria' })
+
+const role = (p: Partial<StaffRole> & Pick<StaffRole, 'id' | 'permissions'>): StaffRole => ({
+  name: p.id,
+  system: true,
   active: true,
-  user: 'carla',
-}
+  people: 1,
+  ...p,
+})
+const cashier = role({
+  id: 'CAJERO',
+  name: 'Cajero',
+  permissions: ['take_order', 'record_payment'],
+})
+const waiter = role({ id: 'MESERO', name: 'Mesero', permissions: ['take_order'] })
+const supervisor = role({
+  id: 'SUPERVISOR',
+  name: 'Supervisor',
+  permissions: ['take_order', 'void_sent_item', 'apply_discount', 'comp'],
+})
+const admin = role({ id: 'ADMIN', name: 'Administrador', permissions: ['manage_users'] })
 
 describe('a person draft', () => {
   it('a new one signs in with a PIN and the suggested role; an existing one, as it is', () => {
@@ -34,139 +69,232 @@ describe('a person draft', () => {
       name: '',
       roleId: 'MESERO',
       signInMethod: 'pin',
+      email: '',
       user: '',
       password: '',
     })
     expect(draftOf(carla, 'MESERO')).toMatchObject({
       id: 'C',
-      signInMethod: 'password',
-      user: 'carla',
+      signInMethod: 'email',
+      email: 'carla@spritz.co',
       password: '',
     })
+    expect(draftOf(gloria, 'MESERO')).toMatchObject({ signInMethod: 'username', user: 'gloria' })
   })
 
-  it('suggests the username from the name, without accents or spaces', () => {
-    expect(suggestedUsername('María José Peña')).toBe('maria.jose.pena')
-    expect(suggestedUsername('  Ñoño  ')).toBe('nono')
-    expect(suggestedUsername('')).toBe('')
+  it('a temporary password: 14 characters to dictate, without letters that look alike', () => {
+    for (let i = 0; i < 50; i++) {
+      const p = temporaryPassword()
+      expect(p).toMatch(/^[a-hjkmnp-z2-9]{4}-[a-hjkmnp-z2-9]{4}-[a-hjkmnp-z2-9]{4}$/)
+      expect(p.length).toBeGreaterThanOrEqual(PASSWORD_MIN_LENGTH)
+    }
+    expect(temporaryPassword()).not.toBe(temporaryPassword())
+  })
+
+  it('the temporary password does not lean towards any letter: biased bytes are skipped', () => {
+    // 248 and above would favor the first letters (256 is not a multiple of 31): they are skipped.
+    let call = 0
+    const random = (n: number) => {
+      const first = call++ === 0
+      return Uint8Array.from({ length: n }, (_, i) => (first && i < 8 ? 255 : i))
+    }
+    expect(temporaryPassword(random)).toBe('jkmn-pqrs-abcd')
   })
 })
 
 describe('what is missing to save', () => {
   const people = [ana, carla]
+  const withEmail = {
+    ...draftOf(null, 'CAJERO'),
+    name: 'Luis',
+    signInMethod: 'email' as const,
+    email: 'luis@spritz.co',
+    password: 'kfx7-m2pq-9trw',
+  }
 
-  it('name and, with password, a valid and free username and a password of at least 8', () => {
+  it('name and, with email, a valid and free email and a temporary password of at least 10', () => {
     const b = { ...draftOf(null, 'MESERO'), name: 'Luis' }
     expect(issuesOf(b, null, people)).toEqual([])
     expect(issuesOf({ ...b, name: ' ' }, null, people)).toEqual(['Escribe el nombre'])
 
-    const withKey = { ...b, signInMethod: 'password' as const, user: 'luis' }
-    expect(issuesOf(withKey, null, people)).toEqual(['Escribe una contraseña'])
-    expect(issuesOf({ ...withKey, password: 'corta' }, null, people)).toEqual([
-      'La contraseña debe tener al menos 8 caracteres',
+    expect(issuesOf(withEmail, null, people)).toEqual([])
+    expect(issuesOf({ ...withEmail, password: '' }, null, people)).toEqual([
+      'Escribe una contraseña temporal',
     ])
-    expect(issuesOf({ ...withKey, password: 'larga-123' }, null, people)).toEqual([])
-    expect(issuesOf({ ...withKey, user: ' CARLA ', password: 'larga-123' }, null, people)).toEqual([
-      'Ya hay alguien con el usuario «carla»: prueba «carla2»',
+    expect(issuesOf({ ...withEmail, password: 'corta-123' }, null, people)).toEqual([
+      'La contraseña temporal debe tener al menos 10 caracteres',
     ])
-    expect(
-      issuesOf({ ...withKey, user: 'con espacio', password: 'larga-123' }, null, people),
-    ).toHaveLength(1)
+    expect(issuesOf({ ...withEmail, email: '' }, null, people)).toEqual(['Escribe su correo'])
+    expect(issuesOf({ ...withEmail, email: 'luis@' }, null, people)).toEqual([
+      'Revisa el correo: debe ser como nombre@turestaurante.co',
+    ])
+    expect(issuesOf({ ...withEmail, email: ' CARLA@Spritz.co ' }, null, people)).toEqual([
+      'Ya hay alguien con el correo «carla@spritz.co»',
+    ])
   })
 
-  it('someone who already has a password does not have to type it again, unless the username changes', () => {
+  it('someone who already has their email does not need a temporary password; a new email does', () => {
     const b = draftOf(carla, 'MESERO')
+    expect(newEmail(b, carla)).toBe(false)
     expect(issuesOf(b, carla, [ana, carla])).toEqual([])
-    expect(issuesOf({ ...b, user: 'carla2' }, carla, [ana, carla])).toEqual([
-      'Escribe una contraseña',
-    ])
+    expect(issuesOf({ ...b, email: 'CARLA@spritz.co' }, carla, [ana, carla])).toEqual([])
+    const other = { ...b, email: 'carla.r@spritz.co' }
+    expect(newEmail(other, carla)).toBe(true)
+    expect(issuesOf(other, carla, [ana, carla])).toEqual(['Escribe una contraseña temporal'])
   })
 
-  it('the username of someone archived is free', () => {
-    const b = { ...draftOf(null, 'CAJERO'), name: 'Otra', signInMethod: 'password' as const }
+  it('the email of someone archived is free', () => {
     expect(
-      issuesOf({ ...b, user: 'carla', password: 'larga-123' }, null, [{ ...carla, active: false }]),
+      issuesOf({ ...withEmail, email: 'carla@spritz.co' }, null, [{ ...carla, active: false }]),
     ).toEqual([])
+  })
+
+  it('nobody new gets a username: only whoever had one keeps it', () => {
+    const kept = draftOf(gloria, 'MESERO')
+    expect(issuesOf(kept, gloria, [gloria], [admin])).toEqual([])
+    expect(
+      issuesOf({ ...draftOf(null, 'MESERO'), name: 'X', signInMethod: 'username' }, null, []),
+    ).toEqual(['Ahora se entra con correo: ponle su correo'])
   })
 })
 
-describe('role that requires a password and accents in the username', () => {
-  const cashier = {
-    id: 'CAJERO',
-    name: 'Cajero',
-    system: true,
-    active: true,
-    permissions: ['take_order', 'record_payment'],
-    people: 1,
-  }
-  const waiter = { ...cashier, id: 'MESERO', name: 'Mesero', permissions: ['take_order'] }
-
+describe('roles: who signs in with email, who authorizes with a PIN', () => {
   it('with a role that takes payments you cannot sign in with a PIN', () => {
-    expect(asksPassword(cashier)).toBe(true)
-    expect(asksPassword(waiter)).toBe(false)
+    expect(asksEmail(cashier)).toBe(true)
+    expect(asksEmail(waiter)).toBe(false)
+    expect(asksEmail(supervisor)).toBe(false)
     const b = { ...draftOf(null, 'CAJERO'), name: 'Pía' }
-    expect(issuesOf(b, null, [], [cashier, waiter])).toEqual([
-      'Con ese rol se entra con usuario y contraseña',
-    ])
+    expect(issuesOf(b, null, [], [cashier, waiter])).toEqual(['Con ese rol se entra con correo'])
     expect(issuesOf({ ...b, roleId: 'MESERO' }, null, [], [cashier, waiter])).toEqual([])
   })
 
-  it('«María» as a username is saved as «maria»', () => {
-    expect(normalizeUsername('  María ')).toBe('maria')
-    const b = {
-      ...draftOf(null, 'CAJERO'),
-      name: 'María',
-      signInMethod: 'password' as const,
-      user: 'María',
-      password: 'larga-123',
-    }
-    expect(issuesOf(b, null, [], [cashier])).toEqual([])
-    expect(staffMemberData(b).access).toMatchObject({ user: 'maria' })
+  it('only the supervisor authorizes: a waiter does not', () => {
+    expect(authorizes(supervisor)).toBe(true)
+    expect(authorizes(waiter)).toBe(false)
   })
 
-  it('counts who can administer: active, with a username and with the permission', () => {
-    const admin = { ...cashier, id: 'ADMIN', permissions: ['manage_users'] }
+  it('the admin from before is shown as «Administrador del sistema»', () => {
+    expect(roleName('Administrador')).toBe('Administrador del sistema')
+    expect(roleName('Administrador del sistema')).toBe('Administrador del sistema')
+    expect(roleName('Cajero')).toBe('Cajero')
+  })
+
+  it('counts who can administer: active, with email or a username, and with the permission', () => {
     const people: StaffMember[] = [
-      { id: '1', name: 'A', roleId: 'ADMIN', active: true, user: 'a' },
-      { id: '2', name: 'B', roleId: 'ADMIN', active: false, user: 'b' },
-      { id: '3', name: 'C', roleId: 'ADMIN', active: true, user: null },
-      { id: '4', name: 'D', roleId: 'CAJERO', active: true, user: 'd' },
+      person({ id: '1', name: 'A', roleId: 'ADMIN', email: 'a@x.co' }),
+      person({ id: '2', name: 'B', roleId: 'ADMIN', active: false, email: 'b@x.co' }),
+      person({ id: '3', name: 'C', roleId: 'ADMIN' }),
+      person({ id: '4', name: 'D', roleId: 'CAJERO', email: 'd@x.co' }),
+      person({ id: '5', name: 'E', roleId: 'ADMIN', user: 'e' }),
     ]
-    expect(adminStaff({ roles: [admin, cashier], people }).map((p) => p.id)).toEqual(['1'])
+    expect(adminStaff({ roles: [admin, cashier], people }).map((p) => p.id)).toEqual(['1', '5'])
+  })
+
+  it('who is still missing an email: a username from before, or a role that asks for one', () => {
+    const people: StaffMember[] = [
+      ana,
+      carla,
+      gloria,
+      { ...gloria, id: 'G2', active: false },
+      person({ id: 'P', name: 'Pía', roleId: 'CAJERO' }),
+    ]
+    expect(withoutEmail({ roles: [cashier, waiter, admin], people }).map((p) => p.id)).toEqual([
+      'G',
+      'P',
+    ])
+  })
+
+  it('groups what a PIN authorizes, and says the system administration signs in with email', () => {
+    const names = PERMISSION_GROUPS.map((g) => g.group)
+    expect(names).toContain('Autorizar en el salón con PIN')
+    expect(names).toContain('Administración del sistema (entra con correo)')
+    expect(names).not.toContain('Administración')
+    const authorize = PERMISSION_GROUPS.find((g) => g.group === 'Autorizar en el salón con PIN')
+    expect(authorize?.permissions.map((p) => p.permission).sort()).toEqual([
+      'apply_discount',
+      'cancel_order',
+      'comp',
+      'reassign_table',
+      'void_sent_item',
+    ])
+    // Each permission appears once.
+    const all = PERMISSION_GROUPS.flatMap((g) => g.permissions.map((p) => p.permission))
+    expect(new Set(all).size).toBe(all.length)
+  })
+})
+
+describe('the state of the account', () => {
+  it('says it clearly for each case; nothing for whoever signs in with a PIN', () => {
+    expect(accountState(ana)).toBeNull()
+    expect(accountState(gloria)?.label).toBe('Falta su correo')
+    expect(accountState(carla)).toMatchObject({ label: 'Cuenta ligada', tone: 'free' })
+    expect(accountState({ ...carla, account: 'pending' })?.label).toBe('Cuenta por crear')
+    expect(accountState({ ...carla, account: 'needs_confirmation' })?.label).toBe('Por confirmar')
+    expect(accountState({ ...carla, account: 'local' })?.label).toBe('Solo en esta caja')
+    expect(accountState({ ...carla, mustChangePassword: true })?.label).toBe(
+      'Con contraseña temporal',
+    )
+    expect(accountState({ ...carla, onlyThisPc: true })?.label).toBe('Temporal solo en este PC')
   })
 })
 
 describe('what goes to the hub', () => {
-  it('with a PIN, or with a normalized username and the password only if it was typed', () => {
+  it('with a PIN, or with the normalized email and the temporary password only for a new one', () => {
     expect(staffMemberData({ ...draftOf(null, 'MESERO'), name: ' Luis ' })).toEqual({
       name: 'Luis',
       role_id: 'MESERO',
       access: { type: 'pin' },
     })
     expect(
-      staffMemberData({ ...draftOf(carla, 'X'), user: ' Carla ' }, { regeneratePin: true }),
+      staffMemberData(
+        {
+          ...draftOf(null, 'CAJERO'),
+          name: 'Luis',
+          signInMethod: 'email',
+          email: ' Luis@Spritz.CO ',
+          password: 'kfx7-m2pq-9trw',
+        },
+        {},
+        null,
+      ),
+    ).toEqual({
+      name: 'Luis',
+      role_id: 'CAJERO',
+      access: { type: 'email', email: 'luis@spritz.co', password: 'kfx7-m2pq-9trw' },
+    })
+    // Same email: no password goes, even if one was left typed.
+    expect(
+      staffMemberData(
+        { ...draftOf(carla, 'X'), password: 'quedo-escrita' },
+        { active: false },
+        carla,
+      ),
     ).toEqual({
       id: 'C',
       name: 'Carla',
       role_id: 'CAJERO',
-      access: { type: 'password', user: 'carla' },
+      access: { type: 'email', email: 'carla@spritz.co' },
+      active: false,
+    })
+  })
+
+  it('a username from before goes as it is, and a PIN can be regenerated', () => {
+    expect(staffMemberData(draftOf(gloria, 'X'), {}, gloria).access).toEqual({
+      type: 'password',
+      user: 'gloria',
+    })
+    expect(staffMemberData(draftOf(ana, 'X'), { regeneratePin: true }, ana)).toEqual({
+      id: 'A',
+      name: 'Ana',
+      role_id: 'MESERO',
+      access: { type: 'pin' },
       regenerate_pin: true,
     })
-    expect(
-      staffMemberData({ ...draftOf(carla, 'X'), password: 'nueva-123' }, { active: false }),
-    ).toMatchObject({ access: { password: 'nueva-123' }, active: false })
   })
 
   it('summarizes a role with its people and permissions', () => {
-    const role = {
-      id: 'R',
-      name: 'Barra',
-      system: false,
-      active: true,
-      permissions: ['a'],
-      people: 3,
-    }
-    expect(roleSummary(role)).toBe('3 personas · 1 permiso')
-    expect(roleSummary({ ...role, people: 1, permissions: [] })).toBe('1 persona · 0 permisos')
+    const r = { ...waiter, name: 'Barra', system: false, permissions: ['a'], people: 3 }
+    expect(roleSummary(r)).toBe('3 personas · 1 permiso')
+    expect(roleSummary({ ...r, people: 1, permissions: [] })).toBe('1 persona · 0 permisos')
   })
 })

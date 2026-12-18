@@ -2,7 +2,15 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
 import { applyBrand, isBrand } from '../ui/brand'
 import { navigate, useRoute } from '../ui/route'
-import { type Me, type PanelApi, PanelError, panelApi, rulesOf, SESSION_CLOSED } from './api'
+import {
+  type Me,
+  type PanelApi,
+  PanelError,
+  type PanelRestaurant,
+  panelApi,
+  rulesOf,
+  SESSION_CLOSED,
+} from './api'
 import { Dashboard } from './Dashboard'
 import { createLive, LiveContext, type LiveFeed, liveUrl } from './live'
 import { PanelAlerts } from './PanelAlerts'
@@ -12,6 +20,7 @@ import { PanelKitchen } from './PanelKitchen'
 import { PanelRegister } from './PanelRegister'
 import { CsvButton, PanelReports, useCloudReports } from './PanelReports'
 import { PanelSignIn } from './PanelSignIn'
+import { rememberChosen } from './restaurant'
 
 // The owner's panel in the cloud (task 1.11c-1, ADR-017). It opens by asking who is signed in
 // (the cookie may still be valid); without a session, «Entrar». A 401 later takes it back there
@@ -86,10 +95,21 @@ export function PanelApp({
         void api.signOut().catch(() => {})
         setSession(signedOut(null))
       }}
+      onSwitchRestaurant={async (r) => {
+        const me = await api.switchRestaurant(r.id)
+        rememberChosen(r)
+        setSession({ state: 'signed-in', me })
+        navigate('/')
+      }}
     />
   )
   return live ? (
-    <Live api={api} onSignedOut={() => setSession(signedOut(SESSION_CLOSED))}>
+    // Another restaurant is another session and another live room: the connection starts again.
+    <Live
+      key={session.me.restaurant.id}
+      api={api}
+      onSignedOut={() => setSession(signedOut(SESSION_CLOSED))}
+    >
       {signedIn}
     </Live>
   ) : (
@@ -153,7 +173,17 @@ export function sectionOf(route: string, me: Me): string {
   return section === '/' && !canViewReports(me) ? '/floor' : section
 }
 
-function SignedIn({ api, me, onSignOut }: { api: PanelApi; me: Me; onSignOut: () => void }) {
+function SignedIn({
+  api,
+  me,
+  onSignOut,
+  onSwitchRestaurant,
+}: {
+  api: PanelApi
+  me: Me
+  onSignOut: () => void
+  onSwitchRestaurant: (restaurant: PanelRestaurant) => Promise<void>
+}) {
   const { route } = useRoute()
   // The restaurant's brand, as the register shows it: an unknown one is Faro's. It is remembered
   // on the device (panel.html paints it before loading next time).
@@ -168,7 +198,13 @@ function SignedIn({ api, me, onSignOut }: { api: PanelApi; me: Me; onSignOut: ()
   }, [section, route])
   const allowed = canViewReports(me)
   const frame = (title: string, children: ReactNode) => (
-    <PanelFrame me={me} route={section} title={title} onSignOut={onSignOut}>
+    <PanelFrame
+      me={me}
+      route={section}
+      title={title}
+      onSignOut={onSignOut}
+      onSwitchRestaurant={onSwitchRestaurant}
+    >
       {children}
     </PanelFrame>
   )
@@ -198,7 +234,12 @@ function SignedIn({ api, me, onSignOut }: { api: PanelApi; me: Me; onSignOut: ()
       )
     case '/reports':
       return allowed ? (
-        <ReportsSection api={api} me={me} onSignOut={onSignOut} />
+        <ReportsSection
+          api={api}
+          me={me}
+          onSignOut={onSignOut}
+          onSwitchRestaurant={onSwitchRestaurant}
+        />
       ) : (
         frame('Reportes', <NoPermission />)
       )
@@ -214,7 +255,17 @@ function SignedIn({ api, me, onSignOut }: { api: PanelApi; me: Me; onSignOut: ()
   }
 }
 
-function ReportsSection({ api, me, onSignOut }: { api: PanelApi; me: Me; onSignOut: () => void }) {
+function ReportsSection({
+  api,
+  me,
+  onSignOut,
+  onSwitchRestaurant,
+}: {
+  api: PanelApi
+  me: Me
+  onSignOut: () => void
+  onSwitchRestaurant: (restaurant: PanelRestaurant) => Promise<void>
+}) {
   const state = useCloudReports(api)
   const rules = rulesOf(me)
   return (
@@ -223,6 +274,7 @@ function ReportsSection({ api, me, onSignOut }: { api: PanelApi; me: Me; onSignO
       route="/reports"
       title="Reportes"
       onSignOut={onSignOut}
+      onSwitchRestaurant={onSwitchRestaurant}
       actions={<CsvButton state={state} rules={rules} restaurant={me.restaurant.name} />}
     >
       <PanelReports state={state} rules={rules} />

@@ -5,8 +5,9 @@ import { BrandMark } from '../ui/Logo'
 import { navigate } from '../ui/route'
 import { SidePanel } from '../ui/SidePanel'
 import { useTheme } from '../ui/theme'
-import type { Me } from './api'
+import type { Me, PanelRestaurant } from './api'
 import { type LiveState, useLiveState } from './live'
+import { RestaurantChoice } from './PanelSignIn'
 
 // The frame of the owner's panel: the restaurant and who entered at the top, with dark mode and
 // «Salir». The sections go in a bar at the bottom on the phone (within reach of the thumb) and at
@@ -41,6 +42,7 @@ export function PanelFrame({
   title,
   actions,
   onSignOut,
+  onSwitchRestaurant,
   children,
 }: {
   me: Me
@@ -49,6 +51,8 @@ export function PanelFrame({
   /** The screen's own buttons, next to the title. */
   actions?: ReactNode
   onSignOut: () => void
+  /** Opens another restaurant of the same Faro account (ADR-019). */
+  onSwitchRestaurant?: (restaurant: PanelRestaurant) => Promise<void>
   children: ReactNode
 }) {
   const { dark, select } = useTheme()
@@ -64,6 +68,9 @@ export function PanelFrame({
   }, [route])
 
   const [moreOpen, setMoreOpen] = useState(false)
+  const [switching, setSwitching] = useState(false)
+  const restaurants = me.account?.restaurants ?? []
+  const canSwitch = onSwitchRestaurant !== undefined && restaurants.length > 1
   const sections = sectionsFor(me)
   const inBar = sections.filter((s) => !s.more)
   const inMore = sections.filter((s) => s.more)
@@ -103,6 +110,17 @@ export function PanelFrame({
               <span className="truncate text-sm text-muted">{me.user.name}</span>
             </span>
           </span>
+          {canSwitch && (
+            <Button
+              variant="ghost"
+              aria-haspopup="dialog"
+              onClick={() => setSwitching(true)}
+              className="max-sm:px-2"
+            >
+              <span className="max-sm:sr-only">Cambiar de restaurante</span>
+              <span className="sm:hidden">Cambiar</span>
+            </Button>
+          )}
           <nav aria-label="Secciones" className="hidden gap-1 md:flex">
             {sections.map((s) => tab(s, false))}
           </nav>
@@ -159,6 +177,22 @@ export function PanelFrame({
           </button>
         )}
       </nav>
+      {canSwitch && (
+        <SidePanel
+          opened={switching}
+          title="Cambiar de restaurante"
+          onClose={() => setSwitching(false)}
+        >
+          <RestaurantChoice
+            restaurants={restaurants}
+            current={me.restaurant.id}
+            onChoose={async (r) => {
+              if (r.id !== me.restaurant.id) await onSwitchRestaurant(r)
+              setSwitching(false)
+            }}
+          />
+        </SidePanel>
+      )}
       <SidePanel opened={moreOpen} title="Más" onClose={() => setMoreOpen(false)}>
         <nav aria-label="Más secciones" className="flex flex-col gap-2">
           {inMore.map((s) => tab(s, false))}

@@ -1,6 +1,6 @@
-import { PERMISSION_DESCRIPTIONS } from '@pos/core'
 import { type ReactNode, useCallback, useEffect, useId, useState } from 'react'
 import { Button } from '../ui/Button'
+import { Label } from '../ui/Label'
 import { Group, Option } from '../ui/Options'
 import { SidePanel } from '../ui/SidePanel'
 import { useNotify } from '../ui/toasts'
@@ -8,24 +8,31 @@ import { floor, useFloor } from './context'
 import type { Staff as StaffData } from './engine'
 import { FloorFrame } from './FloorFrame'
 import {
+  accountState,
   adminStaff,
-  asksPassword,
+  asksEmail,
+  authorizes,
   draftOf,
   issuesOf,
-  normalizeUsername,
+  newEmail,
+  PASSWORD_MIN_LENGTH,
+  PERMISSION_GROUPS,
+  roleName,
   roleSummary,
   type StaffDevice,
   type StaffMember,
   type StaffMemberDraft,
   type StaffRole,
   staffMemberData,
-  suggestedUsername,
+  temporaryPassword,
+  withoutEmail,
 } from './people'
 import { fieldClass } from './SignIn'
 
-// Staff and roles (task 1.3b, ADR-013): the admin adds each person, decides how they sign in
-// (PIN or username and password), what each role can do and which devices keep their
-// access. The hub checks everything; here we warn before anything that cannot be undone.
+// Staff and roles (task 1.3b, ADR-013, ADR-019): the admin adds each person, decides how they sign
+// in (waiters and supervisors with a PIN, everyone else with the email of their Faro account), what
+// each role can do and which devices keep their access. The hub checks everything; here we warn
+// before anything that cannot be undone.
 
 type Tab = 'people' | 'roles' | 'devices'
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : 'No se pudo guardar')
@@ -57,6 +64,7 @@ export function Staff() {
     pin: string
     authorizes: boolean
   } | null>(null)
+  const [temporary, setTemporary] = useState<Temporary | null>(null)
   const [showArchived, setShowArchived] = useState(false)
   const idPin = useId()
   const viewDevices = session?.permissions.includes('manage_devices') ?? false
@@ -77,23 +85,34 @@ export function Staff() {
   }, [read])
 
   const roles = data?.roles ?? []
-  const roleName = (id: string) => roles.find((r) => r.id === id)?.name ?? 'Sin rol'
+  const roleOf = (id: string) => {
+    const r = roles.find((x) => x.id === id)
+    return r ? roleName(r.name) : 'Sin rol'
+  }
   const activePrinters = (data?.people ?? []).filter((p) => p.active)
   const archivedStaff = (data?.people ?? []).filter((p) => !p.active)
   const onlyOneManages = data !== null && adminStaff(data).length === 1
+  const missingEmail = data ? withoutEmail(data) : []
 
   const saveStaffMember = async (
     b: StaffMemberDraft,
+    original: StaffMember | null,
     extras: Parameters<typeof staffMemberData>[1] = {},
   ) => {
-    const r = await floor.saveStaffMember(staffMemberData(b, extras))
+    const sent = staffMemberData(b, extras, original)
+    const r = await floor.saveStaffMember(sent)
     await read()
+    const name = b.name.trim()
     if (r.pin)
-      setNewPin({ name: b.name.trim(), pin: r.pin, authorizes: b.signInMethod === 'password' })
-    else
-      notify(
-        extras.active === false ? `Archivaste a ${b.name.trim()}` : `Guardaste a ${b.name.trim()}`,
-      )
+      setNewPin({ name, pin: r.pin, authorizes: authorizes(roles.find((x) => x.id === b.roleId)) })
+    else if (sent.access.type === 'email' && 'password' in sent.access && sent.access.password)
+      setTemporary({
+        name,
+        email: sent.access.email,
+        password: sent.access.password,
+        scope: 'new',
+      })
+    else notify(extras.active === false ? `Archivaste a ${name}` : `Guardaste a ${name}`)
   }
 
   return (
@@ -122,8 +141,25 @@ export function Staff() {
         {onlyOneManages && (
           <p className="rounded-xl bg-progress-soft p-3 text-progress-text">
             Solo una persona puede administrar el personal. Si olvida su contraseña, nadie más podrá
-            entrar aquí: crea otra persona con el rol Administrador.
+            entrar aquí: crea otra persona con el rol Administrador del sistema.
           </p>
+        )}
+        {missingEmail.length > 0 && (
+          <section
+            aria-labelledby="title-missing-email"
+            className="flex flex-col gap-1 rounded-xl bg-progress-soft p-3 text-progress-text"
+          >
+            <h2 id="title-missing-email" className="font-semibold">
+              {missingEmail.length === 1
+                ? `Falta el correo de ${missingEmail[0]?.name}`
+                : `Falta el correo de ${missingEmail.length} personas: ${missingEmail.map((p) => p.name).join(', ')}`}
+            </h2>
+            <p>
+              Ahora se entra con la cuenta de Faro: el mismo correo y la misma contraseña en la caja
+              y en el panel. Mientras falte alguien, la caja acepta su usuario de antes; cuando
+              todos tengan correo, deja de aceptarlo.
+            </p>
+          </section>
         )}
 
         {data && tab === 'people' && (
@@ -136,9 +172,13 @@ export function Staff() {
                 <StaffMemberRow
                   key={p.id}
                   person={p}
-                  role={roleName(p.roleId)}
+                  role={roleOf(p.roleId)}
                   isYou={p.id === session?.user.id}
-                  noAccess={p.user === null && asksPassword(roles.find((r) => r.id === p.roleId))}
+                  noAccess={
+                    p.email === null &&
+                    p.user === null &&
+                    asksEmail(roles.find((r) => r.id === p.roleId))
+                  }
                   onTap={() => setPerson(p)}
                 />
               ))}
@@ -154,7 +194,7 @@ export function Staff() {
                       <StaffMemberRow
                         key={p.id}
                         person={p}
-                        role={roleName(p.roleId)}
+                        role={roleOf(p.roleId)}
                         isYou={false}
                         noAccess={false}
                         onTap={() => setPerson(p)}
@@ -177,12 +217,12 @@ export function Staff() {
                 <li key={r.id}>
                   <Row onTap={() => setRole(r)} off={!r.active}>
                     <span className="font-semibold">
-                      {r.name}
+                      {roleName(r.name)}
                       {r.system && <span className="font-normal text-muted"> · de fábrica</span>}
                       {!r.active && <span className="font-normal text-muted"> · archivado</span>}
                     </span>
                     <span className="text-sm text-muted">
-                      {`${roleSummary(r)}${asksPassword(r) ? ' · entra con contraseña' : ''}`}
+                      {`${roleSummary(r)}${asksEmail(r) ? ' · entra con correo' : ''}`}
                     </span>
                   </Row>
                 </li>
@@ -211,8 +251,15 @@ export function Staff() {
           isYou={person !== 'new' && person.id === session?.user.id}
           onClose={() => setPerson(null)}
           onSave={async (b, extras) => {
-            await saveStaffMember(b, extras)
+            await saveStaffMember(b, person === 'new' ? null : person, extras)
             setPerson(null)
+          }}
+          onReset={async (p) => {
+            const password = temporaryPassword()
+            const scope = await floor.resetPassword(p.id, password)
+            await read()
+            setPerson(null)
+            setTemporary({ name: p.name, email: p.email ?? '', password, scope })
           }}
         />
       )}
@@ -257,7 +304,7 @@ export function Staff() {
               </span>
               <span>
                 {newPin.authorizes
-                  ? `Con este PIN, ${newPin.name} aprueba anulaciones y descuentos desde el celular de un mesero. Para entrar usa su usuario y contraseña.`
+                  ? `Con este PIN, ${newPin.name} entra desde su celular y, como supervisor, autoriza anulaciones, descuentos y cortesías en el celular de un mesero.`
                   : `Con este PIN, ${newPin.name} entra desde su celular.`}
               </span>
             </p>
@@ -267,7 +314,73 @@ export function Staff() {
           </div>
         )}
       </SidePanel>
+
+      <TemporaryPassword temporary={temporary} onClose={() => setTemporary(null)} />
     </FloorFrame>
+  )
+}
+
+/** A temporary password just given: for someone new, or with «Restablecer contraseña». */
+interface Temporary {
+  name: string
+  email: string
+  password: string
+  /** `new`: a person just created; `faro`: their Faro password; `this_pc`: only on this PC. */
+  scope: 'new' | 'faro' | 'this_pc'
+}
+
+const TEMPORARY_TEXT: Record<Temporary['scope'], (name: string) => string> = {
+  new: (name) =>
+    `${name} entra con su correo y esta contraseña temporal; la primera vez pone una suya. Si ya usa Faro en otro restaurante, entra con su contraseña de siempre.`,
+  faro: (name) =>
+    `Desde ahora ${name} entra con esta contraseña en la caja y en el panel. Al entrar pone una suya.`,
+  this_pc: (name) =>
+    `Este PC de caja no tiene internet: la contraseña sirve solo aquí hasta que vuelva la conexión. Después vale la contraseña de Faro de ${name}.`,
+}
+
+/** Shown only once, like a PIN: the panel only closes with «Ya la anoté». */
+function TemporaryPassword({
+  temporary,
+  onClose,
+}: {
+  temporary: Temporary | null
+  onClose: () => void
+}) {
+  const id = useId()
+  return (
+    <SidePanel
+      opened={temporary !== null}
+      title={temporary ? `Contraseña temporal de ${temporary.name}` : 'Contraseña temporal'}
+      onClose={onClose}
+      onlyWithButton
+      descriptionId={id}
+      footer={
+        <Button variant="main" large className="w-full" onClick={onClose}>
+          Ya la anoté
+        </Button>
+      }
+    >
+      {temporary && (
+        <div className="flex flex-col gap-4">
+          <div id={id} className="flex flex-col gap-4">
+            <dl className="flex flex-col gap-3 rounded-2xl bg-surface-2 p-4">
+              <div className="flex flex-col">
+                <dt className="text-sm text-muted">Correo</dt>
+                <dd className="break-all font-semibold">{temporary.email}</dd>
+              </div>
+              <div className="flex flex-col">
+                <dt className="text-sm text-muted">Contraseña temporal</dt>
+                <dd className="select-all font-mono text-2xl font-semibold tracking-wider">
+                  {temporary.password}
+                </dd>
+              </div>
+            </dl>
+            <p>{TEMPORARY_TEXT[temporary.scope](temporary.name)}</p>
+          </div>
+          <p className="text-muted">Dásela en persona. No se vuelve a mostrar.</p>
+        </div>
+      )}
+    </SidePanel>
   )
 }
 
@@ -308,6 +421,7 @@ function StaffMemberRow({
   noAccess: boolean
   onTap: () => void
 }) {
+  const account = accountState(p)
   return (
     <li>
       <Row onTap={onTap}>
@@ -318,13 +432,20 @@ function StaffMemberRow({
         <span className="text-sm text-muted">
           {[
             role,
-            p.user ? `usuario ${p.user}` : 'entra con PIN',
+            p.email ?? (p.user ? `usuario de antes: ${p.user}` : 'entra con PIN'),
             ...(p.active ? [] : ['archivada']),
           ].join(' · ')}
         </span>
+        {p.active && account && account.tone !== 'free' && (
+          <span className="mt-1">
+            <Label tone={account.tone} icon={account.icon}>
+              {account.label}
+            </Label>
+          </span>
+        )}
         {noAccess && (
           <span className="text-sm font-semibold text-alert-text">
-            No puede entrar: su rol pide usuario y contraseña
+            No puede entrar: su rol pide correo
           </span>
         )}
       </Row>
@@ -508,6 +629,7 @@ function StaffMemberPanel({
   isYou,
   onClose,
   onSave,
+  onReset,
 }: {
   person: StaffMember | null
   data: StaffData
@@ -517,6 +639,8 @@ function StaffMemberPanel({
     b: StaffMemberDraft,
     extras?: { active?: boolean; regeneratePin?: boolean },
   ) => Promise<void>
+  /** «Restablecer contraseña»: a temporary password for someone who signs in with email. */
+  onReset: (person: StaffMember) => Promise<void>
 }) {
   // Someone's archived role is shown too, marked: otherwise none would appear selected.
   const roleOptions = data.roles.filter((r) => r.active || r.id === person?.roleId)
@@ -528,28 +652,35 @@ function StaffMemberPanel({
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [taken, setTaken] = useState(false)
-  const [confirming, setConfirming] = useState<'archive' | 'exit' | 'lose' | null>(null)
+  const [confirming, setConfirming] = useState<'archive' | 'exit' | 'lose' | 'reset' | null>(null)
   const helpId = useId()
   const patch = (partial: Partial<StaffMemberDraft>) => setB((x) => ({ ...x, ...partial }))
   const issues = issuesOf(b, person, data.people, data.roles)
   const selectedRole = data.roles.find((r) => r.id === b.roleId)
-  const requiresPassword = asksPassword(selectedRole)
+  const requiresEmail = asksEmail(selectedRole)
   const dirty = JSON.stringify(b) !== JSON.stringify(initial)
   const losesManage = isYou && !selectedRole?.permissions.includes('manage_users')
+  const givesEmail = newEmail(b, person)
+  const signsInWithPin = person !== null && person.email === null && person.user === null
+  const account = person ? accountState(person) : null
   const changesSignInMethod =
     person !== null &&
-    (b.roleId !== person.roleId ||
-      (b.signInMethod === 'pin') !== (person.user === null) ||
-      b.password.length > 0)
+    (b.roleId !== person.roleId || b.signInMethod !== initial.signInMethod || givesEmail)
+  /** Email chosen: a temporary password is suggested, so nobody has to make one up. */
+  const withEmail = (): Partial<StaffMemberDraft> => ({
+    signInMethod: 'email',
+    password: b.password || temporaryPassword(),
+  })
 
-  const act = async (extras?: { active?: boolean; regeneratePin?: boolean }) => {
+  const act = async (job: () => Promise<void>) => {
     setTaken(true)
     try {
-      await onSave(b, extras)
+      await job()
     } catch (e) {
       setError(messageOf(e))
       setAttempt((i) => i + 1)
       setTaken(false)
+      setConfirming(null)
     }
   }
   const save = () => {
@@ -562,15 +693,13 @@ function StaffMemberPanel({
       setConfirming('lose')
       return
     }
-    void act(person && !person.active ? { active: true } : {})
+    void act(() => onSave(b, person && !person.active ? { active: true } : {}))
   }
   const close = () => (dirty && confirming !== 'exit' ? setConfirming('exit') : onClose())
   const selectRole = (r: StaffRole) =>
     patch({
       roleId: r.id,
-      ...(asksPassword(r) && b.signInMethod === 'pin'
-        ? { signInMethod: 'password', user: b.user || suggestedUsername(b.name) }
-        : {}),
+      ...(asksEmail(r) && b.signInMethod === 'pin' ? withEmail() : {}),
     })
 
   return (
@@ -604,7 +733,15 @@ function StaffMemberPanel({
               question={`Archivar a ${person.name}: no podrá entrar hasta que la actives de nuevo.`}
               yes="Sí, archivar"
               taken={taken}
-              onConfirm={() => void act({ active: false })}
+              onConfirm={() => void act(() => onSave(b, { active: false }))}
+              onCancel={() => setConfirming(null)}
+            />
+          ) : confirming === 'reset' && person ? (
+            <Confirm
+              question={`Darle a ${person.name} una contraseña temporal nueva. Con internet reemplaza su contraseña de Faro, también en el panel; sin internet sirve solo en este PC de caja.`}
+              yes="Sí, darle una"
+              taken={taken}
+              onConfirm={() => void act(() => onReset(person))}
               onCancel={() => setConfirming(null)}
             />
           ) : (
@@ -612,9 +749,17 @@ function StaffMemberPanel({
               <Button variant="main" large disabled={taken} onClick={save}>
                 {person && !person.active ? 'Volver a activar' : 'Guardar'}
               </Button>
-              {person?.active && (
-                <Button disabled={taken} onClick={() => void act({ regeneratePin: true })}>
+              {person?.active && signsInWithPin && b.signInMethod === 'pin' && (
+                <Button
+                  disabled={taken}
+                  onClick={() => void act(() => onSave(b, { regeneratePin: true }))}
+                >
                   Nuevo PIN
+                </Button>
+              )}
+              {person?.active && person.email !== null && !isYou && !givesEmail && (
+                <Button disabled={taken} icon="key" onClick={() => setConfirming('reset')}>
+                  Restablecer contraseña
                 </Button>
               )}
             </>
@@ -629,19 +774,7 @@ function StaffMemberPanel({
             className={fieldClass}
             value={b.name}
             maxLength={60}
-            onChange={(e) => {
-              const name = e.target.value
-              // Until a custom username has been typed, one is suggested from the name.
-              const suggested = suggestedUsername(b.name)
-              patch({
-                name,
-                ...(b.signInMethod === 'password' &&
-                (b.user === '' || b.user === suggested) &&
-                !person?.user
-                  ? { user: suggestedUsername(name) }
-                  : {}),
-              })
-            }}
+            onChange={(e) => patch({ name: e.target.value })}
           />
         </label>
 
@@ -649,18 +782,18 @@ function StaffMemberPanel({
           <p className="w-full font-semibold">Rol</p>
           {roleOptions.map((r) => (
             <Option key={r.id} selected={b.roleId === r.id} onChoose={() => selectRole(r)}>
-              {r.active ? r.name : `${r.name} (archivado)`}
+              {r.active ? roleName(r.name) : `${roleName(r.name)} (archivado)`}
             </Option>
           ))}
         </Group>
 
         <Group label="Cómo entra" className="flex flex-col gap-2">
           <p className="font-semibold">Cómo entra</p>
-          {!requiresPassword && (
+          {!requiresEmail && (
             <Option
               shape="card"
               selected={b.signInMethod === 'pin'}
-              detail="Meseros: desde su celular"
+              detail="Meseros y supervisores: desde su celular"
               onChoose={() => patch({ signInMethod: 'pin' })}
             >
               Con su PIN
@@ -668,70 +801,100 @@ function StaffMemberPanel({
           )}
           <Option
             shape="card"
-            selected={b.signInMethod === 'password'}
-            detail="Caja, administración y reportes"
-            onChoose={() =>
-              patch({ signInMethod: 'password', user: b.user || suggestedUsername(b.name) })
-            }
+            selected={b.signInMethod === 'email'}
+            detail="Caja, administración del sistema y reportes: su cuenta de Faro, la misma en la caja y en el panel"
+            onChoose={() => patch(withEmail())}
           >
-            Con usuario y contraseña
+            Con su correo
           </Option>
-          {requiresPassword && (
+          {initial.signInMethod === 'username' && (
+            <Option
+              shape="card"
+              selected={b.signInMethod === 'username'}
+              detail="Solo mientras le pones su correo"
+              onChoose={() => patch({ signInMethod: 'username' })}
+            >
+              {`Con su usuario de antes («${initial.user}»)`}
+            </Option>
+          )}
+          {requiresEmail && (
             <p className="text-sm text-muted">
-              {`El rol ${selectedRole?.name} permite cobrar o administrar: se entra con usuario y contraseña.`}
+              {`El rol ${roleName(selectedRole?.name ?? '')} cobra, maneja la caja, configura o ve los reportes: se entra con correo y no tiene PIN.`}
             </p>
           )}
-          {person?.user && b.signInMethod === 'pin' && (
+          {person?.email && b.signInMethod === 'pin' && (
             <p className="rounded-xl bg-alert-soft p-3 text-alert-text">
-              Al guardar se borran su usuario y su contraseña: desde entonces entra solo con su PIN.
+              Al guardar se quita su correo de esta caja: desde entonces entra solo con su PIN.
             </p>
           )}
         </Group>
 
-        {b.signInMethod === 'password' && (
+        {b.signInMethod === 'email' && (
           <>
             <label className="flex flex-col gap-1">
-              <span className="font-semibold">Usuario</span>
+              <span className="font-semibold">Correo</span>
               <input
                 className={fieldClass}
-                value={b.user}
-                maxLength={40}
+                type="email"
+                inputMode="email"
+                value={b.email}
+                maxLength={254}
                 autoCapitalize="off"
                 autoCorrect="off"
                 spellCheck={false}
                 autoComplete="off"
-                onChange={(e) => patch({ user: e.target.value })}
-                onBlur={() => patch({ user: normalizeUsername(b.user) })}
+                onChange={(e) => patch({ email: e.target.value })}
+                onBlur={() => patch({ email: b.email.trim().toLowerCase() })}
               />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="font-semibold">
-                {person?.user ? 'Contraseña nueva (opcional)' : 'Contraseña'}
-              </span>
-              <input
-                className={fieldClass}
-                type="password"
-                value={b.password}
-                maxLength={200}
-                autoComplete="new-password"
-                enterKeyHint="done"
-                aria-describedby={helpId}
-                onChange={(e) => patch({ password: e.target.value })}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') save()
-                }}
-              />
-              <span id={helpId} className="text-sm text-muted">
-                {person?.user
-                  ? 'Déjala vacía para no cambiarla. Si escribes una, al menos 8 caracteres.'
-                  : 'Al menos 8 caracteres. Dásela en persona.'}
+              <span className="text-sm text-muted">
+                El de su cuenta de Faro. La caja puede usar uno compartido, como
+                caja@turestaurante.co.
               </span>
             </label>
-            <p className="text-sm text-muted">
-              Su PIN no le sirve para entrar: con él aprueba anulaciones y descuentos desde el
-              celular de un mesero.
-            </p>
+            {givesEmail ? (
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold">Contraseña temporal</span>
+                <span className="flex gap-2">
+                  <input
+                    className={`${fieldClass} font-mono`}
+                    value={b.password}
+                    maxLength={200}
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    enterKeyHint="done"
+                    aria-describedby={helpId}
+                    onChange={(e) => patch({ password: e.target.value })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') save()
+                    }}
+                  />
+                  <Button onClick={() => patch({ password: temporaryPassword() })}>Otra</Button>
+                </span>
+                <span id={helpId} className="text-sm text-muted">
+                  {`Al menos ${PASSWORD_MIN_LENGTH} caracteres. Dásela en persona: la primera vez que entre pone una suya.`}
+                </span>
+              </label>
+            ) : (
+              account && (
+                <div className="flex flex-col items-start gap-1">
+                  <Label tone={account.tone} icon={account.icon}>
+                    {account.label}
+                  </Label>
+                  <p className="text-sm text-muted">{account.detail}</p>
+                  {isYou && (
+                    <p className="text-sm text-muted">
+                      Tu contraseña la cambias en Mi cuenta → Cambiar contraseña.
+                    </p>
+                  )}
+                </div>
+              )
+            )}
           </>
+        )}
+        {b.signInMethod === 'username' && account && (
+          <p className="rounded-xl bg-progress-soft p-3 text-progress-text">{account.detail}</p>
         )}
         {changesSignInMethod && (
           <p className="text-sm text-muted">
@@ -768,7 +931,8 @@ function RolePanel({
     active?: boolean
   }) => Promise<void>
 }) {
-  const [name, setName] = useState(role?.name ?? '')
+  // A built-in role is not renamed: the admin's name from before is shown as it is now called.
+  const [name, setName] = useState(role ? (role.system ? roleName(role.name) : role.name) : '')
   const [permissions, setPermissions] = useState<Set<string>>(
     () => new Set(role?.permissions ?? []),
   )
@@ -777,7 +941,7 @@ function RolePanel({
   const [taken, setTaken] = useState(false)
   const [confirming, setConfirming] = useState<'archive' | 'exit' | 'lose' | null>(null)
   const dirty =
-    name !== (role?.name ?? '') ||
+    name !== (role ? (role.system ? roleName(role.name) : role.name) : '') ||
     [...permissions].sort().join() !== [...(role?.permissions ?? [])].sort().join()
 
   const toggle = (p: string) =>
@@ -792,7 +956,8 @@ function RolePanel({
     try {
       await onSave({
         ...(role ? { id: role.id } : {}),
-        name: name.trim(),
+        // The hub does not rename a built-in role: it gets back the name it has.
+        name: role?.system ? role.name : name.trim(),
         permissions: [...permissions],
         ...(active === undefined ? {} : { active }),
       })
@@ -819,7 +984,7 @@ function RolePanel({
   return (
     <SidePanel
       opened
-      title={role ? `Rol ${role.name}` : 'Rol nuevo'}
+      title={role ? `Rol ${roleName(role.name)}` : 'Rol nuevo'}
       onClose={close}
       footer={
         <div className="flex flex-col gap-2">
@@ -880,13 +1045,15 @@ function RolePanel({
           </p>
         )}
         <p className="text-sm text-muted">
-          Quien entra con PIN no puede tener permisos para cobrar, manejar la caja, editar la carta,
-          ver reportes ni administrar. «Personal y roles» deja dar cualquier permiso: dáselo solo a
-          alguien de toda confianza.
+          Los meseros y los supervisores entran con PIN: no pueden cobrar, manejar la caja,
+          configurar el restaurante ni ver todos los reportes. Un rol con alguno de esos permisos
+          entra con correo. «Personal y roles» deja dar cualquier permiso: dáselo solo a alguien de
+          toda confianza.
         </p>
-        {PERMISSION_DESCRIPTIONS.map((g) => (
+        {PERMISSION_GROUPS.map((g) => (
           <fieldset key={g.group} className="flex flex-col gap-1">
             <legend className="mb-1 font-semibold">{g.group}</legend>
+            {g.note && <p className="mb-1 text-sm text-muted">{g.note}</p>}
             {g.permissions.map((p) => (
               <label key={p.permission} className="flex min-h-12 items-center gap-3">
                 <input

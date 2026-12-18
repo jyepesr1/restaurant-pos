@@ -233,15 +233,17 @@ describe('the session dies in the middle of use', () => {
 
   it('a 429 on sign-in carries how long to wait; the hub’s `wait_ms` or the header', async () => {
     const byBody = panelApi({ fetch: cloud([json(429, { error: 'wait', wait_ms: 7_500 })]).fetch })
-    await expect(
-      byBody.signIn({ restaurant: 'r', username: 'ana', password: 'x' }),
-    ).rejects.toMatchObject({ kind: 'rate_limited', waitMs: 7_500 })
+    await expect(byBody.signIn({ email: 'ana@x.co', password: 'x' })).rejects.toMatchObject({
+      kind: 'rate_limited',
+      waitMs: 7_500,
+    })
     const byHeader = panelApi({
       fetch: cloud([json(429, { error: 'wait' }, { 'retry-after': '12' })]).fetch,
     })
-    await expect(
-      byHeader.signIn({ restaurant: 'r', username: 'ana', password: 'x' }),
-    ).rejects.toMatchObject({ kind: 'rate_limited', waitMs: 12_000 })
+    await expect(byHeader.signIn({ email: 'ana@x.co', password: 'x' })).rejects.toMatchObject({
+      kind: 'rate_limited',
+      waitMs: 12_000,
+    })
   })
 
   it('5xx, with HTML from a proxy or with nothing, is a server error and never a crash', async () => {

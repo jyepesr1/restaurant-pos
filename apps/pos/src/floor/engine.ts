@@ -49,7 +49,20 @@ export interface Session {
   permissions: string[]
   /** Last use on this device (ms): after `sessionIdleMin` without use the PIN is requested. */
   lastUsed: number
+  /** Signed in with a password (email or a username from before), not with a PIN (ADR-019). */
+  withPassword?: boolean
+  /** They signed in with a temporary password: the app asks for a new one first. */
+  mustChangePassword?: boolean
 }
+
+/** How to sign in: the PIN, the email of the Faro account, or a username from before ADR-019. */
+export type SignInData =
+  | string
+  | { email: string; password: string }
+  | { user: string; password: string }
+
+/** How a person's Faro account stands with the cloud (ADR-019); `local` without email. */
+export type AccountLink = 'local' | 'pending' | 'linked' | 'needs_confirmation'
 
 /** What `POST /api/staff/read` returns. */
 export interface Staff {
@@ -67,8 +80,15 @@ export interface Staff {
     name: string
     roleId: string
     active: boolean
-    /** The user it signs in to the register with; `null` if it signs in with its PIN. */
+    /** A username from before ADR-019; usually `null`. */
     user: string | null
+    /** The email of their Faro account; `null` if they sign in with their PIN (or a username). */
+    email: string | null
+    account: AccountLink
+    /** They have a temporary password and must put their own. */
+    mustChangePassword: boolean
+    /** They have a temporary password that works only on this PC (set without internet). */
+    onlyThisPc: boolean
   }[]
   /** The devices the hub registered, from the most recently used to the least. */
   devices: {
@@ -414,6 +434,8 @@ export class Floor {
   /** How many `cloud` notices came over the WebSocket (see `askCloud`). */
   private cloudNotices = 0
   private loading: Promise<void> | null = null
+  /** The temporary password just typed, only in memory, until the person puts their own. */
+  private temporary: string | null = null
 
   constructor(options: { db?: DeviceDatabase; open?: (m: Handlers) => Channel } = {}) {
     this.db = options.db ?? new DeviceDatabase()
@@ -481,30 +503,20 @@ export class Floor {
   }
 
   /**
-   * The first device of a freshly installed hub approves itself with the
-   * admin's PIN (the others, from the register with `codeForOtherDevice`).
+   * From the register, an admin approves a kitchen screen with their own session (ADR-019: nobody
+   * approves with a PIN any more).
    */
-  async pairFirst(pin: string, name: string, type: DeviceType) {
-    const { code } = await this.api<{ code: string }>('POST', '/api/pairings', {
-      body: { pin, name, type },
-    })
-    await this.pair(code)
-  }
-
-  /** From a paired device (the register), an admin approves another device with their PIN. */
-  async codeForOtherDevice(pin: string, name: string, type: DeviceType) {
-    return this.api<{ code: string; expires_at: string }>('POST', '/api/pairings', {
-      body: { pin, name, type },
-      token: this.currentDevice().token,
-    })
+  async codeForOtherDevice(name: string, type: DeviceType) {
+    return this.withSession<{ code: string; expires_at: string }>('/api/pairings', { name, type })
   }
 
   /**
-   * Signs in with the PIN (waiters) or with user and password (requires the hub) and fetches the
+   * Signs in with the PIN (waiters and supervisors) or with the email and password of the Faro
+   * account (ADR-019; a username from before while the hub still accepts it) and fetches the
    * catalog. A browser without a device is not paired beforehand: on success, the hub registers it
-   * and gives it its token (ADR-013).
+   * and gives it its token (ADR-013). With a temporary password, the session asks for a new one.
    */
-  async signIn(data: string | { user: string; password: string }) {
+  async signIn(data: SignInData) {
     const device = this.status.device
     const r = await this.api<{
       device: {
@@ -518,6 +530,7 @@ export class Floor {
       secret: string
       user: Session['user']
       permissions: string[]
+      must_change_password?: boolean
     }>('POST', '/api/sign-in', {
       body: typeof data === 'string' ? { pin: data } : data,
       token: device?.token,
@@ -540,8 +553,12 @@ export class Floor {
       user: r.user,
       permissions: r.permissions,
       lastUsed: Date.now(),
+      withPassword: typeof data !== 'string',
+      mustChangePassword: r.must_change_password === true,
     }
     await this.db.saveSetting(KEYS.session, session)
+    // The temporary password stays in memory only, so «Pon tu contraseña nueva» does not ask for it.
+    this.temporary = session.mustChangePassword && typeof data !== 'string' ? data.password : null
     this.patch({
       ...(fresh ? { device: fresh, hubError: null } : {}),
       session,
@@ -569,6 +586,7 @@ export class Floor {
   /** Closes the session here (forgets the secret) and tells the hub if possible. */
   async exit(lookup: Snapshot['sessionClosedBy'] = null) {
     const session = this.status.session
+    this.temporary = null
     // On screen first: an expired session must not allow creating anything while it is cleared.
     this.patch({ session: null, sessionClosedBy: lookup })
     await this.db.deleteSetting(KEYS.session)
@@ -670,7 +688,10 @@ export class Floor {
     name: string
     role_id: string
     active?: boolean
-    access?: { type: 'pin' } | { type: 'password'; user: string; password?: string }
+    access?:
+      | { type: 'pin' }
+      | { type: 'email'; email: string; password?: string }
+      | { type: 'password'; user: string; password?: string }
     regenerate_pin?: boolean
   }): Promise<{ id: string; pin: string | null }> {
     const r = await this.withSession<{ id: string; pin: string | null }>('/api/staff/people', {
@@ -679,6 +700,57 @@ export class Floor {
     // Each person's name comes in the menu: fetch it to see it on the floor.
     await this.updateCatalog().catch(notifyFailure)
     return r
+  }
+
+  /**
+   * «Restablecer contraseña» (ADR-019): a temporary password for someone who signs in with email.
+   * `faro`: with internet it is their Faro password from now on; `this_pc`: without internet it
+   * works only on this register PC until the connection is back.
+   */
+  async resetPassword(personId: string, password: string): Promise<'faro' | 'this_pc'> {
+    const r = await this.withSession<{ scope?: unknown }>('/api/staff/people/password', {
+      person_id: personId,
+      password,
+    })
+    return r?.scope === 'this_pc' ? 'this_pc' : 'faro'
+  }
+
+  // ── My account (ADR-019) ─────────────────────────────────────────────
+
+  /** Whether the temporary password just typed is at hand (it is not asked again). */
+  get temporaryAtHand(): boolean {
+    return this.temporary !== null && this.status.session?.mustChangePassword === true
+  }
+
+  /**
+   * Changes one's own password: in the cloud (it needs internet), and from then on it is the one
+   * that works here too. `current` may be left out right after signing in with a temporary one.
+   */
+  async changePassword(password: string, current?: string): Promise<void> {
+    const now = current ?? this.temporary
+    if (now === null) throw new ApiError('invalid_data', 'Escribe tu contraseña actual')
+    if (now === password)
+      throw new ApiError('invalid_data', 'Escoge una contraseña distinta de la actual.')
+    await this.withSession<void>('/api/account/password', { current: now, password })
+    this.temporary = null
+    await this.passwordChanged()
+  }
+
+  /**
+   * «Pon tu contraseña nueva» without internet: the temporary one keeps working on this PC and it is
+   * asked again on the next sign-in (ADR-019).
+   */
+  async postponePasswordChange(): Promise<void> {
+    this.temporary = null
+    await this.passwordChanged()
+  }
+
+  private async passwordChanged() {
+    const session = this.status.session
+    if (!session?.mustChangePassword) return
+    const updated = { ...session, mustChangePassword: false }
+    await this.db.saveSetting(KEYS.session, updated)
+    if (this.status.session?.sessionId === session.sessionId) this.patch({ session: updated })
   }
 
   // ── Cloud (task 1.11) ────────────────────────────────────────────────

@@ -7,9 +7,21 @@ import type { Period } from '../floor/periods'
 // Calls from the owner's panel to the cloud (docs/PANEL.md, task 1.11c). The session travels in an
 // HttpOnly cookie that this code never sees: every call goes with `credentials: 'same-origin'`.
 
+/** A restaurant the Faro account can open in the panel (ADR-019). */
+export interface PanelRestaurant {
+  id: string
+  name: string
+  slug: string | null
+}
+
 /** Who signed in and to which restaurant (`Me` in docs/PANEL.md). */
 export interface Me {
   user: { id: string; name: string; permissions: string[] }
+  /**
+   * The Faro account it signed in with (ADR-019): its email and the restaurants it can open. Null
+   * (or missing, from a cloud before ADR-019) with a username from before.
+   */
+  account?: { email: string; restaurants: PanelRestaurant[] } | null
   restaurant: {
     id: string
     name: string
@@ -155,6 +167,8 @@ export type PanelErrorKind =
   | 'invalid'
   | 'offline'
   | 'server'
+  /** The password is right but temporary: a new one goes with the sign-in (ADR-019). */
+  | 'must_change'
 
 export class PanelError extends Error {
   readonly kind: PanelErrorKind
@@ -171,8 +185,9 @@ export class PanelError extends Error {
 }
 
 export const OFFLINE = 'Sin conexión a internet. Revisa el internet de tu celular o computador.'
-/** The same for any failure at sign-in: it does not tell which of the three was wrong. */
-export const WRONG_CREDENTIALS = 'Revisa el restaurante, el usuario y la contraseña'
+/** The same for any failure at sign-in: it does not tell which of the two was wrong. */
+export const WRONG_CREDENTIALS = 'Revisa el correo y la contraseña'
+export const MUST_CHANGE = 'Tu contraseña es temporal: pon una nueva para entrar.'
 export const WRONG_ORIGIN = 'No se pudo entrar desde esta dirección. Avisa a Faro.'
 export const SESSION_CLOSED = 'Tu sesión se cerró. Entra de nuevo.'
 
@@ -208,11 +223,18 @@ function errorOf(status: number, body: unknown, retryAfter: string | null, signi
       wait,
     )
   }
+  const code = (body as { error?: unknown } | null)?.error
+  if (status === 403 && code === 'must_change_password')
+    return new PanelError('must_change', MUST_CHANGE, status)
   if (status === 403)
     // A POST from an address that is not the panel's (docs/PANEL.md): not a matter of permissions.
-    return (body as { error?: unknown } | null)?.error === 'invalid_origin'
+    return code === 'invalid_origin'
       ? new PanelError('forbidden', WRONG_ORIGIN, status)
-      : new PanelError('forbidden', 'Tu rol no tiene permiso para ver esto.', status)
+      : new PanelError(
+          'forbidden',
+          text && code !== 'no_permission' ? text : 'Tu rol no tiene permiso para ver esto.',
+          status,
+        )
   if (status === 400) return new PanelError('invalid', text ?? 'Revisa los datos.', status)
   return new PanelError(
     'server',
@@ -221,8 +243,20 @@ function errorOf(status: number, body: unknown, retryAfter: string | null, signi
   )
 }
 
+/** Signing in with the Faro account (ADR-019): the restaurant is chosen after, not typed. */
+export interface SignInData {
+  email: string
+  password: string
+  /** The restaurant to open, among the account's (by default, the cloud's first). */
+  restaurant_id?: string
+  /** With a temporary password: the new one, set at the same time. */
+  new_password?: string
+}
+
 export interface PanelApi {
-  signIn(data: { restaurant: string; username: string; password: string }): Promise<Me>
+  signIn(data: SignInData): Promise<Me>
+  /** Opens another restaurant of the same account (a new session). */
+  switchRestaurant(restaurantId: string): Promise<Me>
   signOut(): Promise<void>
   me(): Promise<Me>
   summary(): Promise<Summary>
@@ -289,6 +323,8 @@ export function panelApi({
   return {
     signIn: (data) => call<Me>('POST', '/v1/panel/sign-in', { body: data, kind: 'sign-in' }),
     signOut: () => call<void>('POST', '/v1/panel/sign-out', { kind: 'check', empty: true }),
+    switchRestaurant: (restaurantId) =>
+      call<Me>('POST', '/v1/panel/restaurant', { body: { restaurant_id: restaurantId } }),
     me: () => call<Me>('GET', '/v1/panel/me', { kind: 'check' }),
     summary: () => call<Summary>('GET', '/v1/panel/summary'),
     floor: (version) =>

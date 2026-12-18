@@ -4,11 +4,14 @@ import { fieldClass } from '../ui/field'
 import { PinPad } from '../ui/PinPad'
 import { ApiError } from './api'
 import { floor, useFloor } from './context'
+import type { SignInData } from './engine'
 import { FloorFrame } from './FloorFrame'
 
-// Sign in (ADR-013). From any browser on the network, without pairing it: waiters with their PIN;
-// administration, register and reports with user and password. The hub checks it: a connection
-// is needed to sign in, not to work afterwards (what is done offline with the session open counts).
+// Sign in (ADR-013, ADR-019). From any browser on the network, without pairing it: waiters and
+// supervisors with their PIN; administration, register and reports with the email and password of
+// their Faro account (the same in the panel). While someone from before still has no email, the
+// hub accepts their username: what is typed without «@» goes as a username, and the hub decides.
+// A connection to the hub is needed to sign in, not to work afterwards.
 
 // The field style lives in the design system; it is re-exported here for the screens that import it.
 export { fieldClass }
@@ -43,8 +46,10 @@ export function SignIn() {
   const [attempt, setAttempt] = useState(0)
   const [waitMs, setWaitMs] = useState(0)
   const [taken, setTaken] = useState(false)
+  /** The last failure was an email and password: the hub may be bringing a new one from Faro. */
+  const [emailFailed, setEmailFailed] = useState(false)
 
-  const tryAction = async (data: string | { user: string; password: string }) => {
+  const tryAction = async (data: SignInData) => {
     setTaken(true)
     try {
       await floor.signIn(data)
@@ -52,6 +57,12 @@ export function SignIn() {
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Algo falló. Intenta de nuevo.')
       setWaitMs(e instanceof ApiError ? e.waitMs : 0)
+      setEmailFailed(
+        typeof data !== 'string' &&
+          'email' in data &&
+          e instanceof ApiError &&
+          e.code === 'invalid_credentials',
+      )
       setAttempt((i) => i + 1)
       setTaken(false)
     }
@@ -81,7 +92,7 @@ export function SignIn() {
               onComplete={(pin) => void tryAction(pin)}
             />
             <Button variant="ghost" onClick={() => changeMode('password')}>
-              Caja, administración o reportes: entrar con usuario y contraseña
+              Caja, administración o reportes: entrar con correo
             </Button>
           </>
         ) : (
@@ -92,21 +103,35 @@ export function SignIn() {
               attempt={attempt}
               waitMs={waitMs}
               taken={taken}
-              onSend={(user, password) => void tryAction({ user, password })}
+              onSend={(who, password) => void tryAction(signInData(who, password))}
             />
             <Button variant="ghost" onClick={() => changeMode('pin')}>
-              Mesero: entrar con PIN
+              Mesero o supervisor: entrar con PIN
             </Button>
-            <p className="text-sm text-muted">
-              ¿Olvidaste tu contraseña? Pídele a otra persona que administre el personal que te
-              ponga una nueva. Si no hay nadie, quien instaló el sistema te la cambia desde el
-              computador de la caja.
-            </p>
+            {emailFailed && <p className="text-sm text-muted">{RECENT_CHANGE}</p>}
+            <p className="text-sm text-muted">{FORGOT}</p>
           </>
         )}
       </div>
     </FloorFrame>
   )
+}
+
+/** What to do when the password is forgotten (ADR-019). */
+export const FORGOT =
+  '¿Olvidaste tu contraseña? Pídele a quien administra el personal una contraseña temporal. Si usas Faro en otro restaurante, te la restablece Faro.'
+
+/**
+ * After a wrong email or password: the hub asks the cloud in the background whether the password
+ * changed in Faro, and the next try gets in with it (ADR-019).
+ */
+export const RECENT_CHANGE =
+  '¿Cambiaste tu contraseña hace poco, por ejemplo en el panel? Vuelve a intentar en unos segundos: la caja la trae de Faro.'
+
+/** With «@» it is the email of the Faro account; without it, a username from before ADR-019. */
+export function signInData(who: string, password: string): SignInData {
+  const typed = who.trim()
+  return typed.includes('@') ? { email: typed, password } : { user: typed, password }
 }
 
 function WithPassword({
@@ -122,7 +147,7 @@ function WithPassword({
   attempt: number
   waitMs: number
   taken: boolean
-  onSend: (user: string, password: string) => void
+  onSend: (who: string, password: string) => void
 }) {
   const [user, setUser] = useState('')
   const [password, setPassword] = useState('')
@@ -155,7 +180,7 @@ function WithPassword({
     e.preventDefault()
     if (blocked) return
     if (!user.trim() || !password) {
-      setMissing(!user.trim() ? 'Escribe tu usuario' : 'Escribe tu contraseña')
+      setMissing(!user.trim() ? 'Escribe tu correo' : 'Escribe tu contraseña')
       return
     }
     setMissing(null)
@@ -163,14 +188,22 @@ function WithPassword({
   }
 
   return (
-    <form className="flex flex-col gap-4" onSubmit={send} aria-labelledby="title-sign-in">
+    // `noValidate`: a username from before has no «@» and still goes to the hub.
+    <form
+      className="flex flex-col gap-4"
+      onSubmit={send}
+      aria-labelledby="title-sign-in"
+      noValidate
+    >
       <h2 id="title-sign-in" className="text-center text-xl font-semibold">
         {title}
       </h2>
       <label className="flex flex-col gap-1">
-        <span className="font-semibold">Usuario</span>
+        <span className="font-semibold">Correo</span>
         <input
           className={fieldClass}
+          type="email"
+          inputMode="email"
           value={user}
           onChange={(e) => setUser(e.target.value)}
           autoComplete="username"
@@ -179,8 +212,15 @@ function WithPassword({
           autoCapitalize="off"
           autoCorrect="off"
           spellCheck={false}
-          maxLength={40}
+          maxLength={254}
+          aria-describedby="sign-in-username-hint"
         />
+        {/* Only while it looks like a username: once there is an «@», nothing to explain. */}
+        <span id="sign-in-username-hint" className="min-h-5 text-sm text-muted">
+          {user.trim() && !user.includes('@')
+            ? 'Sin «@» entras con tu usuario de antes. Si ya tienes correo en Faro, escríbelo completo.'
+            : ''}
+        </span>
       </label>
       <label className="flex flex-col gap-1">
         <span className="font-semibold">Contraseña</span>

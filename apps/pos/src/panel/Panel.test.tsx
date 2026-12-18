@@ -14,7 +14,9 @@ vi.mock('../ui/theme', () => ({
 
 const { DashboardView } = await import('./Dashboard')
 const { NoPermission, Offline, canViewReports } = await import('./PanelApp')
-const { PanelSignIn, PERMISSION_HINT } = await import('./PanelSignIn')
+const { NewPassword, PanelSignIn, PERMISSION_HINT, RestaurantChoice } = await import(
+  './PanelSignIn'
+)
 const { PanelFrame } = await import('./PanelFrame')
 const { ReportContent, shortcutsFor, tooLongMessage } = await import('../floor/ReportsView')
 const { daysIn } = await import('../floor/periods')
@@ -218,50 +220,81 @@ describe('opening without internet', () => {
 describe('«Entrar»', () => {
   const signIn = (notice: string | null = null) =>
     renderToStaticMarkup(
-      <PanelSignIn api={{ signIn: async () => me() }} notice={notice} onSignedIn={() => {}} />,
+      <PanelSignIn
+        api={{ signIn: async () => me(), switchRestaurant: async () => me() }}
+        notice={notice}
+        onSignedIn={() => {}}
+      />,
     )
 
-  it('asks for restaurant, user and password, with what the browser needs to fill them in', () => {
+  it('asks for the email and the password, with what the browser needs to fill them in', () => {
     const page = signIn()
-    expect(text(page)).toContain('Restaurante')
+    expect(text(page)).toContain('Correo')
+    expect(page).toContain('type="email"')
     expect(page).toContain('autoComplete="username"')
     expect(page).toContain('autoComplete="current-password"')
     expect(page).toContain('type="password"')
     expect(page).not.toContain('Tu sesión se cerró')
   })
 
-  it('the restaurant goes by its name, with its help outside the label', () => {
+  it('does not ask for the restaurant, nor say the password is the register one', () => {
     const page = signIn()
-    expect(page).toContain('placeholder="Ej.: La Spritzzería"')
-    expect(page).toMatch(
-      /<\/label><p id="panel-restaurant-help"[^>]*>El nombre de tu restaurante, como lo ves en la caja\.<\/p>/,
-    )
+    expect(text(page)).not.toContain('Restaurante')
+    expect(page).not.toContain('panel-restaurant-help')
+    expect(text(page)).not.toMatch(/la de la caja|de la caja\./)
+    expect(text(page)).toContain('Entra con el correo y la contraseña de tu cuenta de Faro.')
   })
 
-  it('the password can be shown, and the permission hint waits for a failed attempt', () => {
+  it('the password can be shown, and the hint waits for a failed attempt', () => {
     const page = signIn()
     expect(page).toMatch(/aria-pressed="false"[^>]*>Mostrar<\/button>/)
     expect(text(page)).not.toContain(PERMISSION_HINT)
     expect(PERMISSION_HINT).toBe(
-      'Si la contraseña es la de la caja, pide al administrador el permiso «Entrar desde fuera del local».',
+      '¿Olvidaste tu contraseña? Pídele a quien administra el personal una contraseña temporal. Para entrar aquí, tu rol necesita el permiso «Entrar desde fuera del local».',
     )
+    expect(PERMISSION_HINT).not.toMatch(/de la caja/)
   })
 
   it('the notice of a closed session is a status, and the title can take the focus', () => {
     const page = signIn('Tu sesión se cerró. Entra de nuevo.')
     expect(page).toMatch(/role="status"[^>]*>.*Tu sesión se cerró/)
-    expect(page).toMatch(/<h1 id="panel-sign-in-title" tabindex="-1"/)
-  })
-
-  it('the remembered restaurant comes written in', () => {
-    vi.stubGlobal('localStorage', { getItem: () => 'la-spritzzeria', setItem: () => {} })
-    expect(signIn()).toContain('value="la-spritzzeria"')
+    expect(page).toMatch(/<h1 id="panel-sign-in-title"[^>]*tabindex="-1"/)
   })
 
   it('shows why it is back at «Entrar»', () => {
     expect(text(signIn('Tu sesión se cerró. Entra de nuevo.'))).toContain(
       'Tu sesión se cerró. Entra de nuevo.',
     )
+  })
+
+  it('«Pon tu contraseña nueva»: the shared minimum, twice, and a way back', () => {
+    const page = renderToStaticMarkup(
+      <NewPassword temporary="temporal-123" onSend={async () => {}} onBack={() => {}} />,
+    )
+    const t = text(page)
+    expect(t).toContain('Pon tu contraseña nueva')
+    expect(t).toContain('Mínimo 10 caracteres.')
+    expect(t).toContain('Repítela')
+    expect(t).toContain('Guardar y entrar')
+    expect(t).toContain('Volver')
+    expect(page.match(/autoComplete="new-password"/g)).toHaveLength(2)
+  })
+
+  it('the restaurants of the account, the open one marked', () => {
+    const page = renderToStaticMarkup(
+      <RestaurantChoice
+        restaurants={[
+          { id: 'r1', name: 'La Spritzzería', slug: 'la-spritzzeria' },
+          { id: 'r2', name: 'Café del Parque', slug: null },
+        ]}
+        current="r1"
+        onChoose={async () => {}}
+      />,
+    )
+    expect(text(page)).toContain('La Spritzzería')
+    expect(text(page)).toContain('Café del Parque')
+    expect(page).toMatch(/aria-current="true"[^>]*>.*La Spritzzería.*Abierto/)
+    expect(page.match(/aria-current/g)).toHaveLength(1)
   })
 })
 
@@ -280,6 +313,40 @@ describe('the frame', () => {
     // «Salir» is visible text also on the phone, not only for screen readers.
     expect(page).not.toMatch(/sr-only[^>]*>Salir/)
     expect(page).toMatch(/aria-current="page"[^>]*>.*?Reportes/)
+  })
+})
+
+describe('changing restaurant', () => {
+  const account = (n: number) => ({
+    email: 'ana@spritz.co',
+    restaurants: [
+      { id: 'r1', name: 'La Spritzzería', slug: 'la-spritzzeria' },
+      { id: 'r2', name: 'Café del Parque', slug: 'cafe-del-parque' },
+    ].slice(0, n),
+  })
+  const frame = (who: ReturnType<typeof me>, switching = true) =>
+    text(
+      renderToStaticMarkup(
+        <PanelFrame
+          me={who}
+          route="/"
+          title="Hoy"
+          onSignOut={() => {}}
+          {...(switching ? { onSwitchRestaurant: async () => {} } : {})}
+        >
+          x
+        </PanelFrame>,
+      ),
+    )
+
+  it('an account with several restaurants can change in the panel', () => {
+    expect(frame({ ...me(), account: account(2) })).toContain('Cambiar de restaurante')
+  })
+
+  it('with one restaurant, or a username from before, there is nothing to change', () => {
+    expect(frame({ ...me(), account: account(1) })).not.toContain('Cambiar de restaurante')
+    expect(frame({ ...me(), account: null })).not.toContain('Cambiar de restaurante')
+    expect(frame(me())).not.toContain('Cambiar de restaurante')
   })
 })
 
