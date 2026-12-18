@@ -78,6 +78,25 @@ type Rejection = { reason: string; message?: string }
 
 const rejected = (reason: string, message?: string): Rejection => ({ reason, message })
 
+/** The events a remote request describes to the panel (ADR-019's five authorizable actions). */
+const DESCRIBED: ReadonlySet<string> = new Set([
+  'ItemVoided',
+  'OrderCanceled',
+  'DiscountApplied',
+  'WaiterAssigned',
+])
+
+/** The stored summary; one that does not parse goes as it is, for the reporter to set aside. */
+function summaryOf(raw: unknown): AuthorizationSummary {
+  try {
+    const value: unknown = JSON.parse(String(raw))
+    const parsed = AuthorizationSummary.safeParse(value)
+    return parsed.success ? parsed.data : (value as AuthorizationSummary)
+  } catch {
+    return null as unknown as AuthorizationSummary
+  }
+}
+
 export interface RemoteRequestInput {
   sessionId: string
   secret: string
@@ -225,6 +244,21 @@ export class RemoteActions implements RemoteSource {
    */
   recover() {
     const now = this.clock()
+    // A sold out whose event was stored before the stop: applied, not interrupted.
+    const applied = this.db
+      .prepare(
+        `UPDATE remote_commands SET status = 'applied', reason = NULL,
+           message = CASE (SELECT type FROM events e
+                           WHERE e.restaurant_id = remote_commands.restaurant_id
+                             AND e.id = remote_commands.id)
+                     WHEN 'ProductSoldOut' THEN 'Agotado' ELSE 'Disponible otra vez' END,
+           finished_at = ?
+         WHERE restaurant_id = ? AND status = 'received' AND kind = 'product_availability'
+           AND EXISTS (SELECT 1 FROM events e
+                       WHERE e.restaurant_id = remote_commands.restaurant_id
+                         AND e.id = remote_commands.id)`,
+      )
+      .run(now, this.restaurantId)
     const changed = this.db
       .prepare(
         `UPDATE remote_commands SET status = 'rejected', reason = 'interrupted', message = ?,
@@ -232,11 +266,15 @@ export class RemoteActions implements RemoteSource {
          WHERE restaurant_id = ? AND status = 'received' AND expires_at <= ?`,
       )
       .run(REASONS.interrupted ?? null, now, this.restaurantId, now)
-    if (Number(changed.changes) > 0) this.o.onReport?.()
+    if (Number(changed.changes) + Number(applied.changes) > 0) this.o.onReport?.()
   }
 
   /** Applies the command; a rejection says why. `null` or a message: applied. */
   private apply(c: RemoteCommand): Rejection | { message: string } | null {
+    // Sold out is its own transaction (the floor's): if the PC stopped after it and before the
+    // result, the resent command finds its event and ends as applied, without a second one.
+    const done = this.availabilityDone(c)
+    if (done) return done
     const now = this.clock()
     if (!(Date.parse(c.expires_at) > Date.parse(now))) return rejected('expired')
     const author = c.by.user_id
@@ -253,7 +291,7 @@ export class RemoteActions implements RemoteSource {
     try {
       switch (c.kind) {
         case 'product_availability':
-          return this.availability(author, data as CommandData<'product_availability'>, now)
+          return this.availability(c.id, author, data as CommandData<'product_availability'>, now)
         case 'close_sessions': {
           const d = data as CommandData<'close_sessions'>
           const ids = closeStaffSessions(this.db, this.restaurantId, d.user_id, by, now)
@@ -299,6 +337,7 @@ export class RemoteActions implements RemoteSource {
    * device and goes through the same checks as one from a phone (`receiveBatch`).
    */
   private availability(
+    commandId: string,
     userId: string,
     d: CommandData<'product_availability'>,
     now: string,
@@ -323,7 +362,8 @@ export class RemoteActions implements RemoteSource {
         .prepare('SELECT coalesce(max(sequence), 0) AS m FROM events WHERE restaurant_id = ?')
         .get(this.restaurantId)
       const event = {
-        id: newId(),
+        // The command's id: a command applied twice (resent after a stop) is one event.
+        id: commandId,
         schema_version: 1,
         type: d.sold_out ? 'ProductSoldOut' : 'ProductAvailable',
         aggregate_type: 'product',
@@ -352,6 +392,16 @@ export class RemoteActions implements RemoteSource {
     } finally {
       this.o.access.closePanelSession(session.sessionId)
     }
+  }
+
+  /** A sold-out command whose event is already stored: applied (null: not that case). */
+  private availabilityDone(c: RemoteCommand): { message: string } | null {
+    if (c.kind !== 'product_availability') return null
+    const e = this.db
+      .prepare('SELECT type FROM events WHERE restaurant_id = ? AND id = ?')
+      .get(this.restaurantId, c.id)
+    if (!e) return null
+    return { message: e.type === 'ProductSoldOut' ? 'Agotado' : 'Disponible otra vez' }
   }
 
   unreportedResults(): CommandResult[] {
@@ -407,10 +457,15 @@ export class RemoteActions implements RemoteSource {
     const order = (this.o.order ?? ((id) => this.o.floor()?.order(id) ?? null))(event.aggregate_id)
     if (!order) return err('invalid_data', 'La caja todavía no tiene ese pedido: espera un momento')
     const action = permissionFor(event, order)
-    if (!action || !AUTHORIZABLE_PERMISSIONS.has(action))
-      return err('invalid_data', 'Esa acción no se autoriza a distancia')
+    // Only what the panel can describe as it is: removing a discount or taking extras off a sent
+    // item need the same permissions, but would show as «Dar un descuento» or with no detail.
+    if (!action || !AUTHORIZABLE_PERMISSIONS.has(action) || !DESCRIBED.has(event.type))
+      return err('invalid_data', 'Esa acción no se autoriza a distancia: pide el PIN')
     const fingerprint = authorizableFingerprint(event)
-    const summary = this.summarize(event, order)
+    // Checked before storing: a summary the cloud would refuse never enters the queue.
+    const described = AuthorizationSummary.safeParse(this.summarize(event, order))
+    if (!described.success) return err('invalid_data', 'Esa acción no se puede describir al panel')
+    const summary = described.data
     this.expire()
     const existing = this.db
       .prepare(
@@ -677,7 +732,9 @@ export class RemoteActions implements RemoteSource {
           id: String(r.id),
           action: String(r.action),
           aggregate_id: String(r.aggregate_id),
-          summary: AuthorizationSummary.parse(JSON.parse(String(r.summary))),
+          // A row that does not pass (stored by an older version) is left as it is: the reporter
+          // sets it aside by the schema, and the rest of both queues goes on.
+          summary: summaryOf(r.summary),
           requested_by: {
             user_id: String(r.requested_by),
             name: String(r.requested_by_name ?? '').slice(0, 120),

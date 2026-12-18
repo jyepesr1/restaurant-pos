@@ -110,6 +110,19 @@ export class CloudChannel {
     if (s) this.quietly(() => s.close(1000, 'stopping'))
   }
 
+  /**
+   * The cloud said this PC was revoked (the uploader heard a 401): the channel closes now and does
+   * not reconnect until a new registration (`restart`). No command is applied meanwhile.
+   */
+  revoke() {
+    this.revoked = true
+    this.clearTimers()
+    const s = this.socket
+    this.socket = null
+    this.setConnected(false)
+    if (s) this.quietly(() => s.close(1000, 'revoked'))
+  }
+
   /** A new registration (or the credential changed): it connects again from scratch. */
   restart() {
     this.revoked = false
@@ -185,6 +198,12 @@ export class CloudChannel {
       return
     }
     if (m.type !== 'command') return
+    // Revoked while the socket was open, or the credential is gone: nothing is applied, and
+    // without an ack the cloud keeps it for whichever PC is active.
+    if (this.revoked || !this.o.credential()) {
+      this.revoke()
+      return
+    }
     const command = RemoteCommand.safeParse(m.command)
     if (!command.success) return
     let stored = false

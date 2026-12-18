@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { AUTHORIZABLE_PERMISSIONS, PERMISSIONS } from '../access/permissions'
 import { newId } from '../id'
+import { ORDER_TOTAL_LIMIT } from '../money/arithmetic'
 import {
   AUTHORIZABLE_ACTION_NAMES,
   AUTHORIZATION_STATUSES,
@@ -191,7 +192,9 @@ describe('results, hub messages and requests', () => {
     expect(s(32_000)).toBe(true)
     expect(s(32_000.5)).toBe(false)
     expect(s(-1)).toBe(false)
-    expect(s(1_000_000_001)).toBe(false)
+    // Up to an order's own cap: a large order's cancel can be asked remotely (Codex, 1.11d).
+    expect(s(ORDER_TOTAL_LIMIT)).toBe(true)
+    expect(s(ORDER_TOTAL_LIMIT + 1)).toBe(false)
     expect(s('32000')).toBe(false)
     expect(s(Number.NaN)).toBe(false)
   })

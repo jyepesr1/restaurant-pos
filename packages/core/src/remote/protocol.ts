@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { AUTHORIZABLE_PERMISSIONS, type Permission } from '../access/permissions'
 import { IsoTime, Ulid } from '../events/common'
+import { ORDER_TOTAL_LIMIT } from '../money/arithmetic'
 
 // Actions from the owner's panel (task 1.11d, ADR-020), shared by the cloud and the hub. The
 // panel asks, the cloud sends a command to the location's register PC through its channel
@@ -119,8 +120,8 @@ export const AuthorizationSummary = z.strictObject({
   order_number: z.int().min(0).max(1_000_000).nullable(),
   product: z.string().max(160).nullable(),
   quantity: z.int().min(0).max(10_000).nullable(),
-  /** In pesos: what is voided, discounted or the order's total. */
-  amount: z.int().min(0).max(1_000_000_000).nullable(),
+  /** In pesos: what is voided, discounted or the order's total (an order's own cap). */
+  amount: z.int().min(0).max(ORDER_TOTAL_LIMIT).nullable(),
   reason: z.string().max(200).nullable(),
   /** Anything else worth reading before deciding («Pasa a Luis» when passing a table). */
   detail: z.string().max(160).nullable().optional(),

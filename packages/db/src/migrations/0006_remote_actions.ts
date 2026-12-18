@@ -1,7 +1,8 @@
 // Task 1.11d (ADR-020): the owner's panel acts on the location through the register PC.
 // - A person can be blocked in the restaurant: their sessions close and they do not sign in, with
 //   a PIN or with an email, until unblocked. Reversible and distinct from archiving. Who blocked,
-//   when and why travel with the person (the copy and the cloud's `people`).
+//   when and why travel with the person (the copy and the cloud's `people`). The sessions the
+//   block closed keep it (`closed_by_block`), so late events from before it are still reviewed.
 // - `remote_commands`: every command the cloud sent through the channel, as it arrived, and how it
 //   ended (the hub's record of the panel's actions; the result is reported until the cloud has it).
 // - `remote_authorizations`: a waiter's request for a remote authorization, its 5 minutes, who
@@ -60,6 +61,11 @@ CREATE TABLE remote_authorizations (
   reported_at TEXT
 ) STRICT;
 CREATE INDEX remote_authorizations_unreported ON remote_authorizations (restaurant_id, reported_at);
+
+-- A session closed by a block says so: what was done in it before the block (offline) and
+-- arrives later is reviewed, also once the person is unblocked (users.blocked_at is cleared then).
+ALTER TABLE sessions ADD COLUMN closed_by_block INTEGER NOT NULL DEFAULT 0
+  CHECK (closed_by_block IN (0, 1));
 
 -- The approval a remote authorization gave names its request: the record says it came from the
 -- panel and who decided (supervisor_id), not a PIN.

@@ -398,6 +398,66 @@ describe('a revoked register PC', () => {
   })
 })
 
+describe('the panel channel of a revoked register PC (task 1.11d)', () => {
+  it('closes as soon as the uploader hears the PC was revoked, and does not reconnect', async () => {
+    const h = setup()
+    h.answers.push(h.created('la-vieja'))
+    await h.connection.register('AAAA-BBBB-CCCC')
+    await h.connection.uploader.idle()
+    h.connection.stop()
+    const sockets: { closed: number | null }[] = []
+    const t = manualTimers()
+    const connection = new CloudConnection({
+      db: h.m.db,
+      restaurantId: h.m.restaurantId,
+      dataDir: h.dir,
+      instance: 'instancia-de-prueba',
+      url: 'https://cloud.faro.test/',
+      fetch: async () => jsonResponse({ error: 'invalid_credential' }, 401),
+      clock: () => new Date('2026-10-29T15:00:00.000Z'),
+      uploader: { timers: t.timers },
+      remote: {
+        actions: {
+          unreportedResults: () => [],
+          markResultsReported: () => {},
+          unreportedRequests: () => [],
+          markRequestsReported: () => {},
+          receive: () => true,
+        },
+        channel: {
+          timers: t.timers,
+          socket: () => {
+            const s = {
+              closed: null as number | null,
+              onopen: null,
+              onmessage: null,
+              onclose: null,
+              onerror: null,
+              send: () => {},
+              close: (code?: number) => {
+                s.closed = code ?? null
+              },
+            }
+            sockets.push(s)
+            return s
+          },
+        },
+        reporter: { timers: t.timers },
+      },
+    })
+    expect(sockets).toHaveLength(1)
+    connection.uploader.restart()
+    await connection.uploader.idle()
+    expect(connection.status().state).toBe('revoked')
+    expect(sockets[0]?.closed).toBe(1000)
+    expect(connection.channelConnected()).toBe(false)
+    // Nothing brings it back until a new registration.
+    t.fire()
+    expect(sockets).toHaveLength(1)
+    connection.stop()
+  })
+})
+
 describe('the link file', () => {
   it('a damaged file is the same as never having connected: it can register and rewrites it', async () => {
     const h = setup()

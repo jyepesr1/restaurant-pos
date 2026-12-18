@@ -893,6 +893,9 @@ export class AccessService implements AccessControl {
     // Blocked (task 1.11d): what they did before the block (offline) is reviewed, not lost.
     const blockedAt = this.blockedAt(event.user_id)
     if (blockedAt !== null) return time < blockedAt ? review('user_blocked') : deny('user_blocked')
+    // Unblocked since: a session the block closed still says so, and what was done in it before
+    // the block (after it, `session_closed` above) is reviewed all the same.
+    if (session.closed_by_block === 1) return review('user_blocked')
 
     // A temporary password and the cloud answers: they can only change it. What they did is kept
     // for review, not lost (it may have been done before the internet came back).
@@ -1376,13 +1379,22 @@ export class AccessService implements AccessControl {
     })
   }
 
+  /** What the person can do now: none while blocked (task 1.11d). */
   permissionsOf(userId: string): Permission[] {
+    return this.isBlocked(userId) ? [] : this.configuredPermissionsOf(userId)
+  }
+
+  /**
+   * The permissions of the person's role, blocked or not: what the staff rules check (someone
+   * with a PIN whose role needs an email is wrong also while blocked, and stays so on unblocking).
+   */
+  configuredPermissionsOf(userId: string): Permission[] {
     return this.db
       .prepare(
         `SELECT rp.permission FROM users u
          JOIN roles r ON r.id = u.role_id AND r.active = 1
          JOIN role_permissions rp ON rp.role_id = r.id AND rp.active = 1
-         WHERE u.restaurant_id = ? AND u.id = ? AND u.active = 1 AND u.blocked_at IS NULL
+         WHERE u.restaurant_id = ? AND u.id = ? AND u.active = 1
          ORDER BY rp.permission`,
       )
       .all(this.restaurantId, userId)

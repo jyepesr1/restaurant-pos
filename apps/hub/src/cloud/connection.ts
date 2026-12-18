@@ -137,7 +137,12 @@ export class CloudConnection {
           ),
         write: (sequence) => this.writeConfirmed(sequence),
       },
-      onStatus: options.onStatus,
+      onStatus: (status) => {
+        // Revoked (a 401): the panel's channel closes too, so no command is applied by a PC that
+        // no longer belongs to the location (ADR-020).
+        if (status.state === 'revoked') this.channel?.revoke()
+        options.onStatus?.(status)
+      },
       // Up to date: a routine look at whether a snapshot changed without anyone saying so.
       onUpToDate: () => this.snapshots?.check(),
       // The cloud says in every answer whether the restaurant's passwords changed (ADR-019).

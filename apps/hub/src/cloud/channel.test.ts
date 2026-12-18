@@ -192,6 +192,36 @@ describe('CloudChannel', () => {
     expect(w.sockets).toHaveLength(2)
   })
 
+  it('revoked as the uploader heard it: closes now, applies nothing, and waits for a new registration', () => {
+    const w = setup()
+    w.channel.start()
+    w.last().open()
+    w.last().receive({ type: 'welcome' })
+    w.channel.revoke()
+    expect(w.last().closed?.code).toBe(1000)
+    expect(w.channel.connected()).toBe(false)
+    expect(w.t.count()).toBe(0)
+    // A late frame of the old socket applies nothing.
+    w.last().receive({ type: 'command', command: command() })
+    expect(w.commands).toEqual([])
+    w.channel.restart()
+    expect(w.sockets).toHaveLength(2)
+  })
+
+  it('a command arriving once the credential is gone is not applied nor acknowledged', () => {
+    const w = setup()
+    w.channel.start()
+    const s = w.last()
+    s.open()
+    s.receive({ type: 'welcome' })
+    w.setCredential(null)
+    s.receive({ type: 'command', command: command() })
+    expect(w.commands).toEqual([])
+    expect(json(s).map((m) => m.type)).toEqual(['hello'])
+    expect(s.closed?.code).toBe(1000)
+    expect(w.t.count()).toBe(0)
+  })
+
   it('replaced by another copy with the same credential: comes back only after the longest wait', () => {
     const w = setup()
     w.channel.start()

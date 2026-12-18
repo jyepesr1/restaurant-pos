@@ -430,12 +430,14 @@ export function closeSessionsOf(
   restaurantId: string,
   userId: string,
   now: string,
+  /** Closed by a block (task 1.11d): what was done in them before it is reviewed when it arrives. */
+  byBlock = false,
 ): string[] {
   return db
     .prepare(
-      'UPDATE sessions SET closed_at = ? WHERE restaurant_id = ? AND user_id = ? AND closed_at IS NULL RETURNING id',
+      'UPDATE sessions SET closed_at = ?, closed_by_block = ? WHERE restaurant_id = ? AND user_id = ? AND closed_at IS NULL RETURNING id',
     )
-    .all(now, restaurantId, userId)
+    .all(now, byBlock ? 1 : 0, restaurantId, userId)
     .map((f) => String(f.id))
 }
 
@@ -477,7 +479,7 @@ export function blockStaffMember(
   return inTransaction(db, () => {
     const member = staffMember(db, restaurantId, userId)
     if (member.blocked)
-      return { sessionIds: closeSessionsOf(db, restaurantId, userId, now), changed: false }
+      return { sessionIds: closeSessionsOf(db, restaurantId, userId, now, true), changed: false }
     updateVersioned(
       db,
       'users',
@@ -487,7 +489,7 @@ export function blockStaffMember(
       author,
       now,
     )
-    const sessionIds = closeSessionsOf(db, restaurantId, userId, now)
+    const sessionIds = closeSessionsOf(db, restaurantId, userId, now, true)
     requireAdmin(db, restaurantId)
     return { sessionIds, changed: true }
   })
@@ -554,7 +556,7 @@ function requireEmail(
       .prepare('SELECT name, active FROM users WHERE restaurant_id = ? AND id = ?')
       .get(restaurantId, id)
     if (f?.active !== 1 || access.hasPassword(id)) continue
-    const sensitive = access.permissionsOf(id).find((p) => EMAIL_PERMISSIONS.has(p))
+    const sensitive = access.configuredPermissionsOf(id).find((p) => EMAIL_PERMISSIONS.has(p))
     if (sensitive)
       throw new StaffError(
         `${f.name} entra con PIN y su rol permite «${PERMISSION_NAME.get(sensitive) ?? sensitive}»: ponle su correo, o quita ese permiso`,

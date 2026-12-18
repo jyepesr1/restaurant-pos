@@ -1,4 +1,5 @@
 import {
+  AuthorizationRequest,
   COMMAND_TTL_MS,
   type CommandKind,
   type NewEvent,
@@ -8,10 +9,16 @@ import {
 } from '@pos/core'
 import { FloorSync, type HubMessage } from '@pos/sync'
 import { describe, expect, it } from 'vitest'
-import { item, orderWithSentItem, setupHub, voidData } from '../access/hub-setup'
+import { item, OPEN_ORDER, orderWithSentItem, setupHub, voidData } from '../access/hub-setup'
 import { insertVersioned, SYSTEM } from '../access/records'
 import { BLOCKED } from '../access/service'
-import { blockStaffMember, readStaff, StaffError, unblockStaffMember } from '../access/staff'
+import {
+  blockStaffMember,
+  readStaff,
+  StaffError,
+  saveRole,
+  unblockStaffMember,
+} from '../access/staff'
 import { readSnapshots } from '../cloud/snapshots'
 import { RemoteActions } from './actions'
 
@@ -218,6 +225,37 @@ describe('blocking a person', () => {
     expect(block(newId(), 'prueba')).toThrow('Esa persona no existe')
   })
 
+  it('a blocked person with a PIN still counts for the staff rules: their role cannot get an email-only permission', () => {
+    const { m } = world()
+    const admin = { userId: m.people.admin.userId, deviceId: null }
+    const waiter = m.people.waiter.userId
+    blockStaffMember(m.db, m.restaurantId, waiter, 'Se fue', admin, m.clock())
+    // Effective: nothing while blocked. Configured: what their role has.
+    expect(m.access.permissionsOf(waiter)).toEqual([])
+    expect(m.access.configuredPermissionsOf(waiter)).toContain('take_order')
+    const role = m.db.prepare('SELECT role_id FROM users WHERE id = ?').get(waiter)
+    const roleId = String(role?.role_id)
+    // Only the blocked waiter has that role (the other waiters are archived).
+    m.db.prepare('UPDATE users SET active = 0 WHERE role_id = ? AND id <> ?').run(roleId, waiter)
+    const current = m.db.prepare('SELECT name FROM roles WHERE id = ?').get(roleId) as {
+      name: string
+    }
+    expect(() =>
+      saveRole(
+        m.db,
+        m.restaurantId,
+        m.access,
+        {
+          id: roleId,
+          name: current.name,
+          permissions: [...m.access.configuredPermissionsOf(waiter), 'record_payment'],
+        },
+        admin,
+        m.clock(),
+      ),
+    ).toThrow('entra con PIN y su rol permite')
+  })
+
   it('a blocked supervisor’s PIN no longer authorizes', () => {
     const { m } = world()
     const p = orderWithSentItem(m)
@@ -273,6 +311,46 @@ describe('blocking a person', () => {
     expect(m.db.prepare('SELECT reason FROM quarantined_events LIMIT 1').get()?.reason).toBe(
       'user_blocked',
     )
+  })
+
+  it('unblocked before the late events arrive: those from before the block still go to review', () => {
+    const { m } = world()
+    const p = orderWithSentItem(m)
+    const before = m.event(
+      p.connection,
+      p.session,
+      'OrderNoteChanged',
+      { notes: 'antes' },
+      { aggregate_id: p.order, base_sequence: 3 },
+    )
+    m.advance(60_000)
+    const admin = { userId: m.people.admin.userId, deviceId: null }
+    blockStaffMember(m.db, m.restaurantId, m.people.waiter.userId, 'Se fue', admin, m.clock())
+    m.advance(10 * 60_000)
+    const after = m.event(
+      p.connection,
+      p.session,
+      'OrderNoteChanged',
+      { notes: 'después' },
+      { aggregate_id: p.order, base_sequence: 3 },
+    )
+    unblockStaffMember(m.db, m.restaurantId, m.people.waiter.userId, admin, m.clock())
+    const [r1, r2] = m.hub.receiveBatch(p.connection, [before, after]).results
+    expect(r1?.status).toBe('quarantine')
+    expect(r2?.status).toBe('rejected')
+    expect(m.db.prepare('SELECT reason FROM quarantined_events LIMIT 1').get()?.reason).toBe(
+      'user_blocked',
+    )
+    // A new session after unblocking works as always.
+    const fresh = m.signIn(p.connection, 'waiter')
+    const now = m.event(
+      p.connection,
+      fresh,
+      'OrderNoteChanged',
+      { notes: 'de vuelta' },
+      { aggregate_id: p.order, base_sequence: 3 },
+    )
+    expect(m.hub.receiveBatch(p.connection, [now]).results[0]?.status).toBe('confirmed')
   })
 
   it('the cloud sees it: blocked in people, no permissions in members, out of remote_users', () => {
@@ -335,6 +413,50 @@ describe('commands from the panel', () => {
     w.remote.receive(back)
     expect(w.outcome(back.id)).toMatchObject({ status: 'applied', message: 'Disponible otra vez' })
     expect(w.remote.unreportedResults().map((r) => r.id)).toEqual([c.id, back.id])
+  })
+
+  it('sold out stopped between its event and its result: resent, or recovered, it is one event and applied', () => {
+    const w = world()
+    const { m } = w
+    const { productId } = product(m)
+    const sold = (sold_out: boolean) =>
+      w.command(
+        'product_availability',
+        { product_id: productId, variant_id: null, sold_out },
+        { userId: m.people.manager.userId },
+      )
+    const c = sold(true)
+    expect(w.remote.receive(c)).toBe(true)
+    // As if the PC stopped after the floor's transaction: the result is not stored.
+    const halfway = (id: string) =>
+      m.db
+        .prepare(
+          `UPDATE remote_commands SET status = 'received', reason = NULL, message = NULL,
+             finished_at = NULL WHERE id = ?`,
+        )
+        .run(id)
+    halfway(c.id)
+    expect(w.remote.receive(c)).toBe(true)
+    expect(w.outcome(c.id)).toMatchObject({ status: 'applied', message: 'Agotado' })
+    const count = () =>
+      Number(
+        m.db.prepare("SELECT count(*) AS n FROM events WHERE type = 'ProductSoldOut'").get()?.n,
+      )
+    expect(count()).toBe(1)
+    expect(m.db.prepare('SELECT id FROM events WHERE id = ?').get(c.id)).toBeDefined()
+    // Even resent after its time, it is applied (it was), not expired.
+    halfway(c.id)
+    m.advance(COMMAND_TTL_MS + 1)
+    expect(w.remote.receive(c)).toBe(true)
+    expect(w.outcome(c.id)).toMatchObject({ status: 'applied' })
+    // Not resent: at start it is recovered as applied, not interrupted.
+    const back = sold(false)
+    w.remote.receive(back)
+    halfway(back.id)
+    m.advance(COMMAND_TTL_MS + 1)
+    w.remote.recover()
+    expect(w.outcome(back.id)).toMatchObject({ status: 'applied', message: 'Disponible otra vez' })
+    expect(count()).toBe(1)
   })
 
   it('the hub checks the permission again, and the author must be active and not blocked', () => {
@@ -723,6 +845,63 @@ describe('remote authorization', () => {
     })
   })
 
+  it('a large order can be canceled remotely: its amount reaches the panel (up to an order’s cap)', () => {
+    const w = world()
+    const { m } = w
+    const { connection } = m.pair('waiter')
+    const session = m.signIn(connection, 'waiter')
+    const order = newId()
+    const big = { ...item(), unit_price: 100_000_000, quantity: 20 }
+    const opened = m.hub.receiveBatch(connection, [
+      m.event(connection, session, 'OrderOpened', OPEN_ORDER, { aggregate_id: order }),
+      m.event(connection, session, 'ItemAdded', big, { aggregate_id: order, base_sequence: 1 }),
+    ])
+    expect(opened.results.map((r) => r.status)).toEqual(['confirmed', 'confirmed'])
+    const { signature: _s, ...event } = m.event(
+      connection,
+      session,
+      'OrderCanceled',
+      {},
+      { aggregate_id: order, base_sequence: 2, reason: 'Se fueron' },
+    )
+    const r = w.remote.request(connection, {
+      sessionId: session.sessionId,
+      secret: session.secret,
+      event,
+    })
+    expect(r.ok).toBe(true)
+    const [read] = w.remote.unreportedRequests()
+    expect(read?.request.summary.amount).toBe(2_000_000_000)
+    expect(AuthorizationRequest.safeParse(read?.request).success).toBe(true)
+  })
+
+  it('a stored request that no longer passes does not stop the queues: it goes as it is, for the reporter to set aside', () => {
+    const a = asked()
+    expect(a.ask().ok).toBe(true)
+    const good = a.requestId()
+    // A row from an older version: its summary does not pass, or is not even JSON.
+    const row = a.m.db
+      .prepare('SELECT * FROM remote_authorizations WHERE id = ?')
+      .get(good) as Record<string, string | number | null>
+    const bad = newId()
+    const copy = { ...row, id: bad, event_id: newId(), summary: JSON.stringify({ amount: -5 }) }
+    const columns = Object.keys(copy)
+    a.m.db
+      .prepare(
+        `INSERT INTO remote_authorizations (${columns.join(', ')})
+         VALUES (${columns.map(() => '?').join(', ')})`,
+      )
+      .run(...Object.values(copy))
+    const read = a.remote.unreportedRequests()
+    expect(read.map((x) => x.request.id).sort()).toEqual([good, bad].sort())
+    const valid = read.filter((x) => AuthorizationRequest.safeParse(x.request).success)
+    expect(valid.map((x) => x.request.id)).toEqual([good])
+    a.m.db.prepare('UPDATE remote_authorizations SET summary = ? WHERE id = ?').run('{no json', bad)
+    expect(() => a.remote.unreportedRequests()).not.toThrow()
+    // And results are read as before.
+    expect(() => a.remote.unreportedResults()).not.toThrow()
+  })
+
   it('rejected: the device hears it with the reason', () => {
     const a = asked()
     a.ask()
@@ -809,6 +988,35 @@ describe('remote authorization', () => {
     const first = a.ask()
     const again = a.ask()
     expect(first.ok && again.ok && first.state.id === again.state.id).toBe(true)
+  })
+
+  it('removing a discount or taking extras off a sent item is not asked remotely: the panel could not show it as it is', () => {
+    const w = world()
+    const { m } = w
+    const extra = { modifier_id: newId(), name: 'Doble', extra_price: 5_000 }
+    const p = orderWithSentItem(m, [extra])
+    const base = Number(m.db.prepare('SELECT max(sequence) AS s FROM events').get()?.s)
+    const ask = (type: string, data: unknown) => {
+      const { signature: _s, ...event } = m.event(p.connection, p.session, type as never, data, {
+        aggregate_id: p.order,
+        base_sequence: base,
+        reason: 'Se equivocó',
+      })
+      return w.remote.request(p.connection, {
+        sessionId: p.session.sessionId,
+        secret: p.session.secret,
+        event: event as NewEvent,
+      })
+    }
+    expect(ask('DiscountRemoved', { discount_id: newId() })).toMatchObject({
+      ok: false,
+      code: 'invalid_data',
+      message: 'Esa acción no se autoriza a distancia: pide el PIN',
+    })
+    expect(
+      ask('ItemModifiedAfterSend', { item_id: p.itemId, ticket_id: p.ticketId, modifiers: [] }),
+    ).toMatchObject({ ok: false, code: 'invalid_data' })
+    expect(w.remote.unreportedRequests()).toEqual([])
   })
 
   it('another device’s session cannot read or cancel it', () => {
