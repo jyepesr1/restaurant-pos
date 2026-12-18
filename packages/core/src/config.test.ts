@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BRANDS, fullConfig, RestaurantConfig } from './config'
+import { BRANDS, fullConfig, lenientConfig, RestaurantConfig } from './config'
 import { newId } from './id'
 import { chargedInCash } from './money/cash'
 import { suggestedTip } from './money/tip'
@@ -137,5 +137,25 @@ describe('restaurant config', () => {
     expect(chargedInCash(36_810, c.cash_rounding, c.cash_rounding_mode)).toBe(37_000)
     expect(suggestedTip([{ net: 108_000, rate: 800 }], 1000, c.rounding_mode)).toBe(10_000)
     expect(suggestedTip([{ net: 108_000, rate: 800 }], 0)).toBe(0)
+  })
+})
+
+describe('lenientConfig (a configuration from a newer cloud, task 1.11b)', () => {
+  it('leaves out a key this version does not know and keeps the rest', () => {
+    const r = lenientConfig({ suggested_tip: 800, a_key_from_tomorrow: true })
+    expect(r.config.suggested_tip).toBe(800)
+    expect(r.dropped).toEqual(['a_key_from_tomorrow'])
+  })
+
+  it('an invalid value takes its default instead of failing', () => {
+    const r = lenientConfig({ suggested_tip: 1500, register_variance_threshold: 5000 })
+    expect(r.config.suggested_tip).toBe(fullConfig().suggested_tip)
+    expect(r.config.register_variance_threshold).toBe(5000)
+    expect(r.dropped).toEqual(['suggested_tip'])
+  })
+
+  it('what is not an object is the defaults', () => {
+    expect(lenientConfig(null)).toEqual({ config: fullConfig(), dropped: [] })
+    expect(lenientConfig([1])).toEqual({ config: fullConfig(), dropped: [] })
   })
 })

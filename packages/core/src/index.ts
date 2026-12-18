@@ -39,6 +39,7 @@ export {
   fullConfig,
   LOGO_MAX_HEIGHT,
   LOGO_MAX_WIDTH,
+  lenientConfig,
   PrintLogo,
   RestaurantConfig,
 } from './config'

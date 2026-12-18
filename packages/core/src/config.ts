@@ -139,3 +139,32 @@ export type RestaurantConfig = z.infer<typeof RestaurantConfig>
 /** The config with everything missing filled in with the defaults. */
 export const fullConfig = (partial: unknown = {}): RestaurantConfig =>
   RestaurantConfig.parse(partial)
+
+/**
+ * The config as far as it is valid (task 1.11b): a key this version does not know (one a newer
+ * cloud wrote) is left out, and an invalid value takes its default, so a register PC keeps
+ * charging with what it can read. `dropped`: the keys left out or reset, to report them.
+ */
+export function lenientConfig(partial: unknown): { config: RestaurantConfig; dropped: string[] } {
+  const input =
+    partial && typeof partial === 'object' && !Array.isArray(partial)
+      ? (partial as Record<string, unknown>)
+      : {}
+  const known = new Set(Object.keys(RestaurantConfig.shape))
+  const dropped = Object.keys(input).filter((k) => !known.has(k))
+  const kept: Record<string, unknown> = Object.fromEntries(
+    Object.entries(input).filter(([k]) => known.has(k)),
+  )
+  for (let i = 0; i <= known.size; i++) {
+    const r = RestaurantConfig.safeParse(kept)
+    if (r.success) return { config: r.data, dropped }
+    const bad = new Set(r.error.issues.map((x) => String(x.path[0] ?? '')))
+    for (const k of bad) {
+      if (!(k in kept)) continue
+      delete kept[k]
+      dropped.push(k)
+    }
+    if (![...bad].some((k) => k !== '')) break
+  }
+  return { config: fullConfig({}), dropped: [...new Set([...dropped, ...Object.keys(kept)])] }
+}

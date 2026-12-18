@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { canonicalJson } from '../canonical'
-import { BRANDS, fullConfig, PrintLogo, type RestaurantConfig } from '../config'
+import { BRANDS, fullConfig, lenientConfig, PrintLogo, type RestaurantConfig } from '../config'
 import { PaymentMethod } from '../events/common'
 import { newId } from '../id'
 import { LOCATION_CONFIG_KEYS, type RecordRow } from './entities'
@@ -104,7 +104,9 @@ const split = (config: Record<string, unknown>) => {
 export function configOf(set: RecordSet, ctx: Pick<EditContext, 'restaurantId' | 'locationId'>) {
   const restaurant = parse(set.get('restaurants', ctx.restaurantId)?.config)
   const location = parse(set.get('locations', ctx.locationId)?.config)
-  return fullConfig({ ...split(restaurant).restaurant, ...split(location).location })
+  // What is stored and no longer valid (or a key this version does not know) is not a 500: it
+  // takes its default, and the edit goes on.
+  return lenientConfig({ ...split(restaurant).restaurant, ...split(location).location }).config
 }
 
 /**
