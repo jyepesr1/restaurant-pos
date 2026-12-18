@@ -74,8 +74,12 @@ describe('the copy of a seeded location', () => {
     expect(copy.tables.products?.length).toBeGreaterThan(20)
     expect(copy.tables.dining_tables?.length).toBeGreaterThan(0)
     expect(copy.credentials.length).toBeGreaterThan(3)
+    // Format 2 (ADR-019): emails, and a PIN only for whoever signs in with one.
+    expect(copy.format).toBe(2)
     for (const c of copy.credentials) {
-      expect(c.pin_hash).toMatch(/^scrypt\$/)
+      // Whoever signs in with an email or a username from before has no PIN.
+      if (c.email || c.username) expect(c.pin_hash).toBeNull()
+      else expect(c.pin_hash).toMatch(/^scrypt\$/)
       if (c.password_hash !== null) expect(c.password_hash).toMatch(/^scrypt\$/)
     }
     expect(Buffer.byteLength(JSON.stringify(copy))).toBeLessThan(MAX_COPY_BYTES)

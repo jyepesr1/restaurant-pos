@@ -345,14 +345,34 @@ describe('installing a register PC with the Faro account', () => {
       restaurant: 'Café Nuevo',
       location: 'Laureles',
       newRestaurant: true,
-      admin: { name: 'Ana Gómez', username: 'ana.gomez', pin: expect.stringMatching(/^\d{4}$/) },
+      // ADR-019: her Faro account's email, no username nor PIN.
+      admin: { name: 'Ana Gómez', email: 'ana.gomez@cafe.co' },
     })
     // At the register she signs in with her account's password; the hub only has its verifier.
     const row = pc.db
-      .prepare('SELECT username, password_hash FROM user_credentials WHERE current = 1')
+      .prepare(
+        `SELECT username, email, pin_hash, account_link, must_change_password, password_hash
+         FROM user_credentials WHERE current = 1`,
+      )
       .get()
-    expect(row?.username).toBe('ana.gomez')
+    expect(row).toMatchObject({
+      username: null,
+      email: 'ana.gomez@cafe.co',
+      pin_hash: null,
+      account_link: 'linked',
+      must_change_password: 0,
+    })
     expect(passwordMatches('clave-de-ana-1', String(row?.password_hash))).toBe(true)
+    // The cloud linked the account to that same person in the new restaurant.
+    const [link] = await cloud.sql.query<{ user_id: string; confirmed: boolean }>(
+      `SELECT ar.user_id, ar.confirmed_at IS NOT NULL AS confirmed FROM account_restaurants ar
+       JOIN accounts a ON a.id = ar.account_id WHERE a.email = $1`,
+      ['ana.gomez@cafe.co'],
+    )
+    expect(link).toEqual({
+      user_id: String(pc.db.prepare('SELECT user_id FROM user_credentials').get()?.user_id),
+      confirmed: true,
+    })
     expect(pc.db.prepare('SELECT name FROM locations').all()).toEqual([{ name: 'Laureles' }])
   })
 
@@ -425,7 +445,7 @@ describe('installing a register PC with the Faro account', () => {
       restaurant: 'Café Corte',
       location: 'Centro',
       newRestaurant: true,
-      admin: { username: 'luis' },
+      admin: { email: 'luis@cafecorte.co' },
     })
     // The same PC and location as the first registration: the cloud has one hub for it.
     const [hubs] = await cloud.sql.query<{ n: number }>(

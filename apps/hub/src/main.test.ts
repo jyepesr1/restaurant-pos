@@ -149,7 +149,8 @@ describe('hub startup (real process)', () => {
     expect(r.user.role).toBe('Administrador del sistema')
     // The hub registered this browser as a register device and gave it its token.
     expect(r.device.type).toBe('register')
-    expect(datum('PIN to authorize')).toMatch(/^\d{4}$/)
+    // The system administrator has no PIN (ADR-019).
+    expect(datum('PIN to authorize')).toBeUndefined()
     // The hub log does not record bodies: neither the password nor the token gets written.
     expect(hub.output()).not.toContain('"password"')
     expect(hub.output()).not.toContain(datum('Password'))
