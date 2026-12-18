@@ -41,9 +41,9 @@ Orden aprobado por el dueño el 24-oct-2026.
 | 1.11 | Subida hub → nube: cola, reintentos y «cambios por subir» en la caja | ✅ (publicada el 29-oct-2026) |
 | 1.11c-1 | Panel del dueño ([ADR-017](DECISIONES.md#adr-017--panel-del-dueño-en-la-nube-en-vivo-y-con-acciones-a-distancia), [PANEL](PANEL.md)): entrar con los usuarios del local (permiso «Entrar desde fuera del local»); tablero del día y todos los reportes ([KPIS](KPIS.md)) de hasta 14 días, actualizados cada 15 s | ✅ (publicada el 2-nov-2026) |
 | 1.11c-2 | Panel en vivo: aviso al instante (Durable Object), salón, cocina, caja, alertas y «sin noticias del local desde…» | ✅ (publicada el 3-nov-2026) |
-| 1.11c-3 | Panel: períodos largos (más de 14 días) y fotos de los productos | ⏳ |
+| 1.11c-3 | Panel: períodos largos (más de 14 días) y fotos de los productos (las fotos ya están en la nube desde la 1.11b) | ⏳ |
 | 1.11d | Acciones a distancia desde el panel ([ADR-020](DECISIONES.md#adr-020--acciones-a-distancia-desde-el-panel-el-camino-nube--hub)): agotar un producto, autorizar anulaciones, descuentos y cortesías, y cerrar sesiones o bloquear un usuario | ✅ (falta publicar: nube, Worker y hub) |
-| 1.11b | Carta, configuración y personal editados en la nube (también desde el panel) y bajando al hub | ⏳ |
+| 1.11b | Carta, configuración y personal editados en la nube (también desde el panel) y bajando al hub ([ADR-021](DECISIONES.md#adr-021--la-nube-es-la-dueña-de-la-carta-la-configuración-el-personal-y-el-plano)); fotos de la carta en R2 | ✅ (falta publicar: bucket, nube, Worker y hub) |
 | 1.7b | Dinero de eventos guardados como conflicto: aviso al cajero, renglón aparte en el cierre, alerta en el panel y veredicto guardado por el hub | ✅ (nube publicada el 4-nov-2026; falta actualizar el hub) |
 | 1.12 | PC de caja desde la nube ([ADR-018](DECISIONES.md#adr-018--los-datos-de-cada-restaurante-viven-en-la-nube-un-pc-de-caja-nuevo-se-instala-entrando-con-la-cuenta)): todos los datos del restaurante en la nube (carta, plano, configuración, impresoras, datáfonos, personal, roles y PIN protegidos); quien administra entra con su correo; al instalar el hub e iniciar sesión baja todo, incluidos pedidos y caja abiertos. **Va antes de instalar el piloto** | ✅ |
 | 1.15 | Una sola forma de entrar ([ADR-019](DECISIONES.md#adr-019--una-sola-forma-de-entrar-correo-para-todos-menos-los-meseros)): correo para todos menos meseros en la caja, el panel y la instalación; Supervisor con PIN que autoriza; Administrador del sistema sin PIN | ✅ |
@@ -97,6 +97,58 @@ En cada terminal nueva, desde la carpeta del proyecto:
 
 1. Escribe `nvm use 24`. Debes ver `Now using node v24…`.
 2. Solo la primera vez: escribe `corepack enable pnpm`. No muestra nada; es normal.
+
+### 1.11b — La nube es la dueña de la carta, la configuración, el personal y el plano ✅
+
+Decisiones del dueño del 18-dic-2026 en el [ADR-021](DECISIONES.md#adr-021--la-nube-es-la-dueña-de-la-carta-la-configuración-el-personal-y-el-plano). La bajada está en [SYNC.md](SYNC.md#registros-de-la-nube-tarea-111b), las rutas del panel en [PANEL.md](PANEL.md#editar-111b) y las tablas en [MODELO_DATOS.md](MODELO_DATOS.md#registros-de-la-nube-tarea-111b).
+
+**Qué trae:**
+- **La nube guarda una sola versión** de la carta, la configuración, el personal y los roles (del restaurante) y del plano, las impresoras y los datáfonos (de cada sede). Migración 8: tablas `records`, `record_counters`, `record_changes` y `photos`, con seguridad por fila. Las copias que ya tenía (La Spritzzería y Faro Pruebas) pasaron a esas tablas sin perder nada.
+- **Las mismas reglas en la nube y en el hub** (`packages/core/src/records`), con los mismos permisos.
+- **La caja edita a través de la nube**, con las mismas pantallas:
+  - al guardar, el hub revisa las reglas, reenvía a la nube y aplica lo que ella guardó;
+  - **sin internet** los editores se ven pero no dejan guardar, con el aviso «Sin internet no se puede editar…»; agotar sí funciona;
+  - **si alguien guardó primero**, sale «Esto cambió, revisa antes de guardar» y la pantalla muestra lo nuevo.
+- **La bajada a los hubs:** al guardar, la nube avisa por `HubChannel` (`records_changed`) y cada hub baja lo que le falta. También al arrancar, al reconectar y cada 5 minutos. Un hub que vuelve después de días baja todo de una vez. Sin internet sigue sirviendo lo último que bajó.
+- **Desde el panel**, en **Más → Editar**: la carta y los precios, el plano y la marca (con los mismos editores de la caja), y la propina sugerida y el cierre de caja.
+- **Fotos de la carta en R2** (bucket privado `faro-photos`): el panel y la caja suben las nuevas, las que tenía el hub suben una vez y un PC nuevo las baja. Para verlas hace falta sesión.
+- **La copia `copy` se retiró:** el hub ya no la sube; un PC nuevo recibe una que la nube arma con los registros. Un hub viejo que la siga mandando no se rompe. Se cierra el pendiente «la copia pasa de 4 MB» de la 1.12.
+- **De paso:**
+  - el Cajero de fábrica recibe los permisos de una instalación nueva, sin devolver los que el restaurante le quitó a mano;
+  - `admin account` sobre un vínculo anulado ya no dice «ya administraba»;
+  - guardar dos veces seguidas una persona nueva no crea dos (la pantalla elige su id al abrirse).
+- **Migraciones:** la 8 de la nube y la **0009** del hub (`cloud_records`). Las dos aceptan números salteados (6 y 7 de la nube, 0007 y 0008 del hub son de otras tareas).
+
+**Queda pendiente:**
+- **Publicar, en este orden** (pasos en [PUESTA_EN_MARCHA.md](PUESTA_EN_MARCHA.md#actualizar-a-la-versión-con-la-carta-en-la-nube-tarea-111b)):
+  1. crear el bucket: `cd apps/cloud && npx wrangler@4.149.0 r2 bucket create faro-photos`;
+  2. la migración 8 de la nube (`pnpm --filter @pos/cloud migrate`);
+  3. el Worker (`pnpm --filter @pos/cloud run deploy`);
+  4. el hub (instalador nuevo con la 0009);
+  5. recargar cada equipo.
+- **El panel todavía no edita** el personal y los roles (altas, PIN nuevos, contraseñas temporales), las impresoras ni los datáfonos. La nube ya tiene las operaciones (`staff.*`, `settings.*`); falta la pantalla del panel. En la caja se editan, a través de la nube.
+- **Medir en Cloudflare real** el CPU de scrypt al crear un PIN (costo 15) y el tiempo de una bajada grande.
+- **Un guardado sin recargar no se revisa** contra lo que otro cambió (para no chocar con el guardado propio). La cocina e impresoras no recarga siempre después de guardar.
+- **Plano sin internet:** el lienzo deja arrastrar aunque no se pueda guardar.
+- **En el panel, salir del plano con cambios sin guardar** no pregunta.
+- **Para validar con el dueño:**
+  - dos sedes con cartas distintas quedan con la unión de las dos (gana el último cambio);
+  - ver una foto pide sesión;
+  - la nube calcula el verificador del PIN (y no el navegador).
+
+**Cómo probarlo** (después de publicar el bucket, la nube, el Worker y el hub):
+
+1. En el PC de caja de prueba (`pnpm test-register`, ver [PUESTA_EN_MARCHA.md](PUESTA_EN_MARCHA.md#un-pc-de-caja-de-pruebas-en-el-mac)), arranca la versión nueva. En los registros debe salir «Database updated to version 9.» y, en la barra, «Nube al día».
+2. En el celular abre el panel y entra con tu correo de Administrador del sistema. En **Más** debe aparecer **Editar**.
+3. **Del panel a la caja:** en **Editar → Carta y precios**, abre un producto, cambia su precio y toca **Guardar**. Debes ver «Guardaste …». En la caja, en unos segundos, el producto tiene el precio nuevo (también al pedirlo desde un celular).
+4. **De la caja a la nube:** en la caja abre **Carta**, cambia otro precio y guarda. En el panel, sal de **Editar** y vuelve a entrar: debe salir el precio nuevo.
+5. **Conflicto:** abre el mismo producto en la caja y en el panel, sin guardar. Cambia el precio en el panel y guarda. Luego cambia el precio en la caja y toca **Guardar**: debe salir **«Esto cambió, revisa antes de guardar»** y la carta debe mostrar el precio del panel. Ciérralo, ábrelo otra vez, cambia el precio y guarda: ahora sí.
+6. **Sin internet:** desconecta el internet del PC de caja y espera un minuto. Abre **Carta**, **Plano**, **Personal y roles** o **Caja y pagos**: arriba debe decir «Sin internet no se puede editar…» y los campos y botones deben estar apagados. Abre una mesa y agrega productos: vender sigue igual. **Agota** un producto: funciona.
+7. **Días sin internet:** con el internet todavía desconectado, cambia en el panel dos precios, una mesa del plano y la propina sugerida. Conecta el internet otra vez: en menos de un minuto la caja tiene los tres cambios, sin reiniciar.
+8. **Personal:** en la caja, en **Personal y roles**, crea un mesero con PIN (con internet). Toca **Guardar** dos veces seguidas rápido: debe quedar una sola persona. Su PIN debe servir en un celular.
+9. **Fotos:** en la caja, en **Carta**, ponle una foto a un producto. En el panel, en **Editar → Carta y precios**, ese producto debe mostrar la foto. Cámbiala desde el panel: en la caja debe salir la nueva.
+10. **PC nuevo:** instala otro PC de caja de prueba desde la nube (como en la 1.12). Debe bajar la carta con sus fotos, el plano, el personal con sus mismos PIN y la propina que cambiaste en el panel.
+11. **Dos sedes** (si el restaurante de prueba tiene dos): cambia un precio desde el panel de una sede; la otra sede también lo recibe. Mueve una mesa en el plano de una: la otra no cambia.
 
 ### 1.11d — Acciones a distancia desde el panel ✅
 
@@ -399,15 +451,15 @@ Decisiones del dueño (13-dic-2026), detalladas en [ADR-018, «Cómo quedó»](D
 - el foco y los textos de la instalación.
 
 **Queda pendiente:**
-- **Las fotos de la carta** no suben a la nube: en un PC nuevo los productos quedan sin foto (tarea 1.11c-3).
+- ~~**Las fotos de la carta** no suben a la nube~~: suben desde la 1.11b (R2), y un PC nuevo las baja.
 - **La cocina (KDS) y los celulares** tienen que volver a entrar en el PC nuevo: sus credenciales eran del PC viejo.
 - **Reportes viejos desde la caja por internet:** hoy se ven en el panel del dueño; la caja solo avisa.
-- **Editar la carta y el personal en la nube** (tarea 1.11b). Hoy los edita el hub y sube la copia; con una caja por sede alcanza.
+- ~~**Editar la carta y el personal en la nube**~~: hecho en la 1.11b.
 - **El código de un solo uso** de la tarea 1.10 sigue sirviendo para reconectar un PC revocado. Si ese PC vuelve a una sede que ya tiene otro PC activo, la nube los acepta a los dos: falta impedirlo.
 - **Lo que el PC viejo no alcanzó a subir** antes del reemplazo no llega al nuevo. La pantalla de reemplazo lo advierte.
 - **Enlace por correo** para recuperar la contraseña de la cuenta, cuando haya dominio propio y envío de correos.
 - **La cuenta todavía no entra al panel del dueño:** el panel sigue con los usuarios del local.
-- **La copia crece con el historial de la carta** (`catalog_changes`). Si pasa de 4 MB, deja de subir y la caja dice «Datos para un PC nuevo: Todavía no». Más adelante hay que recortar ese historial o subir la copia en partes.
+- ~~**La copia crece con el historial de la carta**~~: desde la 1.11b la nube la arma con sus registros y el hub ya no la sube.
 - **Bajar los eventos en un Worker:** cada página recalcula la lista completa. Para el piloto alcanza; con miles de eventos conviene paginar en SQL.
 - **`admin account` sobre un vínculo anulado** lo reactiva, pero la consola dice «ya administraba».
 - **Riesgos aceptados** (ADR-018, «Cómo quedó»): los verificadores de PIN se pueden adivinar, y en un restaurante nuevo la contraseña del administrador es la de la cuenta.
@@ -1016,7 +1068,7 @@ Revisado por `revisor-codigo`, `qa-pruebas` y `revisor-ux`. Se corrigió:
 - **Dirección de la nube:** por defecto es `faro-api.johanyepes.workers.dev`, con `CLOUD_URL` para cambiarla. Pasa a un dominio propio junto con el límite de intentos (1.10).
 - **En Windows**, `chmod` no protege `cloud-link.json`: lo protegen los permisos de la carpeta de datos, que pone el instalador (1.13).
 - **Un PC restaurado de una copia vieja**, donde la nube tiene más de lo que tiene el hub, queda «atascado» a propósito. Se resuelve con la 1.12.
-- **La carta, la configuración y el personal** siguen editándose en el hub: es la 1.11b.
+- ~~**La carta, la configuración y el personal** siguen editándose en el hub~~: desde la 1.11b se editan en la nube.
 
 **Cómo probarlo a mano** (el Worker ya está publicado; en una terminal en la carpeta del proyecto, `nvm use 24` primero):
 1. **Crea tu restaurante en la nube** (una sola vez):

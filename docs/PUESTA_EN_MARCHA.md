@@ -6,8 +6,7 @@ Pasos para dejar Faro funcionando en el local, en orden, con lo que se debe ver 
 
 **Lo que no cubre todavía:**
 - **Otro restaurante:** se instala igual, con su cuenta (paso 1.2), y empieza vacío: su carta y su plano se arman a mano en la caja; cargarlos de un archivo necesita una tarea propia.
-- **Las fotos de la carta** todavía no suben a la nube: en un PC nuevo los productos quedan sin foto hasta subirlas otra vez en la caja.
-- **Editar la carta desde el panel:** tarea 1.11b. Hoy se edita en la caja.
+- **Desde el panel todavía no se editan** el personal y los roles, las impresoras ni los datáfonos: eso se hace en la caja (con internet). La carta, los precios, el plano, la marca, la propina y el cierre de caja sí se editan desde el panel (paso 8).
 
 ## Qué se necesita
 
@@ -126,6 +125,8 @@ En el PC de caja abre Faro (el ícono **Faro** del escritorio) y entra con tu **
 
 Con los datos bajados de la nube (paso 1.3), todo lo de este paso ya está hecho: solo revísalo. Lo nuevo es la impresora USB de la caja y el cajón monedero (pasos 9 y 10).
 
+**Editar necesita internet.** La carta, el plano, el personal, las impresoras y la caja se guardan en la nube, que los manda a todos los PC de caja del restaurante (tarea 1.11b). Sin internet, estas pantallas se ven pero no dejan guardar: dicen **«Sin internet no se puede editar…»**. Vender, mandar comandas y **agotar** sí funcionan sin internet. Si alguien más cambió lo mismo mientras tanto (por ejemplo, desde el panel), al guardar sale **«Esto cambió, revisa antes de guardar»** con lo nuevo: revísalo y guarda otra vez.
+
 ### Personal y roles
 
 1. **Personal y roles → Personas → Persona nueva**, una por cada persona real:
@@ -210,6 +211,13 @@ https://faro-api.johanyepes.workers.dev/r/la-spritzzeria
 
 El panel se actualiza solo, en segundos, cuando algo cambia en el local (Salón, Cocina, Caja y Alertas). Si el local lleva más de 2 minutos sin enviar datos, dice «Sin noticias del restaurante desde las…».
 
+**Editar desde el panel** (tarea 1.11b):
+1. En el panel, toca **Más → Editar**. Debes ver las pestañas **Carta y precios**, **Plano**, **Caja** y **Marca** (según los permisos de tu rol).
+2. En **Carta y precios**, abre un producto, cambia el precio y toca **Guardar**. Debes ver «Guardaste …».
+3. En unos segundos el precio nuevo sale en la caja y en los celulares. Si el PC de caja está sin internet, lo recibe al volver.
+
+La carta es una sola para todas las sedes del restaurante; el plano, las impresoras y los datáfonos son de cada sede.
+
 ## 9. Prueba antes del primer servicio
 
 Hazla con una mesa de prueba, de principio a fin:
@@ -252,6 +260,8 @@ Hazla con una mesa de prueba, de principio a fin:
 | «Probar el cajón» no lo abre | Revisa el cable del cajón al puerto de atrás de la impresora y que la impresora esté encendida. Si la impresora está apagada, el cajón no se abre después: hay que abrirlo con la llave |
 | En **Equipos** no sale «Para conectar un celular» o dice «No pudimos leer la dirección» | Toca **Intentar de nuevo**. Si sigue, la dirección es la IP fija del paso 2 con `:4000` al final |
 | Arriba sale en rojo «Barra no imprime» (o Cocina) | Revisa el cable de red y que la impresora tenga papel. Al volver, la comanda sale sola; mientras tanto va a la de respaldo |
+| Al guardar en la carta, el plano o el personal sale «Sin internet no se puede editar» | El PC de caja no tiene internet. La caja sigue vendiendo con lo último; edita cuando vuelva la conexión, o desde el panel en otro lugar con internet |
+| Al guardar sale «Esto cambió, revisa antes de guardar» | Alguien cambió lo mismo (en otra caja o en el panel) desde que abriste la pantalla. La pantalla ya muestra lo nuevo: revisa y guarda otra vez |
 | La barra dice «N cambios por subir · sin internet» | No es urgente: el salón sigue normal y los cambios suben solos al volver el internet |
 | La barra dice en rojo «La nube no acepta esta caja» | Otro PC de caja reemplazó a este en la sede (paso 1.3), o Faro lo desconectó. Si este debe ser la caja, pide a Faro un código (`admin code`) y escríbelo en **Copia en la nube**: sube lo pendiente sin duplicar |
 | La barra dice en rojo «N cambios sin subir · avisa a Faro» | La nube rechazó un cambio. Todo sigue guardado en el PC. Avisa a Faro |
@@ -291,6 +301,35 @@ pnpm --filter @pos/hub test-register seed
 **Empezar de cero:** cierra la caja, borra la carpeta `~/Library/Application Support/Faro/test-register` y repite «La primera vez». Sale «Esa sede ya tiene un PC de caja» con el Mac anterior: toca **Reemplazar ese PC de caja**.
 
 **Sin impresora:** en otra terminal, `pnpm --filter @pos/hub test-printer` abre una impresora de mentira en el puerto 9100; agrégala en **Cocina e impresoras** con la IP `127.0.0.1`.
+
+## Actualizar a la versión con la carta en la nube (tarea 1.11b)
+
+Lo hago yo (o tú con estos pasos) **una sola vez**, en este orden, antes de instalar el hub nuevo. Cada comando va en una terminal en la carpeta `restaurant-pos`, con `nvm use 24` primero.
+
+1. **Crear el lugar de las fotos en Cloudflare** (un bucket privado de R2):
+
+```bash
+cd apps/cloud && npx wrangler@4.149.0 r2 bucket create faro-photos && cd ../..
+```
+
+   Debes ver «Created bucket 'faro-photos'». Si dice que ya existe, sigue.
+2. **Poner al día la base de la nube** (migración 8: pasa la carta, el plano y el personal de cada sede a sus tablas nuevas):
+
+```bash
+pnpm --filter @pos/cloud migrate
+```
+
+   Pide la cadena de conexión del rol dueño sin mostrarla. Debes ver que aplica la migración 8 y termina sin errores.
+3. **Publicar el Worker** con las rutas nuevas y el bucket:
+
+```bash
+pnpm --filter @pos/cloud run deploy
+```
+
+   Debes ver «Deployed faro-api» y, entre los bindings, `PHOTOS` con `faro-photos`.
+4. **Actualizar el PC de caja** con el instalador nuevo (sección «Cada día → Cuando haya una versión nueva»). Al arrancar, el hub sube una vez sus fotos y queda igual a la nube. Debes ver «Database updated to version 9.» en los registros de Faro.
+5. **Recargar cada equipo** (F5 o deslizar hacia abajo).
+6. **Revisar:** en el panel, **Más → Editar → Carta y precios** debe mostrar la carta del restaurante con sus fotos.
 
 ## Pendiente para esta guía
 

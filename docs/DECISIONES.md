@@ -580,7 +580,7 @@ Decisión del dueño del 26-oct-2026. Faro debe funcionar **principalmente en l�
   
   No hay un «modo en línea» y un «modo sin conexión» que se cambien en pleno servicio: así el mesero no espera a internet y el corte no cambia las reglas.
 - **Quién manda:**
-  - **La nube** es la base oficial y la copia que vale para respaldos, reportes de varios días o sedes, y lo que se vea desde fuera del local. También es la autoridad de la carta, la configuración y el personal: con internet, la caja los edita en la nube y el hub los baja.
+  - **La nube** es la base oficial y la copia que vale para respaldos, reportes de varios días o sedes, y lo que se vea desde fuera del local. También es la autoridad de la carta, la configuración y el personal: con internet, la caja los edita en la nube y el hub los baja. Así quedó en la tarea 1.11b ([ADR-021](#adr-021--la-nube-es-la-dueña-de-la-carta-la-configuración-el-personal-y-el-plano)).
   - **El hub** conserva el orden del salón: la secuencia de los eventos, la numeración del día y las reglas de mesas, permisos y caja. Todos los equipos del local pasan por él, así que no hay dos autoridades en el mismo salón.
   - La nube **no rechaza** un evento que el hub ya aceptó: lo guarda con su secuencia y, si encuentra algo raro, lo marca como conflicto para que lo revise una persona (ADR-007).
 - **Sin internet:**
@@ -756,7 +756,7 @@ Decisiones del dueño del mismo día, preguntadas al implementar:
 | ¿La contraseña de la cuenta y la del usuario de la caja son la misma? | **Separadas.** La cuenta sirve para instalar PC de caja (y más adelante el panel). En la caja cada uno entra con su usuario. En un restaurante nuevo, el administrador de la caja nace con el mismo nombre, un usuario sacado del correo (`ana.gomez@…` → `ana.gomez`) y la misma contraseña; después cada una cambia por su lado. |
 | ¿Qué historia baja un PC nuevo? | **Lo que la operación necesita sin internet**, palabras del dueño: «los reportes, historial de ventas y eso que no es para la operación pueden consultarse por internet». Baja todos los eventos de los pedidos abiertos, los del turno de caja abierto (desde el día en que se abrió) y los de ayer y hoy. Los reportes de días anteriores se ven en el panel del dueño, y la pantalla de Reportes de la caja lo avisa. |
 
-**Quién escribe los datos.** Se eligió **ampliar las instantáneas** y no hacer todavía de la nube la autoridad de la edición (eso sigue en la tarea 1.11b). El hub sigue siendo el que edita la carta, el plano y el personal, y sube a la nube una **copia completa de la sede** (instantánea `copy`) cada vez que cambia: todas las filas de esas tablas, con sus versiones e historial del catálogo, y las credenciales solo como verificadores `scrypt`. Como hay una sola caja por sede, hay un solo escritor y no hay nada que mezclar. Hacer de la nube la autoridad habría exigido que la caja no pudiera editar sin internet y llevar a la nube toda la validación de la edición (personal, roles, carta). Era mucho más trabajo y más riesgo para el piloto, sin ganar nada mientras haya una caja por sede.
+**Quién escribe los datos.** *(Reemplazado el 18-dic-2026 por el [ADR-021](#adr-021--la-nube-es-la-dueña-de-la-carta-la-configuración-el-personal-y-el-plano): la nube es la dueña de esos datos, la caja edita a través de ella y la copia `copy` se retiró. Queda abajo lo que se decidió entonces.)* Se eligió **ampliar las instantáneas** y no hacer todavía de la nube la autoridad de la edición (eso sigue en la tarea 1.11b). El hub sigue siendo el que edita la carta, el plano y el personal, y sube a la nube una **copia completa de la sede** (instantánea `copy`) cada vez que cambia: todas las filas de esas tablas, con sus versiones e historial del catálogo, y las credenciales solo como verificadores `scrypt`. Como hay una sola caja por sede, hay un solo escritor y no hay nada que mezclar. Hacer de la nube la autoridad habría exigido que la caja no pudiera editar sin internet y llevar a la nube toda la validación de la edición (personal, roles, carta). Era mucho más trabajo y más riesgo para el piloto, sin ganar nada mientras haya una caja por sede.
 
 **PIN portables.** Antes el PIN se guardaba como HMAC con la clave del PC (`pin-key`), así que otro PC no podía comprobarlo. Ahora es un verificador `scrypt` determinista con una sal por restaurante (`restaurants.pin_salt`): se puede buscar a la persona por su PIN y viaja en la copia. Al arrancar, el hub convierte los PIN viejos (prueba los 10 000 posibles con la clave) y desde entonces perder `pin-key` ya no invalida los PIN.
 
@@ -1012,3 +1012,103 @@ Lo que cambió tras la segunda revisión:
   
   Un hub viejo sigue subiendo eventos sin abrir el canal: el panel dice que el local no tiene conexión para las acciones.
 - La 1.11b reusa el canal: un `kind` nuevo para «la carta cambió» y el mismo ack y resultado.
+
+## ADR-021 · La nube es la dueña de la carta, la configuración, el personal y el plano
+
+**Fecha:** 18-dic-2026 · **Estado:** aceptada · **Tarea:** 1.11b · **Cumple:** lo que el [ADR-016](#adr-016--nube-primero-postgres-en-neon-como-base-oficial-y-el-pc-de-caja-como-puente-local) dejó dicho (con internet, la caja edita en la nube y el hub baja) · **Reemplaza:** «Quién escribe los datos» del [ADR-018](#adr-018--los-datos-de-cada-restaurante-viven-en-la-nube-un-pc-de-caja-nuevo-se-instala-entrando-con-la-cuenta) · **Usa:** el canal nube → hub del [ADR-020](#adr-020--acciones-a-distancia-desde-el-panel-el-camino-nube--hub)
+
+### Decisiones del dueño (18-dic-2026)
+
+- **La caja sigue editando, pero con internet.** La caja y el panel editan lo mismo y todo pasa por la nube, que guarda una sola versión.
+  - Sin internet no se edita, y la pantalla lo explica. **Agotar sí funciona sin internet**, porque es un evento.
+  - Si dos personas editan lo mismo a la vez, la segunda ve **«Esto cambió, revisa antes de guardar»** con lo nuevo.
+- **Desde el panel se edita todo:** la carta y los precios; el personal y los roles; la configuración; el plano, las impresoras y los datáfonos. (Lo que ya llegó al panel está en «Consecuencias».)
+- **Una carta por restaurante**, que vale en todas sus sedes. Cada sede agota por su cuenta. **El plano, las impresoras y los datáfonos son de cada sede.**
+
+### Decisión
+
+**Los registros en Postgres.** Migración **8** de la nube (`apps/cloud/src/migrations.ts`), con seguridad por fila por restaurante (rol `faro_data`, `inRestaurant()`):
+- `records`: una fila por registro (`restaurant_id`, `entity`, `id`), con su `location_id` (nulo para lo del restaurante: la carta, el personal, la configuración), su `version` y su contenido en `jsonb`. El contenido son las mismas columnas que tiene la tabla del hub.
+- `record_counters`: el contador de versiones de cada restaurante. Cada cambio toma el siguiente número.
+- `record_changes`: el historial append-only de cada cambio, con antes, después, quién, de dónde (`panel`, `hub`, `copy`, `system`) y cuándo. De ahí sale la revisión del precio copiado (`price_mismatch`), como en `apps/hub/src/prices.ts`.
+- `photos`: el manifiesto de las fotos de la carta (ver «Fotos»).
+
+**Las reglas, una sola vez.** Las validaciones que tenía el hub (`catalog-editing.ts`, `access/staff.ts`, `printing`, las reglas de roles del ADR-019) pasaron a `@pos/core` (`packages/core/src/records`). Cada operación (`catalog.changes`, `catalog.photo`, `settings.*`, `staff.role`, `staff.person`) tiene su esquema, su permiso (los mismos de siempre) y su forma de aplicarse sobre un `RecordSet`. La nube y el hub corren el mismo código.
+
+**Editar.** `POST /v1/panel/edits` (el panel) y `POST /v1/hubs/edits` (la caja, a través de su hub) reciben `{operation, data, after}`:
+1. La nube toma el contador del restaurante con un bloqueo (`SELECT … FOR UPDATE`): las ediciones de un restaurante van de a una.
+2. Carga los registros y corre la operación.
+3. **Concurrencia optimista:** con `after` (la última versión que tenía quien edita), un registro que se escribe y cambió después es un **409 «Esto cambió, revisa antes de guardar»**, con los registros como están ahora. No se guarda nada.
+4. Guarda cada registro con la versión siguiente y su historial, y avisa a los hubs.
+
+**Bajar a los hubs.** Al guardar, la nube manda el comando `records_changed` (`{version}`) por `HubChannel` a cada sede del restaurante. Es solo un aviso: el panel no lo puede mandar.
+- El hub baja lo que le falta (`GET /v1/hubs/records?after=<cursor>`, por páginas), al arrancar, al abrir el canal, con el aviso y cada 5 minutos.
+- **Todas las páginas se aplican juntas** en una transacción con las llaves foráneas diferidas: una mesa puede llegar antes que su zona.
+- Cada registro bajado guarda su versión de la nube (`cloud_records`, migración **0009** del hub). El hub conserva sus propias versiones del catálogo y su historial para los equipos y la revisión del precio.
+- Un registro que el hub no puede aplicar se aparta y se informa; no frena los demás.
+- Si cambia el rol de una persona, se archiva o cambia cómo entra, sus sesiones se cierran.
+- **Sin internet, el hub sigue sirviendo** la carta, el plano y el personal con lo último que bajó. **Un hub que vuelve después de días** baja todo lo que le falta en la misma bajada.
+- La nube solo le da a cada hub los registros del restaurante y los de su sede (`location_id` nulo o el suyo).
+
+**La caja edita a través de la nube.** Las pantallas de la caja siguen iguales.
+- El hub primero corre la operación en su base **sin guardar** (prueba en seco). Así responde él mismo lo que las reglas rechazan, y el conflicto con la versión que cargó la pantalla (`base_version`).
+- Si pasa, la reenvía a la nube. Lo que la nube guardó se aplica en el hub antes de responder.
+- **Sin internet, nada se guarda**: el hub responde 503 `offline` con «Sin internet no se puede editar…», y las pantallas quedan en solo lectura con ese aviso.
+- Cada pantalla manda con su **siguiente** guardado la versión que cargó, una sola vez. Un guardado sin recargar no se revisa, para que una pantalla nunca choque con su propio guardado anterior.
+- Un hub sin cuenta en la nube (desarrollo, pruebas) sigue editando solo, como antes.
+
+**El panel edita.** Sección **Más → Editar** del panel (`apps/pos/src/panel/PanelEdit.tsx`). La carta y los precios, el plano y la marca usan los **mismos editores de la caja**: leen y guardan por una «fuente» (`floor/editing.tsx`), que en la caja es el hub y en el panel la nube. El panel arma el catálogo de edición con los registros de la nube igual que el hub.
+
+**La copia `copy` se retira.**
+- El hub ya no la sube como instantánea, así que deja de crecer con `catalog_changes` y se cierra el pendiente «la copia pasa de 4 MB» de la 1.12.
+- Un PC nuevo (1.12) baja `GET /v1/hubs/copy`, que la nube **arma con los registros**: huella `records-<versión>`, una línea base del historial de precios y `history_since` para la revisión del precio.
+- **Un hub viejo** que todavía la manda (`PUT /v1/snapshots/copy`) no se rompe: la nube la convierte en registros.
+- Un PC que escribió sin la nube (una versión vieja, el `seed`) sube su copia **una vez**, sin el historial, y la nube la mezcla.
+
+**Al pasar los datos (migración 8).** Cada copia que tiene la nube se vuelve registros: hoy La Spritzzería y Faro Pruebas. No se pierde nada.
+- Un registro se reemplaza solo si el de la copia es más nuevo (`updated_at`) o si el que había vino de otra copia.
+- **Dos sedes del mismo restaurante con cartas distintas:** la carta queda como la **unión** de las dos, y en un registro que tienen las dos gana el que se cambió de último. El plano, las impresoras y los datáfonos quedan en su sede. Hoy ningún restaurante tiene dos sedes con copia, así que no pasa; si pasara, el dueño revisa la carta unida en el panel.
+- **El Cajero de fábrica** (`system_key = 'cashier'`) recibe los permisos que trae una instalación nueva. Solo recibe los que su rol nunca tuvo: uno que el restaurante le quitó a mano queda archivado y no vuelve (decisión del dueño).
+
+**PIN y contraseñas.**
+- **Se guardan solo como verificadores `scrypt`**, en el formato del hub (`apps/hub/src/access/secrets.ts`): el PIN es scrypt de `restaurante:PIN` con la sal del restaurante, a costo 15, así el hub lo reconoce como suyo.
+- **La nube calcula el verificador del PIN** (en el Worker). scrypt a costo 15 son unas decenas de milisegundos de CPU por PIN. El plan pago de Workers (que la cuenta ya tiene) permite 30 s por solicitud, y una edición calcula uno o dos. No hizo falta calcularlo en el navegador del panel: así el PIN tampoco viaja más que en la solicitud TLS de quien edita.
+- Un PIN nuevo sale una sola vez en la respuesta y no se guarda en claro.
+- Las personas con correo: el registro no guarda su contraseña, que es la de su cuenta de Faro.
+  - A los hubs la nube les entrega el verificador de la cuenta, porque la base del hub lo exige.
+  - Una cuenta por confirmar (`pending`) queda así, con su verificador temporal.
+- El panel nunca ve verificadores (`withoutSecrets`).
+
+**Fotos en R2** (investigación en [cloudflare-fotos.md](integraciones/cloudflare-fotos.md)).
+- Un bucket **privado**, `faro-photos` (binding `PHOTOS` en `wrangler.jsonc`), con llaves `restaurants/<restaurante>/photos/<nombre>`. El nombre es la huella del contenido, así que una foto nunca cambia.
+- El manifiesto va en Postgres (`photos`). El Worker sirve cada foto con `ETag`, 304 si no cambió, y `Cache-Control: private, max-age=31536000, immutable`. **Nunca lista el bucket.**
+- **Ver una foto pide sesión:** una sesión del panel de ese restaurante o la credencial de un hub de ese restaurante. Las fotos son de la carta, que es pública en el local, pero así nadie recorre las fotos de otro restaurante adivinando nombres, y no hace falta un dominio público para R2.
+- El panel y la caja suben las fotos nuevas. Las que ya tenía el hub suben **una vez**, y un PC nuevo baja las que le faltan.
+
+### Alternativas descartadas
+
+- **Seguir con el hub como autoridad y la copia** (lo del ADR-018): no deja editar desde el panel, la copia crecía sin tope y con dos sedes habría dos escritores.
+- **Editar sin internet y mezclar después:** el dueño prefirió una sola versión. Mezclar cambios de la carta o del personal hechos en dos lados pide reglas de conflicto por campo y sorpresas para quien edita.
+- **Bloqueo pesimista** (quien abre un editor lo bloquea): con el panel en el celular, un editor abierto y olvidado bloquearía a la caja.
+- **Calcular el PIN en el navegador del panel:** el Worker alcanza con el plan pago, y así hay una sola implementación.
+- **Fotos públicas en R2 con dominio propio:** más simple de servir, pero se pueden recorrer.
+
+### Lo que queda por validar
+
+- **Medir en Cloudflare real** el CPU de scrypt por edición y el tiempo de una bajada grande (una carta de cientos de productos y días de cambios).
+- **Que dos sedes con cartas distintas se unan** está probado con datos de prueba. Con datos reales, revisar la carta unida antes de abrir la segunda sede.
+- **El panel todavía no edita** el personal y los roles, las impresoras ni los datáfonos (en la caja sí, a través de la nube). Están en el ROADMAP.
+- **Un guardado sin recargar no se revisa**: si una pantalla de la caja se queda abierta mucho tiempo después de guardar, su siguiente guardado pisa lo que otro cambió en otro registro de esa pantalla. Las pantallas de carta, plano, personal y caja recargan después de cada guardado; la de cocina no siempre.
+- **Plano sin internet:** los campos y botones quedan apagados, pero el lienzo todavía deja arrastrar mesas (no se puede guardar).
+
+### Consecuencias
+
+- **Migraciones:** la **8** de la nube (registros, contador, historial, fotos, el paso de las copias y los permisos del Cajero) y la **0009** del hub (`cloud_records`). Ahora las dos aceptan números salteados: las 6 y 7 de la nube y las 0007 y 0008 del hub son de otras tareas.
+- **Orden de publicación:**
+  1. crear el bucket R2;
+  2. la migración 8 de la nube;
+  3. el Worker;
+  4. el hub (instalador con la 0009);
+  5. recargar los equipos.
+  
+  Un hub viejo sigue editando solo y subiendo su copia: la nube la convierte en registros. Lo que se edite en el panel no le llega hasta que se actualice.

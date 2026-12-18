@@ -32,7 +32,7 @@ Todo va con la credencial del hub (`authorization: Bearer <credential>`), como `
 
 ### Instantáneas: `PUT /v1/snapshots/:kind`
 
-La nube aún no tiene la carta, la configuración ni el personal: viven en el hub hasta la 1.11b. Mientras tanto, el hub sube una **instantánea** de solo lectura de cada cosa cuando cambia.
+El hub sube una **instantánea** de solo lectura de cada cosa cuando cambia, para el panel. Desde la 1.11b la carta, la configuración y el personal también están en los registros de la nube ([ADR-021](DECISIONES.md#adr-021--la-nube-es-la-dueña-de-la-carta-la-configuración-el-personal-y-el-plano)); las instantáneas siguen para los reportes y el acceso al panel.
 
 - **Cuerpo:** `{ "fingerprint": string, "content": <json> }`, de hasta 2 MB.
 - **Respuestas:** 204 si se guardó (o ya estaba igual), 400 si el formato es malo, 401 si la credencial no sirve, 413 si es muy grande.
@@ -50,7 +50,7 @@ La nube aún no tiene la carta, la configuración ni el personal: viven en el hu
 | `roles` | `[{ id, name, permissions: string[], active }]` |
 | `remote_users` | `[{ user_id, username, name, verifier, permissions: string[] }]`: solo las personas activas con usuario y contraseña cuyo rol tiene `remote_access` |
 
-| `copy` | La copia completa de la sede para instalar un PC de caja nuevo (tarea 1.12): `{ format: 1, catalog_version, tables: { <tabla>: filas }, credentials: [{ user_id, pin_hash, pin_generated_at, current, username, password_hash, password_changed_at }] }`, hasta 4 MB. Va a `location_copies` (una por sede), no a `snapshots`; el panel no la usa. `pin_hash` y `password_hash` son verificadores scrypt |
+| `copy` | *(Desde la 1.11b ya no es una instantánea: el hub la sube una sola vez si escribió sin la nube, y la nube la convierte en registros. Un PC nuevo recibe una armada con los registros.)* La copia completa de la sede para instalar un PC de caja nuevo (tarea 1.12): `{ format: 1, catalog_version, tables: { <tabla>: filas }, credentials: [{ user_id, pin_hash, pin_generated_at, current, username, password_hash, password_changed_at }] }`, hasta 4 MB. Va a `location_copies` (una por sede), no a `snapshots`; el panel no la usa. `pin_hash` y `password_hash` son verificadores scrypt |
 
 `verifier` es el mismo hash scrypt que guarda el hub (`scrypt$cost$r$p$salt$hash`, `apps/hub/src/access/secrets.ts`): la nube lo verifica con `node:crypto` (medido: unos 31 ms en workerd). No viaja ningún PIN, ni contraseñas en claro, ni las credenciales de los dispositivos. Por qué es aceptable: [ADR-013, enmienda del 29-oct-2026](DECISIONES.md#adr-013--acceso-por-rol-meseros-con-pin-desde-la-ip-caja-con-usuario-y-contraseña).
 
@@ -319,6 +319,29 @@ Una sesión que muere sin pasar por una petición (el hub se revocó y la sede q
   
   Las dos tienen seguridad por fila por restaurante.
 
+### Editar los datos del restaurante (1.11b)
+
+<a id="editar-111b"></a>La nube es la dueña de la carta, la configuración, el personal y el plano ([ADR-021](DECISIONES.md#adr-021--la-nube-es-la-dueña-de-la-carta-la-configuración-el-personal-y-el-plano)). Rutas con la sesión del panel y el permiso «Entrar desde fuera del local»; cada edición pide además el suyo.
+
+| Ruta | Qué hace |
+|---|---|
+| `GET /v1/panel/records` | `{ version, location_id, records: [{ entity, id, location_id, version, content }] }`: los registros del restaurante y los de la sede de la sesión, sin verificadores. El personal (`roles`, `role_permissions`, `users`, `user_credentials`) solo con `manage_users` |
+| `POST /v1/panel/edits` | `{ operation, data, after? }` → 200 `{ result, version, records }`. `after` es la `version` que cargó la pantalla: un registro que cambió después da **409** `{ error: "conflict", message: "Esto cambió, revisa antes de guardar", records }` y no se guarda nada. 400 con las palabras de la regla; 403 `no_permission` |
+| `POST /v1/panel/photos` | `{ image }` (data URL WebP, JPEG o PNG, hasta 1 MB) → 201 `{ photo }`: el nombre de la foto (su huella). Después se pone en el producto con la operación `catalog.photo` |
+| `GET /v1/photos/<restaurante>/<nombre>` | La foto, con `ETag` y `Cache-Control: private, max-age=31536000, immutable`; 304 si no cambió. Pide una sesión del panel de ese restaurante (o la credencial de un hub suyo). Nunca lista |
+
+**Operaciones** (`packages/core/src/records`, las mismas reglas que en la caja):
+
+| `operation` | Permiso |
+|---|---|
+| `catalog.changes` `{ changes }` | `edit_prices` si solo cambian precios; si no, `edit_catalog` |
+| `catalog.photo` `{ product_id, photo }` | `edit_catalog` |
+| `settings.tip`, `settings.threshold`, `settings.payment_methods`, `settings.custom_method`, `settings.card_terminal`, `settings.printer`, `settings.timers`, `settings.courses`, `settings.pre_bill_printer`, `settings.pre_bill_header`, `settings.cash_drawer_printer` | `manage_devices` |
+| `settings.brand` | `manage_users` |
+| `staff.role`, `staff.person` | `manage_users` |
+
+Al guardar, la nube manda `records_changed` a cada sede del restaurante por `HubChannel`, y cada hub baja lo que le falta.
+
 ## Panel (apps/pos)
 
 - **Entrada:** una segunda entrada de la app, `panel.html` con `src/panel/`, que se compila a `dist-panel`. El Worker la sirve con Workers Static Assets: `run_worker_first: ["/v1/*"]` y `not_found_handling: "single-page-application"`.
@@ -337,6 +360,12 @@ Una sesión que muere sin pasar por una petición (el hub se revocó y la sede q
   - al reabrir tras una caída avisa «cambió» (lo que pasó mientras no se oyó).
 - **Estados de los datos** (`DataStatus.tsx`, en las cinco pantallas): «Leyendo…» pasa a «Tarda más de lo normal» a los 5 s; si una lectura falla, el aviso sale una sola vez, con la hora de las cifras y un botón **«Intentar ahora»**; «Sin noticias del restaurante desde las HH:MM» trae una segunda línea: «Puede que la caja esté apagada o sin internet. Las cifras son de las HH:MM.».
 - **Relectura** (`poller.ts`): con `changed`, la pantalla visible vuelve a leer como mucho cada **3 s** en Salón y Cocina y cada **10 s** en Hoy, Caja, Alertas y Reportes (estos solo si el período llega a hoy), sin peticiones encimadas: si llega otro aviso durante una lectura, hace una más al terminar. La consulta de respaldo sigue: cada **60 s** con el socket vivo y cada **15 s** sin él. Escondida no pide; al volver a la vista pide al instante.
+- **Editar (1.11b, `src/panel/PanelEdit.tsx`):** en **Más → Editar**, solo con «Entrar desde fuera del local» y algo que se pueda editar. Pestañas según los permisos:
+  - **Carta y precios** y **Plano**: los mismos editores de la caja (`floor/Menu.tsx`, `floor/FloorPlanEditor.tsx`), que leen y guardan por la fuente del panel (`src/panel/editing.ts`). El panel arma el catálogo de edición con los registros como lo hace el hub;
+  - **Caja**: propina sugerida y desde qué diferencia se justifica el cierre;
+  - **Marca**: el editor de la caja.
+  
+  Un conflicto dice «Esto cambió, revisa antes de guardar» y recarga lo nuevo. Todavía no se editan desde el panel el personal y los roles, las impresoras ni los datáfonos.
 - **Acciones a distancia (1.11d, `src/panel/PanelActions.tsx`):**
   - **Solicitudes pendientes** arriba de todas las pestañas, con un contador, para quien tiene «Autorizar a distancia»: qué se pide, mesa, producto, monto, quién lo pide, desde qué equipo y cuánto falta para que venza. «Autorizar» y «Rechazar» van directo;
   - **Carta** (`/menu`): buscar (tolerante a errores) y «Agotar» o «Ya hay» por producto o variante;

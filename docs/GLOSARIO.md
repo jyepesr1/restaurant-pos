@@ -164,6 +164,13 @@ Reglas generales:
 | Conflicto | conflict | |
 | Proyección | projection | |
 | Instantánea | snapshot | |
+| Registro (de los datos del restaurante en la nube) | record | tablas `records`, `record_changes`, `record_counters` en la nube y `cloud_records` en el hub; `RecordSet` en `@pos/core` |
+| Operación de edición | operation | `catalog.changes`, `settings.tip`, `staff.person`… (`OPERATIONS` en `@pos/core`) |
+| Versión que cargó la pantalla | base version | `base_version` hacia el hub, `after` hacia la nube |
+| Prueba en seco (correr la edición sin guardar) | dry run | |
+| Fuente de los editores (hub o nube) | editing source | `EditingSource`, `floor/editing.tsx` |
+| Copia de la sede | location copy | tabla `location_copies`; `GET /v1/hubs/copy` |
+| Foto (de un producto) | photo | tabla `photos`, bucket R2 `faro-photos`, binding `PHOTOS` |
 | Almacén (de datos) | store | |
 | Motor (de la app) | engine | |
 | Conexión | connection | |

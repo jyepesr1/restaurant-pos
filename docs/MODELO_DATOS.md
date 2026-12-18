@@ -43,7 +43,7 @@ No hay ningún número con decimales en la base de datos. Los cálculos intermed
 |---|---|---|
 | **E** · evento | Hecho que solo se agrega. Una sola tabla `events` para todo (pedidos, mesas, productos, caja, conciliación, auditoría). | **Ni `UPDATE` ni `DELETE`.** Una prueba automática lo verifica. |
 | **P** · proyección | Estado calculado a partir de eventos (pedido, ítems, cuentas, pagos, turnos). | Tabla materializada en el hub y en el dispositivo. Se puede borrar y reconstruir aplicando los eventos en orden (comando `rebuild`). |
-| **V** · versionado | Catálogo y configuración. | Lo escribe solo el hub (Fase 0–1) o la nube (Fase 2 en adelante). Se archiva, no se borra. Cada cambio también se registra como evento `CatalogChanged` (antes y después), que sirve de historial para validar precios copiados y de auditoría. |
+| **V** · versionado | Catálogo y configuración. | Desde la tarea 1.11b lo escribe la nube ([ADR-021](DECISIONES.md#adr-021--la-nube-es-la-dueña-de-la-carta-la-configuración-el-personal-y-el-plano)), que lo guarda en `records` y lo baja a cada hub; un hub sin cuenta en la nube lo escribe él solo. Se archiva, no se borra. Cada cambio también se registra como evento `CatalogChanged` (antes y después), que sirve de historial para validar precios copiados y de auditoría. |
 | **L** · local | Datos propios de un nodo que nunca se sincronizan. | Credenciales, sesiones, colas, cursores. |
 
 ## Diagrama del núcleo (fases 0 y 1)
@@ -360,6 +360,21 @@ El costo teórico de un plato se calcula con fracciones exactas y se redondea **
 | `Auditoria` | 0 | E | Evento `AccionAuditada` para lo que no es de un pedido: `action` (`inicio_sesion`, `pines_fallidos` (conteo agregado por ventana de 10 min, nunca el PIN escrito), `apertura_cajon`, `dispositivo_revocado`, `config_cambiada`, …), `entity`, `entidad_id`, `before`, `after` |
 | `rejected_events` | 0 | L (hub) | Eventos rechazados con su motivo y contenido, para revisión y rescate |
 | `quarantined_events` | 0 | L (hub) | Eventos de un dispositivo revocado con `hub_estimated_time` anterior a la revocación, o con una sesión que el hub ya no conoce tras restaurarse; esperan a que la caja los acepte o descarte |
+| `cloud_records` | 1.11b | L (hub) | La versión de la nube de cada registro que bajó este PC: `(restaurant_id, entity, id, version)`. En `counters`: `cloud_records` (hasta qué versión bajó) y `cloud_records_in_step` (la versión del catálogo del hub cuando quedó igual a la nube; si el hub escribió sin la nube, sube su copia una vez). Migración 0009 |
 | `hub_settings` | 1.12 | L (hub) | Ajustes propios de este PC, `(restaurant_id, name, value)`. Hoy solo `history_from`: desde qué día operativo tiene todos los eventos un PC instalado desde la nube (antes de ese día, los reportes están en el panel). En `counters` del mismo PC: `sequence_start`, la secuencia desde la que sigue en la nube |
 | `ColaSalida` | 0 | L | En cada dispositivo (IndexedDB) y en el hub hacia la nube: `event_id`, `status` (`pending`, `enviado`, `confirmed`, `rejected`), `attempts`, `last_error` |
 | `CursorSync` | 0 | L | `hub_instance`, último `until` recibido, desfase del reloj con el hub y versión de catálogo, por nodo |
+
+## Registros de la nube (tarea 1.11b)
+
+La nube es la dueña de la carta, la configuración, el personal y el plano ([ADR-021](DECISIONES.md#adr-021--la-nube-es-la-dueña-de-la-carta-la-configuración-el-personal-y-el-plano)). Migración 8 de la nube, con seguridad por fila por restaurante (rol `faro_data`).
+
+| Tabla | Qué guarda |
+|---|---|
+| `records` | Un registro por `(restaurant_id, entity, id)`: `location_id` (nulo para lo del restaurante), `version` (del contador del restaurante) y `content` (`jsonb`, las mismas columnas de la tabla del hub). Las entidades son las de la carta (`taxes`, `stations`, `categories`, `products`, `variants`, `modifier_groups`, `modifiers`, `product_modifier_groups`, …), del restaurante (`restaurants`, con `config`), del personal (`roles`, `role_permissions`, `users`, `user_credentials`) y de cada sede (`locations`, `zones`, `dining_tables`, `floor_plan_elements`, `printers`, `card_terminals`) |
+| `record_counters` | El contador de versiones de cada restaurante; una edición lo toma con `FOR UPDATE` |
+| `record_changes` | Historial append-only: entidad, id, versión, antes, después, quién (`user_id`, `hub_id`), de dónde (`panel`, `hub`, `copy`, `system`) y cuándo. Lo usa la revisión del precio copiado |
+| `photos` | El manifiesto de las fotos de la carta: `(restaurant_id, name)`, tamaño, tipo, quién la subió y cuándo. El archivo está en R2 (`restaurants/<restaurante>/photos/<nombre>`) |
+
+- **Una carta por restaurante:** la carta, el personal y la configuración van con `location_id` nulo y valen en todas las sedes. El plano, las impresoras y los datáfonos llevan su sede. Agotar sigue siendo un evento de cada sede.
+- **Credenciales:** `user_credentials.content` guarda el PIN solo como verificador `scrypt` (el del hub). Una persona con correo enlazado no guarda contraseña: es la de su cuenta de Faro (`accounts`), y la nube se la da al hub al bajar.
