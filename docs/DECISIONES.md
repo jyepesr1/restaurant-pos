@@ -797,3 +797,59 @@ Por eso la bajada se completa: cada turno que toca la ventana baja desde su aper
 - Al terminar, la caja prueba cada impresora de red. Las que no responden aparecen en el resumen, con qué revisar.
 
 **Solo desde el propio PC.** El modo instalación solo existe con `FARO_SETUP=cloud`, que pone el servicio de Windows. Atiende la instalación únicamente desde el mismo PC (127.0.0.1): un celular de la red ve que la caja todavía no está instalada. En desarrollo y en las pruebas, una carpeta vacía sigue creando un restaurante local, como antes.
+
+---
+
+## ADR-019 · Una sola forma de entrar: correo para todos menos los meseros
+
+**Fecha:** 17-dic-2026 · **Estado:** aceptada · **Cambia:** [ADR-008](#adr-008--inicio-de-sesión-solo-con-pin-generado-por-el-sistema) y [ADR-013](#adr-013--acceso-por-rol-meseros-con-pin-desde-la-ip-caja-con-usuario-y-contraseña) (quién usa PIN y quién contraseña), [ADR-017](#adr-017--panel-del-dueño-en-la-nube-en-vivo-y-con-acciones-a-distancia) (cómo se entra al panel) y [ADR-018](#adr-018--los-datos-de-cada-restaurante-viven-en-la-nube-un-pc-de-caja-nuevo-se-instala-entrando-con-la-cuenta) (la contraseña de la cuenta y la de la caja dejan de estar separadas)
+
+Decisión del dueño del 17-dic-2026. Una persona tiene **una sola forma de entrar a Faro**, igual en la caja, en el panel web y al instalar un PC de caja. Los PIN quedan solo para los meseros y para autorizar en el salón. El administrador del sistema **no es** el administrador en sitio.
+
+### Decisión
+
+- **Con correo y contraseña entran todos menos los meseros:** administración del sistema, caja y reportes. Es la cuenta de Faro con correo del ADR-018, única en todo Faro, y la misma contraseña sirve en la caja, en el panel y al instalar un PC.
+  - **En la caja funciona sin internet:** el PC de caja guarda la huella de la contraseña de cada persona de su restaurante (no se puede leer) y la baja de la nube cuando cambia.
+  - **La fuente de la contraseña es la nube.** Cambiarla pide internet. Cuando cambia, el PC de caja baja la huella nueva y cierra las sesiones abiertas de esa persona.
+  - **Mínimo 10 caracteres.**
+  - **La caja puede usar un correo compartido** (por ejemplo `caja@turestaurante.co`): decisión del dueño, para no pedirle correo a cada cajero que rota. Se acepta que entonces no se sabe qué cajero cobró, como hoy con el usuario «Caja».
+- **Dos papeles distintos:**
+  - **Administrador del sistema** (dueño o quien configura): entra con correo. Maneja la carta, el personal, las impresoras, caja y pagos, la instalación de PC y el panel. **No tiene PIN** y no autoriza en el salón.
+  - **Supervisor** (el administrador en sitio, jefe de salón): entra con **PIN**, toma pedidos como un mesero y **autoriza con su PIN** anulaciones de lo enviado, descuentos, cortesías, cancelar un pedido y pasar una mesa a otro mesero. **No configura nada.**
+  - **Solo el supervisor autoriza con PIN.** Si no hay supervisor en el turno, el cajero lo hace desde la caja con su propia sesión, no con PIN.
+  - Reglas que hace cumplir el hub:
+    - quien tiene permisos de configurar o de caja entra con correo y no tiene PIN;
+    - quien entra con PIN no puede tener esos permisos;
+    - un PIN solo autoriza las acciones de la lista.
+- **Reportes** (por ejemplo el contador) entra con correo y, por defecto, también al panel web.
+- **Personas que trabajan en varios restaurantes:** una sola cuenta y una sola contraseña, con un rol en cada restaurante. En el panel eligen el restaurante. Al instalar un PC solo ven los restaurantes donde pueden administrar equipos.
+- **Crear a alguien sin internet:** quien administra el personal le pone correo y una contraseña temporal, y la persona entra de inmediato en esa caja. Al volver el internet:
+  - si el correo no tenía cuenta, se crea con esa contraseña, que debe cambiar;
+  - si ya tenía cuenta, entra una vez con su contraseña de siempre para ligarla. La caja no puede ligar una cuenta existente solo con escribir el correo, porque si pudiera, un administrador de un restaurante podría quedarse con la huella de la contraseña de alguien que usa Faro en otro.
+- **Contraseña olvidada:**
+  - con internet, quien administra el personal le da una contraseña temporal que debe cambiar;
+  - **sin internet, una contraseña temporal que sirve solo en ese PC** hasta que vuelva la conexión; después vale la de Faro. Así nadie queda por fuera en pleno servicio;
+  - si la persona trabaja en otro restaurante, solo Faro la restablece (`admin reset-password`), hasta que haya envío de correos.
+  - Una contraseña temporal puesta sin internet deja entrar, y se pide cambiarla cuando haya red.
+- **Instalar un PC de caja** pide una cuenta que pueda administrar equipos en ese restaurante (o la del dueño creada por Faro). Un cajero no puede instalar ni reemplazar la caja.
+- **Los usuarios que ya existen** (en el piloto: el administrador, «Caja» y «Reportes») **se migran, no se borran**: sus ids están en los eventos, los cierres y los reportes. Quien administra les pone correo en Personal y roles. Mientras quede alguien activo sin correo, la caja sigue aceptando su usuario y contraseña de antes; cuando todos tengan correo, deja de aceptarlos. Al ligar la cuenta del dueño, **la contraseña local del administrador deja de valer** y vale la de Faro.
+
+### Alternativas descartadas
+
+| Alternativa | Por qué no |
+|---|---|
+| Correo solo para administración y dueño | El dueño quiere una sola forma de entrar para todos menos los meseros. |
+| El mismo administrador con correo y PIN | Mezcla configurar con autorizar en el salón; el dueño los quiere separados. |
+| El cajero también autoriza con PIN | Mezcla los dos papeles. Sin supervisor, el cajero autoriza desde la caja con su sesión. |
+| Un correo por cajero | Más trazable, pero el dueño prefiere un correo de caja compartido porque los cajeros rotan. |
+| Sin internet no se restablece nada | Puede dejar a un cajero sin entrar en pleno servicio. |
+| Ligar una cuenta existente solo con su correo | Dejaría a un administrador de un restaurante quedarse con la huella de la contraseña de alguien que usa Faro en otro. |
+
+### Consecuencias
+
+- **Camino nube → hub nuevo** para las contraseñas: la caja baja las huellas de su restaurante cuando cambian, y sube a la nube las personas nuevas (antes de la 1.11d).
+- **La contraseña viaja del celular al PC de caja sin cifrar dentro del local** (ADR-001). Hoy ya pasa con la de la caja, pero ahora esa contraseña también abre el panel y otros restaurantes. **Riesgo aceptado:** por eso el Wi-Fi del personal debe estar separado del de los clientes ([PUESTA_EN_MARCHA.md](PUESTA_EN_MARCHA.md)).
+- **Quien robe un PC de caja** puede intentar adivinar sin conexión las contraseñas de su gente, que también sirven en el panel. Se mitiga con el mínimo de 10 caracteres y una huella lenta.
+- **Roles de fábrica:** «Administrador» pasa a llamarse **«Administrador del sistema»**; aparece **«Supervisor»**; siguen «Caja», «Reportes» y «Mesero». El hub reconoce los roles de fábrica por una clave y no por el nombre.
+- Migraciones nuevas: la 0004 del hub (correo, PIN opcional, clave del rol) y la 4 de la nube (membresías por restaurante, permisos de cada persona para el panel).
+- **Orden de publicación:** primero la nube, después el hub y al final recargar cada equipo. Mientras tanto la nube acepta lo viejo.
