@@ -1,7 +1,7 @@
 import { isValidPassword, newId, normalizeEmail } from '@pos/core'
 import { z } from 'zod'
 import { charge, clearAttempts } from './accounts'
-import type { AuthenticatedHub } from './cloud'
+import { type AuthenticatedHub, inRestaurant } from './cloud'
 import { DECOY_VERIFIER, passwordHash, passwordMatches, samePassword } from './password'
 import { Verifier } from './snapshots'
 import type { Sql } from './sql'
@@ -73,15 +73,40 @@ const iso = (v: unknown) => new Date(v as string).toISOString()
 
 /**
  * A membership whose verifier goes to the restaurant's register PC: confirmed, with a person, and
- * that person still in the restaurant with that email (in the `members` snapshot of one of its
- * locations). A restaurant whose hubs never sent that snapshot (from before task 1.15) keeps them
- * all. `ar` is the membership and `a` its account.
+ * that person still in the restaurant with that email. Someone is gone only when the restaurant's
+ * `members` snapshots prove it: every location's was taken after the confirmation (a snapshot from
+ * before it says nothing about who was confirmed later) and none has them with that email. A
+ * restaurant that never had a `members` snapshot record (its hubs are from before task 1.15) keeps
+ * them all; one whose last hub was revoked keeps the record, emptied, and gives no one.
+ * `ar` is the membership and `a` its account.
+ *
+ * Snapshots and `restaurant_members` are under row-level security: this only means something
+ * inside `inRestaurant()` for `ar.restaurant_id` (outside it they look empty, as in Neon).
  */
 const ACTIVE_LINK = `ar.revoked_at IS NULL AND ar.confirmed_at IS NOT NULL AND ar.user_id IS NOT NULL
-  AND (NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.restaurant_id = ar.restaurant_id
-                     AND s.kind = 'members' AND s.fingerprint <> '')
-       OR EXISTS (SELECT 1 FROM restaurant_members rm WHERE rm.restaurant_id = ar.restaurant_id
-                    AND rm.user_id = ar.user_id AND rm.email = a.email))`
+  AND (EXISTS (SELECT 1 FROM restaurant_members rm WHERE rm.restaurant_id = ar.restaurant_id
+                 AND rm.user_id = ar.user_id AND rm.email = a.email)
+       OR NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.restaurant_id = ar.restaurant_id
+                        AND s.kind = 'members')
+       OR EXISTS (SELECT 1 FROM snapshots s WHERE s.restaurant_id = ar.restaurant_id
+                    AND s.kind = 'members' AND s.uploaded_at <= ar.confirmed_at))`
+
+/**
+ * Whether the account's membership in that restaurant still belongs to someone active there,
+ * evaluated with that restaurant's row-level security context. Inside a transaction it continues
+ * in it, which keeps that context until it ends: only queries on tables without row-level
+ * security (accounts, memberships) may follow it.
+ */
+async function isActiveLink(sql: Sql, restaurantId: string, accountId: string): Promise<boolean> {
+  return inRestaurant(sql, restaurantId, async (tx) => {
+    const [row] = await tx.query(
+      `SELECT 1 FROM account_restaurants ar JOIN accounts a ON a.id = ar.account_id
+       WHERE ar.account_id = $1 AND ar.restaurant_id = $2 AND ${ACTIVE_LINK}`,
+      [accountId, restaurantId],
+    )
+    return row !== undefined
+  })
+}
 
 /** FNV-1a (32 bits) of a text, in base 36: short and enough to notice a change. */
 const fnv = (text: string) => {
@@ -159,14 +184,16 @@ export class Members {
    * The restaurant's confirmed accounts that still belong to someone active there, with their
    * verifier (one query: the list and its stamp come from the same rows).
    */
-  private async activeMembers(sql: Sql, restaurantId: string) {
-    return sql.query<AccountRow & { user_id: string; confirmed_at: unknown }>(
-      `SELECT ar.user_id, ar.confirmed_at, a.id, a.email, a.password_hash, a.must_change_password,
-              a.password_changed_at
-       FROM account_restaurants ar JOIN accounts a ON a.id = ar.account_id
-       WHERE ar.restaurant_id = $1 AND ${ACTIVE_LINK}
-       ORDER BY ar.user_id`,
-      [restaurantId],
+  private async activeMembers(restaurantId: string) {
+    return inRestaurant(this.sql, restaurantId, (tx) =>
+      tx.query<AccountRow & { user_id: string; confirmed_at: unknown }>(
+        `SELECT ar.user_id, ar.confirmed_at, a.id, a.email, a.password_hash, a.must_change_password,
+                a.password_changed_at
+         FROM account_restaurants ar JOIN accounts a ON a.id = ar.account_id
+         WHERE ar.restaurant_id = $1 AND ${ACTIVE_LINK}
+         ORDER BY ar.user_id`,
+        [restaurantId],
+      ),
     )
   }
 
@@ -176,7 +203,7 @@ export class Members {
    * the list when it is different.
    */
   async stamp(restaurantId: string): Promise<string> {
-    return stampOf(await this.activeMembers(this.sql, restaurantId))
+    return stampOf(await this.activeMembers(restaurantId))
   }
 
   /**
@@ -184,7 +211,7 @@ export class Members {
    * or moved to PIN (gone from every `members` snapshot of the restaurant) no longer gets theirs.
    */
   async list(hub: AuthenticatedHub): Promise<{ members: CloudMember[]; stamp: string }> {
-    const rows = await this.activeMembers(this.sql, hub.restaurantId)
+    const rows = await this.activeMembers(hub.restaurantId)
     return { members: rows.map((r) => memberOf(r.user_id, r)), stamp: stampOf(rows) }
   }
 
@@ -330,14 +357,17 @@ export class Members {
       // The account row locked: a confirmation in another restaurant waits, or is seen here.
       await tx.query('SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE', [row.id])
       // Another restaurant counts if Faro gave the account access there (confirmed or not: it can
-      // install there), or if the account is linked there to someone still active.
-      const [others] = await tx.query<{ n: string | number }>(
-        `SELECT count(*) AS n FROM account_restaurants ar JOIN accounts a ON a.id = ar.account_id
-         WHERE ar.account_id = $1 AND ar.restaurant_id <> $2
-           AND (ar.source = 'faro' AND ar.revoked_at IS NULL OR ${ACTIVE_LINK})`,
+      // install there), or if the account is linked there to someone still active: each one is
+      // judged with its own restaurant's context (its snapshots are only seen there).
+      const others = await tx.query<{ restaurant_id: string; faro: boolean }>(
+        `SELECT restaurant_id, source = 'faro' AS faro FROM account_restaurants
+         WHERE account_id = $1 AND restaurant_id <> $2 AND revoked_at IS NULL
+         ORDER BY restaurant_id`,
         [row.id, hub.restaurantId],
       )
-      if (Number(others?.n ?? 0) > 0) return { ok: false, reason: 'other_restaurant' } as const
+      for (const other of others)
+        if (other.faro || (await isActiveLink(tx, other.restaurant_id, row.id)))
+          return { ok: false, reason: 'other_restaurant' } as const
       const account = await setVerifier(tx, row.id, data.verifier, true, now)
       return { ok: true, status: 'linked', member: memberOf(data.user_id, account) } as const
     })

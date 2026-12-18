@@ -27,6 +27,11 @@ async function withHub() {
 
 const email = () => `p${newId().slice(-10).toLowerCase()}@spritz.test`
 
+/** A minute goes by: a snapshot sent now was taken after what came before. */
+const later = () => {
+  m.clock.now = new Date(m.clock.now.getTime() + 60_000)
+}
+
 /** A person uploaded by the hub, with a password; returns their id and email. */
 async function uploaded(call: Awaited<ReturnType<typeof withHub>>['call'], address = email()) {
   const userId = newId()
@@ -578,7 +583,8 @@ describe('review of 1.15, second pass (Codex)', () => {
       stamp: string
     }
     expect(before.members.map((x) => x.user_id)).toEqual([p.userId])
-    // Archived at the register: gone from the snapshot.
+    // Archived at the register: gone from the snapshot (taken after the confirmation).
+    later()
     expect(await publishMembers(hub.h, [])).toBe(204)
     const after = (await (await hub.call('GET', '')).json()) as {
       members: unknown[]
@@ -622,6 +628,7 @@ describe('review of 1.15, second pass (Codex)', () => {
     })
     expect(blocked.status).toBe(409)
     // …and B archived her: A's admin can give her a temporary password again.
+    later()
     await publishMembers(b.h, [])
     const reset = await a.call('POST', '/reset', {
       user_id: p.userId,
@@ -636,14 +643,24 @@ describe('review of 1.15, second pass (Codex)', () => {
   it('the list and its stamp come from the same moment: a change in between is downloaded again', async () => {
     const hub = await withHub()
     const p = await confirmedPerson(hub)
+    let read = false
     let changed = false
-    // A password change lands right after the list is read.
+    // A password change lands right after the list is read (its transaction, in the restaurant's
+    // context, has ended: the embedded database runs one transaction at a time).
     const racing: Sql = {
       execute: (script) => m.sql.execute(script),
-      transaction: (job) => m.sql.transaction(job),
-      query: async (text, params) => {
-        const rows = await m.sql.query(text, params)
-        if (!changed && text.includes('ORDER BY ar.user_id')) {
+      query: (text, params) => m.sql.query(text, params),
+      transaction: async (job) => {
+        const out = await m.sql.transaction((tx) =>
+          job({
+            ...tx,
+            query: (text, params) => {
+              if (text.includes('ORDER BY ar.user_id')) read = true
+              return tx.query(text, params)
+            },
+          }),
+        )
+        if (read && !changed) {
           changed = true
           m.clock.now = new Date(m.clock.now.getTime() + 60_000)
           const r = await new Members(m.sql, () => m.clock.now).changePassword(hub.h.hub, {
@@ -654,10 +671,11 @@ describe('review of 1.15, second pass (Codex)', () => {
           })
           expect(r.ok).toBe(true)
         }
-        return rows as never
+        return out
       },
     }
     const listed = await new Members(racing, () => m.clock.now).list(hub.h.hub)
+    expect(changed).toBe(true)
     const old = listed.members[0]
     expect(old && (await passwordMatchesFor('clave-propia-1', old.verifier))).toBe(true)
     // The stamp is the old list's: the hub sees the new one differ and downloads it.
@@ -704,5 +722,143 @@ describe('review of 1.15, second pass (Codex)', () => {
     expect(raced).toBe(true)
     expect(confirmed).toMatchObject({ ok: false, reason: 'invalid_credentials' })
     expect(((await (await b.call('GET', '')).json()) as { members: unknown[] }).members).toEqual([])
+  })
+})
+
+describe('review of 1.15, third pass (Codex)', () => {
+  async function confirmedPerson(hub: Awaited<ReturnType<typeof withHub>>) {
+    const p = await uploaded(hub.call)
+    await hub.call('POST', '/password', {
+      user_id: p.userId,
+      email: p.email,
+      current_password: PASSWORD,
+      new_password: 'clave-propia-1',
+    })
+    expect(
+      await publishMembers(hub.h, [{ user_id: p.userId, email: p.email, permissions: [] }]),
+    ).toBe(204)
+    return p
+  }
+
+  it('the tests use the database as the API does in Neon: faro_data, under row-level security', async () => {
+    const h = await m.newHub()
+    expect(await putSnapshot(m, h, 'members', [])).toBe(204)
+    const [who] = await m.sql.query<{ role: string }>('SELECT current_user AS role')
+    expect(who?.role).toBe('faro_data')
+    // Outside a restaurant's context its snapshots look empty, as for faro_api in production…
+    expect(
+      await m.sql.query('SELECT 1 FROM snapshots WHERE restaurant_id = $1', [h.restaurantId]),
+    ).toEqual([])
+    // …and they are there for the owner.
+    expect(
+      await m.owner.query('SELECT 1 FROM snapshots WHERE restaurant_id = $1', [h.restaurantId]),
+    ).toHaveLength(1)
+  })
+
+  it('a membership confirmed after the last snapshot of that restaurant still protects the account', async () => {
+    const a = await withHub()
+    const p = await confirmedPerson(a)
+    // B had already sent its snapshot, without her (she did not exist there yet).
+    const b = await withHub()
+    expect(await publishMembers(b.h, [])).toBe(204)
+    later()
+    const inB = newId()
+    await b.call('POST', '', {
+      user_id: inB,
+      email: p.email,
+      name: 'Persona',
+      verifier: verifierFor('x-x-x-x-x-x'),
+    })
+    expect(
+      (
+        await b.call('POST', '/confirm', {
+          user_id: inB,
+          email: p.email,
+          password: 'clave-propia-1',
+        })
+      ).status,
+    ).toBe(200)
+    // B's snapshot predates the confirmation: it says nothing about her. A cannot reset her
+    // shared password, and B gets her verifier.
+    const reset = () =>
+      a.call('POST', '/reset', {
+        user_id: p.userId,
+        email: p.email,
+        verifier: verifierFor('temporal-nueva-1'),
+      })
+    const blocked = await reset()
+    expect(blocked.status).toBe(409)
+    expect(await blocked.json()).toMatchObject({ error: 'other_restaurant' })
+    const inBList = (await (await b.call('GET', '')).json()) as { members: { user_id: string }[] }
+    expect(inBList.members.map((x) => x.user_id)).toEqual([inB])
+    // A snapshot sent in the same instant as the confirmation proves nothing either.
+    expect(await publishMembers(b.h, [{ user_id: newId(), email: email(), permissions: [] }])).toBe(
+      204,
+    )
+    expect((await reset()).status).toBe(409)
+    // Once a snapshot taken after it has her, still protected; once one after it leaves her out,
+    // B no longer counts.
+    later()
+    expect(await publishMembers(b.h, [{ user_id: inB, email: p.email, permissions: [] }])).toBe(204)
+    expect((await reset()).status).toBe(409)
+    later()
+    expect(await publishMembers(b.h, [])).toBe(204)
+    expect((await reset()).status).toBe(200)
+  })
+
+  it('with several locations, every one must have sent a snapshot after the confirmation', async () => {
+    const a = await withHub()
+    const p = await confirmedPerson(a)
+    const b = await withHub()
+    const b2 = await m.newHub(b.h.restaurantId)
+    expect(await publishMembers(b2, [])).toBe(204)
+    later()
+    const inB = newId()
+    await b.call('POST', '', {
+      user_id: inB,
+      email: p.email,
+      name: 'Persona',
+      verifier: verifierFor('x-x-x-x-x-x'),
+    })
+    await b.call('POST', '/confirm', { user_id: inB, email: p.email, password: 'clave-propia-1' })
+    later()
+    // The first location of B leaves her out after the confirmation; the second one has not spoken
+    // since: she may be there.
+    expect(await publishMembers(b.h, [])).toBe(204)
+    const reset = () =>
+      a.call('POST', '/reset', {
+        user_id: p.userId,
+        email: p.email,
+        verifier: verifierFor('temporal-nueva-1'),
+      })
+    expect((await reset()).status).toBe(409)
+    expect(await publishMembers(b2, [])).toBe(204)
+    expect((await reset()).status).toBe(200)
+  })
+
+  it('a revoked hub does not open every verifier to the next one: only a restaurant that never sent a snapshot keeps them all', async () => {
+    const hub = await withHub()
+    const p = await confirmedPerson(hub)
+    // Archived after the confirmation: no longer listed.
+    later()
+    expect(await publishMembers(hub.h, [])).toBe(204)
+    const list = async (credential: string) =>
+      (
+        (await (await m.request('GET', '/v1/hubs/members', undefined, credential)).json()) as {
+          members: { user_id: string }[]
+        }
+      ).members.map((x) => x.user_id)
+    expect(await list(hub.h.credential)).toEqual([])
+    // The register PC is replaced: the old one revoked, a new one registered in the restaurant.
+    later()
+    expect(await m.cloud.revokeHub(hub.h.hub.id)).toBe(true)
+    const next = await m.newHub(hub.h.restaurantId)
+    // Before its first snapshot, nobody (and never the person archived).
+    expect(await list(next.credential)).toEqual([])
+    expect(p.userId).toBeTruthy()
+    // A restaurant whose hubs never sent a `members` snapshot (from before 1.15) keeps them all.
+    const legacy = await withHub()
+    const q = await uploaded(legacy.call)
+    expect(await list(legacy.h.credential)).toEqual([q.userId])
   })
 })

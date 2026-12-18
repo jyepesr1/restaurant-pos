@@ -415,10 +415,13 @@ export class Cloud {
              AND revoked_at IS NULL`,
           [hub.restaurant_id, hub.location_id, now],
         )
+        // The record stays, emptied and dated now: «nobody there since the revocation». Without
+        // it the restaurant would look like one from before task 1.15 and a new hub would get
+        // every verifier, those of people archived included, before its first snapshot.
         await tx.query(
-          `UPDATE snapshots SET fingerprint = '', content = '{"members": 0}'::jsonb
+          `UPDATE snapshots SET fingerprint = '', content = '{"members": 0}'::jsonb, uploaded_at = $3
            WHERE restaurant_id = $1 AND location_id = $2 AND kind = 'members'`,
-          [hub.restaurant_id, hub.location_id],
+          [hub.restaurant_id, hub.location_id, now],
         )
       }
       return true

@@ -1,5 +1,6 @@
 import { newId } from '@pos/core'
 import { beforeAll, describe, expect, it } from 'vitest'
+import { inRestaurant } from './cloud'
 import { configFrom, readConfig } from './snapshots'
 import { putSnapshot } from './testing/panel'
 import { createWorld, type World } from './testing/world'
@@ -30,14 +31,18 @@ describe('cash_drawer_printer_id in the config snapshot', () => {
       )
     ).rows
     expect(row?.content.config.cash_drawer_printer_id).toBe(id)
-    const read = await m.sql.transaction((tx) => readConfig(tx, h.restaurantId, h.hub.locationId))
+    const read = await inRestaurant(m.sql, h.restaurantId, (tx) =>
+      readConfig(tx, h.restaurantId, h.hub.locationId),
+    )
     expect(read.config.cash_drawer_printer_id).toBe(id)
   })
 
   it('a hub without a drawer does not send it: accepted, and read back as no drawer', async () => {
     const h = await m.newHub()
     expect(await putSnapshot(m, h, 'config', config({}))).toBe(204)
-    const read = await m.sql.transaction((tx) => readConfig(tx, h.restaurantId, h.hub.locationId))
+    const read = await inRestaurant(m.sql, h.restaurantId, (tx) =>
+      readConfig(tx, h.restaurantId, h.hub.locationId),
+    )
     expect(read.config.cash_drawer_printer_id).toBeNull()
   })
 

@@ -24,6 +24,29 @@ export function wrap(db: Connection): Sql {
   }
 }
 
+/**
+ * The database as the API sees it in production: its login role (faro_api) only has faro_data,
+ * which never bypasses row-level security. Every query and transaction runs as faro_data, so a
+ * query on a restaurant's rows outside `inRestaurant()` sees nothing, as in Neon. The migrations
+ * (`execute`) still run as the owner.
+ */
+export function apiSql(db: PGlite): Sql {
+  const asApi = (tx: Transaction): Sql => ({
+    ...wrap(tx),
+    transaction: (job) => job(asApi(tx)),
+  })
+  const inApiRole = <T>(job: (sql: Sql) => Promise<T>) =>
+    db.transaction(async (tx) => {
+      await tx.query('SET LOCAL ROLE faro_data')
+      return job(asApi(tx))
+    })
+  return {
+    query: (text, params = []) => inApiRole((tx) => tx.query(text, params)),
+    execute: (script) => db.exec(script).then(() => undefined),
+    transaction: inApiRole,
+  }
+}
+
 /** A new in-memory database, with the migrations applied. */
 export async function testDatabase(): Promise<{ sql: Sql; db: PGlite }> {
   const db = new PGlite()

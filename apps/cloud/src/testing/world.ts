@@ -2,7 +2,7 @@ import { newId } from '@pos/core'
 import { handle } from '../api'
 import { type AuthenticatedHub, Cloud } from '../cloud'
 import type { Sql } from '../sql'
-import { testDatabase } from './pglite'
+import { apiSql, testDatabase } from './pglite'
 
 // Helpers shared by the cloud tests: deterministic ids, flat events (without going through the
 // POS factory: the cloud only requires the envelope), restaurants and already registered hubs.
@@ -62,7 +62,10 @@ export interface TestHub {
 }
 
 export interface World {
+  /** The database as the API sees it in production: as faro_data, under row-level security. */
   sql: Sql
+  /** The database as its owner (the migrations), for what only a test prepares or inspects. */
+  owner: Sql
   db: Awaited<ReturnType<typeof testDatabase>>['db']
   cloud: Cloud
   clock: { now: Date }
@@ -73,7 +76,8 @@ export interface World {
 }
 
 export async function createWorld(): Promise<World> {
-  const { sql, db } = await testDatabase()
+  const { sql: owner, db } = await testDatabase()
+  const sql = apiSql(db)
   const clock = { now: NOW }
   const cloud = new Cloud(sql, () => clock.now)
   const newHub = async (restaurantId = newId()): Promise<TestHub> => {
@@ -106,7 +110,7 @@ export async function createWorld(): Promise<World> {
       }),
       { sql, adminToken: ADMIN, clock: () => clock.now },
     )
-  return { sql, db, cloud, clock, newHub, request }
+  return { sql, owner, db, cloud, clock, newHub, request }
 }
 
 /** A restaurant's stored events, ordered by id, to compare different runs. */
