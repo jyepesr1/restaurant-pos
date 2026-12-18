@@ -42,6 +42,17 @@ Siempre en **pesos con impuesto incluido**. Los porcentajes se convierten a peso
 - Un descuento al pedido **queda fijo en pesos sobre las líneas que había**: lo que se agrega después, y lo que llega al juntar otra mesa (`OrdersMerged`), no lo recibe. Ejemplo: 10 % sobre $100.000 = $10.000; al juntar una mesa de $50.000 el neto queda en $140.000, no en $135.000. Para que cubra todo, se quita y se vuelve a aplicar.
 - Trato fiscal de cortesías y descuentos al pedido: **(validar)**.
 
+### Descuentos desde la app (cierre de pendientes de la Fase 1)
+
+- **Un solo cálculo**: la app calcula los montos con `discountData` (`packages/core/src/order/discounts.ts`) con el redondeo del restaurante (`rounding_mode`), sobre el pedido guardado justo antes de registrar, y los manda ya fijos en `DiscountApplied`. La vista previa del panel usa el mismo cálculo y el mismo redondeo: lo que el supervisor autoriza es lo que se guarda.
+- **Base del % a una línea**: las unidades que siguen en pie, `(quantity − anuladas) × (unit_price + Σ extras)`.
+- **Reparto con $0**: una línea a la que el mayor residuo le da $0 queda **cubierta** por el descuento (va en el evento con monto 0), para que no parezca que llegó después.
+- **No más de lo que falta por cobrar**: un descuento (de línea o de pedido) mayor que el saldo pendiente se rechaza antes de registrar nada («ya se pagó parte de la cuenta»); el reductor también lo rechaza (`negative_balance`).
+- **El hub revisa el porcentaje**: en un `DiscountApplied` con `rule: percent`, el hub recalcula `round(base × bp / 10000)` sobre el pedido como lo tiene y exige los mismos montos, con 1 peso de tolerancia por el modo de redondeo; si no, `discount_mismatch`. Las proyecciones siguen leyendo los montos del evento, sin recalcularlos.
+- **Reaplicar sobre todo** (después de juntar o de agregar): `DiscountRemoved` y luego `DiscountApplied` con la misma regla y valor sobre el pedido sin el anterior. Se valida antes de quitar el original; si el nuevo igual se rechaza, la app vuelve a dar el original con sus mismos montos.
+- **Permisos**: dar o quitar un descuento pide `apply_discount`; dar o quitar una cortesía, `comp`. Sin el permiso: PIN de supervisor o autorización a distancia (ADR-020).
+- Ejemplo de reaplicar con pagos: 10 % sobre $100.000; se junta una mesa de $50.000 (neto $140.000) y se pagan $137.000. Reaplicar daría $15.000 (neto $135.000 < pagado): **se rechaza** y el descuento original sigue.
+
 ## Desglose fiscal (documento DIAN, cierre Z)
 
 Por cada línea neta, con la tarifa `t` copiada en el ítem:
@@ -89,7 +100,9 @@ propina = redondeo( Σ_líneas neto_linea × 10000 / (10000 + t_linea) × tasa /
 
 - Los montos de cada cuenta se calculan al dividir y quedan fijos en `CheckSplit`. **Partes iguales**: mayor residuo sobre el saldo (100.000 ÷ 3 → 33.334 + 33.333 + 33.333).
 - **Ítem compartido**: fracción como numerador/denominador enteros (1/3 de botella); su neto se reparte por mayor residuo.
-- **Por monto libre**: lo que no se asigne queda en la cuenta `unassigned`.
+- **Por monto libre**: cada cuenta paga el monto que se escribe; `Σ montos ≤ saldo` y lo que no se asigne queda en la cuenta `unassigned`. La propina sugerida de lo asignado se reparte entre las cuentas por mayor residuo en proporción a cada monto.
+- **Partes de un producto**: con «−» y «+» una cuenta paga más partes de un producto compartido (2 de 3 partes de una botella → fracciones 2/3 y 1/3; $90.000 → 60.000 + 30.000). Con hasta 10 cuentas y 9 partes por cuenta, el denominador nunca pasa de 100 (`ItemFraction`).
+- **Usar las personas del pedido**: cada producto va a la cuenta de su comensal (`guest`); los productos sin comensal quedan sin asignar. Solo con 2 a 10 comensales.
 - **Con pagos previos**: se divide el saldo pendiente; los pagos ya hechos quedan en la cuenta `general`.
 - Lo que se agregue después de dividir va a `unassigned`. Una cuenta con pagos nunca se recalcula. `SplitUndone` solo si ninguna cuenta tiene pagos.
 
@@ -129,6 +142,12 @@ esperado_otro_medio = Σ (amount + tip) − Σ anulaciones y reembolsos de ese m
 diferencia          = contado − esperado     (por medio, con signo)
 ```
 
+- **Retiro parcial** (`CashMovementRecorded` con `type: withdrawal`): dinero que sale del cajón a la caja fuerte durante el turno; resta de lo esperado como una salida, pero se lista aparte en el cierre y en el Z.
+- **Movimiento anulado** (`CashMovementVoided`, con motivo): el movimiento original **nunca se borra**; deja de contar en lo esperado una sola vez y queda tachado en la lista. «Anular y registrar el correcto» es una anulación más un movimiento nuevo. Solo se anula un movimiento del turno abierto de esa caja (`movement_not_found`, `movement_already_voided`); un id de movimiento repetido se rechaza (`movement_already_exists`). Una anulación después de contar hace viejo el conteo (`stale_cash_count`) y, mientras no la confirme el hub, el conteo espera.
+- **Cajón abierto sin venta** (`CashDrawerOpened`, con motivo y permiso `open_drawer_no_sale`): no mueve dinero; queda listado en el cierre y en el Z. Anular un pago en efectivo también abre el cajón.
+- **Anulación de pago sin su pago** (en el turno no está el `PaymentRecorded` que anula, por ejemplo en una historia incompleta): **no resta nada**, pero no se calla: va en `orphanVoids`, la caja lo avisa, el cierre exige justificación (también el hub, `missing_justification`) y el Z lo imprime como advertencia.
+- **Pagos en revisión o rechazados**: lo que el hub dejó en cuarentena o rechazó de los pagos, anulaciones y devoluciones del turno (`POST /api/register/status`) se avisa en el cierre con su monto y exige justificación en la app. El conteo no se guarda hasta leer ese estado para el turno.
+
 Ejemplo: base 200.000; venta en efectivo con saldo 36.810 (ajuste −10, propina 3.000); `tip_payout` 20.000 → esperado **219.800**.
 
 En el cierre (tarea 1.8), cada medio que no es efectivo se compara con lo que dice su cierre (el del datáfono, lo que llegó a la app): `diferencia = reportado − esperado_otro_medio`. Lo esperado puede ser **negativo** (un turno con solo una devolución de un pago de otro día), y lo reportado también.
@@ -154,9 +173,19 @@ monto_no_aplicado = + (amount + rounding_adjustment + tip)   un pago
 ## Fondo de propinas
 
 - Todas las propinas del día, de todos los medios, van a un fondo común (decisión del dueño).
-- Cada `tip_payout` indica de qué días del fondo sale y a quién se pagó (texto libre).
-- El fondo lleva **saldo acumulado**: las propinas de tarjeta que se pagan otro día no dejan negativo el fondo de ese día.
-- La propina de un pago anulado sale del fondo del día de la anulación.
+- Cada `tip_payout` indica de qué días del fondo sale y a quién se pagó (texto libre). Hoy la caja manda siempre el día de hoy en `days`: el control es contra el saldo total, no por día.
+- El fondo lleva **saldo acumulado** entre días:
+
+```
+saldo_fondo = saldo_anterior + propinas − pagadas
+propinas    = Σ tip de los pagos − Σ tip de pagos anulados − Σ tip_amount de reembolsos
+pagadas     = Σ tip_payout − Σ tip_payout anulados (CashMovementVoided)
+```
+
+  `saldo_anterior` es el saldo de todos los días antes del período (la nube lo calcula en Postgres; el hub con sus eventos). Lo no aplicado (`unapplied`) no cuenta.
+- **El pago de propinas se controla contra el fondo**: un `tip_payout` mayor que el saldo del fondo en ese momento se rechaza (`tip_pool_exceeded`); igual al saldo, se acepta.
+- La propina de un pago anulado sale del fondo del día de la anulación; un pago de propinas anulado vuelve al fondo el día de la anulación (en el informe de ese día, `pagadas` puede quedar negativo: se muestra como «Pagos anulados +$X»).
+- **Pendiente**: una devolución de propina posterior a un pago de propinas puede dejar el fondo negativo (el hub no la frena), y un PC de caja instalado desde la nube empieza con el fondo en 0 porque solo baja los eventos desde ayer (ver ROADMAP).
 
 ## Día operativo e informes
 
@@ -181,6 +210,14 @@ monto_no_aplicado = + (amount + rounding_adjustment + tip)   un pago
 ## Datáfonos
 
 - Conciliación: `Σ (amount + tip)` de los pagos contra el `total` aprobado de la transacción.
+- **Cierre de la tarjeta en la caja** (cierre de pendientes de la Fase 1):
+  - Con datáfonos de **varios proveedores**, el cierre pide un campo por proveedor; la tarjeta es la suma y el desglose (`others[].providers`) va en el conteo, siempre sumando lo reportado.
+  - **Bold cierra por día calendario** (su app da el total del día): `este_turno = cierre_del_día − Σ lo reportado de Bold por los turnos anteriores del mismo día`, de cualquier caja. Solo se restan los cierres de la **misma fecha calendario** (un turno que pasa la medianoche empieza otro día de Bold, aunque el día operativo siga). Sin datáfonos configurados se toma igual que Bold.
+  - **Redeban, Credibanco y «otro» cierran por lote**: lo que se escribe ya es del turno; no se resta nada.
+  - Si los turnos anteriores de hoy reportaron tarjeta, el campo es obligatorio aunque este turno no tenga cobros con tarjeta (vacío restaría los anteriores de $0).
+  - Un cierre anterior sin desglose por proveedor no se puede atribuir: con varios proveedores no se resta.
+  - Lo que se escribe con coma decimal («125.000,00») se lee hasta la coma.
+  - **(validar)** con el dueño y con cada proveedor: el supuesto de día calendario de Bold y de lote de los demás. Con dos cajas cerrando Bold a la vez, la resta supone que cada cierre anterior ya incluía lo de las otras cajas.
 - El importador lee montos como texto con el **formato numérico configurado por proveedor** (separador de miles y decimal) y los convierte a enteros sin `parseFloat`; rechaza fracciones de peso.
 
 ## Casos de prueba de la tarea 0.5

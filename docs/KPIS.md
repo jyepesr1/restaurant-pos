@@ -81,7 +81,7 @@ Así «Ventas de hoy» + «Mesas abiertas» no cuenta dos veces lo de una mesa r
 ## Caja
 
 - **Cierres**: cada turno cerrado del período, con el cuadre de [DINERO.md#caja](DINERO.md#caja): base, efectivo esperado, contado y diferencia, los demás medios (registrado, según su cierre y diferencia) y la justificación.
-- **Fondo de propinas**: propinas registradas en el período (de todos los medios, netas de reembolsos) − propinas pagadas desde la caja (`tip_payout`) = saldo del período.
+- **Fondo de propinas**: saldo acumulado entre días ([DINERO.md#fondo-de-propinas](DINERO.md#fondo-de-propinas)): saldo anterior (el de todos los días antes del período) + propinas registradas en el período (de todos los medios, netas de anulaciones y reembolsos) − propinas pagadas desde la caja (`tip_payout`, netas de los pagos de propinas anulados) = saldo al final del período. Si en el período solo se anularon pagos de propinas de otros días, «pagadas» queda negativo y se muestra como «Pagos anulados +$X». El CSV trae las mismas cuatro cifras.
 
 ## Cierre Z impreso
 
@@ -90,7 +90,12 @@ Al cerrar la caja sale en la impresora de precuentas (si hay una elegida) y se p
 - el cuadre del turno (efectivo y demás medios, con la justificación);
 - las ventas del día operativo en que **se abrió** el turno (aunque se cierre pasadas las 6 a. m.): neto, ajuste por redondeo, impuestos discriminados, propinas, cuentas, comensales y ticket promedio;
 - lo cobrado por medio de pago en el turno;
-- lo anulado (la suma de las anulaciones registradas en el día, como la lista de Reportes), lo cancelado y lo descontado del día.
+- lo anulado (la suma de las anulaciones registradas en el día, como la lista de Reportes), lo cancelado y lo descontado del día;
+- los **retiros parciales** del turno, los **movimientos anulados** (con su motivo; no cuentan en lo esperado) y las veces que se **abrió el cajón sin venta**;
+- el **fondo de propinas** del día en que se abrió el turno: saldo anterior, propinas, pagadas (o «Pagos anulados +$X») y saldo;
+- una **advertencia** si hubo anulaciones de pago sin su pago (no se restaron).
+
+Se reimprime igual mientras no lleguen más eventos de ese mismo día operativo: el saldo anterior es de los días anteriores y no cambia.
 
 ## Exportar
 
