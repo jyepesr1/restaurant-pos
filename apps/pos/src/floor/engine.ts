@@ -1551,6 +1551,23 @@ export class Floor {
     waitMs = 10_000,
   ): Promise<NewEvent> {
     const event = await this.record(type, aggregateId, data as never, options)
+    return this.untilConfirmed(event, waitMs)
+  }
+
+  /**
+   * Saves the event a remote authorization approved and waits for the hub's verdict, as
+   * `recordConfirmed` does: money is shown as done only once the hub took it (the order may have
+   * changed since the request, and then the hub refuses it).
+   */
+  async recordRemotelyAuthorizedConfirmed(
+    id: string,
+    authorizationId: string,
+    waitMs = 10_000,
+  ): Promise<NewEvent> {
+    return this.untilConfirmed(await this.recordRemotelyAuthorized(id, authorizationId), waitMs)
+  }
+
+  private async untilConfirmed(event: NewEvent, waitMs: number): Promise<NewEvent> {
     const limit = Date.now() + waitMs
     for (;;) {
       const local = (await this.client?.locals())?.find((l) => l.event.id === event.id)
@@ -1630,6 +1647,8 @@ function reasonInWords(reason: string | undefined): string {
     movement_already_voided: 'Ese movimiento ya estaba anulado.',
     movement_already_exists: 'Ese movimiento ya estaba registrado.',
     tip_pool_exceeded: 'Es más de lo que hay en el fondo de propinas.',
+    discount_mismatch:
+      'La cuenta cambió mientras se daba el descuento: ciérrala, ábrela y dalo otra vez.',
     other_methods_mismatch:
       'Los demás medios no coinciden con lo que registró la caja: recarga la app (puede estar desactualizada) y vuelve a contar.',
   }

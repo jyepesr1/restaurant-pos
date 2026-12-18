@@ -122,6 +122,26 @@ describe('DiscountPanel', () => {
   })
 })
 
+describe('DiscountPanel: what changed under it', () => {
+  it('quick percentages are offered; a rounding mode goes into the preview', () => {
+    const { status } = orderWith([12_950])
+    const html = renderToStaticMarkup(
+      <DiscountPanel
+        order={status}
+        lines={linesOf(status)}
+        permissions={['apply_discount']}
+        online={false}
+        roundingMode="half_even"
+        onClose={() => {}}
+        onApply={noop}
+      />,
+    )
+    for (const q of ['5 %', '10 %', '15 %']) expect(html).toContain(q)
+    // Offline with the permission: it says why the button waits.
+    expect(html).toContain('Sin conexión con el PC de caja')
+  })
+})
+
 describe('DiscountList', () => {
   it('lists each discount with its reason and «Quitar»; a joined product is outside it', () => {
     const discount = newId()
@@ -158,7 +178,42 @@ describe('DiscountList', () => {
     expect(html).toContain('Cliente frecuente')
     expect(html).toContain('Quitar')
     expect(html).toContain('No cubre 1 producto que llegó después: Llegó después.')
-    expect(html).toContain('Reaplicar sobre todo')
+    expect(html).toContain('Reaplicar 10 % sobre todo')
+  })
+
+  it('without «Dar descuentos» there is no reapply button, but it says how', () => {
+    const discount = newId()
+    const { status } = orderWith([100_000], (id, items) => [
+      local(
+        'DiscountApplied',
+        id,
+        {
+          discount_id: discount,
+          scope: 'order',
+          rule: 'percent',
+          value: 1000,
+          unit_count: null,
+          amounts: [{ item_id: items[0] as string, amount: 10_000 }],
+        },
+        'confirmed',
+        { reason: 'Cliente frecuente' },
+      ),
+      local('ItemAdded', id, itemData({ unit_price: 50_000, name: 'Llegó después' })),
+    ])
+    const html = renderToStaticMarkup(
+      <DiscountList
+        order={status}
+        lines={linesOf(status)}
+        canChange
+        canReapply={false}
+        online
+        taken={false}
+        onRemove={() => {}}
+        onReapply={() => {}}
+      />,
+    )
+    expect(html).not.toContain('Reaplicar 10 %')
+    expect(html).toContain('quítalo y dalo otra vez con el PIN')
   })
 
   it('without discounts nothing is drawn', () => {

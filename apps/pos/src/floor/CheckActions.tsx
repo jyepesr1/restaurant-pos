@@ -6,6 +6,7 @@ import {
   type OrderDiscount,
   type OrderState,
   type Payment,
+  type RoundingMode,
 } from '@pos/core'
 import { useState } from 'react'
 import { Button } from '../ui/Button'
@@ -13,7 +14,7 @@ import { digitsOnly, pesos, withDots } from '../ui/format'
 import { Group, Option } from '../ui/Options'
 import { SidePanel } from '../ui/SidePanel'
 import type { CheckLine } from './checks'
-import { AuthorizeWithPin, failure, finalReason, noError } from './OrderActions'
+import { AuthorizeWithPin, failure, finalReason, noError, theTable } from './OrderActions'
 import type { RemoteAsk } from './RemoteAuthorization'
 import { fieldClass } from './SignIn'
 
@@ -36,6 +37,11 @@ const REOPEN_REASONS = [
   'Faltó cobrar un producto',
 ] as const
 const REFUND_REASONS = ['Producto devuelto', 'Se cobró de más', 'Propina por error'] as const
+
+/** The usual percentages: one touch instead of typing. */
+const QUICK_PERCENTS = ['5', '10', '15'] as const
+
+const OFFLINE = 'Sin conexión con el PC de caja: no se puede guardar ahora. Revisa el Wi-Fi.'
 
 /** The id the preview uses: the real one is created when giving it. */
 const PREVIEW = '00000000000000000000000000'
@@ -120,6 +126,7 @@ export function DiscountPanel({
   lines,
   permissions,
   online,
+  roundingMode,
   initialItemId = null,
   onClose,
   onApply,
@@ -129,6 +136,8 @@ export function DiscountPanel({
   lines: readonly CheckLine[]
   permissions: readonly string[]
   online: boolean
+  /** The restaurant's rounding (DINERO.md): the preview is what gets saved. */
+  roundingMode?: RoundingMode
   /** Opened from a product: it starts on it. */
   initialItemId?: string | null
   onClose: () => void
@@ -145,8 +154,11 @@ export function DiscountPanel({
   const [taken, setTaken] = useState(false)
   const [frozen, setFrozen] = useState(false)
   const line = lines.find((l) => l.id === target) ?? null
+  // The product chosen left the check (voided or moved from another device): never the whole check.
+  const gone = target !== 'order' && !line
   const effectiveKind: Kind = target === 'order' && kind === 'comp' ? 'percent' : kind
   const spec: DiscountSpec | null = (() => {
+    if (gone) return null
     if (effectiveKind === 'comp')
       return line ? { scope: 'item', itemId: line.id, rule: 'comp', units } : null
     if (effectiveKind === 'percent') {
@@ -162,7 +174,7 @@ export function DiscountPanel({
       ? { scope: 'item', itemId: line.id, rule: 'value', pesos: value }
       : { scope: 'order', rule: 'value', pesos: value }
   })()
-  const preview = spec ? discountData(order, spec, PREVIEW) : null
+  const preview = spec ? discountData(order, spec, PREVIEW, roundingMode) : null
   const amount = preview?.ok ? preview.data.amounts.reduce((a, m) => a + m.amount, 0) : 0
   const m = finalReason(reason, other)
   const needed = discountPermission(effectiveKind)
@@ -191,6 +203,7 @@ export function DiscountPanel({
               {pin.error}
             </p>
           )}
+          {withPermission && !online && <p className="text-alert-text">{OFFLINE}</p>}
           <div className="flex gap-2">
             <Button large className="flex-1" onClick={onClose}>
               Volver
@@ -203,11 +216,15 @@ export function DiscountPanel({
                 disabled={taken || !ready || !online}
                 onClick={() => give(null)}
               >
-                {!spec || !preview?.ok
-                  ? 'Escribe el valor'
-                  : !m
-                    ? 'Elige el motivo'
-                    : `Dar ${what} de ${pesos(amount)}`}
+                {taken
+                  ? 'Guardando…'
+                  : gone
+                    ? 'Elige a qué'
+                    : !spec || !preview?.ok
+                      ? 'Escribe el valor'
+                      : !m
+                        ? 'Elige el motivo'
+                        : `Dar ${what} de ${pesos(amount)}`}
               </Button>
             )}
           </div>
@@ -243,6 +260,11 @@ export function DiscountPanel({
             ))}
           </Group>
         </div>
+        {gone && (
+          <p role="alert" className="-mt-3 rounded-xl bg-alert-soft p-3 text-alert-text">
+            Ese producto ya no está en la cuenta: elige otra vez a qué.
+          </p>
+        )}
         <Group label="Cómo" single className="grid grid-cols-3 gap-2">
           <Option
             radio
@@ -294,24 +316,35 @@ export function DiscountPanel({
             />
           </div>
         ) : (
-          <label>
-            <span className="font-semibold">
-              {effectiveKind === 'percent' ? 'Porcentaje (%)' : 'Valor (con impuestos)'}
-            </span>
-            <input
-              inputMode={effectiveKind === 'percent' ? 'decimal' : 'numeric'}
-              className={`${fieldClass} figures mt-1 min-h-14 text-2xl`}
-              value={effectiveKind === 'value' ? withDots(digitsOnly(text)) : text}
-              placeholder={effectiveKind === 'percent' ? '10' : '0'}
-              onChange={(e) =>
-                setText(
-                  effectiveKind === 'percent'
-                    ? e.target.value.replace(/[^\d,.]/g, '').slice(0, 6)
-                    : String(digitsOnly(e.target.value)),
-                )
-              }
-            />
-          </label>
+          <div className="flex flex-col gap-2">
+            {effectiveKind === 'percent' && (
+              <Group label="Porcentajes rápidos" single className="grid grid-cols-3 gap-2">
+                {QUICK_PERCENTS.map((q) => (
+                  <Option key={q} radio selected={text === q} onChoose={() => setText(q)}>
+                    {`${q} %`}
+                  </Option>
+                ))}
+              </Group>
+            )}
+            <label>
+              <span className="font-semibold">
+                {effectiveKind === 'percent' ? 'Porcentaje (%)' : 'Valor (con impuestos)'}
+              </span>
+              <input
+                inputMode={effectiveKind === 'percent' ? 'decimal' : 'numeric'}
+                className={`${fieldClass} figures mt-1 min-h-14 text-2xl`}
+                value={effectiveKind === 'value' ? withDots(digitsOnly(text)) : text}
+                placeholder={effectiveKind === 'percent' ? '10' : '0'}
+                onChange={(e) =>
+                  setText(
+                    effectiveKind === 'percent'
+                      ? e.target.value.replace(/[^\d,.]/g, '').slice(0, 6)
+                      : String(digitsOnly(e.target.value)),
+                  )
+                }
+              />
+            </label>
+          </div>
         )}
         {spec && preview && (
           <p
@@ -366,6 +399,7 @@ export function DiscountList({
   order,
   lines,
   canChange,
+  canReapply = canChange,
   online,
   taken,
   onRemove,
@@ -375,6 +409,8 @@ export function DiscountList({
   lines: readonly CheckLine[]
   /** Whether the check can change (open, not split): otherwise only the list. */
   canChange: boolean
+  /** Whether this session can give the discount again («Dar descuentos»). */
+  canReapply?: boolean
   online: boolean
   taken: boolean
   onRemove: (d: OrderDiscount) => void
@@ -421,14 +457,19 @@ export function DiscountList({
                   <p>
                     {`No cubre ${outside.length === 1 ? '1 producto que llegó' : `${outside.length} productos que llegaron`} después: ${outside.map((i) => i.name).join(', ')}.`}
                   </p>
-                  {canChange && (
+                  {canChange && canReapply && (
                     <Button
                       className="mt-2"
                       disabled={taken || !online}
                       onClick={() => onReapply(d)}
                     >
-                      Reaplicar sobre todo
+                      {`Reaplicar ${discountName(d)} sobre todo`}
                     </Button>
+                  )}
+                  {canChange && !canReapply && (
+                    <p className="mt-1 text-sm">
+                      Para reaplicarlo, quítalo y dalo otra vez con el PIN de quien autoriza.
+                    </p>
                   )}
                 </div>
               )}
@@ -485,6 +526,7 @@ export function RemoveDiscountPanel({
               {pin.error}
             </p>
           )}
+          {withPermission && !online && <p className="text-alert-text">{OFFLINE}</p>}
           <div className="flex gap-2">
             <Button large className="flex-1" onClick={onClose}>
               Volver
@@ -497,7 +539,7 @@ export function RemoveDiscountPanel({
                 disabled={taken || !m || !online}
                 onClick={() => remove(null)}
               >
-                {m ? `Quitar ${what}` : 'Elige el motivo'}
+                {taken ? 'Quitando…' : m ? `Quitar ${what}` : 'Elige el motivo'}
               </Button>
             )}
           </div>
@@ -552,7 +594,7 @@ export function ReopenPanel({
   return (
     <SidePanel
       opened
-      title={`Reabrir la cuenta de la ${title.toLowerCase()}`}
+      title={`Reabrir la cuenta de ${theTable(title)}`}
       onClose={onClose}
       footer={
         <Button
@@ -562,7 +604,7 @@ export function ReopenPanel({
           disabled={!m || taken}
           onClick={() => m && onReopen(m)}
         >
-          {m ? 'Sí, reabrir la cuenta' : 'Elige el motivo'}
+          {taken ? 'Reabriendo…' : m ? 'Sí, reabrir la cuenta' : 'Elige el motivo'}
         </Button>
       }
     >
@@ -619,21 +661,53 @@ export function RefundPanel({
     payment.refundedSale + sale >= payment.amount + Math.min(0, payment.roundingAdjustment)
   const tooMuch = sale > left.sale || tip > left.tip
   const ready = sale + tip > 0 && !tooMuch && !useVoid && !!m
+  // Money goes out: one more touch to confirm it, as with the register's movements.
+  const [confirming, setConfirming] = useState(false)
+  const total = pesos(sale + tip)
   return (
     <SidePanel
       opened
       title="Devolver dinero"
       onClose={onClose}
       footer={
-        <Button
-          variant="danger"
-          large
-          className="w-full"
-          disabled={!ready || taken}
-          onClick={() => m && onRefund({ sale, tip, reason: m })}
-        >
-          {sale + tip > 0 ? `Devolver ${pesos(sale + tip)} en ${methodName}` : 'Escribe cuánto'}
-        </Button>
+        confirming && ready ? (
+          <div className="flex flex-col gap-2">
+            <p className="font-semibold">{`¿Devolver ${total} en ${methodName}?`}</p>
+            <div className="flex gap-2">
+              <Button
+                large
+                className="flex-1"
+                disabled={taken}
+                onClick={() => setConfirming(false)}
+              >
+                Volver
+              </Button>
+              <Button
+                variant="danger"
+                large
+                className="flex-1"
+                disabled={taken}
+                onClick={() => m && onRefund({ sale, tip, reason: m })}
+              >
+                {taken ? 'Devolviendo…' : `Sí, devolver ${total}`}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <Button
+            variant="danger"
+            large
+            className="w-full"
+            disabled={!ready || taken}
+            onClick={() => setConfirming(true)}
+          >
+            {sale + tip === 0
+              ? 'Escribe cuánto'
+              : !m && !tooMuch && !useVoid
+                ? 'Elige el motivo'
+                : `Devolver ${total} en ${methodName}`}
+          </Button>
+        )
       }
     >
       <div className="flex flex-col gap-4">
@@ -676,7 +750,7 @@ export function RefundPanel({
         )}
         {sale > 0 && !tooMuch && !useVoid && (
           <p className="rounded-xl bg-progress-soft p-3 text-progress-text">
-            {`Lo devuelto de la venta (${pesos(sale)}) vuelve a quedar por cobrar: anula o descuenta lo que se devolvió para cerrar la cuenta.`}
+            {`Lo devuelto de la venta (${pesos(sale)}) vuelve a quedar por cobrar. Después, cóbralo o descuéntalo para cerrar la cuenta.`}
           </p>
         )}
         <Reason

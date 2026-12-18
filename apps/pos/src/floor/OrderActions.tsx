@@ -19,6 +19,10 @@ import { fieldClass } from './SignIn'
 // needs a permission the waiter lacks is authorized by the cashier with their PIN on the same
 // phone (ADR-008).
 
+/** «Mesa 5» → «la mesa 5»; «Para llevar #12» stays as is (it has no article of its own). */
+export const theTable = (label: string) =>
+  /^mesa\b/i.test(label.trim()) ? `la ${label.trim().toLowerCase()}` : label.trim()
+
 const NO_CONNECTION =
   'Hace falta conexión con la caja: el PIN se comprueba allá. Revisa el Wi-Fi e intenta de nuevo.'
 
@@ -619,7 +623,7 @@ export function CancelPanel({
   return (
     <SidePanel
       opened
-      title={`Cancelar el pedido de la ${table.toLowerCase()}`}
+      title={`Cancelar el pedido de ${theTable(table)}`}
       onClose={onClose}
       footer={
         <div className="flex flex-col gap-2">
@@ -851,7 +855,7 @@ export function JoinOrdersPanel({
                   className="self-start"
                   onClick={() => onSeeDiscounts(o.orderId)}
                 >
-                  {`Ver los descuentos de la ${o.label.toLowerCase()}`}
+                  {`Ver los descuentos de ${theTable(o.label)}`}
                 </Button>
               )}
             </div>
@@ -1011,7 +1015,7 @@ export function WaiterPanel({
   return (
     <SidePanel
       opened
-      title={`Pasar la ${table.toLowerCase()} a otro mesero`}
+      title={`Pasar ${theTable(table)} a otro mesero`}
       onClose={onClose}
       footer={
         <div className="flex flex-col gap-2">

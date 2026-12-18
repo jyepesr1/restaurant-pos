@@ -233,6 +233,7 @@ export function reportCsv(
     ],
     [
       ['Fondo de propinas', 'Pesos'],
+      ['Saldo anterior', summary.tipPool.opening],
       ['Propinas registradas', summary.tipPool.tips],
       ['Pagadas desde la caja', summary.tipPool.paidOut],
       ['Saldo', summary.tipPool.balance],

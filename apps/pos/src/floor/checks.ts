@@ -333,6 +333,9 @@ export function byAmounts(
  * for, in one tap. Checks in seat order; what has no person stays unassigned. Null if fewer than
  * two people have something.
  */
+/** The most checks a split by products has (the «Cuentas» counter goes to 10). */
+export const MAX_GUEST_CHECKS = 10
+
 export function byGuests(
   order: OrderState,
 ): { checks: number; assigned: Map<string, number[]>; guests: number[] } | null {
@@ -342,7 +345,8 @@ export function byGuests(
   const guests = [...new Set(lines.flatMap((i) => (i.guest === null ? [] : [i.guest])))].sort(
     (a, b) => a - b,
   )
-  if (guests.length < 2) return null
+  // At most 10 checks, as by hand: 10 checks × 9 parts keeps a fraction's denominator ≤ 100.
+  if (guests.length < 2 || guests.length > MAX_GUEST_CHECKS) return null
   const assigned = new Map<string, number[]>()
   for (const i of lines) if (i.guest !== null) assigned.set(i.id, [guests.indexOf(i.guest)])
   return { checks: guests.length, assigned, guests }
@@ -496,6 +500,7 @@ const SHIFT_MONEY: ReadonlySet<string> = new Set([
   'PaymentVoided',
   'RefundRecorded',
   'CashMovementRecorded',
+  'CashMovementVoided',
 ])
 
 /**
@@ -507,7 +512,7 @@ export function pendingMoneyOf(locals: readonly LocalEvent[], shiftId: string): 
   return locals.filter((l) => {
     if (!l.own || l.status !== 'pending' || !SHIFT_MONEY.has(l.event.type)) return false
     const e = l.event
-    return e.type === 'CashMovementRecorded'
+    return e.type === 'CashMovementRecorded' || e.type === 'CashMovementVoided'
       ? e.aggregate_id === shiftId
       : 'register_shift_id' in e.data && e.data.register_shift_id === shiftId
   }).length

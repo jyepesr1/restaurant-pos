@@ -1,4 +1,10 @@
-import { businessDay, type OrderEvent, type Permission, tipPoolBalance } from '@pos/core'
+import {
+  businessDay,
+  ORDER_TOTAL_LIMIT,
+  type OrderEvent,
+  type Permission,
+  tipPoolBalance,
+} from '@pos/core'
 import { TIP_POOL_EVENT_TYPES } from '@pos/sync'
 import { SqliteStore } from '@pos/sync/sqlite'
 import type { FastifyInstance } from 'fastify'
@@ -20,6 +26,9 @@ const Session = z.strictObject({
 
 /** Who can see it: whoever charges, closes the register or records cash movements. */
 const STATUS_PERMISSIONS: Permission[] = ['record_payment', 'close_register_shift', 'cash_movement']
+
+/** Who sees the failed sign-ins: whoever closes the register or reads the reports. */
+const FAILURE_PERMISSIONS: Permission[] = ['close_register_shift', 'view_reports']
 
 const MONEY_TYPES = ['PaymentRecorded', 'PaymentVoided', 'RefundRecorded'] as const
 type MoneyType = (typeof MONEY_TYPES)[number]
@@ -51,7 +60,7 @@ export interface EarlierClose {
 export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOptions) {
   const { db, restaurantId, access, timeZone } = o
   const clock = o.clock ?? (() => new Date().toISOString())
-  const { withDevice, invalidData, who } = deviceGuards(access)
+  const { connectionOf, withDevice, invalidData, who } = deviceGuards(access)
   const store = () => new SqliteStore(db, restaurantId)
 
   /** The tip pool now: from the hub in memory, or (without it) from every stored money event. */
@@ -100,7 +109,9 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
       }
       const d = e.data
       const order = typeof e.aggregate_id === 'string' ? e.aggregate_id : ''
-      const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+      // Rejected content did not pass the schema: only whole pesos within the order limit count.
+      const num = (v: unknown) =>
+        typeof v === 'number' && Number.isSafeInteger(v) && Math.abs(v) <= ORDER_TOTAL_LIMIT ? v : 0
       let method: string | null = typeof d.method === 'string' ? d.method : null
       let amount = 0
       let tip = 0
@@ -174,10 +185,22 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
     if (!who(req, reply, body.data, STATUS_PERMISSIONS)) return reply
     const today = businessDay(clock(), timeZone, configOf(o).business_day_start)
     const shiftId = body.data.shift_id ?? null
+    // Who failed to sign in (names, emails, devices) only for whoever closes or reads reports.
+    const connection = connectionOf(req)
+    const seesFailures =
+      connection !== null &&
+      FAILURE_PERMISSIONS.some(
+        (p) =>
+          access.userWithPermission(
+            connection,
+            { sessionId: body.data.session_id, secret: body.data.secret },
+            p,
+          ).ok,
+      )
     return {
       tip_pool: tipPool(),
       held_payments: shiftId ? heldPayments(shiftId) : [],
-      sign_in_failures: access.signInFailures(today, 50),
+      sign_in_failures: seesFailures ? access.signInFailures(today, 50) : [],
       earlier_closes_today: earlierCloses(today, shiftId),
     }
   })

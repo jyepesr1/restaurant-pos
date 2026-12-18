@@ -516,6 +516,18 @@ export class RemoteActions implements RemoteSource {
           amount: event.data.amounts.reduce((a, m) => a + m.amount, 0),
         }
       }
+      case 'DiscountRemoved': {
+        // Removing gives the money back to the check: the panel reads what it was and on what.
+        const d = order.discounts[event.data.discount_id]
+        const ids = d ? Object.keys(d.amounts) : []
+        const kind = d?.rule === 'comp' ? 'la cortesía' : 'el descuento'
+        return {
+          ...base,
+          product: d?.scope === 'item' && ids[0] ? itemName(ids[0]) : null,
+          amount: d ? Object.values(d.amounts).reduce((a, b) => a + b, 0) : null,
+          detail: `Quitar ${kind}${d?.scope === 'order' ? ' de toda la cuenta' : ''}: la cuenta vuelve a cobrarlo`,
+        }
+      }
       case 'WaiterAssigned': {
         const to = this.o.access.nameOf(event.data.waiter_id)
         return { ...base, detail: to ? `Pasa a ${to}`.slice(0, 160) : null }

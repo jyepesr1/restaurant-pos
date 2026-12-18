@@ -18,6 +18,7 @@ import {
   MergeTablesPanel,
   MovePanel,
   OrderActionsPanel,
+  theTable,
   VoidPanel,
   WaiterPanel,
 } from './OrderActions'
@@ -385,15 +386,15 @@ export function OrderEntry() {
     withoutBlockingQueue(async () => {
       const status = await savedOrder()
       if (!status) throw new Error('El pedido cambió: ciérralo y ábrelo de nuevo')
-      const label = (await joinChecks(floor, catalog, status.id, sourceId)).toLowerCase()
+      const label = theTable(await joinChecks(floor, catalog, status.id, sourceId))
       setAction(null)
       // An order discount stays on what it had (DINERO.md#descuentos): it is reapplied in the check.
       if (Object.values(status.discounts).some((d) => d.scope === 'order'))
-        notify(`Juntaste la ${label}: el descuento de la cuenta no cubre lo que llegó`, undefined, {
-          label: 'Reaplicar',
+        notify(`Juntaste ${label}: el descuento de la cuenta no cubre lo que llegó`, undefined, {
+          label: 'Ver descuentos',
           run: () => navigate(`/check?order=${status.id}&discounts=1`),
         })
-      else notify(`Juntaste la ${label} con esta cuenta: la ${label} quedó libre`)
+      else notify(`Juntaste ${label} con esta cuenta: ${label} quedó libre`)
     })
 
   /**
@@ -503,7 +504,7 @@ export function OrderEntry() {
     },
     onApproved: (r) =>
       withoutBlockingQueue(async () => {
-        await floor.recordRemotelyAuthorized(r.id, r.authorizationId as string)
+        await floor.recordRemotelyAuthorizedConfirmed(r.id, r.authorizationId as string)
         setAction(null)
         notify(
           `Ahora la atiende ${staffName(d.waiterId)}: lo autorizó ${r.decidedBy ?? 'el panel'}`,

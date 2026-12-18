@@ -9,6 +9,7 @@ import {
   discountAmount,
   discountData,
   linesOutsideDiscount,
+  percentMatches,
   reapplyDiscount,
 } from './discounts'
 import type { OrderState } from './state'
@@ -270,12 +271,90 @@ describe('an order discount and what arrives later', () => {
   })
 
   it('a paid order cannot get a discount that leaves the balance negative', () => {
-    const { order, state } = withLines([40_000])
+    const { order, ids, state } = withLines([40_000])
     const paid = applyAll([event(order, 'PaymentRecorded', cashPaymentData(40_000))], state)
     const r = discountData(paid, { scope: 'order', rule: 'value', pesos: 1_000 }, newId())
-    expect(r.ok).toBe(true)
-    if (!r.ok) return
-    const applied = applyEvent(paid, event(order, 'DiscountApplied', r.data, { reason: 'X' }))
+    expect(r).toEqual({ ok: false, reason: expect.stringContaining('ya se pagó') })
+    const line = discountData(
+      paid,
+      { scope: 'item', itemId: ids[0] as string, rule: 'value', pesos: 1_000 },
+      newId(),
+    )
+    expect(line.ok).toBe(false)
+    // The reducer refuses it too, if a device sent it anyway.
+    const applied = applyEvent(
+      paid,
+      event(
+        order,
+        'DiscountApplied',
+        {
+          discount_id: newId(),
+          scope: 'order',
+          rule: 'value',
+          value: 1_000,
+          unit_count: null,
+          amounts: [{ item_id: ids[0] as string, amount: 1_000 }],
+        },
+        { reason: 'X' },
+      ),
+    )
     expect(applied.issue?.type).toBe('negative_balance')
+  })
+
+  it('reapplying when part was paid: refused before removing anything', () => {
+    // 10 % on 100.000; a table of 50.000 joins (net 140.000); 137.000 are paid. Giving the 10 %
+    // again would be 15.000 (net 135.000 < paid): refused, the original discount stays.
+    const { order, state } = withLines([100_000])
+    const discounted = give(order, state, { scope: 'order', rule: 'percent', points: 1000 })
+    const later = applyAll(
+      [
+        event(order, 'ItemAdded', itemCopy({ unit_price: 50_000 })),
+        event(order, 'PaymentRecorded', cashPaymentData(137_000)),
+      ],
+      discounted,
+    )
+    const d = Object.values(later.discounts)[0]
+    if (!d) throw new Error('missing discount')
+    expect(reapplyDiscount(later, d.id, newId())).toEqual({
+      ok: false,
+      reason: expect.stringContaining('ya se pagó'),
+    })
+  })
+
+  it('a line the largest remainder gives $0 is still covered, not «arrived later»', () => {
+    const { order, state } = withLines([10_000, 10_000])
+    const one = give(order, state, { scope: 'order', rule: 'value', pesos: 1 })
+    const d = Object.values(one.discounts)[0]
+    if (!d) throw new Error('missing discount')
+    expect(Object.values(d.amounts).sort()).toEqual([0, 1])
+    expect(linesOutsideDiscount(one, d)).toEqual([])
+  })
+})
+
+describe('percentMatches: the hub checks the amounts of a percentage', () => {
+  it('the amounts discountData gives match (half_up or half_even); others do not', () => {
+    const { ids, state } = withLines([12_950, 40_900])
+    const item = ids[0] as string
+    for (const mode of ['half_up', 'half_even'] as const) {
+      const r = discountData(
+        state,
+        { scope: 'item', itemId: item, rule: 'percent', points: 1500 },
+        newId(),
+        mode,
+      )
+      if (!r.ok) throw new Error(r.reason)
+      expect(percentMatches(state, 'item', 1500, r.data.amounts)).toBe(true)
+      const o = discountData(
+        state,
+        { scope: 'order', rule: 'percent', points: 1000 },
+        newId(),
+        mode,
+      )
+      if (!o.ok) throw new Error(o.reason)
+      expect(percentMatches(state, 'order', 1000, o.data.amounts)).toBe(true)
+    }
+    expect(percentMatches(state, 'item', 1500, [{ item_id: item, amount: 1_000 }])).toBe(false)
+    expect(percentMatches(state, 'order', 1000, [{ item_id: item, amount: 26_925 }])).toBe(false)
+    expect(percentMatches(state, 'item', 1500, [{ item_id: newId(), amount: 1 }])).toBe(false)
   })
 })

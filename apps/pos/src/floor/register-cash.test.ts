@@ -8,6 +8,7 @@ import {
   clearCountDraft,
   closedChecksOfShift,
   earlierCard,
+  earlierOfToday,
   heldPaymentText,
   loadCountDraft,
   moved,
@@ -101,20 +102,50 @@ describe('the card terminal close: providers and earlier shifts of the day', () 
       ['bold', 'redeban'],
       earlier,
     )
-    expect(r.reported).toBe(40_000)
+    // Bold closes by day (70.000 − 30.000); Redeban by batch: its 20.000 are this shift's.
+    expect(r.reported).toBe(60_000)
     expect(r.providers).toEqual([
       { provider: 'bold', reported: 40_000 },
-      { provider: 'redeban', reported: 0 },
+      { provider: 'redeban', reported: 20_000 },
     ])
   })
 
-  it('an earlier close without breakdown cannot be split: the count goes without it', () => {
+  it('an earlier close without breakdown cannot be attributed among providers: not subtracted', () => {
     const r = cardReport(
       { [providerKey('bold')]: '70.000', [providerKey('redeban')]: '20.000' },
       ['bold', 'redeban'],
       [close([card(10_000)])],
     )
-    expect(r).toEqual({ typed: 90_000, before: 10_000, reported: 80_000 })
+    expect(r).toEqual({
+      typed: 90_000,
+      before: 0,
+      reported: 90_000,
+      providers: [
+        { provider: 'bold', reported: 70_000 },
+        { provider: 'redeban', reported: 20_000 },
+      ],
+    })
+  })
+
+  it('a batch close (Redeban) is the shift as typed: nothing is subtracted', () => {
+    expect(cardReport({ c: '70.000' }, ['redeban'], [close([card(50_000)])], 'c')).toEqual({
+      typed: 70_000,
+      before: 0,
+      reported: 70_000,
+    })
+  })
+
+  it('what goes after a decimal comma is not pesos', () => {
+    expect(cardReport({ c: '125.000,00' }, ['bold'], [], 'c').reported).toBe(125_000)
+  })
+
+  it('only the closes of the same calendar date share the Bold day', () => {
+    const at = (closed_at: string) => ({ ...close([card(1)]), closed_at })
+    const list = [at('2026-12-18T22:00:00.000Z'), at('2026-12-19T04:30:00.000Z')]
+    // Both closes are of the 18th in Bogotá (5:00 p. m. and 11:30 p. m.). At 1:30 a. m. of the 19th
+    // (06:30Z) Bold's day is new: nothing is subtracted; at 8:00 p. m. of the 18th, both are.
+    expect(earlierOfToday(list, '2026-12-19T06:30:00.000Z')).toEqual([])
+    expect(earlierOfToday(list, '2026-12-19T01:00:00.000Z')).toHaveLength(2)
   })
 
   it('the card is entered when every provider field has something (empty is not 0)', () => {
@@ -250,7 +281,7 @@ describe('held payments in words', () => {
 
   it('says what it is, the method, the money with tip and why', () => {
     expect(heldPaymentText(held({}), pesos)).toBe(
-      'Pago · Efectivo · $42.000 · en cuarentena, por revisar (el equipo fue retirado)',
+      'Pago · Efectivo · $42.000 · en revisión (el equipo fue retirado)',
     )
     expect(
       heldPaymentText(

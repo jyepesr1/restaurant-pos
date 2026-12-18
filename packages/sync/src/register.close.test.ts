@@ -1521,6 +1521,38 @@ describe('withdrawals, voided movements, drawer and tip pool on the hub', () => 
     expect(t.status.hub.tipPool()).toBe(2_000)
   })
 
+  it('a percentage discount must carry the amounts of its rule (discount_mismatch)', () => {
+    const t = charged()
+    const order = newId()
+    const line = item(12_950) as { item_id: string }
+    t.one(
+      t.register,
+      t.raw(t.register, 'OrderOpened', order, { channel: 'dine_in', table_id: null, guests: 2 }),
+    )
+    t.one(t.register, t.raw(t.register, 'ItemAdded', order, line))
+    const discount = (amount: number) =>
+      t.one(
+        t.register,
+        t.raw(
+          t.register,
+          'DiscountApplied',
+          order,
+          {
+            discount_id: newId(),
+            scope: 'item',
+            rule: 'percent',
+            value: 1500,
+            unit_count: null,
+            amounts: [{ item_id: line.item_id, amount }],
+          },
+          { reason: 'Cliente frecuente' },
+        ),
+      )
+    // 15 % of 12.950 is 1.942,5: 1.943 (half_up) or 1.942 (half_even); 6.475 is not 15 %.
+    expect(reason(discount(6_475))).toBe('discount_mismatch')
+    expect(reason(discount(1_943))).toBe('confirmed')
+  })
+
   it('the drawer without a sale needs this register open shift and is listed in the close', () => {
     const t = charged()
     expect(reason(t.drawer())).toBe('confirmed')

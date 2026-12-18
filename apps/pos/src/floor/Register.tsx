@@ -40,6 +40,7 @@ import {
   cardReport,
   clearCountDraft,
   closedChecksOfShift,
+  earlierOfToday,
   heldPaymentText,
   loadCountDraft,
   PROVIDER_NAME,
@@ -85,7 +86,7 @@ const MAX_QUANTITY = 100_000
 
 /** Why nothing of the register can be done now, and what to check. */
 export const NO_NETWORK =
-  'Sin conexión con el hub del local: no se pueden registrar movimientos ni cerrar la caja hasta que vuelva. Revisa el cable o el Wi-Fi, o que el PC de caja esté encendido.'
+  'Sin conexión con el PC de caja: no se pueden registrar movimientos ni cerrar la caja hasta que vuelva. Revisa el cable o el Wi-Fi, o que el PC de caja esté encendido.'
 
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Algo falló. Intenta de nuevo.')
 
@@ -107,9 +108,12 @@ function when(iso: string): string {
 const dayOf = (iso: string, rules: CheckoutRules | null) =>
   businessDay(iso, rules?.timeZone ?? 'America/Bogota', rules?.businessDayStart ?? '06:00')
 
-/** A value that can be negative (a method with only refunds): «-5.000» → -5000. */
+/**
+ * A value that can be negative (a method with only refunds): «-5.000» → -5000. What goes after a
+ * decimal comma («125.000,00» copied from the terminal) is not pesos.
+ */
 export const withSign = (text: string) =>
-  (text.trim().startsWith('-') ? -1 : 1) * digitsOnly(text) || 0
+  (text.trim().startsWith('-') ? -1 : 1) * digitsOnly(text.split(',')[0] ?? '') || 0
 
 /** «Mesa 4», «Mesa 5 + 6», «Para llevar». */
 function orderLabel(catalog: Catalog | null, tableId: string | null, merged: string[]) {
@@ -130,8 +134,8 @@ export interface ShiftCloseMethod {
   /** Its name in the result. */
   name: string
   /**
-   * The card with card terminals of several providers: one field per provider (each delivers its
-   * own close), which add up to the card.
+   * The providers of the card terminals: with several, one field per provider (each delivers its
+   * own close), which add up to the card; with one, it says whether its close is of the day.
    */
   providers?: CardProvider[]
 }
@@ -177,7 +181,7 @@ export function shiftCloseMethods(
       customMethodId,
       name,
       label: method === 'card' ? card : `Llegó por ${name}`,
-      ...(method === 'card' && providers.length > 1 ? { providers } : {}),
+      ...(method === 'card' && providers.length > 0 ? { providers } : {}),
     })
   }
   for (const m of rules?.paymentMethods ?? []) add(m, null)
@@ -206,7 +210,13 @@ export function Register() {
   // This device's last close, to show how it ended.
   const [closed, setClosed] = useState<ShiftReconciliation | null>(null)
   // The tip pool, held payments, failed sign-ins and earlier closes of today, from the hub.
-  const [status, setStatus] = useState<RegisterStatus | null>(null)
+  // Keyed by shift: another shift's status is never used. `failed` when the hub did not answer.
+  const [statusOf, setStatusOf] = useState<{
+    shiftId: string | null
+    status: RegisterStatus | null
+    failed: boolean
+  } | null>(null)
+  const [statusTry, setStatusTry] = useState(0)
   const [closedChecks, setClosedChecks] = useState<ClosedCheck[]>([])
   // Which shift's draft is loaded: until then nothing is saved over it.
   const [draftOf, setDraftOf] = useState<string | null>(null)
@@ -216,6 +226,12 @@ export function Register() {
   const permissions = session?.permissions ?? []
   const asksStatus = STATUS_PERMISSIONS.some((p) => permissions.includes(p))
   const movementCount = view?.reconciliation?.movements.length ?? 0
+  // A void changes the pool (a voided tip payout goes back to it): it also rereads the status.
+  const voidedCount = view?.reconciliation?.movements.filter((m) => m.voided).length ?? 0
+  const status = statusOf?.shiftId === shiftId ? statusOf.status : null
+  // The close needs the status read for this shift (held payments, the day's earlier card closes).
+  const statusReady = !asksStatus || (statusOf?.shiftId === shiftId && !statusOf.failed)
+  const statusFailed = asksStatus && statusOf?.shiftId === shiftId && statusOf.failed
 
   // The count draft of this shift, once the shift is known.
   useEffect(() => {
@@ -229,18 +245,18 @@ export function Register() {
     if (shiftId && draftOf === shiftId) saveCountDraft(shiftId, { quantities, reports })
   }, [shiftId, draftOf, quantities, reports])
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reread after a movement and on closing
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reread after a movement, a void, on closing and on «Reintentar»
   useEffect(() => {
     if (!online || !asksStatus) return
     let current = true
     floor
       .registerStatus(shiftId)
-      .then((s) => current && setStatus(s))
-      .catch(() => current && setStatus(null))
+      .then((s) => current && setStatusOf({ shiftId, status: s, failed: false }))
+      .catch(() => current && setStatusOf({ shiftId, status: null, failed: true }))
     return () => {
       current = false
     }
-  }, [online, asksStatus, shiftId, movementCount, closing])
+  }, [online, asksStatus, shiftId, movementCount, voidedCount, closing, statusTry])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `changes` signals a reread is needed
   useEffect(() => {
@@ -338,8 +354,11 @@ export function Register() {
             noNetwork={noNetwork}
             online={online}
             pendingMoney={view.pendingMoney}
+            statusReady={statusReady}
+            statusFailed={statusFailed}
+            onRetryStatus={() => setStatusTry((n) => n + 1)}
             held={status?.held_payments ?? []}
-            earlier={status?.earlier_closes_today ?? []}
+            earlier={earlierOfToday(status?.earlier_closes_today ?? [], new Date().toISOString())}
             onBack={() => setClosing(false)}
             onClose={(c) => {
               setClosing(false)
@@ -470,7 +489,8 @@ export function Register() {
                 act(async () => {
                   await floor.recordConfirmed('CashDrawerOpened', shift.id, {}, { reason })
                   setOpeningDrawer(false)
-                  notify('Cajón abierto')
+                  // Saved; the drawer opens through the printer, which may not answer.
+                  notify('Se mandó a abrir el cajón. Si no abre, revisa la impresora.')
                 })
               }
             />
@@ -579,7 +599,9 @@ export function ClosedChecks({
       aria-label="Cuentas cerradas de este turno"
     >
       <h2 className="mb-1 font-semibold">Cuentas cerradas de este turno</h2>
-      <p className="mb-2 text-sm text-muted">Para corregir una, ábrela y reábrela.</p>
+      <p className="mb-2 text-sm text-muted">
+        Para corregir una, tócala y luego «Reabrir la cuenta».
+      </p>
       <ul className="flex flex-col gap-2">
         {list.map((c) => (
           <li key={c.orderId}>
@@ -827,7 +849,9 @@ export function MovementPanel({
             aria-labelledby="confirm-movement"
           >
             <p id="confirm-movement" className="text-lg font-semibold">
-              {`¿${isCashOut ? 'Sacar' : 'Meter'} ${pesos(amount)} del cajón?`}
+              {isCashOut
+                ? `¿Sacar ${pesos(amount)} del cajón?`
+                : `¿Poner ${pesos(amount)} en el cajón?`}
             </p>
             <div className="grid grid-cols-[2fr_3fr] gap-2">
               <Button onClick={() => setConfirming(false)}>Volver</Button>
@@ -992,7 +1016,11 @@ export function VoidMovementPanel({
       footer={
         movement && (
           <div className="grid grid-cols-2 gap-2">
-            <Button disabled={!final || taken} onClick={() => onVoid(movement, final, false)}>
+            <Button
+              variant="danger"
+              disabled={!final || taken}
+              onClick={() => onVoid(movement, final, false)}
+            >
               {taken ? 'Anulando…' : 'Anular'}
             </Button>
             <Button
@@ -1098,6 +1126,9 @@ export function Closeout({
   pendingMoney,
   held = [],
   earlier = [],
+  statusReady = true,
+  statusFailed = false,
+  onRetryStatus,
   onBack,
   onClose,
 }: {
@@ -1118,6 +1149,10 @@ export function Closeout({
   held?: readonly HeldPayment[]
   /** The day's earlier register closes: the card terminal close is of the whole day. */
   earlier?: readonly EarlierClose[]
+  /** Whether the status above was read for this shift: the count is not saved without it. */
+  statusReady?: boolean
+  statusFailed?: boolean
+  onRetryStatus?: () => void
   onBack: () => void
   onClose: (reconciliation: ShiftReconciliation) => void
 }) {
@@ -1150,7 +1185,12 @@ export function Closeout({
     m.method === 'card'
       ? cardEntered(reports, m.providers ?? [], m.key)
       : (reports[m.key] ?? '').trim().length > 0
-  const notEntered = methods.filter((m) => withCharges.has(m.key) && !entered(m))
+  // The card also when earlier shifts of today reported it: empty would subtract them from $0.
+  const subtractsEarlier = (m: ShiftCloseMethod) =>
+    m.method === 'card' && cardReport({}, m.providers ?? [], earlier, m.key).before !== 0
+  const notEntered = methods.filter(
+    (m) => (withCharges.has(m.key) || subtractsEarlier(m)) && !entered(m),
+  )
   // The fields in the order Enter goes through them: the card, one per provider if several.
   const fieldOrder = methods.flatMap((m) =>
     m.method === 'card' && (m.providers?.length ?? 0) > 1
@@ -1400,7 +1440,7 @@ export function Closeout({
                         onChange={(e) =>
                           onReportsChange({
                             ...reports,
-                            [key]: e.target.value.replace(/[^\d.-]/g, '').slice(0, 13),
+                            [key]: e.target.value.replace(/[^\d.,-]/g, '').slice(0, 16),
                           })
                         }
                         onKeyDown={(e) => {
@@ -1432,7 +1472,7 @@ export function Closeout({
                     )}
                     {ofDay && (
                       <p className="figures text-sm text-muted">
-                        {`El cierre del datáfono es de todo el día. Cierre del día: ${pesos(card.typed)} − turnos anteriores de hoy ${pesos(card.before)} = este turno ${pesos(card.reported)}`}
+                        {`Este turno: ${pesos(card.reported)} (el datáfono dice ${pesos(card.typed)} del día, menos ${pesos(card.before)} de turnos anteriores).`}
                       </p>
                     )}
                   </div>
@@ -1447,11 +1487,32 @@ export function Closeout({
           )}
           {noNetwork}
           {online && pendingMoney > 0 && <WaitingForHub pending={pendingMoney} />}
+          {online && !statusReady && !statusFailed && (
+            <p role="status" className="text-sm text-muted">
+              Leyendo el estado de la caja en el PC de caja…
+            </p>
+          )}
+          {online && statusFailed && (
+            <div
+              role="alert"
+              className="flex flex-col gap-2 rounded-xl bg-alert-soft p-3 text-alert-text"
+            >
+              <p>
+                No se pudo leer el estado de la caja (pagos en revisión y cierres anteriores de
+                hoy): sin eso no se guarda el conteo.
+              </p>
+              {onRetryStatus && (
+                <Button className="self-start" onClick={onRetryStatus}>
+                  Reintentar
+                </Button>
+              )}
+            </div>
+          )}
           <Button
             ref={save}
             variant="main"
             large
-            disabled={taken || !online || notEntered.length > 0 || pendingMoney > 0}
+            disabled={taken || !online || notEntered.length > 0 || pendingMoney > 0 || !statusReady}
             onClick={saveCount}
           >
             {taken ? 'Guardando…' : 'Guardar el conteo'}
@@ -1760,8 +1821,8 @@ export function OrphanVoids({ list }: { list: ShiftReconciliation['orphanVoids']
   return (
     <p role="alert" className="rounded-xl bg-alert-soft p-3 text-alert-text">
       {list.length === 1
-        ? 'Hay una anulación de pago sin su pago: no se pudo restar. Revisa con el dueño.'
-        : `Hay ${list.length} anulaciones de pago sin su pago: no se pudieron restar. Revisa con el dueño.`}
+        ? 'Hay una anulación de pago que no tiene su pago en este turno: no se restó. Explícalo en la justificación y avisa al dueño.'
+        : `Hay ${list.length} anulaciones de pago que no tienen su pago en este turno: no se restaron. Explícalo en la justificación y avisa al dueño.`}
     </p>
   )
 }

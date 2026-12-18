@@ -2,7 +2,7 @@ import type { NewEvent } from '../events/order'
 import type { RoundingMode } from '../money/arithmetic'
 import { allocateOrderDiscount, comp, percent } from '../money/discounts'
 import type { OrderDiscount, OrderItem, OrderState } from './state'
-import { itemTotals, pricePerUnit } from './totals'
+import { itemTotals, orderTotals, pricePerUnit } from './totals'
 
 // Discounts and comps as the app gives them (docs/DINERO.md#descuentos): the amounts are computed
 // here, once, and travel already fixed in `DiscountApplied`; the reducer only checks that no line
@@ -45,6 +45,29 @@ export const netAfterLine = (order: OrderState, item: OrderItem) =>
   standingGross(item) - lineDiscounts(order, item.id)
 
 const fail = (reason: string): DiscountResult => ({ ok: false, reason })
+
+/** What was already paid stays paid: a discount cannot take more than what is left to charge. */
+const PAID = 'El descuento es mayor que lo que falta por cobrar: ya se pagó parte de la cuenta'
+
+/**
+ * Whether the amounts of a percentage discount are those of its rule on this order (the hub checks
+ * what a device computed). One peso of tolerance: the rounding mode is the restaurant's.
+ */
+export function percentMatches(
+  order: OrderState,
+  scope: 'item' | 'order',
+  points: number,
+  amounts: readonly { item_id: string; amount: number }[],
+): boolean {
+  const total = amounts.reduce((a, m) => a + m.amount, 0)
+  let base: number
+  if (scope === 'item') {
+    const item = order.items[amounts[0]?.item_id ?? '']
+    if (!item) return false
+    base = standingGross(item)
+  } else base = standing(order).reduce((a, i) => a + Math.max(0, netAfterLine(order, i)), 0)
+  return Math.abs(total - percent(base, points, 'half_up')) <= 1
+}
 
 /**
  * The `DiscountApplied` data for that choice on this order, with every amount already in pesos
@@ -98,6 +121,7 @@ export function discountData(
     }
     if (amount === 0) return fail('El descuento da $0: revisa el valor')
     if (amount > left) return fail('El descuento deja el producto por debajo de $0')
+    if (amount > orderTotals(order).balance) return fail(PAID)
     return {
       ok: true,
       data: {
@@ -127,9 +151,13 @@ export function discountData(
   const leftover = lines.map((i) => Math.max(0, itemTotals(order, i).net))
   const parts = allocateOrderDiscount(total, leftover)
   if (!parts) return fail('El descuento es mayor que lo que queda por cobrar de los productos')
+  if (total > orderTotals(order).balance) return fail(PAID)
+  // Every line with something left is covered, even if the largest remainder gave it $0: so it is
+  // not taken for one that arrived later (`linesOutsideDiscount`).
   const amounts = lines
-    .map((i, k) => ({ item_id: i.id, amount: parts[k] ?? 0 }))
-    .filter((m) => m.amount > 0)
+    .map((i, k) => ({ item_id: i.id, amount: parts[k] ?? 0, left: leftover[k] ?? 0 }))
+    .filter((m) => m.left > 0)
+    .map(({ item_id, amount }) => ({ item_id, amount }))
   if (amounts.length === 0) return fail('No queda nada que descontar')
   return {
     ok: true,

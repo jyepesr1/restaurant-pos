@@ -9,6 +9,7 @@ import {
   type OrderEvent,
   type OrderState,
   otherMethodsReconciliation,
+  percentMatches,
   rebuild,
   type ShiftReconciliation,
   shiftReconciliation,
@@ -638,11 +639,13 @@ export class HubSync {
         this.config.checkoutRules?.().varianceThreshold ?? REGISTER_VARIANCE_THRESHOLD
       const large = (d: number) => isLargeVariance(d, threshold)
       // Money of the shift the hub did not apply (task 1.7b) also asks for a justification: the
-      // cashier says what happened with it (DINERO.md#caja).
+      // cashier says what happened with it (DINERO.md#caja). So does a payment void without its
+      // payment, which subtracted nothing.
       if (
         (large(event.data.variance) ||
           others.some((o) => large(o.variance)) ||
-          reconciliation.unapplied.length > 0) &&
+          reconciliation.unapplied.length > 0 ||
+          reconciliation.orphanVoids.length > 0) &&
         !event.data.justification
       )
         return 'missing_justification'
@@ -772,6 +775,13 @@ export class HubSync {
     // 6. Apply to each order and decide. A product event (sold out) does not touch orders.
     const isOrder = event.aggregate_type === 'order'
     const before = isOrder ? aggregates.map((orderId) => this.order(orderId)) : []
+    // A percentage discount travels with its amounts: they must be those of its rule on the order
+    // as the hub has it (DINERO.md#descuentos). The reducer reads them as they come.
+    if (event.type === 'DiscountApplied' && event.data.rule === 'percent') {
+      const order = before[0]
+      if (order && !percentMatches(order, event.data.scope, event.data.value, event.data.amounts))
+        return this.reject(connection, data, 'discount_mismatch', receivedAt)
+    }
     const results = before.map((order) => applyEvent(order, candidate))
     const issue = results.find((r) => r.issue && r.issue.type !== 'items_omitted')?.issue
     // Up to date: there is nothing from other devices in those orders that it did not know about.

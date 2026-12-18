@@ -165,7 +165,10 @@ export function zReportLines(z: ZReport, format: { columns: number; page: CodePa
       ...title('Fondo de propinas'),
       ...row('Saldo anterior', pesos(t.opening)),
       ...row('Propinas', pesos(t.tips)),
-      ...row('Pagadas', pesos(t.paidOut === 0 ? 0 : -t.paidOut)),
+      // Negative: only voids of payouts from other days, which return to the pool.
+      ...(t.paidOut < 0
+        ? row('Pagos anulados', `+${pesos(-t.paidOut)}`)
+        : row('Pagadas', pesos(t.paidOut === 0 ? 0 : -t.paidOut))),
       ...row('Saldo', pesos(t.balance), { bold: true }),
     )
   }

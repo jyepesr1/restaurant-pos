@@ -273,7 +273,7 @@ describe('the close: what stays apart, and the card terminal close', () => {
     const t = text(closeout({ held: [held] }))
     expect(t).toContain('Pagos retenidos por el PC de caja')
     expect(t).toContain('no van en «Debería haber»')
-    expect(t).toContain('Pago · Efectivo · $40.000 · en cuarentena, por revisar')
+    expect(t).toContain('Pago · Efectivo · $40.000 · en revisión')
   })
 
   it('a payment void without its payment is warned about', () => {
@@ -285,7 +285,7 @@ describe('the close: what stays apart, and the card terminal close', () => {
       }),
     )
     expect(t).toContain(
-      'Hay una anulación de pago sin su pago: no se pudo restar. Revisa con el dueño.',
+      'Hay una anulación de pago que no tiene su pago en este turno: no se restó.',
     )
   })
 
@@ -307,7 +307,7 @@ describe('the close: what stays apart, and the card terminal close', () => {
     })
     expect(text(html)).toContain('Cierre de Bold (total con propinas), del día')
     expect(text(html)).toContain(
-      'Cierre del día: $200.000 − turnos anteriores de hoy $80.000 = este turno $120.000',
+      'Este turno: $120.000 (el datáfono dice $200.000 del día, menos $80.000 de turnos anteriores).',
     )
   })
 

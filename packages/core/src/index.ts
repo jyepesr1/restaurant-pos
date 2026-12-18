@@ -83,6 +83,7 @@ export {
   discountData,
   linesOutsideDiscount,
   netAfterLine,
+  percentMatches,
   reapplyDiscount,
   standingGross,
   withoutDiscount,

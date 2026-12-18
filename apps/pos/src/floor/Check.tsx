@@ -331,7 +331,7 @@ export function Check() {
         reason: c.reason,
       }),
     onApproved: async (r) => {
-      await floor.recordRemotelyAuthorized(r.id, r.authorizationId as string)
+      await floor.recordRemotelyAuthorizedConfirmed(r.id, r.authorizationId as string)
       setDiscounting(null)
       notify(`Descuento dado: lo autorizó ${r.decidedBy ?? 'el panel'}`)
     },
@@ -361,7 +361,7 @@ export function Check() {
           { reason: r.reason },
         ),
       onApproved: async (x) => {
-        await floor.recordRemotelyAuthorized(x.id, x.authorizationId as string)
+        await floor.recordRemotelyAuthorizedConfirmed(x.id, x.authorizationId as string)
         setRemoving(null)
         notify(`Descuento quitado: lo autorizó ${x.decidedBy ?? 'el panel'}`)
       },
@@ -384,9 +384,34 @@ export function Check() {
         { discount_id: d.id },
         { reason: 'Reaplicar sobre todo' },
       )
-      await floor.recordConfirmed('DiscountApplied', order.id, r.data, {
-        reason: d.reason ?? 'Reaplicado sobre todo',
-      })
+      try {
+        await floor.recordConfirmed('DiscountApplied', order.id, r.data, {
+          reason: d.reason ?? 'Reaplicado sobre todo',
+        })
+      } catch (e) {
+        // The new one was refused (the order changed in between): the original is given back as
+        // it was, so the customer never loses the discount.
+        await floor
+          .recordConfirmed(
+            'DiscountApplied',
+            order.id,
+            {
+              discount_id: newId(),
+              scope: d.scope,
+              rule: d.rule,
+              value: d.value,
+              unit_count: null,
+              amounts: Object.entries(d.amounts).map(([item_id, amount]) => ({ item_id, amount })),
+            },
+            { reason: d.reason ?? 'Reaplicar sobre todo' },
+          )
+          .catch(() => {
+            throw new Error(
+              'No se pudo reaplicar y el descuento quedó quitado: dalo otra vez con «Descuento o cortesía».',
+            )
+          })
+        throw new Error(`No se pudo reaplicar; el descuento sigue como estaba. ${message(e)}`)
+      }
       notify(`Descuento reaplicado: ${pesos(r.data.amounts.reduce((a, m) => a + m.amount, 0))}`)
     })
 
@@ -427,11 +452,11 @@ export function Check() {
   const noCheckout = !canCharge
     ? null
     : !online
-      ? 'Sin conexión con el hub: para cobrar hace falta la red. Revisa el cable o el Wi-Fi.'
+      ? 'Sin conexión con el PC de caja: para cobrar hace falta la red. Revisa el cable o el Wi-Fi.'
       : !shift
         ? 'La caja está cerrada: ábrela con la base para empezar a cobrar.'
         : shift.pendingConfirmation
-          ? 'La caja se está abriendo: espera a que el hub lo confirme.'
+          ? 'La caja se está abriendo: espera a que el PC de caja lo confirme.'
           : null
   const openCheckout = (c: Charging) => {
     if (!noCheckout) setCharging(c)
@@ -567,7 +592,7 @@ export function Check() {
                     : 'Propina (voluntaria)'}
                   <Button
                     variant="ghost"
-                    className="min-h-10! px-2! text-sm"
+                    className="px-2! text-sm"
                     onClick={() => setEditingTip((v) => !v)}
                   >
                     Cambiar
@@ -633,6 +658,7 @@ export function Check() {
             order={order}
             lines={lines}
             canChange={canDiscount}
+            canReapply={permissions.includes('apply_discount')}
             online={online}
             taken={taken}
             onRemove={setRemoving}
@@ -664,7 +690,9 @@ export function Check() {
                               Anular
                             </Button>
                           )}
-                          {refundable(p).sale + refundable(p).tip > 0 && (
+                          {/* A split check's payment is voided, not refunded: the split cannot
+                              be undone with payments and nothing else could charge it again. */}
+                          {refundable(p).sale + refundable(p).tip > 0 && !p.checkId && (
                             <Button
                               variant="ghost"
                               onClick={() => setRefunding({ paymentId: p.id, refundId: newId() })}
@@ -681,6 +709,11 @@ export function Check() {
               {isClosed && canVoidPayment && (
                 <p className="mt-2 text-sm text-muted">
                   Para anular un pago o devolver dinero, primero reabre la cuenta.
+                </p>
+              )}
+              {!isClosed && canVoidPayment && shift && !online && (
+                <p className="mt-2 text-sm text-muted">
+                  Sin conexión: para anular o devolver hace falta el PC de caja.
                 </p>
               )}
               {lastChange !== null && lastChange > 0 && (
@@ -717,7 +750,8 @@ export function Check() {
                 </Button>
               ) : (
                 <p className="text-sm">
-                  Para corregirla, quien tenga el permiso «Reabrir una cuenta» la reabre en caja.
+                  Para corregirla, quien tenga el permiso «Reabrir una cuenta cerrada» la reabre en
+                  caja.
                 </p>
               )}
             </div>
@@ -882,7 +916,8 @@ export function Check() {
                         )}
                         <p className="text-sm text-muted">
                           Toca en cada producto quién lo paga. Si lo tocan dos o más, se reparte
-                          entre ellos; con «Partes» uno paga más (2 de 3 partes de la botella).
+                          entre ellos; con el − y el + de cada cuenta, uno paga más partes (2 de 3
+                          partes de la botella).
                         </p>
                       </>
                     ) : (
@@ -949,6 +984,7 @@ export function Check() {
           lines={lines}
           permissions={permissions}
           online={online}
+          roundingMode={rules.roundingMode}
           initialItemId={discounting.itemId}
           onClose={() => setDiscounting(null)}
           onApply={applyDiscount}
@@ -1198,7 +1234,7 @@ function AmountsEditor({
             onChange(amounts.map((x, j) => (j === last ? x + balance - total : x)))
           }}
         >
-          {`Lo que falta (${pesos(balance - total)}) a la última`}
+          {`Lo que falta (${pesos(balance - total)}) en la última cuenta`}
         </Button>
       )}
     </div>
@@ -1266,7 +1302,7 @@ function VoidPaymentPanel({
           disabled={!final || taken}
           onClick={() => paymentId && final && onVoid(paymentId, final)}
         >
-          Anular el pago
+          {taken ? 'Anulando…' : final ? 'Anular el pago' : 'Elige el motivo'}
         </Button>
       }
     >

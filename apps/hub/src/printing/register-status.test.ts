@@ -131,6 +131,31 @@ describe('POST /api/register/status', () => {
     expect((await w.status(w.register, {})).json().held_payments).toEqual([])
   })
 
+  it('a held payment with amounts that are not whole pesos shows $0, never breaks the close', async () => {
+    const w = world()
+    const bad = {
+      id: newId(),
+      type: 'PaymentRecorded',
+      aggregate_id: w.order,
+      data: { ...w.payment('nequi', 0), amount: 1.5, tip: 1e300 },
+    }
+    w.t.db
+      .prepare(
+        `INSERT INTO quarantined_events (restaurant_id, event_id, device_id, reason, content, received_at)
+         VALUES (?, ?, ?, 'revoked_device', ?, ?)`,
+      )
+      .run(
+        w.t.restaurantId,
+        bad.id,
+        w.register.connection.deviceId,
+        JSON.stringify(bad),
+        w.t.clock(),
+      )
+    expect((await w.status()).json().held_payments).toEqual([
+      expect.objectContaining({ event_id: bad.id, amount: 0, tip: 0 }),
+    ])
+  })
+
   it('the failed sign-ins of the day on this PC', async () => {
     const w = world()
     const { connection } = w.t.pair('waiter', 'Celular 3')

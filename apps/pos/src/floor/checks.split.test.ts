@@ -127,6 +127,12 @@ describe('byGuests: «Usar las personas del pedido»', () => {
     expect(r.unassigned).toBe(5_000)
   })
 
+  it('more than 10 people: not offered (a fraction would go past 100 parts)', () => {
+    const many = Array.from({ length: 11 }, (_, k) => ({ price: 1_000, guest: k + 1 }))
+    expect(byGuests(orderWith(many).status)).toBeNull()
+    expect(byGuests(orderWith(many.slice(0, 10)).status)?.checks).toBe(10)
+  })
+
   it('with fewer than two people there is nothing to split by them', () => {
     expect(
       byGuests(

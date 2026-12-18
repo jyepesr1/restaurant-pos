@@ -67,15 +67,43 @@ export function earlierCard(earlier: readonly EarlierClose[]): {
 
 /** A value that can be negative (a method with only refunds): «-5.000» → -5000. */
 const signedOf = (text: string) => {
-  const digits = Number(text.replace(/\D/g, '') || 0)
+  // «125.000,00» copied from the terminal: what goes after the comma is not pesos.
+  const digits = Number(text.split(',')[0]?.replace(/\D/g, '') || 0)
   return (text.trim().startsWith('-') ? -1 : 1) * digits || 0
 }
 
 /**
- * What this shift reports of the card: the terminal close is of the whole day (Bold, Redeban), so
- * what the day's earlier shifts already reported is subtracted. With several providers, one field
- * per provider; the breakdown goes in the count only if it adds up to what is reported (an earlier
- * close without breakdown cannot be split, then it goes without it).
+ * The providers whose close is of the whole calendar day (Bold: its app shows the day's total):
+ * the day's earlier closes are subtracted. The others close by batch (Redeban, Credibanco: each
+ * «cierre de lote» is only what came since the previous one), so what is typed is the shift's.
+ * (validate) with the owner and each provider: it is the assumption of the split.
+ */
+export const DAY_CLOSE_PROVIDERS: ReadonlySet<string> = new Set(['bold'])
+
+/** «2026-12-18» in that time zone: the calendar date, not the business day. */
+const calendarDate = (iso: string, timeZone: string) =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(iso))
+
+/**
+ * The earlier closes that share today's provider close: those of the same calendar date (a shift
+ * that goes past midnight starts a new Bold day, whatever the business day says).
+ */
+export const earlierOfToday = (
+  earlier: readonly EarlierClose[],
+  now: string,
+  timeZone = 'America/Bogota',
+) => earlier.filter((c) => calendarDate(c.closed_at, timeZone) === calendarDate(now, timeZone))
+
+/**
+ * What this shift reports of the card. A provider with a day close (Bold) subtracts what the day's
+ * earlier shifts already reported of it; a batch close (Redeban) is the shift's as typed. With
+ * several providers, one field each and the breakdown goes in the count (it always adds up). An
+ * earlier close without breakdown is attributed only when there is a single provider.
  */
 export function cardReport(
   reports: Record<string, string>,
@@ -83,9 +111,9 @@ export function cardReport(
   earlier: readonly EarlierClose[],
   cardKey = 'card',
 ): {
-  /** What the closes typed say (the whole day). */
+  /** What the closes typed say (the whole day, for a day close). */
   typed: number
-  /** What earlier shifts of today reported. */
+  /** What earlier shifts of today reported, subtracted. */
   before: number
   reported: number
   providers?: { provider: CardProvider; reported: number }[]
@@ -93,23 +121,21 @@ export function cardReport(
   const prior = earlierCard(earlier)
   if (providers.length <= 1) {
     const typed = signedOf(reports[cardKey] ?? '')
-    return { typed, before: prior.total, reported: typed - prior.total }
+    // Without card terminals configured, the close is taken as of the day (as Bold's).
+    const p = providers[0]
+    const before = p === undefined || DAY_CLOSE_PROVIDERS.has(p) ? prior.total : 0
+    return { typed, before, reported: typed - before }
   }
   const lines = providers.map((p) => {
     const typed = signedOf(reports[providerKey(p)] ?? '')
-    return { provider: p, typed, reported: typed - (prior.byProvider[p] ?? 0) }
+    const before = DAY_CLOSE_PROVIDERS.has(p) ? (prior.byProvider[p] ?? 0) : 0
+    return { provider: p, typed, before, reported: typed - before }
   })
-  const typed = lines.reduce((a, l) => a + l.typed, 0)
-  const reported = typed - prior.total
-  // What earlier shifts reported of a provider no longer configured, or without breakdown.
-  const split = lines.reduce((a, l) => a + l.reported, 0) === reported
   return {
-    typed,
-    before: prior.total,
-    reported,
-    ...(split
-      ? { providers: lines.map((l) => ({ provider: l.provider, reported: l.reported })) }
-      : {}),
+    typed: lines.reduce((a, l) => a + l.typed, 0),
+    before: lines.reduce((a, l) => a + l.before, 0),
+    reported: lines.reduce((a, l) => a + l.reported, 0),
+    providers: lines.map((l) => ({ provider: l.provider, reported: l.reported })),
   }
 }
 
@@ -258,11 +284,11 @@ const HELD_REASON: Record<string, string> = {
   method_not_enabled: 'el medio no estaba habilitado',
 }
 
-/** «Pago · Efectivo · $40.000 · en cuarentena, por revisar (el equipo fue retirado)». */
+/** «Pago · Efectivo · $40.000 · en revisión (el equipo fue retirado)». */
 export function heldPaymentText(h: HeldPayment, pesos: (n: number) => string): string {
   const method =
     h.method && h.method in METHOD_NAME ? METHOD_NAME[h.method as PaymentMethod] : h.method
-  const state = h.kind === 'quarantined' ? 'en cuarentena, por revisar' : 'rechazado'
+  const state = h.kind === 'quarantined' ? 'en revisión' : 'rechazado'
   const why = HELD_REASON[h.reason]
   return [HELD_TYPE[h.type], method, pesos(h.amount + h.tip), `${state}${why ? ` (${why})` : ''}`]
     .filter(Boolean)

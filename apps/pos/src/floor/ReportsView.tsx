@@ -481,13 +481,18 @@ export function ReportContent({
 
         <Card title="Fondo de propinas">
           <Rows>
+            <Row name="Saldo anterior" value={pesos(summary.tipPool.opening)} />
             <Row name="Propinas cobradas" value={pesos(summary.tipPool.tips)} />
-            <Row name="Pagadas desde la caja" value={minus(summary.tipPool.paidOut)} />
-            <Row name="Saldo del período" value={pesos(summary.tipPool.balance)} main />
+            {summary.tipPool.paidOut < 0 ? (
+              <Row name="Pagos anulados" value={`+${pesos(-summary.tipPool.paidOut)}`} />
+            ) : (
+              <Row name="Pagadas desde la caja" value={minus(summary.tipPool.paidOut)} />
+            )}
+            <Row name="Saldo al final del período" value={pesos(summary.tipPool.balance)} main />
           </Rows>
           <Note>
-            Entra la propina de cada pago cobrado en el período y sale lo que se entregó al equipo
-            desde la caja.
+            El saldo viene de los días anteriores: entra la propina de cada pago cobrado y sale lo
+            que se entregó al equipo desde la caja.
           </Note>
         </Card>
       </div>
