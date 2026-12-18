@@ -291,7 +291,17 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
         const data = z.strictObject({ hub_id: z.string().length(26) }).safeParse(body)
         if (!data.success) return error(400, 'invalid_data', 'Falta el hub')
         const place = await cloud.placeOf(data.data.hub_id)
-        if (!(await cloud.revokeHub(data.data.hub_id)) || !place)
+        const revoked = await cloud.revokeHub(data.data.hub_id, ({ sessionIds, room }) =>
+          // The panel sessions it ended close their sockets now, not at the hourly check; and the
+          // rest of the location's panels read again (what is live changed, D1). Task 1.11c-3.
+          tellLive(environment, 'revoked', (live) =>
+            Promise.all([
+              ...sessionIds.map((id) => live.closeSession(room, id)),
+              live.notify(room, 'snapshot'),
+            ]),
+          ),
+        )
+        if (!revoked || !place)
           return error(404, 'no_hub', 'Ese hub no existe o ya estaba revocado')
         // Its open channel closes now: a revoked PC receives no more actions (ADR-020).
         tellChannel(environment, 'revoke', (channels) =>
@@ -341,6 +351,12 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
             'other_restaurant',
             'Ese código es de otro restaurante. Pide uno para este restaurante.',
           )
+        if (r.reason === 'location_has_hub')
+          return error(
+            409,
+            'location_has_hub',
+            'Esta sede ya tiene otro PC de caja conectado. Para cambiar de PC, instala el nuevo con la cuenta de Faro: reemplaza al anterior.',
+          )
         return error(409, 'hub_already_registered', 'Este PC de caja ya está registrado')
       }
       return json(201, { credential: r.credential, restaurant_id: r.restaurantId })
@@ -361,6 +377,10 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
         const newHub = data.data.hub_id
         tellChannel(environment, 'replace', (channels) =>
           channels.closeOthers(roomOf(r.restaurant.id, data.data.location_id), newHub),
+        )
+        // What is live is now the new PC's (D1): the location's panels read again (task 1.11c-3).
+        tellLive(environment, 'replace', (live) =>
+          live.notify(roomOf(r.restaurant.id, data.data.location_id), 'snapshot'),
         )
         return json(201, answer)
       }

@@ -7,7 +7,7 @@ import { actionArb } from '../../../packages/core/src/testing/simulator'
 import { buildHistory, DAYS, type HistoryPlan } from '../../../packages/sync/src/testing/histories'
 import { inRestaurant } from './cloud'
 import { cloudReportData, type Scope, sequenceAt } from './reports'
-import { createWorld, type TestHub, type World } from './testing/world'
+import { createWorld, secondActiveHub, type TestHub, type World } from './testing/world'
 
 // «Up to this time last week» (the dashboard): the cut is the highest sequence the hub had
 // received by that instant, so the cloud gives what the hub gave with its first events. Also the
@@ -241,19 +241,7 @@ describe('loading errors', () => {
     }
     await upload(first, [a])
     // Another PC of the same location (re-registered without its history) that numbers from 1 again.
-    const code = await m.cloud.createCode(first.restaurantId)
-    if (!code) throw new Error('no code')
-    const again = await m.cloud.registerHub({
-      code: code.code,
-      restaurant_id: first.restaurantId,
-      hub_id: newId(),
-      location_id: first.hub.locationId,
-      name: 'Otra caja',
-      instance: 'x',
-    })
-    if (!again.ok) throw new Error(again.reason)
-    const second = await m.cloud.authenticate(again.credential)
-    if (!second) throw new Error('no hub')
+    const { hub: second } = await secondActiveHub(m, first, { name: 'Otra caja' })
     expect((await m.cloud.receiveEvents(second, [b]))[0]?.status).toBe('saved')
     await expect(
       fromCloud(scopeOf(first, { hubIds: [first.hub.id, second.id] }), DAYS[1], DAYS[1]),

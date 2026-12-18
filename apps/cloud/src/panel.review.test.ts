@@ -15,7 +15,7 @@ import {
   remoteUser,
   slugOf,
 } from './testing/panel'
-import { createWorld, flatEvent, type TestHub, type World } from './testing/world'
+import { createWorld, flatEvent, secondActiveHub, type TestHub, type World } from './testing/world'
 
 // What the reviews of 1.11c-1 asked of the cloud: a config the reports can read (and the same
 // numbers as the hub with a non-default one), «the same time last week» in the restaurant's local
@@ -323,17 +323,7 @@ describe('the hub side', () => {
   })
 
   it('revoking one hub while another of the location is active keeps the users', async () => {
-    const code = await m.cloud.createCode(hub.restaurantId)
-    if (!code) throw new Error('no code')
-    const r = await m.cloud.registerHub({
-      code: code.code,
-      restaurant_id: hub.restaurantId,
-      hub_id: newId(),
-      location_id: hub.hub.locationId,
-      name: 'Segunda caja',
-      instance: 'i3',
-    })
-    if (!r.ok) throw new Error(r.reason)
+    await secondActiveHub(m, hub, { name: 'Segunda caja' })
     const c = await cookie()
     expect(await m.cloud.revokeHub(hub.hub.id)).toBe(true)
     expect((await get('/v1/panel/me', c)).status).toBe(200)

@@ -1,6 +1,6 @@
 import { newId } from '@pos/core'
 import { z } from 'zod'
-import { inRestaurant, newCredential, sha256 } from './cloud'
+import { inRestaurant, lockLocation, newCredential, sha256 } from './cloud'
 import { delayAfter, MAX_IP_WAIT_MS, MAX_USER_WAIT_MS } from './panel'
 import {
   DECOY_VERIFIER,
@@ -514,6 +514,7 @@ export class Accounts {
           )
           if (!copy) return { ok: false, reason: 'no_copy' } as const
         }
+        await lockLocation(tx, data.restaurant_id, data.location_id)
         const chain = await tx.query<{
           id: string
           name: string

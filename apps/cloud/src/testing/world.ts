@@ -1,6 +1,6 @@
 import { newId } from '@pos/core'
 import { handle } from '../api'
-import { type AuthenticatedHub, Cloud } from '../cloud'
+import { type AuthenticatedHub, Cloud, newCredential, sha256 } from '../cloud'
 import type { Sql } from '../sql'
 import { apiSql, testDatabase } from './pglite'
 
@@ -139,3 +139,31 @@ export async function count(db: World['db'], tableName: string, restaurantId?: s
 }
 
 export const statuses = (r: { status: string }[]) => r.map((x) => x.status)
+
+/**
+ * Another active register PC in the same location as `of`, written straight into the table: since
+ * task 1.11c-3 the cloud no longer registers a second one there (one active PC per location), but
+ * data from before can still have two, and the cloud must keep handling it.
+ */
+export async function secondActiveHub(
+  m: Pick<World, 'owner' | 'cloud' | 'clock'>,
+  of: TestHub,
+  { id = newId(), name = 'Caja 2' }: { id?: string; name?: string } = {},
+): Promise<TestHub> {
+  const credential = newCredential()
+  await m.owner.query(
+    `INSERT INTO hubs (id, restaurant_id, location_id, name, instance, credential_hash, created_at)
+     VALUES ($1, $2, $3, $4, 'i2', $5, $6)`,
+    [
+      id,
+      of.restaurantId,
+      of.hub.locationId,
+      name,
+      await sha256(credential),
+      m.clock.now.toISOString(),
+    ],
+  )
+  const hub = await m.cloud.authenticate(credential)
+  if (!hub) throw new Error('no hub')
+  return { hub, credential, restaurantId: of.restaurantId }
+}

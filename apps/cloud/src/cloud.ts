@@ -148,6 +148,17 @@ async function staleReportDays(
   )
 }
 
+/**
+ * Registrations into one location wait for each other until the end of the transaction: two of
+ * them never both see the location without an active register PC.
+ */
+export async function lockLocation(tx: Sql, restaurantId: string, locationId: string) {
+  await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1 || ':' || $2, 0))", [
+    restaurantId,
+    locationId,
+  ])
+}
+
 /** What happened to each event in a batch. */
 export type EventResult =
   | { id: string; status: 'saved' | 'already_stored' }
@@ -344,11 +355,12 @@ export class Cloud {
    * registered. A code from another restaurant is refused and stays unused: the hub would end up
    * uploading its events to the wrong restaurant.
    */
-  async registerHub(
-    data: Registration,
-  ): Promise<
+  async registerHub(data: Registration): Promise<
     | { ok: true; credential: string; restaurantId: string }
-    | { ok: false; reason: 'invalid_code' | 'other_restaurant' | 'hub_already_registered' }
+    | {
+        ok: false
+        reason: 'invalid_code' | 'other_restaurant' | 'hub_already_registered' | 'location_has_hub'
+      }
   > {
     const fingerprint = await sha256(normalizeCode(data.code))
     const credential = newCredential()
@@ -378,6 +390,15 @@ export class Cloud {
         }
         const [already] = await tx.query('SELECT 1 FROM hubs WHERE id = $1', [data.hub_id])
         if (already) return { ok: false, reason: 'hub_already_registered' } as const
+        // One active register PC per location (pending item of 1.12): a revoked PC that comes back
+        // with a code does not join a location that already has another one. The code stays unused.
+        await lockLocation(tx, code.restaurant_id, data.location_id)
+        const [active] = await tx.query(
+          `SELECT 1 FROM hubs
+           WHERE restaurant_id = $1 AND location_id = $2 AND revoked_at IS NULL LIMIT 1`,
+          [code.restaurant_id, data.location_id],
+        )
+        if (active) return { ok: false, reason: 'location_has_hub' } as const
         await tx.query(
           `INSERT INTO hubs (id, restaurant_id, location_id, name, instance, credential_hash, created_at)
            VALUES ($1, $2, $3, $4, $5, $6, $7)`,
@@ -430,7 +451,11 @@ export class Cloud {
    * nobody can sign in to the panel with that location's users any more: they are removed (and
    * their panel sessions end) until another hub of the location uploads them again.
    */
-  async revokeHub(hubId: string): Promise<boolean> {
+  async revokeHub(
+    hubId: string,
+    /** The panel sessions it ended (task 1.11c-3): their open sockets close now. */
+    onSessionsEnded?: (ended: { sessionIds: string[]; room: string }) => void,
+  ): Promise<boolean> {
     const [hub] = await this.sql.query<{ restaurant_id: string; location_id: string }>(
       'SELECT restaurant_id, location_id FROM hubs WHERE id = $1 AND revoked_at IS NULL',
       [hubId],
@@ -447,15 +472,18 @@ export class Cloud {
         `SELECT 1 FROM hubs WHERE restaurant_id = $1 AND location_id = $2 AND revoked_at IS NULL`,
         [hub.restaurant_id, hub.location_id],
       )
+      const ended: string[] = []
       if (!active) {
-        await tx.query(
+        const byUser = await tx.query<{ id: string }>(
           `WITH gone AS (
              DELETE FROM remote_users WHERE restaurant_id = $1 AND location_id = $2 RETURNING user_id
            )
            UPDATE panel_sessions SET revoked_at = $3
-           WHERE restaurant_id = $1 AND revoked_at IS NULL AND user_id IN (SELECT user_id FROM gone)`,
+           WHERE restaurant_id = $1 AND revoked_at IS NULL AND user_id IN (SELECT user_id FROM gone)
+           RETURNING id`,
           [hub.restaurant_id, hub.location_id, now],
         )
+        ended.push(...byUser.map((r) => r.id))
         // So the next hub's upload is not taken as «already the same».
         await tx.query(
           `UPDATE snapshots SET fingerprint = '', content = '{"users": 0}'::jsonb
@@ -469,12 +497,14 @@ export class Cloud {
           'DELETE FROM restaurant_members WHERE restaurant_id = $1 AND location_id = $2',
           [hub.restaurant_id, hub.location_id],
         )
-        await tx.query(
+        const byAccount = await tx.query<{ id: string }>(
           `UPDATE panel_sessions SET revoked_at = $3
            WHERE restaurant_id = $1 AND location_id = $2 AND account_id IS NOT NULL
-             AND revoked_at IS NULL`,
+             AND revoked_at IS NULL
+           RETURNING id`,
           [hub.restaurant_id, hub.location_id, now],
         )
+        ended.push(...byAccount.map((r) => r.id))
         // The record stays, emptied and dated now: «nobody there since the revocation». Without
         // it the restaurant would look like one from before task 1.15 and a new hub would get
         // every verifier, those of people archived included, before its first snapshot.
@@ -484,6 +514,13 @@ export class Cloud {
           [hub.restaurant_id, hub.location_id, now],
         )
       }
+      return ended
+    }).then((ended) => {
+      if (ended === false) return false
+      onSessionsEnded?.({
+        sessionIds: [...new Set(ended)],
+        room: `${hub.restaurant_id}:${hub.location_id}`,
+      })
       return true
     })
   }

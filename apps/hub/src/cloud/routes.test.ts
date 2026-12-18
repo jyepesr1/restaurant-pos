@@ -285,6 +285,17 @@ describe('how each outcome answers', () => {
     expect(r.json().message).toMatch(/otro restaurante/)
   })
 
+  it('a location that already has another register PC is a 409 that says how to replace it, asked once', async () => {
+    const w = world()
+    // A second answer waits: a retry with a new id (only for «hub_already_registered») would take it.
+    w.answers.push(jsonResponse({ error: 'location_has_hub' }, 409), w.created())
+    const r = await register(w)
+    expect(r.statusCode).toBe(409)
+    expect(r.json()).toMatchObject({ error: 'location_has_hub' })
+    expect(r.json().message).toMatch(/ya tiene otro PC de caja/)
+    expect(w.answers).toHaveLength(1)
+  })
+
   it('an invalid, used or expired code is a 400', async () => {
     const w = world()
     const r = await register(w, jsonResponse({ error: 'invalid_code' }, 403))

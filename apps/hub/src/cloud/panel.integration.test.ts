@@ -321,6 +321,24 @@ async function connected(withHistory = true) {
 
 const norm = (v: unknown) => JSON.parse(JSON.stringify(v))
 
+/**
+ * The panel's report without what only the panel adds (task 1.11c-3): the totals of the detail and
+ * the sales by day, which must add up to the period's net sales.
+ */
+function panelOnly(answer: unknown) {
+  const {
+    detail_totals: _totals,
+    by_day: byDay,
+    ...rest
+  } = answer as {
+    detail_totals?: unknown
+    by_day?: { net: number }[]
+    report?: { sales: { net: number } }
+  }
+  expect(byDay?.reduce((sum, d) => sum + d.net, 0)).toBe(rest.report?.sales.net)
+  return rest
+}
+
 describe('the panel gives the same numbers as the hub', () => {
   it('reports of one day, a week and the whole history match /api/reports of the hub', async () => {
     const w = await connected()
@@ -333,9 +351,8 @@ describe('the panel gives the same numbers as the hub', () => {
       ['2026-10-25', '2026-10-30'],
     ]
     for (const [from, until] of periods) {
-      const fromPanel = await w.json(
-        `/v1/panel/reports?from=${from}&until=${until}`,
-        session.cookie,
+      const fromPanel = panelOnly(
+        await w.json(`/v1/panel/reports?from=${from}&until=${until}`, session.cookie),
       )
       const fromHub = await w.hubReport(from, until)
       expect(fromPanel, `${from} → ${until}`).toEqual({ ...norm(fromHub), printer: false })
@@ -351,7 +368,7 @@ describe('the panel gives the same numbers as the hub', () => {
     expect(week.report.sales).toMatchObject({ net: 155_000, checks: 4, tips: 10_000 })
     expect(week.closings).toHaveLength(1)
     // Without dates: today's business day, as the hub.
-    expect(await w.json('/v1/panel/reports', session.cookie)).toEqual({
+    expect(panelOnly(await w.json('/v1/panel/reports', session.cookie))).toEqual({
       ...norm(await w.hubReport()),
       printer: false,
     })
@@ -881,9 +898,8 @@ describe('a re-registered PC', () => {
     ).toBe('confirmed')
     cashier.submit(order, 'OrderClosed', {})
     await w.settle()
-    const fromPanel = await w.json(
-      '/v1/panel/reports?from=2026-10-24&until=2026-10-31',
-      session.cookie,
+    const fromPanel = panelOnly(
+      await w.json('/v1/panel/reports?from=2026-10-24&until=2026-10-31', session.cookie),
     )
     expect(fromPanel).toEqual({
       ...norm(await w.hubReport('2026-10-24', '2026-10-31')),

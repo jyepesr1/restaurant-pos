@@ -39,7 +39,7 @@ export async function cloudRoutes(app: FastifyInstance, { access, cloud }: Cloud
     const r = await cloud.register(data.data.code)
     if (r.ok) return cloud.status()
     const status =
-      r.code === 'already_connected'
+      r.code === 'already_connected' || r.code === 'location_has_hub'
         ? 409
         : r.code === 'invalid_code' || r.code === 'other_restaurant'
           ? 400

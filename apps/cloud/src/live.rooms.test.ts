@@ -7,7 +7,7 @@ import { SESSION_MS } from './panel'
 import { cookieFrom, panelRequest, remoteUser, slugOf } from './testing/panel'
 import { type Rooms, realRooms } from './testing/rooms'
 import { PASSWORD, person, publish, signInAs } from './testing/session'
-import { batch, createWorld, type TestHub, type World } from './testing/world'
+import { ADMIN, batch, createWorld, type TestHub, type World } from './testing/world'
 
 // Who can see what in the live panel (task 1.11c-2): a person with only «Entrar desde fuera del
 // local» against one who can also «Ver todos los reportes», a session revoked while its WebSocket is
@@ -249,6 +249,29 @@ describe('a session revoked with its WebSocket open', () => {
     await hubUploads(hub)
     expect(heard(c as { sent: string[] })).toEqual(['events'])
     expect(a?.sent).toEqual([])
+  })
+})
+
+describe('revoking the register PC (pending item of 1.11c-2, closed in 1.11c-3)', () => {
+  it('closes at once the sockets of the sessions it ends, not at the hourly check', async () => {
+    const owner = person(['remote_access'])
+    await publish(m, hub, [owner])
+    const cookie = await signInAs(m, hub, owner)
+    await connect(cookie)
+    const [socket] = rooms.sockets(roomOfHub(hub))
+    const r = await handle(
+      new Request('https://cloud.faro.test/v1/admin/hubs/revoke', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ hub_id: hub.hub.id }),
+      }),
+      { sql: m.sql, clock: () => m.clock.now, adminToken: ADMIN, ...environment },
+    )
+    expect(r.status).toBe(204)
+    await rooms.settle()
+    expect(socket?.closed?.code).toBe(SESSION_ENDED)
+    // And that session no longer reads anything.
+    expect((await get('/v1/panel/summary', cookie)).status).toBe(401)
   })
 })
 

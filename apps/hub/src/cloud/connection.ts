@@ -29,7 +29,13 @@ export type RegistrationResult =
   | { ok: true }
   | {
       ok: false
-      code: 'already_connected' | 'invalid_code' | 'other_restaurant' | 'offline' | 'cloud_error'
+      code:
+        | 'already_connected'
+        | 'invalid_code'
+        | 'other_restaurant'
+        | 'location_has_hub'
+        | 'offline'
+        | 'cloud_error'
       message: string
     }
 
@@ -305,9 +311,11 @@ export class CloudConnection {
       const location = this.location()
       if (!this.link || this.link.credential) this.setLink(newId())
       let r = await this.ask(rawCode, location)
+      const conflict = (x: { data: unknown }) =>
+        String((x.data as { error?: unknown } | null)?.error ?? '')
       // This id is already registered with another code (an earlier attempt whose answer was
       // lost): it starts over with a new id, so the code typed now is the one that counts.
-      if (r.status === 409) {
+      if (r.status === 409 && conflict(r) !== 'location_has_hub') {
         this.setLink(newId())
         r = await this.ask(rawCode, location)
       }
@@ -340,7 +348,15 @@ export class CloudConnection {
         this.reporter?.wake()
         return { ok: true }
       }
-      const error = String((r.data as { error?: unknown } | null)?.error ?? '')
+      const error = conflict(r)
+      // The location already has another register PC (one revoked that comes back, task 1.12).
+      if (r.status === 409 && error === 'location_has_hub')
+        return {
+          ok: false,
+          code: 'location_has_hub',
+          message:
+            'Esta sede ya tiene otro PC de caja conectado a la nube. Para cambiar de PC, instala este con la cuenta de Faro: reemplaza al anterior.',
+        }
       if (r.status === 403 && error === 'other_restaurant')
         return {
           ok: false,
