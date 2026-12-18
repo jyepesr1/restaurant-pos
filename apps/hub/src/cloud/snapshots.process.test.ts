@@ -356,7 +356,10 @@ describe('the hub process uploads the snapshots for the panel', () => {
     // A barrier instead of a wait: a new person (PIN only) changes `people`, the catalog's version
     // and the location's copy (which carries the users and that version), and the checks go one at
     // a time, so once they arrive, any earlier check is done. `copy` is the last kind of a check:
-    // waiting only for `people` would look before it goes.
+    // waiting only for `people` would look before it goes. And it must be the copy *with that
+    // person*: the restart's own check already sends a copy (signing in again registers this
+    // browser, which moves the catalog version the copy carries), so «any copy» was there before the
+    // barrier's catalog, and on a busy machine the comparison ran in between.
     const staff = (await (await call(again, '/api/staff/read')).json()) as {
       roles: { id: string; name: string }[]
     }
@@ -377,8 +380,9 @@ describe('the hub process uploads the snapshots for the panel', () => {
       'the barrier reaching the cloud',
     )
     await until(
-      () => cloud.state.puts.slice(sent).some((p) => p.kind === 'copy'),
-      'the end of that check',
+      () =>
+        cloud.state.puts.slice(sent).some((p) => p.kind === 'copy' && p.raw.includes('Barrera')),
+      'the end of that check (its copy, with the new person)',
     )
     // Nothing else was sent again: not the users, nor the roles, nor the configuration.
     expect(new Set(cloud.kinds().slice(sent))).toEqual(new Set(['people', 'catalog', 'copy']))
