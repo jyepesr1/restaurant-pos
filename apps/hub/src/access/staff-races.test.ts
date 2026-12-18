@@ -1,3 +1,4 @@
+import { newId } from '@pos/core'
 import { describe, expect, it } from 'vitest'
 import { setupApi } from './api-setup'
 import { add, OPEN_ORDER, setupHub } from './hub-setup'
@@ -97,6 +98,77 @@ describe('two requests at the same time', () => {
     expect(a.json().id).not.toBe(b.json().id)
     expect(a.json().pin).not.toBe(b.json().pin)
     expect(count(m, "SELECT count(*) AS n FROM users WHERE name = 'Bruno'")).toBe(2)
+  })
+
+  it('with the id the form chose (`new_id`), saving twice gives one person and one PIN (1.3b)', async () => {
+    const { m, x, person } = await withTwoAdmins()
+    const data = { new_id: newId(), name: 'Bruno', role_id: m.roles.waiter }
+    const [a, b] = await Promise.all([person(x, data), person(x, data)])
+    expect([a.statusCode, b.statusCode]).toEqual([200, 200])
+    expect(a.json()).toMatchObject({ id: data.new_id, pin: expect.stringMatching(/^\d{4}$/) })
+    expect(b.json()).toEqual({ id: data.new_id, pin: null, repeated: true })
+    expect(count(m, "SELECT count(*) AS n FROM users WHERE name = 'Bruno'")).toBe(1)
+    // The same id with other data is not the same save: refused, nothing changes.
+    const other = await person(x, { ...data, name: 'Otro Bruno' })
+    expect(other.statusCode).toBe(400)
+    expect(other.json().message).toMatch(/ya se guardó con otros datos/)
+    expect(count(m, "SELECT count(*) AS n FROM users WHERE name = 'Otro Bruno'")).toBe(0)
+  })
+
+  it('a save made on an older view of the staff gives «Esto cambió, revisa antes de guardar» (409)', async () => {
+    const { m, x, api } = await withTwoAdmins()
+    const created = await api.post(
+      '/api/staff/people',
+      { ...x.session, person: { name: 'Lina', role_id: m.roles.waiter } },
+      { token: x.token },
+    )
+    const id = created.json().id as string
+    const seen = Number(
+      m.db.prepare("SELECT value FROM counters WHERE name = 'catalog'").get()?.value,
+    )
+    // Someone else renames her after the screen loaded.
+    const renamed = await api.post(
+      '/api/staff/people',
+      {
+        ...x.session,
+        base_version: seen,
+        person: { id, name: 'Lina M.', role_id: m.roles.waiter },
+      },
+      { token: x.token },
+    )
+    expect(renamed.statusCode).toBe(200)
+    const before = photo(m)
+    const stale = await api.post(
+      '/api/staff/people',
+      {
+        ...x.session,
+        base_version: seen,
+        person: { id, name: 'Lina P.', role_id: m.roles.waiter },
+      },
+      { token: x.token },
+    )
+    expect(stale.statusCode).toBe(409)
+    expect(stale.json()).toEqual({
+      error: 'conflict',
+      message: 'Esto cambió, revisa antes de guardar',
+    })
+    expect(photo(m)).toBe(before)
+    const role = await api.post(
+      '/api/staff/roles',
+      {
+        ...x.session,
+        base_version: 0,
+        role: {
+          id: m.roles.waiter,
+          name: String(
+            m.db.prepare('SELECT name FROM roles WHERE id = ?').get(m.roles.waiter)?.name,
+          ),
+          permissions: ['take_order'],
+        },
+      },
+      { token: x.token },
+    )
+    expect(role.statusCode).toBe(409)
   })
 
   it('40 waiters created at once from two devices: all with distinct 4-digit PINs that sign in', async () => {

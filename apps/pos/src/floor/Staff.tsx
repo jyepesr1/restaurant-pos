@@ -1,3 +1,4 @@
+import { newId } from '@pos/core'
 import { type ReactNode, useCallback, useEffect, useId, useState } from 'react'
 import { Button } from '../ui/Button'
 import { Label } from '../ui/Label'
@@ -60,6 +61,9 @@ export function Staff() {
   const [error, setError] = useState<string | null>(null)
   const [tab, setTab] = useState<Tab>('people')
   const [person, setPerson] = useState<StaffMember | 'new' | null>(null)
+  // The id of the person being created, chosen when the form opens: a double tap of «Guardar», or
+  // saving again after a lost answer, gives the same person and not two (1.3b).
+  const [newPersonId, setNewPersonId] = useState(newId)
   const [role, setRole] = useState<StaffRole | 'new' | null>(null)
   const [newPin, setNewPin] = useState<{
     name: string
@@ -101,11 +105,20 @@ export function Staff() {
     original: StaffMember | null,
     extras: Parameters<typeof staffMemberData>[1] = {},
   ) => {
-    const sent = staffMemberData(b, extras, original)
+    const sent = {
+      ...staffMemberData(b, extras, original),
+      ...(original ? {} : { new_id: newPersonId }),
+    }
     const r = await floor.saveStaffMember(sent)
     await read()
     const name = b.name.trim()
-    if (r.pin)
+    if (r.repeated)
+      notify(
+        sent.access.type === 'pin'
+          ? `Ya habías guardado a ${name}: si no viste su PIN, dale uno nuevo`
+          : `Ya habías guardado a ${name}`,
+      )
+    else if (r.pin)
       setNewPin({ name, pin: r.pin, authorizes: authorizes(roles.find((x) => x.id === b.roleId)) })
     else if (sent.access.type === 'email' && 'password' in sent.access && sent.access.password)
       setTemporary({
@@ -157,7 +170,14 @@ export function Staff() {
 
         {data && tab === 'people' && (
           <section aria-label="Personas" className="flex flex-col gap-2">
-            <Button variant="main" icon="more" onClick={() => setPerson('new')}>
+            <Button
+              variant="main"
+              icon="more"
+              onClick={() => {
+                setNewPersonId(newId())
+                setPerson('new')
+              }}
+            >
               Persona nueva
             </Button>
             <ul className="flex flex-col gap-2">

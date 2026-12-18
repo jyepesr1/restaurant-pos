@@ -743,6 +743,8 @@ export class Floor {
    */
   async saveStaffMember(person: {
     id?: string
+    /** The id a new person gets, chosen when the form opens: saving twice gives one person. */
+    new_id?: string
     name: string
     role_id: string
     active?: boolean
@@ -751,10 +753,13 @@ export class Floor {
       | { type: 'email'; email: string; password?: string }
       | { type: 'password'; user: string; password?: string }
     regenerate_pin?: boolean
-  }): Promise<{ id: string; pin: string | null }> {
-    const r = await this.withSession<{ id: string; pin: string | null }>('/api/staff/people', {
-      person,
-    })
+  }): Promise<{ id: string; pin: string | null; repeated?: boolean }> {
+    const r = await this.withSession<{ id: string; pin: string | null; repeated?: boolean }>(
+      '/api/staff/people',
+      {
+        person,
+      },
+    )
     // Each person's name comes in the menu: fetch it to see it on the floor.
     await this.updateCatalog().catch(notifyFailure)
     return r

@@ -1,4 +1,4 @@
-import { isValidPassword, PASSWORD_MIN_LENGTH } from '@pos/core'
+import { EditConflict, isValidPassword, PASSWORD_MIN_LENGTH } from '@pos/core'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import type { CatalogOptions } from '../catalog'
@@ -23,6 +23,8 @@ const Bodies = {
   read: z.strictObject(Session),
   role: z.strictObject({
     ...Session,
+    /** The catalog version the screen loaded: a change made after it gives `conflict`. */
+    base_version: z.int().min(0).optional(),
     role: z.strictObject({
       id: Id.optional(),
       name: z.string().max(100),
@@ -32,8 +34,11 @@ const Bodies = {
   }),
   person: z.strictObject({
     ...Session,
+    base_version: z.int().min(0).optional(),
     person: z.strictObject({
       id: Id.optional(),
+      /** The id of a new person, chosen when the form opens: saving twice gives one person. */
+      new_id: Id.optional(),
       name: z.string().max(100),
       role_id: Id,
       active: z.boolean().optional(),
@@ -112,6 +117,9 @@ export async function staffRoutes(
     }
   }
 
+  const base = (d: { base_version?: number }) =>
+    d.base_version === undefined ? {} : { baseVersion: d.base_version }
+
   /** Devices fetch the menu again: that is where each person's name goes. */
   const notify = () => {
     const f = db
@@ -128,6 +136,8 @@ export async function staffRoutes(
     } catch (e) {
       if (e instanceof StaffError)
         return reply.code(400).send({ error: 'invalid_data', message: e.message })
+      if (e instanceof EditConflict)
+        return reply.code(409).send({ error: 'conflict', message: e.message })
       throw e
     }
   }
@@ -141,7 +151,7 @@ export async function staffRoutes(
     const a = admin(Bodies.role, req, reply)
     if (!a) return reply
     return withErrors(reply, () => ({
-      id: saveRole(db, restaurantId, access, a.data.role, a.author, clock()),
+      id: saveRole(db, restaurantId, access, a.data.role, a.author, clock(), base(a.data)),
     }))
   })
 
@@ -156,6 +166,7 @@ export async function staffRoutes(
         access,
         {
           id: p.id,
+          newId: p.new_id,
           name: p.name,
           roleId: p.role_id,
           active: p.active,
@@ -164,8 +175,9 @@ export async function staffRoutes(
         },
         a.author,
         clock(),
+        base(a.data),
       )
-      return { id: r.userId, pin: r.pin }
+      return { id: r.userId, pin: r.pin, ...(r.repeated ? { repeated: true } : {}) }
     })
   })
 

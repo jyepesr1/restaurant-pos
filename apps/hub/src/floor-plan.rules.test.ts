@@ -540,15 +540,16 @@ describe('floor plan elements: validation', () => {
     expect((await m.edit([incomplete])).code).toBe(400)
   })
 
-  it('an element id can match a table id: they are different tables and do not cross', async () => {
-    // Today the hub only checks that an id is not of two types in the catalog history, and the
-    // floor plan is not part of it. Noted so that a future change is deliberate.
+  it('an element id cannot match a table id: an id is of a single record type', async () => {
+    // Since task 1.11b the cloud keeps every record of the restaurant by its id (ADR-021): the
+    // floor plan too, so an id is never of two types, whatever the table.
     const m = await setup()
     const one = m.catalog().tables[0]
     const r = await m.edit([{ ...element(m.diningRoom()), id: one?.id }])
-    expect(r.code).toBe(200)
+    expect(r.code).toBe(400)
+    expect(r.body.message).toMatch(/ese id ya es de otro tipo de registro/)
     expect(m.catalog().tables.find((x) => x.id === one?.id)?.name).toBe(one?.name)
-    expect(m.catalog().elements.some((e) => e.id === one?.id)).toBe(true)
+    expect(m.catalog().elements.some((e) => e.id === one?.id)).toBe(false)
   })
 
   it('it is updated piece by piece and archived', async () => {

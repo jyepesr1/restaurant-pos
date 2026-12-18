@@ -1,4 +1,4 @@
-import { BRANDS, canonicalJson, fullConfig } from '@pos/core'
+import { BRANDS, fullConfig, SETTINGS_OPERATIONS } from '@pos/core'
 import type { Row, SqliteDatabase } from '@pos/db'
 import type { Catalog } from '@pos/sync'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
@@ -8,12 +8,15 @@ import { type AccessService, forbidden } from './access/service'
 import {
   applyChanges,
   catalogForEditing,
+  EditConflict,
   EditError,
   EditRequest,
   pricesOnly,
 } from './catalog-editing'
 import type { MembersCloud } from './cloud/members'
 import { PhotoError, photoUrl, readPhoto, savePhoto } from './photos'
+import { editFailure, NO_SECRETS } from './printing/routes'
+import { runLocally } from './records/local'
 import { timeZoneOf } from './startup'
 
 // The catalog and the dining room for the devices (what is active in the versioned tables). In
@@ -251,12 +254,16 @@ export async function catalogRoutes(
   app.post('/api/catalog/changes', async (req, reply) => {
     const connection = device(req, reply)
     if (!connection) return reply
-    const body = EditRequest.merge(EditSession).safeParse(req.body)
+    const body = EditRequest.extend({
+      ...EditSession.shape,
+      /** The catalog version the editor loaded: a record changed after it is a conflict. */
+      base_version: z.int().min(0).optional(),
+    }).safeParse(req.body)
     if (!body.success)
       return reply
         .code(400)
         .send({ error: 'invalid_data', message: 'Datos con formato inesperado' })
-    const { session_id, secret, changes } = body.data
+    const { session_id, secret, changes, base_version } = body.data
     const permission = pricesOnly(db, restaurantId, changes) ? 'edit_prices' : 'edit_catalog'
     let who = access.userWithPermission(connection, { sessionId: session_id, secret }, permission)
     // Whoever edits the catalog can also change prices.
@@ -274,10 +281,13 @@ export async function catalogRoutes(
         { userId: who.userId, deviceId: connection.deviceId },
         clock(),
         occupiedTable,
+        base_version,
       )
       if (changedCount > 0) onChange?.(version)
       return reply.code(200).send({ version, changedCount })
     } catch (error) {
+      if (error instanceof EditConflict)
+        return reply.code(409).send({ error: 'conflict', message: error.message })
       if (error instanceof EditError)
         return reply.code(400).send({ error: 'invalid_data', message: error.message })
       throw error
@@ -322,23 +332,25 @@ export async function catalogRoutes(
   }
 
   app.post('/api/restaurant/brand', withDevice, async (req, reply) => {
-    const body = EditSession.extend({ brand: z.enum(BRANDS) }).safeParse(req.body)
+    const body = EditSession.extend({
+      brand: z.enum(BRANDS),
+      base_version: z.int().min(0).optional(),
+    }).safeParse(req.body)
     if (!body.success) return invalidData(reply, 'Esa marca no existe')
     const author = withPermission(req, reply, body.data, 'manage_users')
     if (!author) return reply
-    const row = db.prepare('SELECT config FROM restaurants WHERE id = ?').get(restaurantId)
-    const current = JSON.parse(String(row?.config ?? '{}')) as Record<string, unknown>
-    if (current.brand !== body.data.brand) {
-      updateVersioned(
-        db,
-        'restaurants',
-        restaurantId,
-        restaurantId,
-        { config: canonicalJson(fullConfig({ ...current, brand: body.data.brand })) },
+    try {
+      const { result } = runLocally<{ changed: boolean }>(
+        { db, restaurantId, clock, secrets: NO_SECRETS },
+        SETTINGS_OPERATIONS['settings.brand'] as (typeof SETTINGS_OPERATIONS)[string],
+        { brand: body.data.brand },
         author,
-        clock(),
+        body.data.base_version === undefined ? {} : { baseVersion: body.data.base_version },
       )
-      onChange?.(currentVersion())
+      if (result.changed) onChange?.(currentVersion())
+    } catch (error) {
+      const failure = editFailure(error)
+      return reply.code(failure.status).send(failure.body)
     }
     return reply.send({ brand: body.data.brand })
   })

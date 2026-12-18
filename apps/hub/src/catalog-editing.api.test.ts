@@ -151,10 +151,11 @@ describe('the same product-group link', () => {
       .prepare('SELECT position FROM product_modifier_groups WHERE product_id = ?')
       .all(p)
     expect(rows).toEqual([{ position: 3 }])
+    // Created and changed in the same request: one record, one version, one history entry.
     const history = m.db
       .prepare('SELECT count(*) AS n FROM catalog_changes WHERE record_id = ?')
       .get(link)
-    expect(history?.n).toBe(2)
+    expect(history?.n).toBe(1)
   })
 
   it('an existing link with a new id is rejected, also if the old one is archived', async () => {
@@ -259,7 +260,7 @@ describe('archive and reactivate', () => {
     expect(row).not.toHaveProperty('user_id')
   })
 
-  it('archiving and reactivating in a single request keeps the last word and two versions', async () => {
+  it('archiving and reactivating in a single request keeps the last word and changes nothing', async () => {
     const m = await setupServer()
     const burrata = burrataOf(m)
     const before = m.catalog().version
@@ -268,7 +269,8 @@ describe('archive and reactivate', () => {
       { entity: 'products', id: burrata.id, data: { active: true } },
     ])
     expect(r.code).toBe(200)
-    expect(r.body.version).toBe(before + 2)
+    // The rules apply the whole request before saving: it ends as it was, so no version is spent.
+    expect(r.body).toEqual({ version: before, changedCount: 0 })
     expect(m.products().some((x) => x.id === burrata.id)).toBe(true)
   })
 
@@ -1008,5 +1010,70 @@ describe('archive what others use', () => {
     ])
     expect(r.code).toBe(400)
     expect(r.body.message).toMatch(/Cambio 2.*grupo está archivado/)
+  })
+})
+
+describe('editing with the version the editor loaded (task 1.11b)', () => {
+  it('a record changed after base_version is a conflict, and nothing is applied', async () => {
+    const m = await setupServer()
+    const burrata = burrataOf(m)
+    const loaded = m.catalog().version
+    // Someone else changes its price first.
+    expect(
+      (
+        await m.edit(m.sessionOf('manager'), [
+          { entity: 'products', id: burrata.id, data: { price: 31_000 } },
+        ])
+      ).code,
+    ).toBe(200)
+    const after = m.catalog().version
+    const r = await m.send(
+      m.sessionOf('manager'),
+      [{ entity: 'products', id: burrata.id, data: { price: 29_000, name: 'Burrata' } }],
+      undefined,
+      { base_version: loaded },
+    )
+    expect(r.code).toBe(409)
+    expect(r.body).toEqual({ error: 'conflict', message: 'Esto cambió, revisa antes de guardar' })
+    expect(m.catalog().version).toBe(after)
+    expect(m.product('Burrata Spritz').price).toBe(31_000)
+  })
+
+  it('with the current version, or a change to another record, it is saved', async () => {
+    const m = await setupServer()
+    const burrata = burrataOf(m)
+    const loaded = m.catalog().version
+    const other = newId()
+    // A new product after the editor loaded does not touch the burrata.
+    expect(
+      (await m.edit(m.sessionOf('manager'), [{ entity: 'products', id: other, data: product(m) }]))
+        .code,
+    ).toBe(200)
+    const r = await m.send(
+      m.sessionOf('manager'),
+      [{ entity: 'products', id: burrata.id, data: { price: 29_000 } }],
+      undefined,
+      { base_version: loaded },
+    )
+    expect(r.code).toBe(200)
+    expect(r.body.changedCount).toBe(1)
+    const fresh = await m.send(
+      m.sessionOf('manager'),
+      [{ entity: 'products', id: other, data: { price: 1_000 } }],
+      undefined,
+      { base_version: m.catalog().version },
+    )
+    expect(fresh.code).toBe(200)
+  })
+
+  it('a base_version that is not a whole number is invalid data', async () => {
+    const m = await setupServer()
+    const r = await m.send(
+      m.sessionOf('manager'),
+      [{ entity: 'products', id: burrataOf(m).id, data: { price: 29_000 } }],
+      undefined,
+      { base_version: 'ayer' },
+    )
+    expect(r.code).toBe(400)
   })
 })

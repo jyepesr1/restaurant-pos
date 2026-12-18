@@ -1,19 +1,22 @@
 import {
-  canonicalJson,
+  EditConflict,
+  EditError,
   fullConfig,
   newId,
   PaymentMethod,
   type Permission,
   PrintLogo,
-  type RestaurantConfig,
+  SETTINGS_OPERATIONS,
+  type Secrets,
 } from '@pos/core'
-import { inTransaction, type Row, type SqliteDatabase } from '@pos/db'
+import type { SqliteDatabase } from '@pos/db'
 import { CODE_PAGES } from '@pos/printing'
 import type { Connection } from '@pos/sync'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { insertVersioned, updateVersioned } from '../access/records'
+import { type Author, updateVersioned } from '../access/records'
 import { type AccessService, forbidden } from '../access/service'
+import { runLocally } from '../records/local'
 import { CashDrawer } from './cash-drawer'
 import type { PrintQueue, PrintTest } from './queue'
 import { PrinterError } from './transport'
@@ -46,43 +49,8 @@ export interface PrintingOptions {
   windowsPrinters?: () => Promise<WindowsPrinter[] | null>
 }
 
-/**
- * A network printer must be on the location's network: a private IPv4 written as is. That way a
- * printer address cannot be used to probe internet hosts or services on the PC.
- */
-export function validAddress(address: string, port: number | null, locals: boolean): string | null {
-  // No leading zeros: «010.0.0.1» is read as octal and would go to 8.0.0.1.
-  const octet = '(0|[1-9]\\d{0,2})'
-  const m = new RegExp(`^${octet}\\.${octet}\\.${octet}\\.${octet}$`).exec(address)
-  const parts = m ? m.slice(1).map(Number) : null
-  if (!parts || parts.some((n) => n > 255))
-    return 'Escribe la IP de la impresora, por ejemplo 192.168.1.50'
-  const [a, b] = parts as [number, number]
-  const isPrivate = a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
-  const local = a === 127
-  if (!isPrivate && !(locals && local))
-    return 'Esa IP no es de la red del local: debe empezar por 192.168, 10 o 172.16 a 172.31'
-  const p = port ?? 9100
-  if (!locals && (p < 9100 || p > 9109))
-    return 'Las impresoras de red usan el puerto 9100 (hasta 9109)'
-  return null
-}
-
-/**
- * A USB printer goes by its name in Windows, written as it appears there. It only travels to
- * Windows in an environment variable, so it just has to be a name: no control characters.
- */
-export function validWindowsName(name: string): string | null {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it rejects
-  if (/[\u0000-\u001f\u007f]/.test(name) || name.length > 220)
-    return 'Escribe el nombre de la impresora como aparece en Windows'
-  // A local printer's name never has `\` or `,` (Windows forbids them). With them, OpenPrinter would
-  // reach a printer shared by another PC (`\\host\name`: the hub, as SYSTEM, would sign in to it)
-  // or a port monitor (`,XcvPort`).
-  if (/[\\,]/.test(name))
-    return 'Elige la impresora conectada por USB a este PC: no una compartida por otro equipo'
-  return null
-}
+// The printer address rules are shared with the cloud (task 1.11b): they live in `@pos/core`.
+export { validAddress, validWindowsName } from '@pos/core'
 
 const Session = z.strictObject({
   session_id: z.string().length(26),
@@ -90,6 +58,21 @@ const Session = z.strictObject({
 })
 const Id = z.string().length(26)
 const Stations = z.array(Id).max(50)
+/** The catalog version the screen loaded: a record changed after it gives `conflict` (409). */
+const BaseVersion = z.int().min(0).optional()
+
+/** The configuration operations need no credentials. */
+export const NO_SECRETS: Secrets = {
+  newPin: () => {
+    throw new Error('No PIN here')
+  },
+  pinVerifier: () => {
+    throw new Error('No PIN here')
+  },
+  passwordHash: () => {
+    throw new Error('No password here')
+  },
+}
 
 /** An IP or a host name on the local network (no scheme or path). */
 
@@ -105,6 +88,15 @@ const Printer = z.strictObject({
   station_ids: Stations,
   active: z.boolean(),
 })
+
+/** The answer when an edit is refused or the screen was out of date; `null` if it went through. */
+export function editFailure(error: unknown): { status: number; body: Record<string, string> } {
+  if (error instanceof EditConflict)
+    return { status: 409, body: { error: 'conflict', code: 'conflict', message: error.message } }
+  if (error instanceof EditError)
+    return { status: 400, body: { error: 'invalid_data', message: error.message } }
+  throw error
+}
 
 const list = (v: unknown): string[] => {
   const l = JSON.parse(String(v ?? '[]'))
@@ -181,12 +173,6 @@ export async function printingRoutes(
   }: PrintingOptions,
 ) {
   const { connectionOf, withDevice, invalidData, who } = deviceGuards(access)
-  /** An active printer of this restaurant (for the pre-bill and the drawer). */
-  const isActivePrinter = (id: string) =>
-    !!db
-      .prepare('SELECT 1 FROM printers WHERE restaurant_id = ? AND id = ? AND active = 1')
-      .get(restaurantId, id)
-
   const activeStations = () =>
     db
       .prepare(
@@ -217,6 +203,45 @@ export async function printingRoutes(
   const notify = () => {
     onChange?.(version())
     queue.wake()
+  }
+
+  /**
+   * Runs a configuration operation (`@pos/core`, the same rules as the cloud) on this hub's
+   * records and answers its result, or the refusal. `null` if it already answered.
+   */
+  const edit = <R>(
+    reply: FastifyReply,
+    name: string,
+    data: unknown,
+    author: Author,
+    baseVersion: number | undefined,
+  ): R | null => {
+    try {
+      return runLocally<R>(
+        { db, restaurantId, clock, secrets: NO_SECRETS, allowLocalPrinters: allowLocal },
+        SETTINGS_OPERATIONS[name] as (typeof SETTINGS_OPERATIONS)[string],
+        data,
+        author,
+        baseVersion === undefined ? {} : { baseVersion },
+      ).result
+    } catch (error) {
+      const failure = editFailure(error)
+      reply.code(failure.status).send(failure.body)
+      return null
+    }
+  }
+  /** A configuration change: tells the devices only if something changed. */
+  const editConfig = (
+    reply: FastifyReply,
+    name: string,
+    data: unknown,
+    author: Author,
+    baseVersion: number | undefined,
+  ) => {
+    const r = edit<{ changed: boolean }>(reply, name, data, author, baseVersion)
+    if (!r) return reply
+    if (r.changed) notify()
+    return reply.code(204).send()
   }
 
   // Everything for the «Cocina e impresoras» screen.
@@ -288,67 +313,20 @@ export async function printingRoutes(
   })
 
   app.post('/api/printers', withDevice, async (req, reply) => {
-    const body = Session.extend({ printer: Printer }).safeParse(req.body)
+    const body = Session.extend({ printer: Printer, base_version: BaseVersion }).safeParse(req.body)
     if (!body.success) return invalidData(reply, 'Revisa los datos de la impresora')
     const author = who(req, reply, body.data, ['manage_devices'])
     if (!author) return reply
-    const i = body.data.printer
-    const issue =
-      i.connection === 'network'
-        ? validAddress(i.address, i.port, allowLocal)
-        : validWindowsName(i.address)
-    if (issue) return invalidData(reply, issue)
-    const stationIds = stationsOf(i.station_ids)
-    if (!stationIds) return invalidData(reply, 'Esa estación no existe')
-    const current: Row | undefined = i.id
-      ? db
-          .prepare('SELECT * FROM printers WHERE restaurant_id = ? AND id = ?')
-          .get(restaurantId, i.id)
-      : undefined
-    if (i.id && !current) return invalidData(reply, 'Esa impresora no existe')
-    if (i.fallback_id) {
-      if (i.fallback_id === i.id)
-        return invalidData(reply, 'Una impresora no puede ser su propio respaldo')
-      const fallback = db
-        .prepare('SELECT active FROM printers WHERE restaurant_id = ? AND id = ?')
-        .get(restaurantId, i.fallback_id)
-      if (fallback?.active !== 1) return invalidData(reply, 'La impresora de respaldo no existe')
-    }
-    const fields = {
-      name: i.name,
-      connection: i.connection,
-      address: i.address,
-      port: i.connection === 'network' ? (i.port ?? 9100) : null,
-      width: i.width,
-      code_page: i.code_page,
-      fallback_id: i.fallback_id,
-      station_ids: JSON.stringify(stationIds),
-      active: i.active ? 1 : 0,
-    }
-    const now = clock()
-    const id = inTransaction(db, () => {
-      if (current) {
-        updateVersioned(db, 'printers', restaurantId, String(current.id), fields, author, now)
-        // Archiving a printer does not leave another one pointing to it as fallback.
-        if (!i.active)
-          for (const f of db
-            .prepare('SELECT id FROM printers WHERE restaurant_id = ? AND fallback_id = ?')
-            .all(restaurantId, String(current.id)))
-            updateVersioned(
-              db,
-              'printers',
-              restaurantId,
-              String(f.id),
-              { fallback_id: null },
-              author,
-              now,
-            )
-        return String(current.id)
-      }
-      return insertVersioned(db, 'printers', restaurantId, fields, author, now)
-    })
+    const r = edit<{ id: string }>(
+      reply,
+      'settings.printer',
+      body.data.printer,
+      author,
+      body.data.base_version,
+    )
+    if (!r) return reply
     notify()
-    return reply.send({ id })
+    return reply.send({ id: r.id })
   })
 
   app.post('/api/printers/test', withDevice, async (req, reply) => {
@@ -495,42 +473,16 @@ export async function printingRoutes(
     return reply.code(204).send()
   })
 
-  /**
-   * Changes fields of the restaurant config (versioned: devices read it with the menu). If
-   * nothing changes, it neither writes nor notifies.
-   */
-  const updateConfig = (
-    changes: Partial<RestaurantConfig>,
-    author: { userId: string; deviceId: string },
-  ) => {
-    const current = JSON.parse(
-      String(
-        db.prepare('SELECT config FROM restaurants WHERE id = ?').get(restaurantId)?.config ?? '{}',
-      ),
-    ) as Record<string, unknown>
-    const before = canonicalJson(fullConfig(current))
-    const after = canonicalJson(fullConfig({ ...current, ...changes }))
-    if (before === after) return
-    updateVersioned(
-      db,
-      'restaurants',
-      restaurantId,
-      restaurantId,
-      { config: after },
-      author,
-      clock(),
-    )
-    notify()
-  }
-
   // Turn courses (starter, main, dessert) on or off for the whole restaurant.
   app.post('/api/kitchen/courses', withDevice, async (req, reply) => {
-    const body = Session.extend({ enabled: z.boolean() }).safeParse(req.body)
+    const body = Session.extend({ enabled: z.boolean(), base_version: BaseVersion }).safeParse(
+      req.body,
+    )
     if (!body.success) return invalidData(reply)
     const author = who(req, reply, body.data, ['manage_devices'])
     if (!author) return reply
-    updateConfig({ courses_enabled: body.data.enabled }, author)
-    return reply.code(204).send()
+    const { enabled, base_version } = body.data
+    return editConfig(reply, 'settings.courses', { enabled }, author, base_version)
   })
 
   // Minutes for amber and red on what is running late in the kitchen.
@@ -538,42 +490,41 @@ export async function printingRoutes(
     const body = Session.extend({
       yellow: z.int().min(1).max(240),
       red: z.int().min(1).max(240),
+      base_version: BaseVersion,
     }).safeParse(req.body)
     if (!body.success) return invalidData(reply, 'Escribe minutos entre 1 y 240')
     if (body.data.red <= body.data.yellow)
       return invalidData(reply, '«Muy demorada» debe llegar después de «demorada»')
     const author = who(req, reply, body.data, ['manage_devices'])
     if (!author) return reply
-    updateConfig({ kitchen_yellow_min: body.data.yellow, kitchen_red_min: body.data.red }, author)
-    return reply.code(204).send()
+    const { yellow, red, base_version } = body.data
+    return editConfig(reply, 'settings.timers', { yellow, red }, author, base_version)
   })
 
   // ── Register (task 1.6): pre-bill printer, payment methods and card terminals ──
 
   // Where the pre-bill prints; without a printer, it is only shown on screen.
   app.post('/api/register/pre-bill', withDevice, async (req, reply) => {
-    const body = Session.extend({ printer_id: Id.nullable() }).safeParse(req.body)
+    const body = Session.extend({ printer_id: Id.nullable(), base_version: BaseVersion }).safeParse(
+      req.body,
+    )
     if (!body.success) return invalidData(reply)
     const author = who(req, reply, body.data, ['manage_devices'])
     if (!author) return reply
-    const id = body.data.printer_id
-    if (id && !isActivePrinter(id))
-      return invalidData(reply, 'Esa impresora no existe o está archivada')
-    updateConfig({ pre_bill_printer_id: id }, author)
-    return reply.code(204).send()
+    const { printer_id, base_version } = body.data
+    return editConfig(reply, 'settings.pre_bill_printer', { printer_id }, author, base_version)
   })
 
   // Which printer the cash drawer is wired to (task 1.13); without one, nothing opens on its own.
   app.post('/api/register/cash-drawer', withDevice, async (req, reply) => {
-    const body = Session.extend({ printer_id: Id.nullable() }).safeParse(req.body)
+    const body = Session.extend({ printer_id: Id.nullable(), base_version: BaseVersion }).safeParse(
+      req.body,
+    )
     if (!body.success) return invalidData(reply)
     const author = who(req, reply, body.data, ['manage_devices'])
     if (!author) return reply
-    const id = body.data.printer_id
-    if (id && !isActivePrinter(id))
-      return invalidData(reply, 'Esa impresora no existe o está archivada')
-    updateConfig({ cash_drawer_printer_id: id }, author)
-    return reply.code(204).send()
+    const { printer_id, base_version } = body.data
+    return editConfig(reply, 'settings.cash_drawer_printer', { printer_id }, author, base_version)
   })
 
   // «Probar el cajón»: opens it now, and says why if it does not.
@@ -598,14 +549,13 @@ export async function printingRoutes(
     const body = Session.extend({
       header: z.enum(['name', 'logo']),
       logo: PrintLogo.nullable(),
+      base_version: BaseVersion,
     }).safeParse(req.body)
     if (!body.success) return invalidData(reply)
     const author = who(req, reply, body.data, ['manage_devices'])
     if (!author) return reply
-    if (body.data.header === 'logo' && !body.data.logo)
-      return invalidData(reply, 'Sube el logo antes de elegirlo para la precuenta')
-    updateConfig({ pre_bill_header: body.data.header, print_logo: body.data.logo }, author)
-    return reply.code(204).send()
+    const { header, logo, base_version } = body.data
+    return editConfig(reply, 'settings.pre_bill_header', { header, logo }, author, base_version)
   })
 
   const cardTerminals = () =>
@@ -644,9 +594,10 @@ export async function printingRoutes(
   })
 
   app.post('/api/register/payment-methods', withDevice, async (req, reply) => {
-    const body = Session.extend({ methods: z.array(PaymentMethod).min(1).max(10) }).safeParse(
-      req.body,
-    )
+    const body = Session.extend({
+      methods: z.array(PaymentMethod).min(1).max(10),
+      base_version: BaseVersion,
+    }).safeParse(req.body)
     if (!body.success) return invalidData(reply)
     const methods = [...new Set(body.data.methods)]
     if (methods.includes('other'))
@@ -654,8 +605,13 @@ export async function printingRoutes(
     if (!methods.includes('cash')) return invalidData(reply, 'El efectivo siempre se recibe')
     const author = who(req, reply, body.data, ['manage_devices'])
     if (!author) return reply
-    updateConfig({ payment_methods: methods }, author)
-    return reply.code(204).send()
+    return editConfig(
+      reply,
+      'settings.payment_methods',
+      { methods },
+      author,
+      body.data.base_version,
+    )
   })
 
   // A restaurant's custom method (Sodexo, bank QR): create, rename or archive.
@@ -666,55 +622,48 @@ export async function printingRoutes(
         name: z.string().trim().min(1).max(30),
         active: z.boolean(),
       }),
+      base_version: BaseVersion,
     }).safeParse(req.body)
     if (!body.success) return invalidData(reply, 'Escribe el nombre del medio (hasta 30 letras)')
     const author = who(req, reply, body.data, ['manage_devices'])
     if (!author) return reply
-    const current = fullConfig(
-      JSON.parse(
-        String(
-          db.prepare('SELECT config FROM restaurants WHERE id = ?').get(restaurantId)?.config ??
-            '{}',
-        ),
-      ),
+    const r = edit<{ id: string; custom_methods: unknown; changed?: boolean }>(
+      reply,
+      'settings.custom_method',
+      body.data.method,
+      author,
+      body.data.base_version,
     )
-    const m = body.data.method
-    if (m.id && !current.custom_methods.some((x) => x.id === m.id))
-      return invalidData(reply, 'Ese medio no existe')
-    const duplicate = current.custom_methods.some(
-      (x) => x.active && x.id !== m.id && x.name.toLowerCase() === m.name.toLowerCase(),
-    )
-    if (m.active && duplicate) return invalidData(reply, 'Ya hay un medio con ese nombre')
-    const id = m.id ?? newId()
-    const methods = m.id
-      ? current.custom_methods.map((x) =>
-          x.id === id ? { id, name: m.name, active: m.active } : x,
-        )
-      : [...current.custom_methods, { id, name: m.name, active: m.active }]
-    if (methods.length > 20) return invalidData(reply, 'Son máximo 20 medios propios')
-    updateConfig({ custom_methods: methods }, author)
-    return { id, custom_methods: methods }
+    if (!r) return reply
+    if (r.changed) notify()
+    return { id: r.id, custom_methods: r.custom_methods }
   })
 
   // The suggested tip percentage, in basis points (1000 = 10 %). Capped at 10 % — (validate)
   // with the accountant (Ley 1935 de 2018).
   app.post('/api/register/tip', withDevice, async (req, reply) => {
-    const body = Session.extend({ points: z.int().min(0).max(1000) }).safeParse(req.body)
+    const body = Session.extend({
+      points: z.int().min(0).max(1000),
+      base_version: BaseVersion,
+    }).safeParse(req.body)
     if (!body.success) return invalidData(reply, 'La propina sugerida va de 0 % a 10 %')
     const author = who(req, reply, body.data, ['manage_devices'])
     if (!author) return reply
-    updateConfig({ suggested_tip: body.data.points }, author)
-    return reply.code(204).send()
+    const { points, base_version } = body.data
+    return editConfig(reply, 'settings.tip', { points }, author, base_version)
   })
 
   // From what variance the register close asks for a justification (task 1.7).
   app.post('/api/register/threshold', withDevice, async (req, reply) => {
-    const body = Session.extend({ pesos: z.int().min(0).max(1_000_000) }).safeParse(req.body)
+    const body = Session.extend({
+      pesos: z.int().min(0).max(1_000_000),
+      base_version: BaseVersion,
+    }).safeParse(req.body)
     if (!body.success) return invalidData(reply, 'Escribe un valor entre 0 y 1.000.000')
     const author = who(req, reply, body.data, ['manage_devices'])
     if (!author) return reply
-    updateConfig({ register_variance_threshold: body.data.pesos }, author)
-    return reply.code(204).send()
+    const { pesos, base_version } = body.data
+    return editConfig(reply, 'settings.threshold', { pesos }, author, base_version)
   })
 
   app.post('/api/card-terminals', withDevice, async (req, reply) => {
@@ -725,31 +674,21 @@ export async function printingRoutes(
         provider: z.enum(['bold', 'redeban', 'credibanco', 'other']),
         active: z.boolean(),
       }),
+      base_version: BaseVersion,
     }).safeParse(req.body)
     if (!body.success) return invalidData(reply, 'Revisa los datos del datáfono')
     const author = who(req, reply, body.data, ['manage_devices'])
     if (!author) return reply
-    const d = body.data.cardTerminal
-    const duplicate = db
-      .prepare(
-        'SELECT id FROM card_terminals WHERE restaurant_id = ? AND active = 1 AND lower(name) = lower(?)',
-      )
-      .all(restaurantId, d.name)
-      .some((f) => String(f.id) !== d.id)
-    if (d.active && duplicate) return invalidData(reply, 'Ya hay un datáfono con ese nombre')
-    const fields = { name: d.name, provider: d.provider, active: d.active ? 1 : 0 }
-    const id = inTransaction(db, () => {
-      if (!d.id) return insertVersioned(db, 'card_terminals', restaurantId, fields, author, clock())
-      const current = db
-        .prepare('SELECT id FROM card_terminals WHERE restaurant_id = ? AND id = ?')
-        .get(restaurantId, d.id)
-      if (!current) return null
-      updateVersioned(db, 'card_terminals', restaurantId, d.id, fields, author, clock())
-      return d.id
-    })
-    if (!id) return invalidData(reply, 'Ese datáfono no existe')
+    const r = edit<{ id: string }>(
+      reply,
+      'settings.card_terminal',
+      body.data.cardTerminal,
+      author,
+      body.data.base_version,
+    )
+    if (!r) return reply
     notify()
-    return { id, cardTerminals: cardTerminals() }
+    return { id: r.id, cardTerminals: cardTerminals() }
   })
 }
 

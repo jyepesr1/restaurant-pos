@@ -13,6 +13,7 @@ import {
   type Permission,
   permissionFor,
   SCREEN_PERMISSIONS,
+  type Secrets,
   signEvent,
 } from '@pos/core'
 import { inTransaction, type Row, type SqliteDatabase, type SqlValue } from '@pos/db'
@@ -319,6 +320,15 @@ export class AccessService implements AccessControl {
   /** What is stored for a PIN in this restaurant (its verifier): for the tests. */
   pinFingerprint(pin: string): string {
     return this.pinOf(pin)
+  }
+
+  /** The credentials the shared editing rules create here (task 1.11b): PINs and passwords. */
+  editSecrets(): Secrets {
+    return {
+      newPin: () => generatePin(),
+      pinVerifier: (pin) => this.pinOf(pin),
+      passwordHash: (password) => passwordHash(password, this.passwordCost),
+    }
   }
 
   /**

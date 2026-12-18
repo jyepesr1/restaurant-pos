@@ -1,14 +1,18 @@
 import {
-  EMAIL_PERMISSIONS,
+  type AnyOperation,
+  EditError,
   isPermission,
-  normalizeEmail,
-  PERMISSION_DESCRIPTIONS,
-  PERMISSIONS,
   type Permission,
+  STAFF_OPERATIONS,
+  type StaffMemberAccess,
+  type StaffMemberResult,
+  staffAdmins,
 } from '@pos/core'
 import { inTransaction, type SqliteDatabase } from '@pos/db'
-import { type Author, insertVersioned, updateVersioned } from './records'
-import { type AccessService, type AccountLink, DataError } from './service'
+import { ZodError } from 'zod'
+import { loadRecords, runLocally } from '../records/local'
+import { type Author, updateVersioned } from './records'
+import type { AccessService, AccountLink } from './service'
 
 // Staff and roles (task 1.3b, ADR-013, ADR-019): the admin creates roles, decides which permissions
 // each one has and adds each person: waiters and supervisors with a PIN, everyone else with the
@@ -59,15 +63,6 @@ export interface StaffDevice {
   /** Last use of a session on that device, and whose. */
   lastUsed: string | null
   lastPerson: string | null
-}
-
-const NAME_MAX_LENGTH = 60
-
-function validName(name: string, what: string): string {
-  const n = name.trim()
-  if (n.length === 0 || n.length > NAME_MAX_LENGTH)
-    throw new StaffError(`El nombre ${what} debe tener entre 1 y ${NAME_MAX_LENGTH} letras`)
-  return n
 }
 
 /** What the staff screen sees: all roles and people, archived ones included. */
@@ -159,6 +154,32 @@ function rolePermissions(db: SqliteDatabase, roleId: string): Permission[] {
     .filter(isPermission)
 }
 
+/** Runs a staff operation of the shared rules on this hub (task 1.11b), with the hub's errors. */
+function runStaff<R>(
+  db: SqliteDatabase,
+  restaurantId: string,
+  access: AccessService,
+  name: 'staff.role' | 'staff.person',
+  data: unknown,
+  author: Author,
+  now: string,
+  options: { baseVersion?: number },
+): R {
+  try {
+    return runLocally<R>(
+      { db, restaurantId, secrets: access.editSecrets(), clock: () => now },
+      STAFF_OPERATIONS[name] as AnyOperation,
+      data,
+      author,
+      options,
+    ).result
+  } catch (e) {
+    if (e instanceof EditError) throw new StaffError(e.message)
+    if (e instanceof ZodError) throw new StaffError('Datos con formato inesperado')
+    throw e
+  }
+}
+
 /** Creates a role or changes its name, its permissions or whether it is active. Returns its id. */
 export function saveRole(
   db: SqliteDatabase,
@@ -167,118 +188,28 @@ export function saveRole(
   data: { id?: string; name: string; permissions: readonly string[]; active?: boolean },
   author: Author,
   now: string,
+  options: { baseVersion?: number } = {},
 ): string {
-  const name = validName(data.name, 'del rol')
-  const permissions = [...new Set(data.permissions)]
-  const unknown = permissions.find((p) => !isPermission(p))
-  if (unknown) throw new StaffError(`Permiso desconocido: ${unknown}`)
-
-  return inTransaction(db, () => {
-    const current = data.id
-      ? db
-          .prepare('SELECT * FROM roles WHERE restaurant_id = ? AND id = ?')
-          .get(restaurantId, data.id)
-      : undefined
-    if (data.id && !current) throw new StaffError('Ese rol no existe')
-    if (current?.hidden === 1) throw new StaffError('Ese rol no existe')
-    const active = data.active ?? (current ? current.active === 1 : true)
-    if (current?.system === 1) {
-      if (name !== current.name)
-        throw new StaffError('Los roles de fábrica no se renombran: crea uno nuevo')
-      if (!active) throw new StaffError('Los roles de fábrica no se archivan')
-    }
-    if (active) {
-      const duplicate = db
-        .prepare('SELECT id, name FROM roles WHERE restaurant_id = ? AND active = 1 AND hidden = 0')
-        .all(restaurantId)
-        .find(
-          (f) =>
-            f.id !== data.id &&
-            String(f.name).toLocaleLowerCase('es') === name.toLocaleLowerCase('es'),
-        )
-      if (duplicate) throw new StaffError(`Ya hay un rol que se llama «${duplicate.name}»`)
-    }
-
-    let roleId: string
-    if (current) {
-      roleId = String(current.id)
-      if (!active && current.active === 1) {
-        const people = db
-          .prepare('SELECT count(*) AS n FROM users WHERE role_id = ? AND active = 1')
-          .get(roleId)
-        if (Number(people?.n) > 0)
-          throw new StaffError('Ese rol tiene personas: pásalas a otro rol antes de archivarlo')
-      }
-      if (name !== current.name || active !== (current.active === 1))
-        updateVersioned(
-          db,
-          'roles',
-          restaurantId,
-          roleId,
-          { name, active: active ? 1 : 0 },
-          author,
-          now,
-        )
-    } else {
-      roleId = insertVersioned(db, 'roles', restaurantId, { name, system: 0 }, author, now)
-    }
-
-    // A removed permission is archived; if it is given again, the same row is reactivated.
-    const rows = db
-      .prepare('SELECT id, permission, active FROM role_permissions WHERE role_id = ?')
-      .all(roleId)
-    for (const permission of PERMISSIONS) {
-      const row = rows.find((f) => f.permission === permission)
-      const wants = permissions.includes(permission)
-      if (!row) {
-        if (wants)
-          insertVersioned(
-            db,
-            'role_permissions',
-            restaurantId,
-            { role_id: roleId, permission },
-            author,
-            now,
-          )
-      } else if (wants !== (row.active === 1)) {
-        updateVersioned(
-          db,
-          'role_permissions',
-          restaurantId,
-          String(row.id),
-          { active: wants ? 1 : 0 },
-          author,
-          now,
-        )
-      }
-    }
-    const roleUsers = db
-      .prepare('SELECT id FROM users WHERE role_id = ? AND active = 1')
-      .all(roleId)
-      .map((f) => String(f.id))
-    requireEmail(db, restaurantId, access, roleUsers)
-    requireAdmin(db, restaurantId)
-    return roleId
-  })
+  return runStaff<{ id: string }>(
+    db,
+    restaurantId,
+    access,
+    'staff.role',
+    { ...data, permissions: [...data.permissions] },
+    author,
+    now,
+    options,
+  ).id
 }
 
-/**
- * How a person signs in: with their PIN (waiters and supervisors), or with the email of their Faro
- * account (ADR-019) and a temporary password the admin gives them. `password` keeps a username
- * from before ADR-019 as it is (or changes its password): nobody new gets one.
- */
-export type StaffMemberAccess =
-  | { type: 'pin' }
-  | { type: 'email'; email: string; password?: string }
-  | { type: 'password'; user: string; password?: string }
-
-const NO_NEW_USERNAMES = 'Ahora se entra con correo: ponle a esta persona su correo'
+/** How a person signs in (the shared rules' `StaffMemberAccess`). */
+export type { StaffMemberAccess }
 
 /**
  * Creates a person or changes their name, role, how they sign in or whether they are active.
  * Returns their id and the PIN if it is new or was regenerated (the PIN is shown only this time).
  * Changing the role or how they sign in closes their sessions, so their device asks them to sign
- * in again with the new one.
+ * in again with the new one. With `newId`, saving a new person again gives the same one.
  */
 export function saveStaffMember(
   db: SqliteDatabase,
@@ -286,6 +217,7 @@ export function saveStaffMember(
   access: AccessService,
   data: {
     id?: string
+    newId?: string
     name: string
     roleId: string
     active?: boolean
@@ -294,134 +226,29 @@ export function saveStaffMember(
   },
   author: Author,
   now: string,
-): { userId: string; pin: string | null } {
-  const name = validName(data.name, 'de la persona')
-  return inTransaction(db, () => {
-    const role = db
-      .prepare('SELECT active FROM roles WHERE restaurant_id = ? AND id = ? AND hidden = 0')
-      .get(restaurantId, data.roleId)
-    if (!role) throw new StaffError('Ese rol no existe')
-
-    const current = data.id
-      ? db
-          .prepare('SELECT * FROM users WHERE restaurant_id = ? AND id = ?')
-          .get(restaurantId, data.id)
-      : undefined
-    if (data.id && (!current || current.screen === 1)) throw new StaffError('Esa persona no existe')
-    const active = data.active ?? (current ? current.active === 1 : true)
-    if (active && role.active !== 1) throw new StaffError('Ese rol está archivado')
-
-    // Only data errors (email taken, short password) are shown as is.
-    const withError = <T>(job: () => T): T => {
-      try {
-        return job()
-      } catch (e) {
-        throw e instanceof DataError ? new StaffError(e.message) : e
-      }
-    }
-
-    if (!current) {
-      const signInMethod = data.access ?? { type: 'pin' }
-      if (signInMethod.type === 'password') throw new StaffError(NO_NEW_USERNAMES)
-      if (signInMethod.type === 'email' && !signInMethod.password)
-        throw new StaffError('Escribe una contraseña temporal para esta persona')
-      const { userId, pin } = withError(() =>
-        access.insertUser(
-          {
-            name,
-            roleId: data.roleId,
-            ...(signInMethod.type === 'email'
-              ? { email: signInMethod.email, password: signInMethod.password }
-              : {}),
-          },
-          author,
-        ),
-      )
-      requireEmail(db, restaurantId, access, [userId])
-      requireAdmin(db, restaurantId)
-      return { userId, pin }
-    }
-
-    const userId = String(current.id)
-    const changesRole = data.roleId !== current.role_id
-
-    // How they sign in goes first: so when reactivating them, their email or username no longer
-    // clashes with someone else's.
-    let newPin: string | null = null
-    const signInMethod = data.access
-    if (signInMethod?.type === 'pin' && access.hasPassword(userId))
-      newPin = access.removePassword(userId)
-    if (signInMethod?.type === 'email') {
-      const currentEmail = access.emailOf(userId)
-      const sameEmail = currentEmail !== null && normalizeEmail(signInMethod.email) === currentEmail
-      if (!sameEmail) {
-        if (!signInMethod.password)
-          throw new StaffError('Escribe una contraseña temporal para esta persona')
-        withError(() =>
-          access.assignEmail(userId, signInMethod.email, signInMethod.password as string),
-        )
-      } else if (signInMethod.password) {
-        // A new temporary password before the account went up: only on this PC so far.
-        if (access.accountOf(userId).link !== 'pending')
-          throw new StaffError(
-            'Su cuenta ya está en Faro: para darle una contraseña temporal usa «Restablecer contraseña»',
-          )
-        withError(() =>
-          access.assignEmail(userId, currentEmail as string, signInMethod.password as string),
-        )
-      }
-    }
-    if (signInMethod?.type === 'password') {
-      const currentUser = access.userOf(userId)
-      if (currentUser === null || signInMethod.user.trim().toLowerCase() !== currentUser)
-        throw new StaffError(NO_NEW_USERNAMES)
-      if (signInMethod.password)
-        withError(() =>
-          access.setPassword(userId, signInMethod.user, signInMethod.password as string),
-        )
-    }
-
-    // While they were archived, their PIN, email or username may have gone to someone else: the PIN
-    // is swapped for a free one; the email or username must be changed by whoever reactivates them.
-    if (active && current.active !== 1) {
-      const clashes = (column: 'pin_hash' | 'username' | 'email') =>
-        db
-          .prepare(
-            `SELECT 1 FROM user_credentials esta JOIN user_credentials otra
-               ON otra.restaurant_id = esta.restaurant_id AND otra.${column} = esta.${column}
-             WHERE esta.user_id = ? AND otra.current = 1 AND otra.user_id <> esta.user_id`,
-          )
-          .get(userId) !== undefined
-      if (clashes('email'))
-        throw new StaffError(
-          `Su correo «${access.emailOf(userId)}» ya lo tiene otra persona: ponle otro, con una contraseña temporal`,
-        )
-      if (clashes('username'))
-        throw new StaffError(
-          `Su usuario «${access.userOf(userId)}» ya lo tiene otra persona: ponle su correo, con una contraseña temporal`,
-        )
-      if (clashes('pin_hash')) newPin = access.regeneratePin(userId)
-    }
-
-    if (name !== current.name || changesRole || active !== (current.active === 1))
-      updateVersioned(
-        db,
-        'users',
-        restaurantId,
-        userId,
-        { name, role_id: data.roleId, active: active ? 1 : 0 },
-        author,
-        now,
-      )
-    if (changesRole || !active) closeSessionsOf(db, restaurantId, userId, now)
-
-    if (data.regeneratePin && access.hasPassword(userId))
-      throw new StaffError('Esta persona entra con correo: no tiene PIN')
-    const pin = data.regeneratePin ? access.regeneratePin(userId) : newPin
-    requireEmail(db, restaurantId, access, [userId])
-    requireAdmin(db, restaurantId)
-    return { userId, pin }
-  })
+  options: { baseVersion?: number } = {},
+): { userId: string; pin: string | null; repeated?: boolean } {
+  const r = runStaff<StaffMemberResult>(
+    db,
+    restaurantId,
+    access,
+    'staff.person',
+    {
+      ...(data.id !== undefined ? { id: data.id } : {}),
+      ...(data.newId !== undefined ? { new_id: data.newId } : {}),
+      name: data.name,
+      role_id: data.roleId,
+      ...(data.active !== undefined ? { active: data.active } : {}),
+      ...(data.access !== undefined ? { access: data.access } : {}),
+      ...(data.regeneratePin !== undefined ? { regenerate_pin: data.regeneratePin } : {}),
+    },
+    author,
+    now,
+    options,
+  )
+  return r.repeated
+    ? { userId: r.userId, pin: null, repeated: true }
+    : { userId: r.userId, pin: r.pin }
 }
 
 /** Closes every open session of the person; returns their ids (to tell the devices). */
@@ -535,53 +362,15 @@ export function closeStaffSessions(
   })
 }
 
-const PERMISSION_NAME = new Map(
-  PERMISSION_DESCRIPTIONS.flatMap((g) => g.permissions.map((p) => [p.permission, p.name] as const)),
-)
-
-/**
- * Someone who signs in with a PIN cannot have permissions that require an email
- * (`EMAIL_PERMISSIONS`, ADR-019): a 4-digit PIN is easier to guess, and configuring and the
- * register are the system administrator's and the cashier's. It is checked at the end of the
- * change, inside the transaction.
- */
-function requireEmail(
-  db: SqliteDatabase,
-  restaurantId: string,
-  access: AccessService,
-  userIds: readonly string[],
-) {
-  for (const id of userIds) {
-    const f = db
-      .prepare('SELECT name, active FROM users WHERE restaurant_id = ? AND id = ?')
-      .get(restaurantId, id)
-    if (f?.active !== 1 || access.hasPassword(id)) continue
-    const sensitive = access.configuredPermissionsOf(id).find((p) => EMAIL_PERMISSIONS.has(p))
-    if (sensitive)
-      throw new StaffError(
-        `${f.name} entra con PIN y su rol permite «${PERMISSION_NAME.get(sensitive) ?? sensitive}»: ponle su correo, o quita ese permiso`,
-      )
-  }
-}
-
 /**
  * The active people, with email (or a username from before), who can manage that restaurant's
- * staff, from oldest to newest. Used by startup, `reset-admin` and the rule against running out of admins:
- * so all three count the same people.
+ * staff, from oldest to newest. Used by startup, `reset-admin` and the rule against running out of
+ * admins: so all three count the same people (the shared rule, `staffAdmins`).
  */
 export function admins(db: SqliteDatabase, restaurantId: string): string[] {
-  return db
-    .prepare(
-      `SELECT u.id FROM users u
-       JOIN roles r ON r.id = u.role_id AND r.active = 1
-       JOIN role_permissions rp ON rp.role_id = r.id AND rp.active = 1 AND rp.permission = 'manage_users'
-       JOIN user_credentials c ON c.user_id = u.id
-         AND (c.email IS NOT NULL OR c.username IS NOT NULL)
-       WHERE u.restaurant_id = ? AND u.active = 1 AND u.blocked_at IS NULL
-       ORDER BY u.created_at, u.id`,
-    )
-    .all(restaurantId)
-    .map((f) => String(f.id))
+  return staffAdmins(
+    loadRecords(db, restaurantId, ['roles', 'role_permissions', 'users', 'user_credentials']),
+  )
 }
 
 /** Ensures someone who can manage staff remains (otherwise the whole change is rolled back). */

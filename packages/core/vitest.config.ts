@@ -17,6 +17,7 @@ export default defineConfig({
         'src/config.ts',
         'src/time.ts',
         'src/reports/alerts.ts',
+        'src/records/**',
       ],
       exclude: ['**/*.test.ts', 'src/**/index.ts'],
       // Phase 0 plan: at least 90 % in money and in the order reducer.
