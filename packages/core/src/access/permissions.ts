@@ -30,6 +30,7 @@ export const PERMISSIONS = [
   'view_reports',
   'view_own_reports',
   'remote_access',
+  'authorize_remotely',
 ] as const
 
 export type Permission = (typeof PERMISSIONS)[number]
@@ -93,6 +94,7 @@ export const PERMISSION_DESCRIPTIONS: readonly {
       { permission: 'manage_users', name: 'Personal y roles (equivale a poder todo)' },
       { permission: 'manage_devices', name: 'Retirar celulares y equipos' },
       { permission: 'remote_access', name: 'Entrar desde fuera del local' },
+      { permission: 'authorize_remotely', name: 'Autorizar a distancia (desde el panel)' },
     ],
   },
   {
@@ -126,6 +128,8 @@ export const EMAIL_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
   'view_reports',
   // The cloud panel (ADR-017): only an account's password opens it, never a PIN.
   'remote_access',
+  // Approving from the panel (ADR-020) is done from there, so it needs an account too.
+  'authorize_remotely',
 ])
 
 /** Configuring the restaurant (ADR-019): only the system administrator, by email. */
