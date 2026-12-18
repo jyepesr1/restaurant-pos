@@ -117,6 +117,12 @@ export const RestaurantConfig = z.strictObject({
     .refine((m) => new Set(m.map((x) => x.id)).size === m.length, 'Hay medios repetidos')
     .default([]),
   /**
+   * The order of the methods at checkout (task «Caja y dinero»): the keys of the methods (`cash`,
+   * `card`, `nequi`… and the id of a custom method). What is not listed goes after, in the order
+   * above. Empty: cash, the card and the others as `payment_methods`, then the custom ones.
+   */
+  checkout_order: z.array(z.string().min(1).max(40)).max(40).default([]),
+  /**
    * From what variance (over or short, in pesos) the register close asks for a reason
    * (task 1.7). Below it, it just closes.
    */

@@ -48,7 +48,9 @@ export {
   type AcceptanceData,
   type AggregateType,
   type ApplicableEvent,
+  AuditedAction,
   aggregateOf,
+  CardProvider,
   ItemCopy,
   type NewEvent,
   NewOrderEvent,
@@ -57,6 +59,7 @@ export {
   type OrderEventType,
   PRODUCT_EVENT_TYPES,
   SHIFT_EVENT_TYPES,
+  SYSTEM_EVENT_TYPES,
   TYPES_WITH_REASON,
   type ValidationResult,
   validateNewEvent,
@@ -72,6 +75,18 @@ export {
   rebuild,
 } from './order/apply'
 export { inKitchen, pendingChangeCount, pendingChanges } from './order/changes'
+export {
+  type DiscountData,
+  type DiscountResult,
+  type DiscountSpec,
+  discountAmount,
+  discountData,
+  linesOutsideDiscount,
+  netAfterLine,
+  reapplyDiscount,
+  standingGross,
+  withoutDiscount,
+} from './order/discounts'
 export { joinOrderNotes } from './order/notes'
 export type {
   Check,
@@ -102,6 +117,7 @@ export {
   chargedBy,
   chargedInShift,
   DENOMINATIONS,
+  type DrawerOpening,
   isLargeVariance,
   METHOD_NAME,
   type MethodReconciliation,
@@ -109,6 +125,7 @@ export {
   methodKeyOf,
   methodName,
   type NonCashMethod,
+  type OrphanVoid,
   otherMethodsReconciliation,
   type ShiftCashCount,
   type ShiftMovement,
@@ -161,6 +178,8 @@ export {
   type ReportInput,
   report,
   type SalesSummary,
+  tipPoolBalance,
+  tipPoolMovements,
   type VoidEntry,
   type WaiterSales,
 } from './reports/report'

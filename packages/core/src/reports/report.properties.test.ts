@@ -330,7 +330,7 @@ describe('report: what was recorded in the period', () => {
         expect(outside.voids).toEqual([])
         expect(outside.cancellations).toEqual([])
         expect(outside.byMethod).toEqual([])
-        expect(outside.tipPool).toEqual({ tips: 0, paidOut: 0, balance: 0 })
+        expect(outside.tipPool).toEqual({ opening: 0, tips: 0, paidOut: 0, balance: 0 })
       }),
       { ...CONFIG, seed: 20_261_037, numRuns: 250 },
     )

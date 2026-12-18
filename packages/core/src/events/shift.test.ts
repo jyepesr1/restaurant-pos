@@ -100,6 +100,8 @@ describe('ShiftOpened: schema', () => {
       'ShiftOpened',
       'ShiftRegisterChanged',
       'CashMovementRecorded',
+      'CashMovementVoided',
+      'CashDrawerOpened',
       'CashCountRecorded',
       'ShiftClosed',
     ])

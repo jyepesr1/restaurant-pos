@@ -123,7 +123,9 @@ describe('ProductSoldOut and ProductAvailable: data', () => {
           ? 'product'
           : SHIFT_EVENT_TYPES.includes(type)
             ? 'register_shift'
-            : 'order',
+            : type === 'ActionAudited'
+              ? 'system'
+              : 'order',
       )
   })
 

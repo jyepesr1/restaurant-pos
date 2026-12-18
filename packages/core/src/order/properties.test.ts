@@ -132,6 +132,7 @@ describe('reducer properties with two orders', () => {
         type !== 'RescueOrderCreated' &&
         !PRODUCT_EVENT_TYPES.includes(type) &&
         !SHIFT_EVENT_TYPES.includes(type) &&
+        type !== 'ActionAudited' &&
         !seenSet.has(type),
     )
     expect(missing).toEqual([])

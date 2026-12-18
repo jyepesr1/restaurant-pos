@@ -49,6 +49,11 @@ export interface ReportInput {
     sales_by_waiter: 'added_by' | 'assigned_waiter'
     rounding_mode: RoundingMode
   }
+  /**
+   * The tip pool's balance before the period (`tipPoolBalance` of every earlier day): the pool is
+   * a balance carried from day to day (DINERO.md#fondo-de-propinas). Absent: 0.
+   */
+  tipPoolOpening?: number
 }
 
 export interface SalesSummary {
@@ -126,7 +131,14 @@ export interface Report {
   voids: VoidEntry[]
   cancellations: Cancellation[]
   discounts: ReportDiscount[]
-  tipPool: { tips: number; paidOut: number; balance: number }
+  /**
+   * The tip pool: what it had before the period (`opening`), the tips recorded in it (net of voids
+   * and refunds), what was paid out of the register (net of voided payouts) and the balance it
+   * ends with (`opening + tips − paidOut`).
+   */
+  tipPool: { opening: number; tips: number; paidOut: number; balance: number }
+  /** Payment voids of the period whose payment is not among the events: warned, never silent. */
+  orphanVoids: { eventId: string; orderId: string; paymentId: string; time: string }[]
   /**
    * Money events of the period the hub did not apply (task 1.7b): outside every other figure
    * (docs/KPIS.md#eventos-guardados-como-conflicto).
@@ -238,8 +250,24 @@ export function report(entry: ReportInput): Report {
   )
   const voids: VoidEntry[] = []
   const cancellations: Cancellation[] = []
-  let paidOut = 0
+  const pool = tipPoolMovements(entry.events, fromPeriod)
+  const knownPayments = new Set(
+    entry.events.flatMap((e) => (e.type === 'PaymentRecorded' ? [e.data.payment_id] : [])),
+  )
+  const orphanVoids: Report['orphanVoids'] = []
   for (const e of entry.events) {
+    if (
+      e.type === 'PaymentVoided' &&
+      fromPeriod(e) &&
+      !e.unapplied &&
+      !knownPayments.has(e.data.payment_id)
+    )
+      orphanVoids.push({
+        eventId: e.id,
+        orderId: e.aggregate_id,
+        paymentId: e.data.payment_id,
+        time: timeOf(e),
+      })
     // What the hub did not apply changed nothing: a void or cancellation of it would count twice.
     if (!fromPeriod(e) || e.unapplied) continue
     if (e.type === 'ItemVoided') {
@@ -270,11 +298,9 @@ export function report(entry: ReportInput): Report {
         authorizedById: e.authorized_by_id ?? null,
         time: timeOf(e),
       })
-    } else if (e.type === 'CashMovementRecorded' && e.data.type === 'tip_payout') {
-      paidOut += e.data.amount
     }
   }
-  const recordedTips = byMethod.reduce((a, m) => a + m.tip, 0)
+  const opening = entry.tipPoolOpening ?? 0
 
   return {
     from,
@@ -313,10 +339,51 @@ export function report(entry: ReportInput): Report {
     cancellations,
     discounts: discountList,
     tipPool: {
-      tips: recordedTips,
-      paidOut,
-      balance: recordedTips - paidOut,
+      opening,
+      tips: pool.tips,
+      paidOut: pool.paidOut,
+      balance: opening + pool.tips - pool.paidOut,
     },
+    orphanVoids,
     unapplied: unappliedMoney(entry.events, fromPeriod),
   }
+}
+
+/**
+ * What moves the tip pool among the events that `check` accepts (by the day each one was
+ * recorded): the tips recorded (`chargedBy`: net of payment voids and refunds, so the tip of a
+ * voided payment leaves the pool on the day of the void) and what was paid out of the register
+ * (`tip_payout`), minus the payouts voided by mistake (`CashMovementVoided`, on the void's day).
+ * The voided movements must be among the events even if they are from another day.
+ */
+export function tipPoolMovements(
+  events: readonly ApplicableEvent[],
+  check: (e: ApplicableEvent) => boolean,
+): { tips: number; paidOut: number } {
+  const tips = chargedBy(events, check).reduce((a, m) => a + m.tip, 0)
+  const payouts = new Map<string, number>()
+  for (const e of events)
+    if (e.type === 'CashMovementRecorded' && e.data.type === 'tip_payout' && !e.unapplied)
+      payouts.set(e.data.movement_id, e.data.amount)
+  let paidOut = 0
+  const voided = new Set<string>()
+  for (const e of events) {
+    if (e.unapplied || !check(e)) continue
+    if (e.type === 'CashMovementRecorded' && e.data.type === 'tip_payout') paidOut += e.data.amount
+    else if (e.type === 'CashMovementVoided' && !voided.has(e.data.movement_id)) {
+      voided.add(e.data.movement_id)
+      paidOut -= payouts.get(e.data.movement_id) ?? 0
+    }
+  }
+  return { tips, paidOut }
+}
+
+/**
+ * The tip pool's balance with these events: every tip recorded minus every payout (both net of
+ * voids). The hub passes every event before a day to get the balance the pool starts it with, and
+ * every event up to now to control a payout (it cannot pay out more than the pool has).
+ */
+export function tipPoolBalance(events: readonly ApplicableEvent[]): number {
+  const { tips, paidOut } = tipPoolMovements(events, () => true)
+  return tips - paidOut
 }

@@ -65,7 +65,15 @@ const reconciliation = (unapplied: UnappliedMovement[] = []): ShiftReconciliatio
   movements: [],
   cashCounts: [],
   unapplied,
-  cash: { charged: 0, refunds: 0, cashIn: 0, cashOut: 0, tipPayouts: 0, expected: 100_000 },
+  cash: {
+    charged: 0,
+    refunds: 0,
+    cashIn: 0,
+    cashOut: 0,
+    tipPayouts: 0,
+    withdrawals: 0,
+    expected: 100_000,
+  },
   closed: null,
 })
 
