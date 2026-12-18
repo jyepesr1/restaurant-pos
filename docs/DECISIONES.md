@@ -643,7 +643,7 @@ Decisión del dueño del 29-oct-2026. Quiere ver en vivo lo que pasa en el resta
 
 ### Por definir al implementar
 
-- ~~Cómo llega lo nuevo al panel~~: resuelto en la enmienda del 2-nov-2026 (abajo). Queda el camino nube → hub para las acciones (1.11d). Antes de escribir código, `investigador-integraciones` revisa la documentación oficial de Cloudflare **(validar)**.
+- ~~Cómo llega lo nuevo al panel~~: resuelto en la enmienda del 2-nov-2026 (abajo). ~~El camino nube → hub para las acciones~~: resuelto en el [ADR-020](#adr-020--acciones-a-distancia-desde-el-panel-el-camino-nube--hub) (tarea 1.11d).
 - Dónde se publica el panel y con qué dirección. Va junto con el dominio propio pendiente de la 1.10.
 - El costo adicional por restaurante **(validar)**.
 
@@ -881,3 +881,118 @@ Decisiones tomadas al implementar, por la opción más segura, **(validar con el
 - **En el panel sigue la entrada con restaurante y usuario** como opción secundaria mientras dure la transición.
 
 **Migraciones:** la 0004 del hub (`user_credentials` con correo, PIN opcional, `account_link`, `must_change_password`, `local_override`, `cloud_password_at`; `roles.system_key`), la 0005 del hub (`local_override_kind` y `sessions.local_override`) y la 4 de la nube (membresías, `restaurant_members`, `panel_sessions.account_id` y `location_id`, instantánea `members`).
+
+---
+
+## ADR-020 · Acciones a distancia desde el panel: el camino nube → hub
+
+**Fecha:** 18-dic-2026 · **Estado:** aceptada · **Tarea:** 1.11d · **Cierra:** lo que el [ADR-017](#adr-017--panel-del-dueño-en-la-nube-en-vivo-y-con-acciones-a-distancia) dejó «por definir» (cómo llegan las acciones del panel al PC de caja) · **Usa:** [ADR-019](#adr-019--una-sola-forma-de-entrar-correo-para-todos-menos-los-meseros) (quién autoriza)
+
+Decisiones del dueño del 18-dic-2026, con la investigación oficial de Cloudflare en [cloudflare-nube-a-hub.md](integraciones/cloudflare-nube-a-hub.md).
+
+### Decisiones del dueño (18-dic-2026)
+
+- **Autorizar a distancia** lo que hoy pide el PIN de un supervisor lo puede hacer quien tenga el permiso nuevo **«Autorizar a distancia»** (`authorize_remotely`). De fábrica lo tiene el Administrador del sistema, y cada restaurante puede dárselo a otro rol. El mesero ve «Pedir autorización a distancia» junto al PIN.
+- **La solicitud vence a los 5 minutos.** El mesero también puede cancelarla antes.
+- **Bloquear a una persona** cierra al instante todas sus sesiones y no la deja entrar, ni con PIN ni con correo, en ese restaurante hasta que alguien la desbloquee. Es reversible, distinto de archivar, y queda registrado quién la bloqueó, cuándo y por qué.
+- **Confirmación:** bloquear y cerrar sesiones piden un «¿Seguro?». Autorizar y agotar van directo. No se vuelve a pedir la contraseña.
+- **Del ADR-017:** el hub valida cada acción con sus reglas y permisos, y la registra con usuario, dispositivo y hora. Las acciones solo funcionan mientras el local tiene internet, y el panel dice si se aplicaron o no.
+
+### Decisión: el camino nube → hub
+
+- **WebSocket saliente del hub a un Durable Object por sede** (`HubChannel`, `apps/cloud/src/hub-channel.ts`), con la API de hibernación. El hub solo necesita salida por el 443: no hay puertos que abrir en el router del restaurante.
+  - El hub abre `GET /v1/hubs/channel` con `Authorization: Bearer <credencial>`, la misma de `POST /v1/events`. **El Worker valida la credencial antes de pasar al objeto**, y le pasa el id del hub en `x-faro-hub-id`. El objeto lo guarda en el adjunto del socket (`serializeAttachment`) y en la etiqueta `hub:<id>`, así no revalida después de hibernar.
+  - Un PC de caja por sede (ADR-018): un socket nuevo cierra los viejos con **4409**.
+  - **Latido sin despertar al objeto:** el hub manda el texto `ping` cada 30 s y `setWebSocketAutoResponse` responde `pong`. Sin `pong` en 10 s, el hub cierra y reconecta. El objeto no tiene `setTimeout`, `setInterval` ni alarmas: así hiberna entre latidos y no cobra duración. «Conectado» es un socket cuyo último latido tiene menos de 90 s (`getWebSocketAutoResponseTimestamp`).
+  - **Reconexión del hub** a los 1, 2, 5, 10, 30 y 60 s (y luego cada 60 s), con azar. Es obligatoria: Cloudflare corta los WebSocket al publicar código o en actualizaciones del runtime.
+- **Comandos con id, ack y resultado** (`packages/core/src/remote/protocol.ts`), generales para que la 1.11b baje la carta por el mismo camino:
+  - un comando es `{ id, kind, data, by, issued_at, expires_at }`; vale 2 minutos;
+  - el objeto lo guarda en su almacenamiento **con el hub al que se mandó** antes de enviarlo. El hub lo guarda en su base y responde `ack`; solo ese ack lo borra del objeto;
+  - si el hub reconecta, manda `hello` y el objeto le reenvía lo suyo que no confirmó y no ha vencido. Otro PC nunca recibe comandos que no eran suyos;
+  - el resultado (aplicado o rechazado con el motivo del hub) vuelve por HTTP (`POST /v1/hubs/commands/results`), con reintentos hasta que la nube lo tiene. La nube guarda el resultado y avisa a los paneles por el aviso en vivo que ya existía (`PanelLive`, motivo `actions`);
+  - un comando sin respuesta pasado su tiempo (más 15 s) se ve en el panel como «venció». Se calcula al leer, sin temporizador.
+- **Revocar un hub cierra su socket** con **4403** y descarta sus comandos pendientes. Registrar un PC nuevo para la sede cierra los sockets de los otros y descarta sus pendientes.
+- **Sin conexión, el panel lo dice antes de intentar** («El local no tiene conexión: no se puede aplicar ahora», 409 `hub_offline`) y no guarda ni manda nada: ninguna acción queda a medias.
+
+**Por qué una clase nueva (`HubChannel`) y no `PanelLive`:**
+- `PanelLive` despierta con cada mensaje de los paneles abiertos. Si el hub viviera en el mismo objeto, un panel muy activo lo mantendría despierto más de los 300 s de `max_delay`, y al publicar código se cortaría el socket del hub (sección 4 de la investigación). Separados, el objeto del hub hiberna entre latidos y casi nunca se corta.
+- Tienen permisos distintos: `PanelLive` nunca lleva datos del restaurante (solo «cambió»), y `HubChannel` lleva comandos. Separarlos evita que un error mande un comando a un panel o un aviso de panel al hub.
+- El costo es el mismo: los dos hibernan, y un objeto más por sede cuesta centavos al mes.
+
+### Decisión: las acciones
+
+El hub decide con sus propias reglas (`apps/hub/src/remote/actions.ts`). La copia de los permisos en la nube puede estar atrasada, así que el hub exige siempre `remote_access` y además el permiso de cada acción:
+
+| Acción | `kind` | Permiso | Qué hace el hub |
+|---|---|---|---|
+| Agotar o desagotar un producto o variante | `product_availability` | `mark_product_sold_out` | Emite `ProductSoldOut` o `ProductAvailable` con la persona del panel y el equipo «Panel en la nube» de la sede |
+| Cerrar las sesiones de una persona | `close_sessions` | `manage_users` | Cierra todas sus sesiones en la sede y los equipos salen al instante (`sessions_closed`) |
+| Bloquear | `block_user` | `manage_users` | Guarda quién, cuándo y el motivo (`users.blocked_*`, obligatorio, hasta 200 letras), cierra sus sesiones y no la deja entrar con PIN ni con correo |
+| Desbloquear | `unblock_user` | `manage_users` | Borra el bloqueo |
+| Responder una solicitud | `authorization_decision` | `authorize_remotely` | Aprueba o rechaza (abajo) |
+
+- **Nadie se bloquea ni se cierra las sesiones a sí mismo**, y siempre queda alguien que puede administrar el personal.
+- **Bloquear no es archivar:** la persona conserva su rol, su PIN y su cuenta. Sale de las instantáneas que dan acceso al panel (`remote_users`, `members`), así que su sesión del panel también muere. En Personal y roles, de la caja y del panel, se ve «Bloqueada: motivo», con quién y cuándo. Desde la caja se bloquea y desbloquea igual (`POST /api/staff/people/block` y `/unblock`).
+- **Los eventos de alguien bloqueado:** los hechos después del bloqueo se rechazan (`user_blocked`); los de antes que lleguen tarde quedan en cuarentena para revisar.
+- **Un comando que el PC no terminó** (se apagó en medio): si la nube lo reenvía, se termina; si ya venció, al arrancar queda «interrumpido» y el panel dice que revisen en el local. El trabajo de cada comando y su resultado van en una sola transacción.
+
+### Decisión: autorizar a distancia
+
+1. En el equipo, donde se pide el PIN, aparece **«Pedir autorización a distancia»**. El equipo arma el evento (sin firmar) y lo manda al hub (`POST /api/authorizations/remote`).
+2. **El hub no le cree al equipo qué pide:**
+   - valida el evento;
+   - comprueba que sea de esa sesión, esa persona y ese equipo;
+   - saca la acción de `permissionFor` (una cortesía es `comp` aunque sea un `DiscountApplied`) y la huella del contenido;
+   - lo describe para el panel desde **su propio pedido**: mesa, número del día, producto, cantidad, monto (precio por unidad con modificadores × cantidad; el neto del pedido al cancelarlo; la suma de un descuento) y, al pasar una mesa, «Pasa a …».
+3. Sin el canal abierto, el hub responde 503 y el equipo dice que pida el PIN.
+4. El hub sube la solicitud a la nube (`POST /v1/hubs/authorization-requests`), y cada cambio de estado también. El panel la muestra arriba de todas las pestañas, con un contador, solo a quien tiene `authorize_remotely`. Quien la pidió no puede autorizarla.
+5. «Autorizar» o «Rechazar» baja como comando. El hub, si la solicitud sigue pendiente, la persona tiene el permiso y no está bloqueada, crea **la misma fila de `authorizations` que da un PIN**, con `remote_request_id`. Se emite solo una aprobación por evento.
+6. El equipo espera con una cuenta regresiva (pregunta cada 3 s y oye el aviso `remote_authorization` del hub). Aprobada, firma el mismo evento con la aprobación y lo manda, como con un PIN.
+7. **El reductor lo acepta igual que un PIN**, con estas condiciones:
+   - el mismo evento, contenido, sesión y acción;
+   - el pedido sin cambios desde que se pidió (`order_sequence`): lo que vio el panel es lo que se aplica;
+   - la hora del evento dentro de la ventana de la solicitud;
+   - quien decidió todavía tiene `authorize_remotely`;
+   - se usa una sola vez.
+   
+   `acceptance.authorized_by_id` queda con quien autorizó a distancia.
+8. **Vence a los 5 minutos** (temporizador del hub y revisión al leer). El mesero puede cancelarla antes; cerrar la ventana mientras espera también la cancela.
+9. **Dinero:** no cambia ningún cálculo. El descuento y la cortesía se calculan en el equipo como siempre ([DINERO.md](DINERO.md)). El monto del resumen usa las mismas funciones de `@pos/core` y solo se muestra.
+
+**Descuentos, cortesías y pasar una mesa:** la autorización a distancia es general y funciona para las cinco acciones del ADR-019 en el hub, la nube y el panel, con pruebas de cada una. **En el equipo solo está conectada para anular lo enviado y cancelar un pedido**, porque hoy la app no tiene pantallas para aplicar un descuento, una cortesía ni pasar una mesa. Cuando se construyan, basta llamar `requestRemoteAuthorization` con su evento y usar `AskRemotely` junto al PIN (decisión del coordinador durante la tarea).
+
+### Alternativas descartadas
+
+| Alternativa | Por qué no |
+|---|---|
+| Long-polling del hub al Worker | Una petición en curso no deja hibernar al objeto y se cobra la duración. Unos 10 millones de peticiones al mes para 100 hubs, y un 524 posible a los 125 s. |
+| Server-Sent Events | Solo va de la nube al hub: la respuesta necesita otro `POST`. Un stream abierto tampoco deja hibernar, y lo que se pierde al cortarse no se recupera. |
+| Reusar `PanelLive` para el hub | Los paneles lo mantienen despierto y un despliegue cortaría el socket del hub. Además, mezcla avisos sin datos con comandos. |
+| Latido o temporizador de vencimiento dentro del objeto | No dejaría hibernar: el costo pasaría de centavos a cientos de dólares al mes para 100 sedes. |
+| Que el equipo mande el resumen y la huella | Un equipo podría pedir aprobación para una cosa y mostrar otra en el panel. El hub lo saca del evento y de su pedido. |
+| El paquete `ws` en el hub | El `WebSocket` de Node 24 (undici) acepta la cabecera `Authorization` y el latido es de texto. Una dependencia menos en el archivo único del instalador. |
+| Pedir la contraseña otra vez para bloquear | El dueño prefiere un «¿Seguro?»: la sesión del panel ya pidió la contraseña. |
+
+### Por validar
+
+- Cuánto tarda el borde de Cloudflare en cerrar un WebSocket sin tráfico. La documentación no lo dice; el latido de 30 s debería alcanzar. **(validar en producción)**
+- Si los `ping` de la auto-respuesta cuentan como mensajes facturables. **(medir en el tablero de Cloudflare tras una semana)**
+- La latencia real del hub al borde desde Colombia, con el objetivo de 1 a 2 s. **(medir en el piloto)**
+- El corte y la reconexión del hub durante un `wrangler deploy` con el hub conectado. **(probar en el primer despliegue)**
+- Decisiones tomadas al implementar, por la opción más segura **(validar con el dueño)**:
+  - un comando vale 2 minutos;
+  - el panel muestra los resultados de los últimos 10 minutos;
+  - desbloquear va sin «¿Seguro?», porque no daña a nadie y se deshace bloqueando otra vez;
+  - un cambio en el pedido mientras se espera invalida la aprobación, y hay que pedirla de nuevo.
+
+### Consecuencias
+
+- Migraciones nuevas: la **0006 del hub** (`users.blocked_at`, `blocked_by` y `blocked_reason`; `remote_commands`; `remote_authorizations`; `authorizations.remote_request_id`) y la **5 de la nube** (`remote_commands`, `authorization_requests`, con seguridad por fila). En `wrangler.jsonc`, la migración `v2` del Durable Object (`new_sqlite_classes: ["HubChannel"]`).
+- **Orden de publicación:**
+  1. la migración 5 de la nube;
+  2. el Worker, con `HubChannel`;
+  3. el hub (instalador con la 0006);
+  4. recargar cada equipo.
+  
+  Un hub viejo sigue subiendo eventos sin abrir el canal: el panel dice que el local no tiene conexión para las acciones.
+- La 1.11b reusa el canal: un `kind` nuevo para «la carta cambió» y el mismo ack y resultado.

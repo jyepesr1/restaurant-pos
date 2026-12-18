@@ -132,6 +132,9 @@ Reglas generales:
 | Clave | key | `clave` del rol → `key` |
 | Comprobante (de supervisor) | approval | prueba firmada de que alguien con el permiso aprobó |
 | Autorización / autorizar | authorization / authorize | |
+| Autorizar a distancia | authorize remotely | permiso `authorize_remotely`; la solicitud es `remote_authorizations` en el hub y `authorization_requests` en la nube |
+| Bloquear / desbloquear (a una persona) | block / unblock | `users.blocked_at`; distinto de archivar |
+| Cerrar sesiones (de una persona) | close sessions | comando `close_sessions` |
 | Vigente | current | credencial no reemplazada |
 | Activo | active | |
 | Revocar | revoke | |
@@ -153,6 +156,8 @@ Reglas generales:
 | Agregado (pedido, producto, turno) | aggregate | `agregado_id` → `aggregate_id` |
 | Secuencia | sequence | |
 | Huella | fingerprint | |
+| Comando (del panel al hub) | command | `RemoteCommand`, tabla `remote_commands` |
+| Canal (nube → hub) | channel | `CloudChannel` en el hub, Durable Object `HubChannel` en la nube |
 | Firma / firmar | signature / sign | |
 | Cuarentena | quarantine | |
 | Rechazado | rejected | |

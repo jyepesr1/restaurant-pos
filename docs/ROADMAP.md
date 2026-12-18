@@ -42,7 +42,7 @@ Orden aprobado por el dueño el 24-oct-2026.
 | 1.11c-1 | Panel del dueño ([ADR-017](DECISIONES.md#adr-017--panel-del-dueño-en-la-nube-en-vivo-y-con-acciones-a-distancia), [PANEL](PANEL.md)): entrar con los usuarios del local (permiso «Entrar desde fuera del local»); tablero del día y todos los reportes ([KPIS](KPIS.md)) de hasta 14 días, actualizados cada 15 s | ✅ (publicada el 2-nov-2026) |
 | 1.11c-2 | Panel en vivo: aviso al instante (Durable Object), salón, cocina, caja, alertas y «sin noticias del local desde…» | ✅ (publicada el 3-nov-2026) |
 | 1.11c-3 | Panel: períodos largos (más de 14 días) y fotos de los productos | ⏳ |
-| 1.11d | Acciones a distancia desde el panel: agotar un producto, autorizar anulaciones, descuentos y cortesías, y cerrar sesiones o bloquear un usuario | ⏳ |
+| 1.11d | Acciones a distancia desde el panel ([ADR-020](DECISIONES.md#adr-020--acciones-a-distancia-desde-el-panel-el-camino-nube--hub)): agotar un producto, autorizar anulaciones, descuentos y cortesías, y cerrar sesiones o bloquear un usuario | ✅ (falta publicar: nube, Worker y hub) |
 | 1.11b | Carta, configuración y personal editados en la nube (también desde el panel) y bajando al hub | ⏳ |
 | 1.7b | Dinero de eventos guardados como conflicto: aviso al cajero, renglón aparte en el cierre, alerta en el panel y veredicto guardado por el hub | ✅ (nube publicada el 4-nov-2026; falta actualizar el hub) |
 | 1.12 | PC de caja desde la nube ([ADR-018](DECISIONES.md#adr-018--los-datos-de-cada-restaurante-viven-en-la-nube-un-pc-de-caja-nuevo-se-instala-entrando-con-la-cuenta)): todos los datos del restaurante en la nube (carta, plano, configuración, impresoras, datáfonos, personal, roles y PIN protegidos); quien administra entra con su correo; al instalar el hub e iniciar sesión baja todo, incluidos pedidos y caja abiertos. **Va antes de instalar el piloto** | ✅ |
@@ -97,6 +97,63 @@ En cada terminal nueva, desde la carpeta del proyecto:
 
 1. Escribe `nvm use 24`. Debes ver `Now using node v24…`.
 2. Solo la primera vez: escribe `corepack enable pnpm`. No muestra nada; es normal.
+
+### 1.11d — Acciones a distancia desde el panel ✅
+
+Decisiones del dueño del 18-dic-2026 en el [ADR-020](DECISIONES.md#adr-020--acciones-a-distancia-desde-el-panel-el-camino-nube--hub). El camino está en [SYNC.md](SYNC.md#camino-nube--hub-tarea-111d) y las rutas del panel en [PANEL.md](PANEL.md#acciones-a-distancia-111d).
+
+**Qué trae:**
+- **Camino nube → hub:** el PC de caja abre un WebSocket a un Durable Object nuevo por sede (`HubChannel`), con hibernación y latido sin despertarlo. Cada comando lleva id y ack, y la nube reenvía al reconectar lo que el hub no confirmó. El hub reconecta solo, y al revocarlo se le cierra el socket. La 1.11b lo reusa para bajar la carta.
+- **Desde el panel:**
+  - agotar y desagotar productos o variantes (Más → Carta);
+  - cerrar las sesiones de una persona y bloquearla o desbloquearla (Más → Personal);
+  - autorizar o rechazar las solicitudes de los meseros, visibles arriba de cualquier pestaña con un contador.
+  
+  Bloquear y cerrar sesiones piden «¿Seguro?»; autorizar y agotar van directo. Sin conexión en el local, el panel avisa antes de intentar. Cada acción dice si se aplicó, se rechazó (con el motivo) o venció.
+- **Bloquear:** cierra al instante las sesiones de la persona y no la deja entrar ni con PIN ni con correo hasta desbloquearla. Guarda quién, cuándo y por qué (el motivo es obligatorio). También se hace desde Personal y roles en la caja, donde se ve «Bloqueada: motivo».
+- **Autorizar a distancia:**
+  - permiso nuevo «Autorizar a distancia»; de fábrica lo tiene el Administrador del sistema;
+  - en el celular, donde se pide el PIN, aparece «Pedir autorización a distancia», con su cuenta regresiva de 5 minutos y «Cancelar la solicitud»;
+  - aprobada, el hub da el mismo comprobante que un PIN y el celular sigue con la acción;
+  - en el equipo está para anular lo enviado y cancelar un pedido. Descuentos, cortesías y pasar una mesa funcionan en el hub, la nube y el panel, pero la app todavía no tiene esas pantallas (ADR-020).
+
+Revisado por Codex, `revisor-ux` y `qa-pruebas` (unas 140 pruebas nuevas de bordes: canal, reconexión, reenvío, revocación, carreras entre aprobar, cancelar y vencer, reinicio del hub en medio, seguridad por fila). No se pasó por `auditor-dinero`: no cambia ningún cálculo y el monto del resumen usa las funciones de siempre.
+
+Se corrigió, entre otras cosas:
+- el equipo describía lo que pedía: ahora el hub lo saca del evento y de su pedido;
+- la aprobación no se ataba al estado del pedido;
+- los comandos pendientes no se ataban a su PC;
+- la lista del panel mostraba comandos de otros permisos;
+- un comando se podía quedar a medias si el PC se apagaba;
+- un equipo sin conexión no se enteraba de que le cerraron la sesión;
+- la espera reiniciaba el contador de inactividad.
+
+**Queda pendiente:**
+- **Publicar, en este orden:**
+  1. la migración 5 de la nube (`pnpm --filter @pos/cloud migrate`);
+  2. el Worker (`pnpm --filter @pos/cloud run deploy`), que crea el Durable Object `HubChannel` (migración `v2`);
+  3. el hub (instalador nuevo con la migración 0006);
+  4. recargar cada equipo.
+- **Medir en Cloudflare real:** cuánto aguanta el socket del hub sin tráfico, la latencia desde Colombia y el corte al publicar código.
+- **Pantallas de descuento, cortesía y pasar mesa** en el equipo, cuando se construyan (el gancho a distancia ya está).
+- **Para validar con el dueño:**
+  - un comando vale 2 minutos;
+  - desbloquear va sin «¿Seguro?»;
+  - si el pedido cambia mientras se espera la autorización, hay que pedirla de nuevo.
+- Agotar se hace desde la Carta del panel; desde el Salón del panel no.
+
+**Cómo probarlo** (después de publicar la nube, el Worker y el hub):
+
+1. En el PC de caja de prueba, arranca el hub con la versión nueva: `pnpm --filter @pos/app build && pnpm --filter @pos/hub start`. En el salón de la caja debe decir «Nube al día».
+2. En el celular, abre el panel (`https://faro-api.johanyepes.workers.dev`) y entra con tu correo de Administrador del sistema. En **Más** deben aparecer **Carta** y **Personal**.
+3. **Agotar:** en Más → Carta, busca «apreol» (con el error): debe salir Aperol. Toca **Agotar**. En unos segundos el renglón dice **Agotado**, y en la caja ese producto aparece agotado. Toca **Ya hay** para devolverlo.
+4. **Bloquear:** en un segundo celular, entra como mesero con su PIN. En el panel, en Más → Personal, toca **Bloquear** en ese mesero, escribe un motivo y toca **Sí, bloquear**. El celular del mesero debe salir al instante con el aviso «Se cerró tu sesión desde la administración…». Si intenta su PIN, no entra.
+5. En la caja abre **Personal y roles**: el mesero dice **«Bloqueada: …»** con quién y cuándo. Toca **Desbloquear** (en la caja o en el panel): el mesero vuelve a entrar con su PIN.
+6. **Cerrar sesiones:** con el mesero dentro, en el panel toca **Cerrar sesiones** en él y confirma. Su celular sale al instante.
+7. **Autorizar a distancia:** el mesero abre una mesa, agrega un producto y lo envía. Toca el producto, **Anular**, elige el motivo y toca **Pedir autorización a distancia**. Debe ver «Esperando la autorización desde el panel…» con la cuenta regresiva.
+8. En el panel, arriba de cualquier pestaña, debe salir **«Autorizaciones pendientes (1)»** con la mesa, el producto, el monto y quién lo pide. Toca **Autorizar**. En el celular del mesero, en segundos: «Anulaste 1: lo autorizó …», y en cocina sale la comanda «ANULAR». En **Alertas** la anulación sale con quién la autorizó.
+9. **Rechazar y vencer:** repite el paso 7 y toca **Rechazar** en el panel: el mesero ve «No lo autorizó …». Repite y no hagas nada: a los 5 minutos dice «Nadie respondió en 5 minutos: la solicitud venció.». Repite y toca **Cancelar la solicitud** en el celular: desaparece del panel.
+10. **Sin internet:** desconecta el internet del PC de caja y espera un par de minutos. En el panel, Carta y Personal deben decir «El local no tiene conexión: no se puede aplicar ahora», con los botones apagados. En el celular, «Pedir autorización a distancia» responde que pidas el PIN. Al volver el internet, todo funciona otra vez solo.
 
 ### 1.15 — Una sola forma de entrar ✅
 

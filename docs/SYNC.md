@@ -249,6 +249,36 @@ Cuando el hub guarda un evento como conflicto **que su pedido no aplica** (uno d
 - **La bajada se completa sola.** Un turno tocado en la ventana baja desde el día en que se abrió. Un pedido tocado baja con todos sus eventos, como un pago viejo anulado hoy o el primer cierre de una cuenta reabierta. Desde `history_from`, los reportes y la caja dan lo mismo que en el PC viejo.
 - **Secuencia:** los eventos bajados no siguen la regla «sin huecos» (huella `imported`). Los nuevos siguen desde `sequence_start`. Un equipo que reenvía uno bajado lo ve confirmado solo si dice lo mismo (tipo, agregado y datos).
 
+### Camino nube → hub (tarea 1.11d)
+
+<a id="camino-nube--hub-tarea-111d"></a>Las acciones del panel bajan al PC de caja por un WebSocket que abre el hub. Decisión en el [ADR-020](DECISIONES.md#adr-020--acciones-a-distancia-desde-el-panel-el-camino-nube--hub); investigación en [cloudflare-nube-a-hub.md](integraciones/cloudflare-nube-a-hub.md).
+
+- **Conexión** (`apps/hub/src/cloud/channel.ts`):
+  - el hub abre `wss://<nube>/v1/hubs/channel` con `Authorization: Bearer <credencial>`;
+  - el Worker valida la credencial antes de pasar al Durable Object `HubChannel` de la sede (uno por sede, `apps/cloud/src/hub-channel.ts`);
+  - sin credencial (no conectado a la nube) mira otra vez cada 60 s;
+  - un 401 en el saludo, o un cierre 4403 (revocado), lo deja esperando hasta un registro nuevo.
+- **Saludo:** al abrir, el hub manda `{"type":"hello"}`. El objeto responde `{"type":"welcome"}` y le reenvía los comandos suyos sin ack que no han vencido. Con `welcome` el hub se da por conectado.
+- **Latido:** el texto `ping` cada 30 s, respondido con `pong` por `setWebSocketAutoResponse`, sin despertar al objeto. Sin `pong` en 10 s el hub cierra. Reconecta a los 1, 2, 5, 10, 30 y 60 s, con azar.
+- **Comandos:** `{"type":"command","command":{ id, kind, data, by: { user_id, name }, issued_at, expires_at }}`.
+  - El hub lo guarda en `remote_commands` y responde `{"type":"ack","id":…}`. Uno repetido no se vuelve a aplicar.
+  - El objeto lo guarda con el id del hub al que lo mandó hasta recibir el ack, y solo a ese hub se lo reenvía.
+  - Cualquier otro mensaje del hub cierra el socket con 1008.
+- **Resultados** (`apps/hub/src/cloud/remote-reporter.ts`):
+  - van por HTTP, con reintentos a los 2, 5, 15, 30 y 60 s: `POST /v1/hubs/commands/results` `{ results: [{ id, status, reason, message }] }` y `POST /v1/hubs/authorization-requests` `{ requests: [...] }` (cada solicitud al crearse y en cada cambio de estado);
+  - en lotes de 100, hasta vaciar lo pendiente;
+  - lo que no pasa el esquema compartido no se manda;
+  - un lote que la nube rechaza (400 o 413) se parte en mitades, para que un registro malo no frene a los demás;
+  - la nube avisa a los paneles con el motivo `actions`.
+- **Cierres:** 4403 revocado (`closeHub` al revocar el hub, `closeOthers` al registrar otro PC para la sede), 4409 reemplazado por un socket nuevo del mismo hub, 1008 mensaje inesperado.
+- **Equipos:**
+  - `{"type":"sessions_closed","session_ids":[…]}`: esos equipos salen de la sesión al instante (cerrar sesiones o bloquear);
+  - `{"type":"remote_authorization","id","status"}`: solo al equipo que pidió la autorización;
+  - al reconectar, el equipo pregunta si su sesión sigue abierta (`POST /api/sessions/check`: 204 o 401 `invalid_session`).
+- **Autorizar a distancia** (rutas del equipo, con la sesión en el cuerpo):
+  - `POST /api/authorizations/remote` `{ session_id, secret, event }`: el evento sin firmar. El hub saca de él la acción, la huella y el resumen. 201 con el estado; 400 `invalid_data`; 503 `offline` sin el canal; 409 `already_authorized`;
+  - `POST /api/authorizations/remote/state` y `/cancel` `{ session_id, secret, id }`.
+
 ## Pruebas de aceptación (tarea 0.6)
 
 ### Arquitectura para probar

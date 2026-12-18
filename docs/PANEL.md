@@ -120,6 +120,10 @@ En `apps/cloud/src/migrations.ts`, con el mismo estilo de la 1: seguridad por fi
 | `GET /v1/panel/register` | `view_reports` | Las cajas abiertas y las cerradas hoy ([Caja](#caja)) |
 | `GET /v1/panel/alerts?day=YYYY-MM-DD` | `view_reports` | Las alertas de un día; sin `day`, hoy ([Alertas](#alertas)). Fecha inválida, que no ha llegado o de hace más de 14 días: 400 |
 | `GET /v1/panel/live` (WebSocket) | `remote_access` | El aviso «algo cambió» ([Aviso en vivo](#aviso-en-vivo-websocket)) |
+| `GET /v1/panel/actions` | `remote_access` | `{ server_now, hub: { connected }, commands, requests }`: los comandos de los últimos minutos (solo de los tipos que la persona puede mandar) y, a quien tiene `authorize_remotely`, las solicitudes de autorización ([Acciones a distancia](#acciones-a-distancia-111d)) |
+| `POST /v1/panel/commands` `{ kind, data }` | `remote_access` y el permiso del `kind` | 201 `{ id, expires_at }`; 409 `hub_offline` sin el canal (no guarda ni manda nada); 403; 400 |
+| `GET /v1/panel/menu` | `remote_access` | La carta de la instantánea con lo agotado ahora en la sede |
+| `GET /v1/panel/staff` | `manage_users` | El personal con quién está bloqueado, por quién, cuándo y por qué |
 
 Qué permiso pide cada ruta está en una tabla de `apps/cloud/src/api.ts` (`PANEL_ROUTES`); una ruta que no está ahí es 404.
 
@@ -279,6 +283,38 @@ El Worker le pasa al Durable Object el saludo del navegador **sin la cookie y si
 
 Una sesión que muere sin pasar por una petición (el hub se revocó y la sede quedó sin usuarios) no cierra su socket enseguida: por ese socket no viajan datos, al siguiente aviso el panel relee y recibe 401, y a más tardar en `REVALIDATE_MS` el objeto lo cierra para que se vuelva a revisar.
 
+### Acciones a distancia (1.11d)
+
+<a id="acciones-a-distancia-111d"></a>El panel le pide la acción al PC de caja, que decide con sus reglas ([ADR-020](DECISIONES.md#adr-020--acciones-a-distancia-desde-el-panel-el-camino-nube--hub), camino en [SYNC.md](SYNC.md#camino-nube--hub-tarea-111d)).
+
+| `kind` | `data` | Permiso |
+|---|---|---|
+| `product_availability` | `{ product_id, variant_id, sold_out }` | `mark_product_sold_out` |
+| `close_sessions` | `{ user_id }` | `manage_users` |
+| `block_user` | `{ user_id, reason }` (1 a 200 letras) | `manage_users` |
+| `unblock_user` | `{ user_id }` | `manage_users` |
+| `authorization_decision` | `{ request_id, approve, reason }` | `authorize_remotely` |
+
+- **La nube revisa antes de mandar:**
+  - el permiso del `kind`;
+  - que nadie se bloquee ni se cierre las sesiones a sí mismo;
+  - que quien pidió una solicitud no la decida;
+  - que la solicitud siga pendiente y sin vencer.
+  
+  El hub vuelve a revisar todo, con `remote_access` incluido.
+- **Estados de un comando:**
+  - `sent`: enviado al local, esperando respuesta;
+  - `applied`: aplicado;
+  - `rejected`: con el motivo del hub en palabras;
+  - `not_delivered`: el local no tenía conexión;
+  - `expired`: se calcula al leer, si sigue `sent` 15 s después de vencer (los comandos valen 2 minutos).
+- **Solicitudes de autorización:** `pending`, `approved`, `rejected`, `canceled` (el mesero) y `expired` (5 minutos). El resumen lo arma el hub desde su pedido: `{ table, order_number, product, quantity, amount, reason, detail }`.
+- **Tablas** (migración 5):
+  - `remote_commands`: cada comando, quién lo pidió y desde qué sesión, y cómo terminó;
+  - `authorization_requests`: cada solicitud como la subió el hub. Un estado final no cambia.
+  
+  Las dos tienen seguridad por fila por restaurante.
+
 ## Panel (apps/pos)
 
 - **Entrada:** una segunda entrada de la app, `panel.html` con `src/panel/`, que se compila a `dist-panel`. El Worker la sirve con Workers Static Assets: `run_worker_first: ["/v1/*"]` y `not_found_handling: "single-page-application"`.
@@ -297,3 +333,9 @@ Una sesión que muere sin pasar por una petición (el hub se revocó y la sede q
   - al reabrir tras una caída avisa «cambió» (lo que pasó mientras no se oyó).
 - **Estados de los datos** (`DataStatus.tsx`, en las cinco pantallas): «Leyendo…» pasa a «Tarda más de lo normal» a los 5 s; si una lectura falla, el aviso sale una sola vez, con la hora de las cifras y un botón **«Intentar ahora»**; «Sin noticias del restaurante desde las HH:MM» trae una segunda línea: «Puede que la caja esté apagada o sin internet. Las cifras son de las HH:MM.».
 - **Relectura** (`poller.ts`): con `changed`, la pantalla visible vuelve a leer como mucho cada **3 s** en Salón y Cocina y cada **10 s** en Hoy, Caja, Alertas y Reportes (estos solo si el período llega a hoy), sin peticiones encimadas: si llega otro aviso durante una lectura, hace una más al terminar. La consulta de respaldo sigue: cada **60 s** con el socket vivo y cada **15 s** sin él. Escondida no pide; al volver a la vista pide al instante.
+- **Acciones a distancia (1.11d, `src/panel/PanelActions.tsx`):**
+  - **Solicitudes pendientes** arriba de todas las pestañas, con un contador, para quien tiene «Autorizar a distancia»: qué se pide, mesa, producto, monto, quién lo pide, desde qué equipo y cuánto falta para que venza. «Autorizar» y «Rechazar» van directo;
+  - **Carta** (`/menu`): buscar (tolerante a errores) y «Agotar» o «Ya hay» por producto o variante;
+  - **Personal** (`/staff`): «Cerrar sesiones» y «Bloquear», cada uno con su «¿Seguro?» (el bloqueo pide el motivo); «Desbloquear»;
+  - con el local sin conexión, las acciones avisan antes: «El local no tiene conexión: no se puede aplicar ahora»;
+  - cada acción dice si se aplicó, se rechazó (con el motivo del hub) o venció. Los datos se leen cada 15 s, y al instante con el aviso `actions`.
