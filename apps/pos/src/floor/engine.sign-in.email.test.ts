@@ -327,6 +327,36 @@ describe('review of 1.15: a temporary password with and without internet', () =>
     await vi.waitFor(() => expect(floor.snapshot().session?.mustChangePassword).toBe(true))
   })
 
+  it('the change finds that the email already had a Faro account: the session goes to «Liga tu cuenta»', async () => {
+    const calls = fakeHub((url) =>
+      url === '/api/account/password'
+        ? json(
+            { error: 'needs_confirmation', message: 'Escribe la contraseña que usas en Faro' },
+            401,
+          )
+        : json(answer({ must_change_password: true })),
+    )
+    const { floor, db } = await open()
+    // Signed in with the temporary one while the account was still to go up.
+    await floor.signIn({ email: 'carla@spritz.co', password: 'kfx7-m2pq-9trw' })
+    expect(floor.snapshot().session).toMatchObject({
+      mustChangePassword: true,
+      needsConfirmation: false,
+    })
+    expect(floor.temporaryAtHand).toBe(true)
+    await expect(floor.changePassword('mi-clave-nueva')).rejects.toMatchObject({
+      code: 'needs_confirmation',
+    })
+    // Not signed out, and now it asks for the Faro password instead of resending the temporary one.
+    expect(floor.snapshot().session).toMatchObject({
+      mustChangePassword: true,
+      needsConfirmation: true,
+    })
+    expect(await db.readSetting<Session>('session')).toMatchObject({ needsConfirmation: true })
+    expect(floor.temporaryAtHand).toBe(false)
+    expect(calls.filter((c) => c.url === '/api/account/password')).toHaveLength(1)
+  })
+
   it('an account still to confirm: «Ligar mi cuenta» sends their Faro password and the app opens', async () => {
     const calls = fakeHub((url) =>
       url === '/api/account/confirm'

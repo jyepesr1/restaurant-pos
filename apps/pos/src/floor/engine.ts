@@ -52,6 +52,11 @@ export interface Session {
   lastUsed: number
   /** Signed in with a password (email or a username from before), not with a PIN (ADR-019). */
   withPassword?: boolean
+  /**
+   * Signed in with a username from before ADR-019: a password of this PC alone, which changes here
+   * without internet (only the register PC is needed).
+   */
+  withUsername?: boolean
   /** They signed in with a temporary password: the app asks for a new one first. */
   mustChangePassword?: boolean
   /**
@@ -566,6 +571,7 @@ export class Floor {
       permissions: r.permissions,
       lastUsed: Date.now(),
       withPassword: typeof data !== 'string',
+      withUsername: typeof data !== 'string' && 'user' in data,
       mustChangePassword: r.must_change_password === true,
       needsConfirmation: r.needs_confirmation === true,
     }
@@ -747,7 +753,22 @@ export class Floor {
     if (now === null) throw new ApiError('invalid_data', 'Escribe tu contraseña actual')
     if (now === password)
       throw new ApiError('invalid_data', 'Escoge una contraseña distinta de la actual.')
-    await this.withSession<void>('/api/account/password', { current: now, password })
+    try {
+      await this.withSession<void>('/api/account/password', { current: now, password })
+    } catch (e) {
+      // Their account went up and the email already had one in Faro: only their Faro password
+      // links it (ADR-019). «Liga tu cuenta de Faro» asks for it, or lets them go on with the
+      // temporary one; resending the temporary one here would never work.
+      if (e instanceof ApiError && e.code === 'needs_confirmation') {
+        this.temporary = null
+        await this.updateSession({
+          needsConfirmation: true,
+          mustChangePassword: true,
+          passwordPostponed: false,
+        })
+      }
+      throw e
+    }
     this.temporary = null
     await this.passwordChanged()
   }

@@ -107,6 +107,29 @@ describe('«Mi cuenta → Cambiar contraseña»', () => {
     expect(renderToStaticMarkup(<Account />)).not.toMatch(/<button type="submit"[^>]* disabled=""/)
   })
 
+  it('a username from before changes its password without internet: only the register PC is needed (third review)', () => {
+    const offline = { state: 'offline', pending: 0, last_upload_at: null } as const
+    const local = { user: { name: 'Caja' }, withUsername: true } as never
+    const base = { connection: 'connected' as const, simulatingOffline: false, session: local }
+    expect(whyNotNow({ ...base, cloud: offline })).toBeNull()
+    expect(whyNotNow({ ...base, cloud: { ...offline, state: 'revoked' } })).toBeNull()
+    const noHub = whyNotNow({ ...base, cloud: offline, connection: 'no_response' })
+    expect(noHub).toMatch(/No hay conexión con el PC de caja/)
+    expect(noHub).not.toMatch(/internet/)
+    const before = { session: status.session, cloud: status.cloud }
+    status.session = local
+    status.cloud = offline as never
+    try {
+      const page = renderToStaticMarkup(<Account />)
+      expect(page).not.toMatch(/<button type="submit"[^>]* disabled=""/)
+      expect(text(page)).toContain('también sin internet')
+      expect(text(page)).not.toContain('en la caja, en el panel y para instalar')
+    } finally {
+      status.session = before.session
+      status.cloud = before.cloud
+    }
+  })
+
   it('a person still to confirm: their Faro password links it, or they go on with the temporary one (Codex #5)', () => {
     const before = status.session
     status.session = { user: { name: 'Carla' }, needsConfirmation: true } as never

@@ -20,10 +20,17 @@ const messageOf = (e: unknown) =>
 
 /** Why the password cannot be changed now, if it is known beforehand; null if it can be tried. */
 export function whyNotNow(
-  status: Pick<Snapshot, 'connection' | 'cloud' | 'simulatingOffline'>,
+  status: Pick<Snapshot, 'connection' | 'cloud' | 'simulatingOffline'> &
+    Partial<Pick<Snapshot, 'session'>>,
 ): string | null {
+  const local = status.session?.withUsername === true
   if (status.simulatingOffline || status.connection !== 'connected')
-    return 'No hay conexión con el PC de caja. Cambiar la contraseña necesita la caja y su internet.'
+    return local
+      ? 'No hay conexión con el PC de caja. Cambiar la contraseña necesita la caja.'
+      : 'No hay conexión con el PC de caja. Cambiar la contraseña necesita la caja y su internet.'
+  // A username from before: its password lives on the register PC and changes there, without
+  // internet (as before ADR-019).
+  if (local) return null
   switch (status.cloud?.state) {
     case 'offline':
       return 'El PC de caja no tiene internet ahora. Tu contraseña es la de tu cuenta de Faro y se cambia en la nube: vuelve a intentar cuando haya conexión.'
@@ -41,6 +48,7 @@ export function PasswordForm({
   blocked = false,
   onSend,
   onOffline,
+  localOnly = false,
 }: {
   askCurrent: boolean
   action: string
@@ -49,6 +57,8 @@ export function PasswordForm({
   onSend: (password: string, current: string | undefined) => Promise<void>
   /** The hub said there is no internet (it is not a mistake in what was typed). */
   onOffline?: (message: string) => void
+  /** A password of this PC alone (a username from before), not the Faro account's. */
+  localOnly?: boolean
 }) {
   const [current, setCurrent] = useState('')
   const [password, setPassword] = useState('')
@@ -109,7 +119,9 @@ export function PasswordForm({
       <label className="flex flex-col gap-1">
         <span className="font-semibold">Contraseña nueva</span>
         <span id={hint} className="text-sm text-muted">
-          {`${PASSWORD_HINT} Sirve en la caja, en el panel y para instalar un PC de caja.`}
+          {localOnly
+            ? `${PASSWORD_HINT} Sirve en este PC de caja.`
+            : `${PASSWORD_HINT} Sirve en la caja, en el panel y para instalar un PC de caja.`}
         </span>
         <input
           className={fieldClass}
@@ -229,8 +241,9 @@ export function Account() {
         <section className="flex flex-col gap-1 rounded-2xl border border-divider bg-surface p-4">
           <p className="font-semibold">{status.session?.user.name}</p>
           <p className="text-muted">
-            Tu contraseña es la de tu cuenta de Faro: la misma en la caja, en el panel y para
-            instalar un PC de caja. Al cambiarla aquí cambia en todas partes.
+            {status.session?.withUsername
+              ? 'Entras con un usuario de antes: tu contraseña está en este PC de caja y se cambia aquí, también sin internet. Cuando te pongan correo, entrarás con tu cuenta de Faro.'
+              : 'Tu contraseña es la de tu cuenta de Faro: la misma en la caja, en el panel y para instalar un PC de caja. Al cambiarla aquí cambia en todas partes.'}
           </p>
         </section>
         <h2 className="text-xl font-semibold">Cambiar contraseña</h2>
@@ -252,6 +265,7 @@ export function Account() {
             askCurrent
             action="Cambiar contraseña"
             blocked={why !== null}
+            localOnly={status.session?.withUsername === true}
             onSend={async (password, current) => {
               await floor.changePassword(password, current)
               setOffline(null)
