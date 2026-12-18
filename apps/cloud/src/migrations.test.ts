@@ -29,7 +29,7 @@ const sqlTables = async (db: ReturnType<typeof emptyDatabase>['db']) =>
 describe('apply', () => {
   it('on an empty database applies them all and leaves the registry with their fingerprints', async () => {
     const { sql, db } = emptyDatabase()
-    expect(await migrate(sql)).toEqual([1, 2, 3, 4, 5])
+    expect(await migrate(sql)).toEqual([1, 2, 3, 4, 5, 9])
     const rows = (
       await db.query<{ version: number; name: string; fingerprint: string }>(
         'SELECT version, name, fingerprint FROM migrations',
@@ -44,6 +44,11 @@ describe('apply', () => {
         version: 5,
         name: 'remote_actions',
         fingerprint: sqlFingerprint(CLOUD_MIGRATIONS[4]?.sql ?? ''),
+      },
+      {
+        version: 9,
+        name: 'report_days',
+        fingerprint: sqlFingerprint(CLOUD_MIGRATIONS[5]?.sql ?? ''),
       },
     ])
     expect(await sqlTables(db)).toEqual(
@@ -61,6 +66,7 @@ describe('apply', () => {
         'restaurant_members',
         'remote_commands',
         'authorization_requests',
+        'report_days',
       ]),
     )
   })
@@ -110,10 +116,29 @@ describe('apply', () => {
   it('if the faro_data role already exists on the server (another database), the migration neither fails nor duplicates it', async () => {
     const { sql, db } = emptyDatabase()
     await db.exec('CREATE ROLE faro_data NOLOGIN NOBYPASSRLS')
-    await expect(migrate(sql)).resolves.toEqual([1, 2, 3, 4, 5])
+    await expect(migrate(sql)).resolves.toEqual([1, 2, 3, 4, 5, 9])
     expect(
       (await db.query("SELECT count(*)::int AS n FROM pg_roles WHERE rolname = 'faro_data'")).rows,
     ).toEqual([{ n: 1 }])
+  })
+
+  it('a gap in the numbers is allowed, but a missing migration never goes in after a later one (task 1.11c-3)', async () => {
+    const { sql, db } = emptyDatabase()
+    const m9 = { ...m3, version: 9 }
+    expect(await migrate(sql, [m1, m2, m9])).toEqual([1, 2, 9])
+    expect(await migrate(sql, [m1, m2, m9])).toEqual([])
+    // A 3 that arrives after the 9 was applied is refused: it would run out of order.
+    await expect(migrate(sql, [m1, m2, { ...m3, name: 'late' }, m9])).rejects.toThrow(
+      /is missing but 9 is already applied/,
+    )
+    expect((await db.query('SELECT version FROM migrations ORDER BY 1')).rows).toEqual([
+      { version: 1 },
+      { version: 2 },
+      { version: 9 },
+    ])
+    // Repeated or going down: refused before touching anything.
+    await expect(migrate(sql, [m1, m2, m2])).rejects.toThrow(/out of order/)
+    await expect(migrate(sql, [m2, m1])).rejects.toThrow(/out of order/)
   })
 
   it('a database newer than the code (an applied version this code does not know) neither fails nor changes anything', async () => {
@@ -134,6 +159,7 @@ describe('apply', () => {
       'panel_sessions',
       'remote_commands',
       'remote_users',
+      'report_days',
       'restaurant_members',
       'snapshots',
     ]
@@ -168,6 +194,8 @@ describe('apply', () => {
     // The panel's actions (task 1.11d): never deleted.
     expect(src('remote_commands')).toEqual(['INSERT', 'SELECT'])
     expect(src('authorization_requests')).toEqual(['INSERT', 'SELECT'])
+    // The business days' report summaries (task 1.11c-3): recomputed, never deleted.
+    expect(src('report_days')).toEqual(['INSERT', 'SELECT'])
     // The hubs are read by column: never the credential fingerprint.
     expect(src('hubs')).toEqual(['INSERT'])
     expect(src('migrations')).toEqual([])
@@ -224,6 +252,11 @@ describe('apply', () => {
       'remote_commands.message',
       'remote_commands.reason',
       'remote_commands.status',
+      'report_days.computed_at',
+      'report_days.computed_version',
+      'report_days.summary',
+      'report_days.summary_format',
+      'report_days.version',
       'snapshots.content',
       'snapshots.fingerprint',
       'snapshots.hub_id',
@@ -291,7 +324,6 @@ describe('numbering', () => {
   }
 
   it('starting at 2 fails', () => untouched([{ ...m2, version: 2 }]))
-  it('skipping one (1 and 3) fails', () => untouched([m1, { ...m3 }]))
   it('repeating a version (1 and 1) fails', () => untouched([m1, { ...m2, version: 1 }]))
   it('a swapped order (2 and 1) fails', () => untouched([{ ...m2 }, m1]))
   it('starting at 0 fails', () => untouched([{ ...m1, version: 0 }]))

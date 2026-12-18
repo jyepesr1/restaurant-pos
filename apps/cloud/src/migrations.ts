@@ -487,12 +487,45 @@ CREATE POLICY authorization_requests_of_restaurant ON authorization_requests TO 
   WITH CHECK (restaurant_id = current_setting('faro.restaurant_id', true));
 `
 
+const reportDays = `
+-- Each business day's report summary per location (task 1.11c-3, docs/KPIS.md#sumar-períodos):
+-- what the hub's report code gives for that day before its last step, so that any period is the
+-- sum of its days. The version goes up with each event that can change the day (its own, or a later
+-- one of an order or a shift the day read); the summary is good while computed_version = version
+-- and it was computed with the current summary_format (the code) and configuration.
+CREATE TABLE report_days (
+  restaurant_id text NOT NULL REFERENCES restaurants (id),
+  location_id text NOT NULL CHECK (length(location_id) = 26),
+  business_day date NOT NULL,
+  version bigint NOT NULL DEFAULT 1 CHECK (version >= 1),
+  computed_version bigint CHECK (computed_version IS NULL OR computed_version >= 1),
+  summary_format integer,
+  summary jsonb,
+  computed_at timestamptz,
+  PRIMARY KEY (restaurant_id, location_id, business_day)
+);
+GRANT SELECT, INSERT, UPDATE (version, computed_version, summary_format, summary, computed_at)
+  ON report_days TO faro_data;
+ALTER TABLE report_days ENABLE ROW LEVEL SECURITY;
+CREATE POLICY report_days_of_restaurant ON report_days TO faro_data
+  USING (restaurant_id = current_setting('faro.restaurant_id', true))
+  WITH CHECK (restaurant_id = current_setting('faro.restaurant_id', true));
+
+-- Every day that already has events, still without a summary: they are computed when asked for.
+INSERT INTO report_days (restaurant_id, location_id, business_day)
+SELECT DISTINCT e.restaurant_id, h.location_id, e.business_day
+FROM events e JOIN hubs h ON h.id = e.hub_id
+ON CONFLICT DO NOTHING;
+`
+
 export const CLOUD_MIGRATIONS: readonly CloudMigration[] = [
   { version: 1, name: 'initial', sql: initial },
   { version: 2, name: 'panel', sql: panel },
   { version: 3, name: 'accounts', sql: accounts },
   { version: 4, name: 'members', sql: members },
   { version: 5, name: 'remote_actions', sql: remoteActions },
+  // 6, 7 and 8 come with tasks being built at the same time (1.11b and others).
+  { version: 9, name: 'report_days', sql: reportDays },
 ]
 
 /** 64-bit FNV-1a fingerprint of the SQL (the same idea as in `@pos/db`). */
@@ -522,16 +555,20 @@ export async function migrate(
   sql: Sql,
   migrations: readonly CloudMigration[] = CLOUD_MIGRATIONS,
 ): Promise<number[]> {
+  // Numbered upwards, without repeating. A gap is allowed (a number reserved for a task built at
+  // the same time), but a missing migration is never applied after a later one (below).
   migrations.forEach((m, i) => {
-    if (m.version !== i + 1)
+    const before = migrations[i - 1]
+    if (!Number.isInteger(m.version) || (before ? m.version <= before.version : m.version !== 1))
       throw new Error(`Migrations must be numbered 1, 2, 3…: "${m.name}" is out of order`)
   })
+  const byVersion = new Map(migrations.map((m) => [m.version, m] as const))
   await sql.query(CREATE_REGISTRY)
   const appliedMigrations = await sql.query<{ version: number; name: string; fingerprint: string }>(
     'SELECT version, name, fingerprint FROM migrations ORDER BY version',
   )
   for (const row of appliedMigrations) {
-    const m = migrations[row.version - 1]
+    const m = byVersion.get(row.version)
     if (m && sqlFingerprint(m.sql) !== row.fingerprint)
       throw new Error(
         `Migration ${row.version} ("${row.name}") changed after it was applied. Published migrations are not edited: create a new one.`,
@@ -542,8 +579,14 @@ export async function migrate(
     const applied = await sql.transaction(async (tx) => {
       // The registry is locked: two concurrent processes do not apply the same migration.
       await tx.query('LOCK TABLE migrations IN EXCLUSIVE MODE')
-      const [row] = await tx.query<{ v: number | null }>('SELECT max(version) AS v FROM migrations')
-      if ((row?.v ?? 0) >= m.version) return false
+      const rows = await tx.query<{ version: number }>('SELECT version FROM migrations')
+      const versions = rows.map((r) => Number(r.version))
+      if (versions.includes(m.version)) return false
+      const later = Math.max(0, ...versions)
+      if (later > m.version)
+        throw new Error(
+          `Migration ${m.version} ("${m.name}") is missing but ${later} is already applied: it cannot go in after it.`,
+        )
       await tx.execute(m.sql)
       await tx.query('INSERT INTO migrations (version, name, fingerprint) VALUES ($1, $2, $3)', [
         m.version,

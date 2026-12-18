@@ -97,6 +97,57 @@ export function aggregatesOf(e: { aggregate_id: string; related?: unknown; affec
   })
 }
 
+/**
+ * What a business day's report reads beyond its own events (`reportData`): the whole history of
+ * the orders and the shifts these events list. A new event of one of them can change those days.
+ */
+const READ_BY_DAY = [
+  'OrderClosed',
+  'ShiftClosed',
+  'PaymentRecorded',
+  'PaymentVoided',
+  'RefundRecorded',
+  'ItemVoided',
+  'OrderCanceled',
+  'CashMovementRecorded',
+]
+
+/**
+ * Marks old the report summaries (`report_days`, task 1.11c-3) that new events can change: the
+ * days of the events themselves, and the days that read an order or a shift they touch (an
+ * order's close, its voids and payments; a shift's close, which reads its charges). Each day's
+ * `version` goes up; a missing day gets its row. In day order, so two hubs of the location never
+ * wait on each other crosswise.
+ */
+async function staleReportDays(
+  tx: Sql,
+  hub: AuthenticatedHub,
+  saved: readonly { row: Record<string, unknown>; aggregates: string[] }[],
+) {
+  const days = [...new Set(saved.map((v) => String(v.row.business_day)))]
+  const keys = new Set<string>()
+  for (const v of saved) {
+    for (const a of v.aggregates) keys.add(a)
+    const shift = (v.row.content as { data?: { register_shift_id?: unknown } }).data
+      ?.register_shift_id
+    if (typeof shift === 'string' && ULID_TEXT.test(shift)) keys.add(shift)
+  }
+  await tx.query(
+    `INSERT INTO report_days (restaurant_id, location_id, business_day)
+     SELECT $1, $2, x.d FROM (
+       SELECT unnest($3::date[]) AS d
+       UNION
+       SELECT e.business_day FROM event_aggregates a
+       JOIN events e ON e.restaurant_id = a.restaurant_id AND e.id = a.event_id
+       WHERE a.restaurant_id = $1 AND a.aggregate_id = ANY($4::text[]) AND e.type = ANY($5::text[])
+     ) x
+     ORDER BY x.d
+     ON CONFLICT (restaurant_id, location_id, business_day)
+       DO UPDATE SET version = report_days.version + 1`,
+    [hub.restaurantId, hub.locationId, days, [...keys], READ_BY_DAY],
+  )
+}
+
 /** What happened to each event in a batch. */
 export type EventResult =
   | { id: string; status: 'saved' | 'already_stored' }
@@ -635,6 +686,11 @@ export class Cloud {
          WHERE id = $2`,
         [hub.restaurantId, hub.id, received],
       )
+      // The business days whose report summary these events can change (task 1.11c-3). After the
+      // hub's row is locked (above): two batches of the same hub go one after the other, so the
+      // second one sees the first one's events.
+      const fresh = toSave.filter((v) => results[v.index]?.status === 'saved')
+      if (fresh.length > 0) await staleReportDays(tx, hub, fresh)
       return results
     })
   }

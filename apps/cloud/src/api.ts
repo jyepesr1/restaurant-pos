@@ -6,6 +6,7 @@ import {
   type AuthenticatedHub,
   Cloud,
   hubMaxOf,
+  inRestaurant,
   isValidText,
   MAX_EVENTS_PER_BATCH,
   NewRestaurant,
@@ -31,6 +32,7 @@ import {
 } from './members'
 import {
   COOKIE_NAME,
+  isDay,
   MANAGE_USERS,
   Panel,
   type PanelSession,
@@ -40,7 +42,15 @@ import {
 } from './panel'
 import { normalizeUsername } from './password'
 import { RemoteActions, RequestsBody, ResultsBody } from './remote'
-import { isSnapshotKind, MAX_SNAPSHOT_BYTES, saveSnapshot } from './snapshots'
+import {
+  type Budget,
+  prepareRestaurant,
+  saveDays,
+  staleAllDays,
+  summarizePeriod,
+} from './report-days'
+import { locationScopes } from './reports'
+import { isSnapshotKind, MAX_SNAPSHOT_BYTES, readConfig, saveSnapshot } from './snapshots'
 import type { Sql } from './sql'
 
 // The cloud HTTP API (task 1.10, ADR-016), as a standard `fetch`: the same function runs on
@@ -78,6 +88,8 @@ export interface ApiEnv {
   channels?: HubChannels
   /** Keeps a promise going after the response (the Worker's `ctx.waitUntil`). */
   waitUntil?: (promise: Promise<unknown>) => void
+  /** How many days' report summaries one request computes at most (task 1.11c-3; tests use less). */
+  reportBudget?: Budget
 }
 
 /** A location that said nothing for longer than this is «back» on its next call (as the panel's NO_NEWS_MS). */
@@ -287,6 +299,25 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
         )
         return noContent()
       }
+      if (route === 'POST /v1/admin/reports/rebuild') {
+        // Every day's report summary of the restaurant is computed again (task 1.11c-3).
+        const data = z.strictObject({ restaurant_id: z.string().length(26) }).safeParse(body)
+        if (!data.success) return error(400, 'invalid_data', 'Falta el restaurante')
+        return json(200, { days: await staleAllDays(environment.sql, data.data.restaurant_id) })
+      }
+      if (route === 'POST /v1/admin/reports/prepare') {
+        const data = z.strictObject({ restaurant_id: z.string().length(26) }).safeParse(body)
+        if (!data.success) return error(400, 'invalid_data', 'Falta el restaurante')
+        return json(
+          200,
+          await prepareRestaurant(
+            environment.sql,
+            data.data.restaurant_id,
+            clock(),
+            environment.reportBudget,
+          ),
+        )
+      }
       return error(404, 'not_found', 'Esa ruta no existe')
     }
 
@@ -372,6 +403,7 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
       route === 'GET /v1/hubs/channel' ||
       route === 'POST /v1/hubs/commands/results' ||
       route === 'POST /v1/hubs/authorization-requests' ||
+      route === 'GET /v1/hubs/report-summary' ||
       snapshotKind
     ) {
       // The channel's upgrade says what is wrong before the credential (as the panel's live).
@@ -436,6 +468,8 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
         const copy = await readCopy(environment.sql, hub)
         return copy ? json(200, copy) : error(404, 'no_copy', 'Esta sede no tiene copia en la nube')
       }
+      if (route === 'GET /v1/hubs/report-summary')
+        return await hubReportSummary(req, hub, environment, clock())
       if (route === 'GET /v1/hubs/events') {
         const query = new URL(req.url).searchParams
         const fromDay = query.get('from_day') ?? ''
@@ -528,6 +562,58 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
     return error(500, 'internal_error', 'La nube tuvo un problema. Se reintentará.')
   }
 }
+
+// ── Reports of the days before a register PC was installed (task 1.11c-3) ──
+
+/** The longest period a register PC asks for (its own `MAX_REPORT_DAYS`). */
+const MAX_HUB_SUMMARY_DAYS = 62
+
+/**
+ * The sum of the location's business-day summaries for a period, for a register PC installed from
+ * the cloud (task 1.12): it has the events only from the day it was installed, and it adds this to
+ * its own. With the cloud's configuration, which the hub compares with its own.
+ */
+async function hubReportSummary(
+  req: Request,
+  hub: AuthenticatedHub,
+  environment: ApiEnv,
+  now: Date,
+): Promise<Response> {
+  const query = new URL(req.url).searchParams
+  const from = query.get('from') ?? ''
+  const until = query.get('until') ?? ''
+  if (!isDay(from) || !isDay(until) || from > until)
+    return error(400, 'invalid_data', 'Faltan las fechas o no son válidas')
+  if (dayCount(from, until) > MAX_HUB_SUMMARY_DAYS)
+    return error(400, 'invalid_data', `Elige un período de ${MAX_HUB_SUMMARY_DAYS} días o menos`)
+  const answer = await inRestaurant(
+    environment.sql,
+    hub.restaurantId,
+    async (tx) => {
+      const { config: full } = await readConfig(tx, hub.restaurantId, hub.locationId)
+      const config = { sales_by_waiter: full.sales_by_waiter, rounding_mode: full.rounding_mode }
+      const { all } = await locationScopes(tx, hub.restaurantId, hub.locationId)
+      const period = await summarizePeriod(tx, all, hub.locationId, from, until, config, {
+        budget: environment.reportBudget,
+      })
+      return { period, config }
+    },
+    { readOnly: true },
+  )
+  if (answer.period.computed.length > 0)
+    await inRestaurant(environment.sql, hub.restaurantId, (tx) =>
+      saveDays(tx, hub.restaurantId, hub.locationId, answer.period.computed, now),
+    ).catch((e) => {
+      const { code, message } = (e ?? {}) as Record<string, unknown>
+      console.error('Could not save the report summaries:', { code, message })
+    })
+  const p = answer.period
+  if (p.status === 'preparing') return json(202, { preparing: { ready: p.ready, total: p.total } })
+  return json(200, { config: answer.config, summary: p.summary })
+}
+
+const dayCount = (from: string, until: string) =>
+  Math.round((Date.parse(`${until}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1
 
 // ── People's accounts, from the register PC (ADR-019) ──────────────────
 
@@ -718,6 +804,7 @@ async function panelRoute(req: Request, route: string, environment: ApiEnv): Pro
       tellLive(environment, 'revoked', (live) =>
         Promise.all(rooms.map((room) => live.closeSession(room, sessionId))),
       ),
+    reportBudget: environment.reportBudget,
   })
   const url = new URL(req.url)
 
@@ -892,6 +979,8 @@ async function panelRoute(req: Request, route: string, environment: ApiEnv): Pro
 
   const r = await panel.report(session, param('from'), param('until'))
   if ('error' in r) return error(400, 'invalid_data', r.error)
+  // A long period still being prepared (task 1.11c-3): the panel asks again in a moment.
+  if ('preparing' in r) return json(202, r)
   return json(200, r)
 }
 

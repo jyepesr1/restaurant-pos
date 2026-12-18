@@ -112,7 +112,8 @@ describe('the config snapshot', () => {
       new Map(),
       '2026-10-26',
     )
-    expect(await r.json()).toEqual(JSON.parse(JSON.stringify(expected)))
+    const { detail_totals: _t, by_day: _d, ...body } = (await r.json()) as Record<string, unknown>
+    expect(body).toEqual(JSON.parse(JSON.stringify(expected)))
     expect(configFrom(config).sales_by_waiter).toBe('assigned_waiter')
   })
 

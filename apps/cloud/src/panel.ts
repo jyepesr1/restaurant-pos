@@ -29,14 +29,15 @@ import {
   samePassword,
 } from './password'
 import { type OpenRegister, registersNow } from './register'
+import { type Budget, MAX_DETAIL_DAYS, saveDays, summarizePeriod } from './report-days'
 import {
   cloudReportData,
   locationScopes,
-  MAX_PANEL_DAYS,
   type PeriodReport,
   periodReport,
   type Scope,
   sequenceAt,
+  summaryPeriodReport,
   userNames,
 } from './reports'
 import { readConfig, readSnapshot } from './snapshots'
@@ -279,6 +280,8 @@ export interface PanelOptions {
    * or is gone): its live sockets must close. `rooms` are those it may have sockets in.
    */
   onSessionRevoked?: (ended: { sessionId: string; rooms: string[] }) => void
+  /** How many days' summaries one report request computes at most (tests use less). */
+  reportBudget?: Budget
 }
 
 export class Panel {
@@ -906,25 +909,53 @@ export class Panel {
 
   /**
    * The report of a period, with the same shape as the hub's `/api/reports` (without a printer).
-   * Without dates, today's business day.
+   * Without dates, today's business day. Any period (task 1.11c-3): the sum of its business days'
+   * summaries (`report_days`); the days whose summary is missing or old are computed now, within a
+   * budget. Past it the answer is «preparing» (how many days are ready) and the panel asks again.
+   * Over MAX_DETAIL_DAYS the lists of each table are left out (only their totals).
    */
   async report(
     s: PanelSession,
     from?: string,
     until?: string,
-  ): Promise<PeriodReport | { error: string }> {
+  ): Promise<PeriodReport | { error: string } | { preparing: { ready: number; total: number } }> {
     if ((from !== undefined && !isDay(from)) || (until !== undefined && !isDay(until)))
       return { error: 'Fecha inválida' }
-    return this.read(s, async (tx) => {
+    const answer = await this.read(s, async (tx) => {
       const c = await this.context(tx, s)
       const start = from ?? c.today
       const end = until ?? start
-      if (start > end) return { error: 'La fecha inicial va antes de la final' }
-      if (daysBetween(start, end) > MAX_PANEL_DAYS)
-        return { error: `Elige un período de ${MAX_PANEL_DAYS} días o menos` }
-      const { data } = await cloudReportData(tx, c.scope, start, end)
-      return periodReport(data, c.config, c.names, c.today)
+      if (start > end) return null
+      const config = {
+        sales_by_waiter: c.config.sales_by_waiter,
+        rounding_mode: c.config.rounding_mode,
+      }
+      const period = await summarizePeriod(tx, c.scope, s.locationId, start, end, config, {
+        budget: this.options.reportBudget,
+        detail: daysBetween(start, end) <= MAX_DETAIL_DAYS,
+      })
+      return { period, c, start, end }
     })
+    if (!answer) return { error: 'La fecha inicial va antes de la final' }
+    const { period, c, start, end } = answer
+    // What was computed is kept for the next one, in its own transaction that only writes
+    // `report_days` (a failure only means computing it again).
+    if (period.computed.length > 0)
+      await inRestaurant(this.sql, s.restaurant.id, (tx) =>
+        saveDays(tx, s.restaurant.id, s.locationId, period.computed, this.clock()),
+      ).catch((e) => {
+        const { code, message } = (e ?? {}) as Record<string, unknown>
+        console.error('Could not save the report summaries:', { code, message })
+      })
+    if (period.status === 'preparing')
+      return { preparing: { ready: period.ready, total: period.total } }
+    return summaryPeriodReport(
+      period.summary,
+      { from: start, until: end },
+      c.names,
+      c.today,
+      period,
+    )
   }
 
   /**
