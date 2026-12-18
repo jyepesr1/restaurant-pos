@@ -21,6 +21,7 @@ import {
   type StoredRecord,
   saveRecord,
 } from './records'
+import { readSnapshot } from './snapshots'
 import type { Sql } from './sql'
 
 // A location's copy becomes records (task 1.11b, ADR-021). Migration 8 does it once with every
@@ -34,13 +35,21 @@ import type { Sql } from './sql'
 const TABLES = RECORD_ENTITIES.filter((e) => e !== 'user_credentials')
 
 /** The last origin of each record (`copy`: nobody edited it in the cloud since). */
-async function lastOrigins(tx: Sql, restaurantId: string): Promise<Map<string, string>> {
-  const rows = await tx.query<{ entity: string; id: string; origin: string }>(
-    `SELECT DISTINCT ON (entity, id) entity, id, origin FROM record_changes
+async function lastOrigins(
+  tx: Sql,
+  restaurantId: string,
+): Promise<Map<string, { origin: string; hubId: string | null }>> {
+  const rows = await tx.query<{
+    entity: string
+    id: string
+    origin: string
+    hub_id: string | null
+  }>(
+    `SELECT DISTINCT ON (entity, id) entity, id, origin, hub_id FROM record_changes
      WHERE restaurant_id = $1 ORDER BY entity, id, version DESC`,
     [restaurantId],
   )
-  return new Map(rows.map((r) => [`${r.entity}:${r.id}`, r.origin]))
+  return new Map(rows.map((r) => [`${r.entity}:${r.id}`, { origin: r.origin, hubId: r.hub_id }]))
 }
 
 const time = (v: unknown) => (typeof v === 'string' ? Date.parse(v) : Number.NaN)
@@ -77,9 +86,18 @@ export async function importCopy(
     const current = existing.get(key)
     if (current && sameContent(current.content, content)) return
     if (current) {
-      const fromCopy = (origins.get(key) ?? 'copy') === 'copy'
-      const newer = time(content.updated_at) > time(current.content.updated_at)
-      if (!fromCopy && !newer) return
+      // What the same PC sent before is replaced by what it sends now. Against an edit (panel,
+      // register) or another PC's copy, the one changed last wins; between copies without a time
+      // to compare (or the same time), the one that arrived last (task 1.11b, ADR-021).
+      const last = origins.get(key) ?? { origin: 'copy', hubId: null }
+      const samePc = last.origin === 'copy' && hubId !== null && last.hubId === hubId
+      // A PC with its clock ahead does not win forever: no change is later than now.
+      const mine = Math.min(time(content.updated_at), Date.parse(now))
+      const theirs = time(current.content.updated_at)
+      if (!samePc) {
+        if (last.origin !== 'copy' && !(mine > theirs)) return
+        if (last.origin === 'copy' && mine < theirs) return
+      }
     }
     const version = await saveRecord(tx, restaurantId, {
       entity,
@@ -100,7 +118,7 @@ export async function importCopy(
       content,
     }
     existing.set(key, saved)
-    origins.set(key, 'copy')
+    origins.set(key, { origin: 'copy', hubId })
     changed++
   }
 
@@ -264,6 +282,13 @@ export async function copyFromRecords(
         records.filter((r) => r.entity === 'users' && r.content.active === 1).map((r) => r.id),
       )
       const credentials: Record<string, unknown>[] = []
+      // Who is blocked is the location's (ADR-020) and not part of the records: it comes from what
+      // its PC last reported, so a replacement PC keeps them blocked.
+      const blocks = new Map(
+        ((await readSnapshot(tx, hub.restaurantId, hub.locationId, 'people')) ?? [])
+          .filter((p) => p.blocked)
+          .map((p) => [p.id, p.blocked] as const),
+      )
       for (const r of records) {
         if (r.entity === 'user_credentials') {
           const c = r.content
@@ -277,8 +302,9 @@ export async function copyFromRecords(
             password_changed_at: (c.password_changed_at ?? null) as string | null,
             email: (c.email ?? null) as string | null,
             account_link: (c.account_link ?? 'local') as 'local' | 'pending',
-            // A temporary password the PC had not uploaded yet: it must still be changed.
-            must_change_password: c.account_link === 'pending' ? 1 : 0,
+            // A temporary password still to change: the account's, or one the PC had not uploaded.
+            must_change_password:
+              c.must_change_password === 1 || c.account_link === 'pending' ? 1 : 0,
             cloud_password_at: null,
           })
           continue
@@ -295,6 +321,12 @@ export async function copyFromRecords(
             ...locationConfig,
           })
         if (r.entity === 'locations') delete row.config
+        if (r.entity === 'users') {
+          const block = blocks.get(r.id)
+          row.blocked_at = block?.at ?? null
+          row.blocked_by = block?.by ?? null
+          row.blocked_reason = block?.reason ?? null
+        }
         const rows = tables[r.entity] ?? []
         tables[r.entity] = rows
         rows.push(row)

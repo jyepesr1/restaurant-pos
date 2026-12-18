@@ -83,7 +83,7 @@ const iso = (v: unknown) => new Date(v as string).toISOString()
  * Snapshots and `restaurant_members` are under row-level security: this only means something
  * inside `inRestaurant()` for `ar.restaurant_id` (outside it they look empty, as in Neon).
  */
-const ACTIVE_LINK = `ar.revoked_at IS NULL AND ar.confirmed_at IS NOT NULL AND ar.user_id IS NOT NULL
+export const ACTIVE_LINK = `ar.revoked_at IS NULL AND ar.confirmed_at IS NOT NULL AND ar.user_id IS NOT NULL
   AND (EXISTS (SELECT 1 FROM restaurant_members rm WHERE rm.restaurant_id = ar.restaurant_id
                  AND rm.user_id = ar.user_id AND rm.email = a.email)
        OR NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.restaurant_id = ar.restaurant_id

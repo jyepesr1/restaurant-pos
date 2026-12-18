@@ -449,7 +449,8 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
         // A hub from before 1.11b still edits on its own, and one that seeds an empty cloud sends
         // it once: what it brings becomes records (task 1.11b), without undoing the cloud's edits.
         const imported = await importHubCopy(environment.sql, hub, body, clock())
-        if (imported.changed > 0) tellHubs(environment, hub.restaurantId, imported.version, null)
+        if (imported.changed > 0)
+          await tellHubs(environment, hub.restaurantId, imported.version, null)
         return noContent()
       }
       if (route === 'GET /v1/hubs/copy') {
@@ -1070,7 +1071,11 @@ const EditBody = z.strictObject({
   /** The last version the editor had (the hub's cursor, or the panel's `version`). */
   after: z.int().min(0).optional(),
 })
-const HubEditBody = EditBody.extend({ user_id: z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/) })
+const HubEditBody = EditBody.extend({
+  user_id: z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/),
+  /** `entity:id` → the version the hub has, for what it has past `after` (its own saves). */
+  known: z.record(z.string().max(80), z.int().min(0)).optional(),
+})
 
 /** The answer of an edit as HTTP: a conflict carries the records as they are now. */
 function editResponse(
@@ -1090,9 +1095,18 @@ function editResponse(
  * its channel, ADR-020): it downloads what it is missing. Only a hint: a hub that is not connected
  * downloads everything when it comes back (its `welcome`, and on startup).
  */
-function tellHubs(environment: ApiEnv, restaurantId: string, version: number, by: string | null) {
-  tellChannel(environment, 'records', async (channels) => {
-    const hubs = await inRestaurant(environment.sql, restaurantId, (tx) =>
+async function tellHubs(
+  environment: ApiEnv,
+  restaurantId: string,
+  version: number,
+  by: string | null,
+): Promise<void> {
+  if (!environment.channels) return
+  // The lookup goes during the request: the Worker closes its database client right after the
+  // answer, so only the sends to the channels are left for after (`waitUntil`).
+  let hubs: { id: string; location_id: string }[]
+  try {
+    hubs = await inRestaurant(environment.sql, restaurantId, (tx) =>
       tx.query<{ id: string; location_id: string }>(
         `SELECT DISTINCT ON (location_id) id, location_id FROM hubs
          WHERE restaurant_id = $1 AND revoked_at IS NULL
@@ -1100,8 +1114,14 @@ function tellHubs(environment: ApiEnv, restaurantId: string, version: number, by
         [restaurantId],
       ),
     )
-    const now = (environment.clock ?? (() => new Date()))()
-    await Promise.all(
+  } catch (e) {
+    const { message } = (e ?? {}) as Record<string, unknown>
+    console.error('Could not look up the hubs to tell:', { message })
+    return
+  }
+  const now = (environment.clock ?? (() => new Date()))()
+  tellChannel(environment, 'records', (channels) =>
+    Promise.all(
       hubs.map((h) =>
         channels.send(
           roomOf(restaurantId, h.location_id),
@@ -1117,8 +1137,8 @@ function tellHubs(environment: ApiEnv, restaurantId: string, version: number, by
           h.id,
         ),
       ),
-    )
-  })
+    ),
+  )
 }
 
 /** The records a hub downloads, and the edits its register forwards. */
@@ -1151,8 +1171,9 @@ async function hubRecordsRoute(
     origin: 'hub',
     hubId: hub.id,
     ...(data.data.after !== undefined ? { after: data.data.after } : {}),
+    ...(data.data.known !== undefined ? { known: data.data.known } : {}),
   })
-  if (r.ok) tellHubs(environment, hub.restaurantId, r.version, data.data.user_id)
+  if (r.ok) await tellHubs(environment, hub.restaurantId, r.version, data.data.user_id)
   // A new email may have created an account: the hub reads the members if this changed.
   const members = {
     'x-faro-members': await new Members(environment.sql, environment.clock)
@@ -1229,7 +1250,7 @@ async function panelRecordsRoute(
     hubId: null,
     ...(data.data.after !== undefined ? { after: data.data.after } : {}),
   })
-  if (r.ok) tellHubs(environment, session.restaurant.id, r.version, session.user.id)
+  if (r.ok) await tellHubs(environment, session.restaurant.id, r.version, session.user.id)
   return editResponse(r, sees)
 }
 

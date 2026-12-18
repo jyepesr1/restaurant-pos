@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { handle } from './api'
 import { inRestaurant } from './cloud'
 import { CLOUD_MIGRATIONS, migrate } from './migrations'
+import { DECOY_VERIFIER } from './password'
 import { cloudSecrets, readRecords } from './records'
 import { panelRequest, remoteUser } from './testing/panel'
 import { emptyDatabase } from './testing/pglite'
@@ -51,9 +52,13 @@ describe('a copy becomes records', () => {
       pre_bill_printer_id: ids.printer,
     })
     expect(records.find((r) => r.id === ids.product)?.content.price).toBe(30000)
-    // An email person's password is their account's, not the record's.
+    // An email person's password is their account's, not the record's: without an account of the
+    // restaurant (none here), the PC gets a verifier that matches no password.
     const credential = records.find((r) => r.entity === 'user_credentials')
-    expect(credential?.content).toMatchObject({ email: 'ana@prueba.co', password_hash: null })
+    expect(credential?.content).toMatchObject({
+      email: 'ana@prueba.co',
+      password_hash: DECOY_VERIFIER,
+    })
     // Versions are the restaurant's counter, in order, with no repetition.
     const versions = records.map((r) => r.version)
     expect(new Set(versions).size).toBe(versions.length)
@@ -81,7 +86,15 @@ describe('a copy becomes records', () => {
     const after = await pull(m, hub)
     expect(after.records.find((r) => r.id === ids.product)?.content.price).toBe(32000)
     // But a change made afterwards at the old hub does arrive (the newest wins).
-    await putCopy(m, hub, copyOf(ids, { price: 35000, productAt: '2099-01-01T00:00:00.000Z' }))
+    m.clock.now = new Date(m.clock.now.getTime() + 3_600_000)
+    await putCopy(
+      m,
+      hub,
+      copyOf(ids, {
+        price: 35000,
+        productAt: new Date(m.clock.now.getTime() - 60_000).toISOString(),
+      }),
+    )
     expect((await pull(m, hub)).records.find((r) => r.id === ids.product)?.content.price).toBe(
       35000,
     )

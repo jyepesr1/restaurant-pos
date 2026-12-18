@@ -16,9 +16,11 @@ import {
   sameContent,
   withoutSecrets,
 } from '@pos/core'
+import { occupiesTable } from '@pos/sync'
 import { inRestaurant } from './cloud'
 import { liveOrders } from './live'
-import { uploadMember } from './members'
+import { ACTIVE_LINK, uploadMember } from './members'
+import { DECOY_VERIFIER } from './password'
 import { hubsOfLocation } from './reports'
 import type { Sql } from './sql'
 
@@ -159,18 +161,33 @@ export async function forHubs(
     user_id: string
     email: string
     password_hash: string
+    must_change_password: boolean
     at: unknown
   }>(
-    `SELECT ar.user_id, a.email, a.password_hash, a.password_changed_at AS at
+    // The same people the members list gives (ADR-019): someone archived or moved to PIN does not
+    // get their account's verifier, even if the link was not revoked.
+    `SELECT ar.user_id, a.email, a.password_hash, a.must_change_password,
+            a.password_changed_at AS at
      FROM account_restaurants ar JOIN accounts a ON a.id = ar.account_id
-     WHERE ar.restaurant_id = $1 AND ar.revoked_at IS NULL AND ar.confirmed_at IS NOT NULL
-       AND ar.user_id = ANY($2::text[])`,
+     WHERE ar.restaurant_id = $1 AND ${ACTIVE_LINK} AND ar.user_id = ANY($2::text[])`,
     [restaurantId, linked.map((r) => r.id)],
   )
   const byUser = new Map(rows.map((r) => [r.user_id, r]))
   return records.map((r) => {
-    const account = r.entity === 'user_credentials' ? byUser.get(r.id) : undefined
-    if (!account || account.email !== r.content.email || r.content.password_hash) return r
+    if (r.entity !== 'user_credentials' || !r.content.email || r.content.password_hash) return r
+    const account = byUser.get(r.id)
+    if (!account || account.email !== r.content.email)
+      // Someone no longer in the restaurant with that account (archived, the email went to someone
+      // else): the PC's database needs a verifier with the email, and this one matches no password.
+      return {
+        ...r,
+        content: {
+          ...r.content,
+          password_hash: DECOY_VERIFIER,
+          password_changed_at: null,
+          must_change_password: 0,
+        },
+      }
     const at = account.at instanceof Date ? account.at.toISOString() : String(account.at ?? '')
     return {
       ...r,
@@ -178,6 +195,8 @@ export async function forHubs(
         ...r.content,
         password_hash: account.password_hash,
         password_changed_at: at || null,
+        // A temporary password still to change: the PC asks for it with the verifier itself.
+        must_change_password: account.must_change_password ? 1 : 0,
       },
     }
   })
@@ -288,8 +307,10 @@ async function occupiedTables(tx: Sql, restaurantId: string, locationId: string)
   const hubIds = await hubsOfLocation(tx, restaurantId, locationId)
   const live = await liveOrders(tx, { restaurantId, hubIds }, '2000-01-01')
   const tables = new Set<string>()
+  // The hub's rule: an order emptied by a move, or with everything voided, frees its tables.
   for (const o of live.orders) {
-    if (o.status.tableId && !o.status.emptiedOnMove) tables.add(o.status.tableId)
+    if (!occupiesTable(o.status)) continue
+    if (o.status.tableId) tables.add(o.status.tableId)
     for (const t of o.status.mergedTables) tables.add(t)
   }
   return tables
@@ -318,6 +339,11 @@ export interface EditRequest {
   hubId: string | null
   /** The last version the editor had: a record changed after it is a conflict. */
   after?: number
+  /**
+   * Records a hub already has at a version newer than `after` (what its own saves brought back
+   * before its download caught up): those versions are not a conflict for it.
+   */
+  known?: Readonly<Record<string, number>>
 }
 
 /** A new email's Faro account in an edit: linked, or left to confirm with its temporary verifier. */
@@ -365,7 +391,9 @@ export class CloudRecords {
         const byKey = new Map(stored.map((r) => [`${r.entity}:${r.id}`, r]))
         const set = setOf(req.restaurantId, stored)
         const needs = op.permission(parsed.data)
-        if (!permissionsIn(set, req.userId).has(needs))
+        const has = permissionsIn(set, req.userId)
+        // Whoever edits the menu also changes its prices, as at the register.
+        if (!has.has(needs) && !(needs === 'edit_prices' && has.has('edit_catalog')))
           return {
             ok: false,
             status: 403,
@@ -419,8 +447,10 @@ export class CloudRecords {
         if (req.after !== undefined) {
           const stale = writes.filter((w) => {
             if (w.created) return false
-            const r = byKey.get(`${w.entity}:${w.id}`)
-            return r !== undefined && r.version > (req.after as number)
+            const key = `${w.entity}:${w.id}`
+            const r = byKey.get(key)
+            const seen = Math.max(req.after as number, req.known?.[key] ?? 0)
+            return r !== undefined && r.version > seen
           })
           if (stale.length > 0)
             throw new ConflictWith(

@@ -684,6 +684,13 @@ export class Panel {
           [restaurant.id, locationId],
         )
       : []
+    // The brand the cloud keeps (task 1.11b): an edit in the panel shows even with the hub offline.
+    const [saved] = await tx.query<{ brand: unknown }>(
+      `SELECT (content ->> 'config')::jsonb ->> 'brand' AS brand FROM records
+       WHERE restaurant_id = $1 AND entity = 'restaurants' AND id = $1
+         AND jsonb_typeof(content -> 'config') = 'string'`,
+      [restaurant.id],
+    )
     const config = locationId ? await readConfig(tx, restaurant.id, locationId) : null
     const checkout = catalog?.checkout
     return {
@@ -691,7 +698,12 @@ export class Panel {
       name: restaurant.name,
       slug: restaurant.slug,
       time_zone: config?.timeZone ?? DEFAULT_TIME_ZONE,
-      brand: typeof catalog?.brand === 'string' ? catalog.brand : null,
+      brand:
+        typeof saved?.brand === 'string'
+          ? saved.brand
+          : typeof catalog?.brand === 'string'
+            ? catalog.brand
+            : null,
       payment_methods:
         checkout && typeof checkout === 'object' && !Array.isArray(checkout)
           ? (checkout as CheckoutRules)
