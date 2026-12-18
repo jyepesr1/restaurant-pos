@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_ROLES,
+  EMAIL_PERMISSIONS,
   ONLY_FROM_REGISTER,
-  PASSWORD_PERMISSIONS,
   permissionFor,
 } from '../access/permissions'
 import { fullConfig } from '../config'
@@ -430,8 +430,8 @@ describe('register events: permissions and only from the register', () => {
   })
 
   it('both permissions require a password, a PIN is not enough', () => {
-    expect(PASSWORD_PERMISSIONS.has('cash_movement')).toBe(true)
-    expect(PASSWORD_PERMISSIONS.has('close_register_shift')).toBe(true)
+    expect(EMAIL_PERMISSIONS.has('cash_movement')).toBe(true)
+    expect(EMAIL_PERMISSIONS.has('close_register_shift')).toBe(true)
   })
 })
 

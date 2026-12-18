@@ -2,10 +2,15 @@ import { describe, expect, it } from 'vitest'
 import { ORDER_EVENT_TYPES } from '../events/order'
 import { event } from '../testing/factory'
 import {
+  AUTHORIZABLE_PERMISSIONS,
+  CONFIG_PERMISSIONS,
   DEFAULT_ROLES,
+  EMAIL_PERMISSIONS,
+  isEmail,
   isPermission,
+  isValidPassword,
+  normalizeEmail,
   ONLY_FROM_REGISTER,
-  PASSWORD_PERMISSIONS,
   PERMISSION_DESCRIPTIONS,
   PERMISSIONS,
   permissionFor,
@@ -30,21 +35,58 @@ describe('permissions', () => {
     expect(has('waiter', 'record_payment')).toBe(false)
     expect(has('cashier', 'close_table')).toBe(true)
     expect(has('cashier', 'void_payment')).toBe(false)
-    expect(DEFAULT_ROLES.reports.permissions).toEqual(['view_reports'])
+    // ADR-019: Reportes (the accountant) enters the panel by default.
+    expect(DEFAULT_ROLES.reports.permissions).toEqual(['view_reports', 'remote_access'])
     for (const role of Object.values(DEFAULT_ROLES))
       for (const permission of role.permissions) expect(PERMISSIONS).toContain(permission)
   })
 
-  it('entering from outside the restaurant (ADR-017): the admin has it by default, with a password', () => {
+  it('entering from outside the restaurant (ADR-017, ADR-019): the admin and Reportes by default, with email', () => {
     expect(PERMISSIONS).toContain('remote_access')
     expect(DEFAULT_ROLES.admin.permissions).toContain('remote_access')
-    expect(PASSWORD_PERMISSIONS.has('remote_access')).toBe(true)
-    for (const role of ['cashier', 'reports', 'waiter'] as const)
+    expect(DEFAULT_ROLES.reports.permissions).toContain('remote_access')
+    expect(EMAIL_PERMISSIONS.has('remote_access')).toBe(true)
+    for (const role of ['cashier', 'supervisor', 'waiter'] as const)
       expect(DEFAULT_ROLES[role].permissions).not.toContain('remote_access')
     const described = PERMISSION_DESCRIPTIONS.flatMap((g) => g.permissions).find(
       (p) => p.permission === 'remote_access',
     )
     expect(described?.name).toBe('Entrar desde fuera del local')
+  })
+
+  it('ADR-019: the system admin configures, the supervisor authorizes with PIN and configures nothing', () => {
+    expect(DEFAULT_ROLES.admin.name).toBe('Administrador del sistema')
+    expect(DEFAULT_ROLES.supervisor.name).toBe('Supervisor')
+    // The supervisor signs in with PIN: none of their permissions needs an email.
+    for (const p of DEFAULT_ROLES.supervisor.permissions)
+      expect(EMAIL_PERMISSIONS.has(p)).toBe(false)
+    for (const p of AUTHORIZABLE_PERMISSIONS)
+      expect(DEFAULT_ROLES.supervisor.permissions).toContain(p)
+    expect([...AUTHORIZABLE_PERMISSIONS].sort()).toEqual(
+      ['apply_discount', 'cancel_order', 'comp', 'reassign_table', 'void_sent_item'].sort(),
+    )
+    // Without a supervisor, the cashier does it from the register with their own session.
+    for (const p of AUTHORIZABLE_PERMISSIONS) expect(DEFAULT_ROLES.cashier.permissions).toContain(p)
+    // Configuring needs an email; authorizing does not.
+    for (const p of CONFIG_PERMISSIONS) expect(EMAIL_PERMISSIONS.has(p)).toBe(true)
+    for (const p of AUTHORIZABLE_PERMISSIONS) expect(EMAIL_PERMISSIONS.has(p)).toBe(false)
+  })
+
+  it('emails are stored trimmed and lowercase; anything else is not an email', () => {
+    expect(normalizeEmail('  Ana.Gomez@Spritz.CO ')).toBe('ana.gomez@spritz.co')
+    expect(normalizeEmail('caja@turestaurante.co')).toBe('caja@turestaurante.co')
+    for (const bad of ['', 'ana', 'ana@', '@x.co', 'ana@x', 'a b@x.co', `${'a'.repeat(250)}@x.co`])
+      expect(normalizeEmail(bad)).toBeNull()
+    expect(isEmail('ana@x.co')).toBe(true)
+    expect(isEmail('Ana@x.co')).toBe(false)
+    expect(isEmail(3)).toBe(false)
+  })
+
+  it('a password has at least 10 characters (ADR-019), counted as stored', () => {
+    expect(isValidPassword('123456789')).toBe(false)
+    expect(isValidPassword('1234567890')).toBe(true)
+    expect(isValidPassword('ñandú-ñandú'.normalize('NFD'))).toBe(true)
+    expect(isValidPassword('x'.repeat(201))).toBe(false)
   })
 
   it('the roles screen describes each permission exactly once', () => {

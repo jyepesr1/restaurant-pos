@@ -61,11 +61,13 @@ describe('permission to void and cancel', () => {
   const has = (role: keyof typeof DEFAULT_ROLES, permission: Permission) =>
     (DEFAULT_ROLES[role].permissions as readonly Permission[]).includes(permission)
 
-  it('the waiter can do neither; the cashier voids but does not cancel; the admin both', () => {
+  it('the waiter can do neither; the supervisor, the cashier (ADR-019: without a supervisor, from the register) and the admin both', () => {
     expect(has('waiter', 'void_sent_item')).toBe(false)
     expect(has('waiter', 'cancel_order')).toBe(false)
+    expect(has('supervisor', 'void_sent_item')).toBe(true)
+    expect(has('supervisor', 'cancel_order')).toBe(true)
     expect(has('cashier', 'void_sent_item')).toBe(true)
-    expect(has('cashier', 'cancel_order')).toBe(false)
+    expect(has('cashier', 'cancel_order')).toBe(true)
     expect(has('admin', 'void_sent_item')).toBe(true)
     expect(has('admin', 'cancel_order')).toBe(true)
     expect(has('reports', 'void_sent_item')).toBe(false)

@@ -105,12 +105,12 @@ export const PERMISSION_DESCRIPTIONS: readonly {
 ]
 
 /**
- * Permissions that cannot be used when signing in with just a 4-digit PIN: anyone who has one
- * signs in with username and password (ADR-013). A PIN is easier to guess than a password, and
- * these move money, change the menu or manage the restaurant. Entering the cloud panel from outside
- * the restaurant (`remote_access`) also needs a password: the panel checks that one.
+ * Permissions of whoever signs in with email and password (ADR-019): a person whose role has one
+ * of these has a Faro account and no PIN. A 4-digit PIN is easier to guess than a password, and
+ * these move money, change the menu, manage the restaurant or open the cloud panel
+ * (`remote_access`, where only the account's password works).
  */
-export const PASSWORD_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
+export const EMAIL_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
   'record_payment',
   'void_payment',
   'close_table',
@@ -124,9 +124,54 @@ export const PASSWORD_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>
   'manage_users',
   'manage_devices',
   'view_reports',
-  // The cloud panel (ADR-017): only the password's scrypt hash goes up, never a PIN.
+  // The cloud panel (ADR-017): only an account's password opens it, never a PIN.
   'remote_access',
 ])
+
+/** Configuring the restaurant (ADR-019): only the system administrator, by email. */
+export const CONFIG_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
+  'edit_catalog',
+  'edit_prices',
+  'manage_users',
+  'manage_devices',
+])
+
+/**
+ * What a supervisor authorizes with their PIN on the waiter's device (ADR-019): voiding what was
+ * sent, discounts, comps, canceling an order and passing a table to another waiter. A PIN approves
+ * nothing else. Without a supervisor, whoever has the permission does it from their own session.
+ */
+export const AUTHORIZABLE_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
+  'void_sent_item',
+  'cancel_order',
+  'apply_discount',
+  'comp',
+  'reassign_table',
+])
+
+/** Shortest password (ADR-019): the same one opens the register, the panel and the installation. */
+export const PASSWORD_MIN_LENGTH = 10
+export const PASSWORD_MAX_LENGTH = 200
+
+/** Length is counted as stored (NFC): «ñ» is one letter even if it arrives as n + tilde. */
+export const isValidPassword = (password: string) => {
+  const n = password.normalize('NFC').length
+  return n >= PASSWORD_MIN_LENGTH && n <= PASSWORD_MAX_LENGTH
+}
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+/**
+ * An email as Faro stores it (unique in all of Faro, ADR-018): trimmed and lowercase. `null` if it
+ * does not look like an email or is longer than 254.
+ */
+export function normalizeEmail(email: string): string | null {
+  const e = email.normalize('NFC').trim().toLowerCase()
+  return e.length >= 3 && e.length <= 254 && EMAIL.test(e) ? e : null
+}
+
+export const isEmail = (value: unknown): value is string =>
+  typeof value === 'string' && normalizeEmail(value) === value
 
 /** Checkout permissions: signing in with one makes the device a register (payments, closes). */
 export const CHECKOUT_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
@@ -144,22 +189,46 @@ export const SCREEN_PERMISSIONS: readonly Permission[] = [
   'mark_product_sold_out',
 ]
 
-export type RoleKey = 'admin' | 'cashier' | 'reports' | 'waiter'
+export type RoleKey = 'admin' | 'supervisor' | 'cashier' | 'reports' | 'waiter'
+
+export const ROLE_KEYS: readonly RoleKey[] = ['admin', 'supervisor', 'cashier', 'reports', 'waiter']
 
 /**
- * Roles every restaurant starts with (ADR-013). They are a starting point: the admin changes
- * their permissions and creates any roles they want. They are not archived.
+ * Roles every restaurant starts with (ADR-013, ADR-019). They are a starting point: the admin changes
+ * their permissions and creates any roles they want. They are not archived, and the hub recognizes
+ * them by their key (`roles.system_key`), not by their name.
+ * - The system administrator signs in with email, configures everything and has no PIN.
+ * - The supervisor (on-site manager) signs in with PIN, takes orders and is the only one who
+ *   authorizes with a PIN; they configure nothing.
+ * - The cashier signs in with email; without a supervisor they authorize from the register with
+ *   their own session (that is why they have comps and canceling).
  */
 export const DEFAULT_ROLES: Record<RoleKey, { name: string; permissions: readonly Permission[] }> =
   {
-    admin: { name: 'Administrador', permissions: allExcept('view_own_reports') },
+    admin: { name: 'Administrador del sistema', permissions: allExcept('view_own_reports') },
+    supervisor: {
+      name: 'Supervisor',
+      permissions: [
+        'take_order',
+        'remove_unsent_item',
+        'void_sent_item',
+        'cancel_order',
+        'apply_discount',
+        'comp',
+        'reassign_table',
+        'mark_preparation',
+        'view_own_reports',
+      ],
+    },
     cashier: {
       name: 'Cajero',
       permissions: [
         'take_order',
         'remove_unsent_item',
         'void_sent_item',
+        'cancel_order',
         'apply_discount',
+        'comp',
         'reassign_table',
         'split_check',
         'record_payment',
@@ -171,12 +240,25 @@ export const DEFAULT_ROLES: Record<RoleKey, { name: string; permissions: readonl
         'view_own_reports',
       ],
     },
-    reports: { name: 'Reportes', permissions: ['view_reports'] },
+    // The accountant: the reports, also from outside the restaurant (ADR-019).
+    reports: { name: 'Reportes', permissions: ['view_reports', 'remote_access'] },
     waiter: {
       name: 'Mesero',
       permissions: ['take_order', 'remove_unsent_item', 'mark_preparation', 'view_own_reports'],
     },
   }
+
+/**
+ * The names the built-in roles had before ADR-019, by key: a hub from before it recognizes them by
+ * that name (and the admin's is renamed once).
+ */
+export const LEGACY_ROLE_NAMES: Record<RoleKey, string> = {
+  admin: 'Administrador',
+  supervisor: 'Supervisor',
+  cashier: 'Cajero',
+  reports: 'Reportes',
+  waiter: 'Mesero',
+}
 
 /**
  * Built-in roles from before ADR-013. On startup, a hub that has them converts them: Contador

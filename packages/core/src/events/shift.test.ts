@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_ROLES,
+  EMAIL_PERMISSIONS,
   ONLY_FROM_REGISTER,
-  PASSWORD_PERMISSIONS,
   permissionFor,
 } from '../access/permissions'
 import { newId } from '../id'
@@ -152,7 +152,7 @@ describe('ShiftOpened: permission and register', () => {
   })
 
   it('opening the register requires a password, a PIN is not enough', () => {
-    expect(PASSWORD_PERMISSIONS.has('open_register_shift')).toBe(true)
+    expect(EMAIL_PERMISSIONS.has('open_register_shift')).toBe(true)
   })
 })
 
