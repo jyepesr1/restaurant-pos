@@ -59,6 +59,9 @@ export const PASSWORD_COST = 15
 // installation), counted as stored (NFC).
 export { isValidPassword, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '@pos/core'
 
+/** Two passwords are the same one as stored (NFC): a «new» one equal to the current is refused. */
+export const samePassword = (a: string, b: string) => a.normalize('NFC') === b.normalize('NFC')
+
 /** A new verifier in the hub's format (`scrypt$cost$r$p$salt$hash`), with a random salt. */
 export async function passwordHash(password: string, cost = PASSWORD_COST): Promise<string> {
   const salt = Buffer.from(crypto.getRandomValues(new Uint8Array(16)))

@@ -136,13 +136,13 @@ export async function accessRoutes(app: FastifyInstance, { access, members }: Ac
     if (authorization && !connection) return reply
     const body = read(Bodies.signIn, req, reply)
     if (!body) return reply
-    let r = access.signIn(body, connection, req.ip)
+    const r = access.signIn(body, connection, req.ip)
     // Not what this PC has: maybe the password changed in Faro, or it is the person's first sign-in
-    // with their Faro password (ADR-019). The cloud is asked, and if it brought something, again.
-    if (!r.ok && r.code === 'invalid_credentials' && 'email' in body && members) {
-      if (await members.refresh(body.email, body.password))
-        r = access.signIn(body, connection, req.ip)
-    }
+    // with their Faro password (ADR-019). The cloud is asked in the background, without waiting:
+    // every failure answers the same and in the same time, so nobody learns which emails exist
+    // here. If the cloud brings something, the next try gets in.
+    if (!r.ok && r.code === 'invalid_credentials' && 'email' in body && members)
+      void members.refresh(body.email, body.password).catch(() => false)
     if (!r.ok) return sendError(reply, r)
     return reply.code(201).send({
       device: r.device && {

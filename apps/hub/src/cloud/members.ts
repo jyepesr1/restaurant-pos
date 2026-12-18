@@ -165,10 +165,12 @@ export class MembersSync implements MembersCloud {
       })
       if (r === null) return
       if (r.status === 200 || r.status === 201) {
-        const data = r.data as { status?: string; member?: unknown }
-        if (data.status === 'linked' && isMember(data.member) && data.member.user_id === p.userId)
+        // A body that is not JSON (a captive portal) is no answer: the person stays pending.
+        const data = r.data as { status?: string; member?: unknown } | null
+        if (data?.status === 'linked' && isMember(data.member) && data.member.user_id === p.userId)
           this.o.access.applyCloudPassword(p.userId, fromCloud(data.member))
-        else if (data.status === 'needs_confirmation') this.o.access.markNeedsConfirmation(p.userId)
+        else if (data?.status === 'needs_confirmation')
+          this.o.access.markNeedsConfirmation(p.userId)
       }
     }
     // Temporary passwords set without internet: now they become the Faro one, if the account is
@@ -192,8 +194,8 @@ export class MembersSync implements MembersCloud {
   private async download(credential: string) {
     const r = await this.call(credential, 'GET', '/v1/hubs/members')
     if (r === null || r.status !== 200) return
-    const data = r.data as { members?: unknown; stamp?: unknown }
-    if (!Array.isArray(data.members)) return
+    const data = r.data as { members?: unknown; stamp?: unknown } | null
+    if (!data || !Array.isArray(data.members)) return
     for (const m of data.members) {
       if (!isMember(m)) continue
       const local = this.o.db

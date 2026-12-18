@@ -409,8 +409,10 @@ CREATE POLICY restaurant_members_of_restaurant ON restaurant_members TO faro_dat
   WITH CHECK (restaurant_id = current_setting('faro.restaurant_id', true));
 
 -- A panel session opened with an account (ADR-019): its password, not a location's verifier, keeps
--- it alive. Without account_id it is one opened with a username from before.
+-- it alive, and it stays in the location where it was opened (location_id). Without account_id it
+-- is one opened with a username from before.
 ALTER TABLE panel_sessions ADD COLUMN account_id text REFERENCES accounts (id);
+ALTER TABLE panel_sessions ADD COLUMN location_id text CHECK (location_id IS NULL OR length(location_id) = 26);
 
 ALTER TABLE snapshots DROP CONSTRAINT snapshots_kind_check;
 ALTER TABLE snapshots ADD CONSTRAINT snapshots_kind_check

@@ -444,7 +444,10 @@ const MEMBER_ERRORS: Record<Extract<MemberAnswer, { ok: false }>['reason'], [num
   not_member: [404, 'Esa persona no tiene su cuenta de Faro ligada a este restaurante.'],
   invalid_credentials: [401, 'Revisa el correo y la contraseña.'],
   wait: [429, 'Demasiados intentos. Espera un momento y vuelve a intentar.'],
-  invalid_password: [400, 'La contraseña debe tener al menos 10 caracteres.'],
+  invalid_password: [
+    400,
+    'La contraseña nueva debe tener al menos 10 caracteres y ser distinta de la actual.',
+  ],
   other_restaurant: [
     409,
     'Esta persona también trabaja en otro restaurante: solo Faro le restablece la contraseña.',
@@ -749,7 +752,7 @@ async function panelRoute(req: Request, route: string, environment: ApiEnv): Pro
       return error(
         400,
         'invalid_password',
-        'La contraseña nueva debe tener al menos 10 caracteres.',
+        'La contraseña nueva debe tener al menos 10 caracteres y ser distinta de la actual.',
       )
     return error(401, 'invalid_credentials', 'La contraseña actual no es esa.')
   }

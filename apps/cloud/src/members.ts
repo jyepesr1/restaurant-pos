@@ -2,7 +2,7 @@ import { isValidPassword, newId, normalizeEmail } from '@pos/core'
 import { z } from 'zod'
 import { charge, clearAttempts } from './accounts'
 import type { AuthenticatedHub } from './cloud'
-import { DECOY_VERIFIER, passwordHash, passwordMatches } from './password'
+import { DECOY_VERIFIER, passwordHash, passwordMatches, samePassword } from './password'
 import { Verifier } from './snapshots'
 import type { Sql } from './sql'
 
@@ -224,7 +224,12 @@ export class Members {
     hub: AuthenticatedHub,
     data: z.infer<typeof PasswordChange>,
   ): Promise<MemberAnswer> {
-    if (!isValidPassword(data.new_password)) return { ok: false, reason: 'invalid_password' }
+    // The same one as now is no change (it would only clear «must change»).
+    if (
+      !isValidPassword(data.new_password) ||
+      samePassword(data.new_password, data.current_password)
+    )
+      return { ok: false, reason: 'invalid_password' }
     if (!(await this.isLinked(hub, data.email, data.user_id)))
       return { ok: false, reason: 'not_member' }
     const checked = await this.checkPassword(hub, data.email, data.current_password)
@@ -246,7 +251,8 @@ export class Members {
     const [row] = await this.sql.query<{ id: string; others: string | number }>(
       `SELECT a.id,
          (SELECT count(*) FROM account_restaurants o
-          WHERE o.account_id = a.id AND o.restaurant_id <> $2 AND o.revoked_at IS NULL) AS others
+          WHERE o.account_id = a.id AND o.restaurant_id <> $2 AND o.revoked_at IS NULL
+            AND o.confirmed_at IS NOT NULL) AS others
        FROM accounts a JOIN account_restaurants ar ON ar.account_id = a.id
        WHERE a.email = $1 AND ar.restaurant_id = $2 AND ar.user_id = $3
          AND ar.revoked_at IS NULL AND ar.confirmed_at IS NOT NULL`,

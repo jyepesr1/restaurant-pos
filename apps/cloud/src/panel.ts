@@ -21,7 +21,13 @@ import {
   ticketJson,
 } from './live'
 import { roomOf } from './live-protocol'
-import { DECOY_VERIFIER, normalizeUsername, passwordHash, passwordMatches } from './password'
+import {
+  DECOY_VERIFIER,
+  normalizeUsername,
+  passwordHash,
+  passwordMatches,
+  samePassword,
+} from './password'
 import { type OpenRegister, registersNow } from './register'
 import {
   cloudReportData,
@@ -489,7 +495,7 @@ export class Panel {
     let verifier = account.password_hash
     if (account.must_change_password) {
       if (entry.newPassword === undefined) return { ok: false, reason: 'must_change_password' }
-      if (!isValidPassword(entry.newPassword) || entry.newPassword === entry.password)
+      if (!isValidPassword(entry.newPassword) || samePassword(entry.newPassword, entry.password))
         return { ok: false, reason: 'invalid_password' }
       verifier = await this.setAccountPassword(account.id, entry.newPassword)
     }
@@ -530,7 +536,8 @@ export class Panel {
     | { ok: false; reason: 'invalid_credentials' | 'wait' | 'invalid_password'; waitMs?: number }
   > {
     if (!s.accountId) return { ok: false, reason: 'invalid_credentials' }
-    if (!isValidPassword(next)) return { ok: false, reason: 'invalid_password' }
+    if (!isValidPassword(next) || samePassword(next, current))
+      return { ok: false, reason: 'invalid_password' }
     const [account] = await this.sql.query<{ email: string }>(
       'SELECT email FROM accounts WHERE id = $1',
       [s.accountId],
@@ -587,8 +594,8 @@ export class Panel {
     const me = await inRestaurant(this.sql, place.restaurant.id, async (tx) => {
       await tx.query(
         `INSERT INTO panel_sessions (id, restaurant_id, user_id, secret_hash, verifier_fingerprint,
-                                     created_at, last_used_at, expires_at, account_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8)`,
+                                     created_at, last_used_at, expires_at, account_id, location_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, $9)`,
         [
           sessionId,
           place.restaurant.id,
@@ -598,6 +605,7 @@ export class Panel {
           now.toISOString(),
           new Date(now.getTime() + SESSION_MS).toISOString(),
           accountId,
+          place.locationId,
         ],
       )
       return {
@@ -729,9 +737,10 @@ export class Panel {
           expires_at: unknown
           revoked_at: unknown
           account_id: string | null
+          location_id: string | null
         }>(
           `SELECT user_id, secret_hash, verifier_fingerprint, last_used_at, expires_at, revoked_at,
-                  account_id
+                  account_id, location_id
          FROM panel_sessions WHERE id = $1`,
           [sessionId],
         )
@@ -760,7 +769,9 @@ export class Panel {
                AND ar.revoked_at IS NULL`,
             [s.account_id, restaurantId, s.user_id],
           )
-          const locationId = await currentLocation(tx, restaurantId)
+          // It stays in the location where it was opened: another location's activity does not
+          // move it (as the sessions of before, point 14).
+          const locationId = s.location_id
           const [member] = locationId
             ? await tx.query<{ name: string; permissions: string[] }>(
                 `SELECT name, permissions FROM restaurant_members
