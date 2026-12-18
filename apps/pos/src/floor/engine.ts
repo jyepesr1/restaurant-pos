@@ -1,4 +1,6 @@
 import {
+  type AuthorizationStatus,
+  type AuthorizationSummary,
   aggregateOf,
   authorizableFingerprint,
   type ChargedByMethod,
@@ -6,6 +8,7 @@ import {
   newId,
   type OrderEventType,
   type PaymentMethod,
+  type Permission,
   type PrintLogo,
   type Report,
   type ShiftReconciliation,
@@ -105,6 +108,8 @@ export interface Staff {
     mustChangePassword: boolean
     /** They have a temporary password that works only on this PC (set without internet). */
     onlyThisPc: boolean
+    /** Blocked (task 1.11d): who, when and why. They cannot sign in until unblocked. */
+    blocked: { at: string; by: string | null; byName: string | null; reason: string } | null
   }[]
   /** The devices the hub registered, from the most recently used to the least. */
   devices: {
@@ -312,6 +317,31 @@ export interface EventOptions {
 }
 
 /**
+ * A remote authorization asked from this device (task 1.11d, ADR-020): someone with «Autorizar a
+ * distancia» answers it from the panel. `expiresAtMs` is in this device's clock.
+ */
+export interface RemoteAuthorization {
+  id: string
+  status: AuthorizationStatus
+  expiresAtMs: number
+  /** Once approved: the approval the event carries. */
+  authorizationId: string | null
+  /** Who decided, by name. */
+  decidedBy: string | null
+  /** The reason of a rejection, if they wrote one. */
+  reason: string | null
+}
+
+interface RemoteState {
+  id: string
+  status: AuthorizationStatus
+  expires_at: string
+  authorization_id: string | null
+  decided_by: string | null
+  reason: string | null
+}
+
+/**
  * Something this device did that the hub saved without applying (task 1.7b): it stays on screen
  * until someone taps «Entendido», even after closing the app.
  */
@@ -334,7 +364,8 @@ export interface Snapshot {
   /** Goes up every time something saved changes: the screen rereads. */
   changes: number
   /** Why the last session was closed, to explain it on the PIN screen. */
-  sessionClosedBy: 'inactivity' | null
+  /** Why the session closed by itself: idle, or closed from the panel or by a block (1.11d). */
+  sessionClosedBy: 'inactivity' | 'remote' | null
   /** The hub rejected the device (invalid or revoked token, old app). */
   hubError: { code: ErrorCode; message: string } | null
   /** How the ticket printers are, according to the hub's last notice (ADR-015). */
@@ -449,6 +480,13 @@ export class Floor {
   private readonly listeners = new Set<() => void>()
   /** How many `cloud` notices came over the WebSocket (see `askCloud`). */
   private cloudNotices = 0
+  /**
+   * Events waiting for a remote authorization, by request: built and fixed when asked (the
+   * approval is bound to their exact content), signed and saved only once approved. In memory only:
+   * closing the app drops the wait, as with a PIN that was never typed.
+   */
+  private readonly remoteEvents = new Map<string, NewEvent>()
+  private readonly remoteListeners = new Set<(id: string) => void>()
   private loading: Promise<void> | null = null
   /** The temporary password just typed, only in memory, until the person puts their own. */
   private temporary: string | null = null
@@ -722,6 +760,22 @@ export class Floor {
     // Each person's name comes in the menu: fetch it to see it on the floor.
     await this.updateCatalog().catch(notifyFailure)
     return r
+  }
+
+  /**
+   * Blocks a person (task 1.11d): their sessions close now on every device, and they cannot sign
+   * in with their PIN or email until unblocked. The reason is required.
+   */
+  async blockStaffMember(personId: string, reason: string): Promise<number> {
+    const r = await this.withSession<{ closed_sessions: number }>('/api/staff/people/block', {
+      person_id: personId,
+      reason,
+    })
+    return r.closed_sessions
+  }
+
+  async unblockStaffMember(personId: string): Promise<void> {
+    await this.withSession('/api/staff/people/unblock', { person_id: personId })
   }
 
   /**
@@ -1131,6 +1185,8 @@ export class Floor {
         if (m.type === 'catalog' && m.version !== this.status.catalog?.version)
           this.fetchCatalogIfSession()
         if (m.type === 'printers') this.patch({ printers: m.printers })
+        if (m.type === 'sessions_closed') this.sessionsClosed(m.session_ids)
+        if (m.type === 'remote_authorization') for (const l of this.remoteListeners) l(m.id)
         if (m.type === 'cloud') {
           this.cloudNotices += 1
           this.patch({ cloud: m.cloud })
@@ -1258,29 +1314,7 @@ export class Floor {
     data: Extract<NewEvent, { type: T }>['data'],
     options: EventOptions = {},
   ): Promise<NewEvent> {
-    const now = Date.now()
-    // Use first: if the session just expired, nothing is signed with it.
-    this.markUsed(now)
-    const client = this.client
-    const { session, device } = this.status
-    if (!client || !session || !device) throw new Error('Sin sesión: escribe tu PIN')
-    const event = {
-      id: newId(),
-      type,
-      schema_version: 1,
-      aggregate_type: aggregateOf(type),
-      aggregate_id: orderId,
-      related: options.related ?? [],
-      data,
-      session_id: session.sessionId,
-      user_id: session.user.id,
-      device_id: device.deviceId,
-      authorization_id: null,
-      reason: options.reason ?? null,
-      device_time: new Date(now).toISOString(),
-      hub_estimated_time: client.hubEstimatedTime(now),
-      base_sequence: await client.known(),
-    } as NewEvent
+    const event = await this.newEvent(type, orderId, data as never, options)
     // With a supervisor's PIN (ADR-008): the hub gives a single-use approval for this
     // exact event (its fingerprint), and the event carries it. It needs a connection: without one,
     // it fails here.
@@ -1297,12 +1331,130 @@ export class Floor {
       )
       event.authorization_id = authorization_id
     }
+    return this.signAndSave(event)
+  }
+
+  /** The event with its full envelope, not signed yet. */
+  private async newEvent<T extends OrderEventType>(
+    type: T,
+    orderId: string,
+    data: Extract<NewEvent, { type: T }>['data'],
+    options: EventOptions,
+  ): Promise<NewEvent> {
+    const now = Date.now()
+    // Use first: if the session just expired, nothing is signed with it.
+    this.markUsed(now)
+    const client = this.client
+    const { session, device } = this.status
+    if (!client || !session || !device) throw new Error('Sin sesión: escribe tu PIN')
+    return {
+      id: newId(),
+      type,
+      schema_version: 1,
+      aggregate_type: aggregateOf(type),
+      aggregate_id: orderId,
+      related: options.related ?? [],
+      data,
+      session_id: session.sessionId,
+      user_id: session.user.id,
+      device_id: device.deviceId,
+      authorization_id: null,
+      reason: options.reason ?? null,
+      device_time: new Date(now).toISOString(),
+      hub_estimated_time: client.hubEstimatedTime(now),
+      base_sequence: await client.known(),
+    } as NewEvent
+  }
+
+  /** Signs with the session that made the event and saves it (persist before showing). */
+  private async signAndSave(event: NewEvent): Promise<NewEvent> {
+    const client = this.client
+    const session = this.status.session
+    if (!client || !session || session.sessionId !== event.session_id)
+      throw new Error('Tu sesión se cerró: vuelve a entrar y hazlo de nuevo')
     const signed = { ...event, signature: signEvent(event, session.secret) } as NewEvent
     const r = await client.record(signed)
     if (!r.ok) throw new Error(`Evento inválido: ${r.errors.join('; ')}`)
     // So the pending counter already counts it on return.
     await this.onDataChange()
     return signed
+  }
+
+  // ── Remote authorization (task 1.11d, ADR-020) ───────────────────────
+
+  /**
+   * Where a supervisor's PIN is asked, asks instead whoever has «Autorizar a distancia» on the
+   * panel. The event is built now and kept as is: the approval is for exactly this. It needs the
+   * hub, and the hub needs the cloud: otherwise it fails saying to ask for the PIN.
+   */
+  async requestRemoteAuthorization<T extends OrderEventType>(
+    type: T,
+    orderId: string,
+    data: Extract<NewEvent, { type: T }>['data'],
+    options: EventOptions & { permission: Permission; summary: AuthorizationSummary },
+  ): Promise<RemoteAuthorization> {
+    const event = await this.newEvent(type, orderId, data as never, options)
+    const state = await this.withSession<RemoteState>('/api/authorizations/remote', {
+      action: options.permission,
+      aggregate_id: orderId,
+      event_id: event.id,
+      fingerprint: authorizableFingerprint(event),
+      summary: options.summary,
+    })
+    this.remoteEvents.set(state.id, event)
+    return this.remoteOf(state)
+  }
+
+  /** How a request is going (the hub also says it over the WebSocket: `onRemoteAuthorization`). */
+  async remoteAuthorization(id: string): Promise<RemoteAuthorization> {
+    return this.remoteOf(
+      await this.withSession<RemoteState>('/api/authorizations/remote/state', { id }),
+    )
+  }
+
+  /** The waiter no longer waits: an answer after this does nothing. */
+  async cancelRemoteAuthorization(id: string): Promise<RemoteAuthorization> {
+    const state = await this.withSession<RemoteState>('/api/authorizations/remote/cancel', { id })
+    if (state.status !== 'approved') this.remoteEvents.delete(id)
+    return this.remoteOf(state)
+  }
+
+  /** Approved: the event goes with the approval, signed and saved like any other. */
+  async recordRemotelyAuthorized(id: string, authorizationId: string): Promise<NewEvent> {
+    const event = this.remoteEvents.get(id)
+    if (!event) throw new Error('Esa autorización ya no está en este equipo: pídela de nuevo')
+    const saved = await this.signAndSave({ ...event, authorization_id: authorizationId })
+    this.remoteEvents.delete(id)
+    return saved
+  }
+
+  /** Hears the hub's notice that a request changed. */
+  onRemoteAuthorization(listener: (id: string) => void): () => void {
+    this.remoteListeners.add(listener)
+    return () => this.remoteListeners.delete(listener)
+  }
+
+  private remoteOf(s: RemoteState): RemoteAuthorization {
+    // The countdown in this device's clock: the hub's expiry minus the known difference.
+    const hubNow = this.client ? Date.parse(this.client.hubEstimatedTime(Date.now())) : Date.now()
+    return {
+      id: s.id,
+      status: s.status,
+      expiresAtMs: Date.now() + (Date.parse(s.expires_at) - hubNow),
+      authorizationId: s.authorization_id,
+      decidedBy: s.decided_by,
+      reason: s.reason,
+    }
+  }
+
+  /** Sessions closed from the panel (or by a block): if this one is among them, out now. */
+  private sessionsClosed(ids: readonly string[]) {
+    const session = this.status.session
+    if (!session || !ids.includes(session.sessionId)) return
+    this.temporary = null
+    this.remoteEvents.clear()
+    this.patch({ session: null, sessionClosedBy: 'remote' })
+    this.db.deleteSetting(KEYS.session).catch(notifyFailure)
   }
 
   /**

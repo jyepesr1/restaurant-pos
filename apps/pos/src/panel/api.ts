@@ -160,6 +160,95 @@ export interface AlertsAnswer {
   tables: Record<string, string>
 }
 
+// ── Remote actions (task 1.11d, ADR-020) ──
+
+export type CommandKind =
+  | 'product_availability'
+  | 'close_sessions'
+  | 'block_user'
+  | 'unblock_user'
+  | 'authorization_decision'
+
+/** How a command went: `sent` while the location has not answered. */
+export type CommandStatus = 'sent' | 'not_delivered' | 'applied' | 'rejected' | 'expired'
+
+export interface PanelCommand {
+  id: string
+  kind: CommandKind
+  data: Record<string, unknown>
+  requested_by: { user_id: string; name: string }
+  created_at: string
+  expires_at: string
+  status: CommandStatus
+  /** Why the location rejected it (a code). */
+  reason: string | null
+  /** What the location said, in words. */
+  message: string | null
+  finished_at: string | null
+}
+
+export type AuthorizationStatus = 'pending' | 'approved' | 'rejected' | 'canceled' | 'expired'
+
+/** A waiter asking for a remote authorization. */
+export interface PanelRequest {
+  id: string
+  /** The permission it needs: void_sent_item, cancel_order, apply_discount, comp, reassign_table. */
+  action: string
+  aggregate_id: string
+  summary: {
+    table: string | null
+    order_number: number | null
+    product: string | null
+    quantity: number | null
+    amount: number | null
+    reason: string | null
+  }
+  requested_by: { user_id: string; name: string }
+  device_name: string
+  created_at: string
+  expires_at: string
+  status: AuthorizationStatus
+  decided_by: { user_id: string; name: string } | null
+  decided_at: string | null
+  reason: string | null
+}
+
+/** `GET /v1/panel/actions`. */
+export interface ActionsAnswer {
+  server_now: string
+  /** Whether the location's register PC is connected now: without it nothing can be applied. */
+  hub: { connected: boolean }
+  commands: PanelCommand[]
+  requests: PanelRequest[]
+}
+
+/** `GET /v1/panel/menu`: the menu and what is sold out now, as `product:variant` (`product:`). */
+export interface MenuAnswer {
+  server_now: string
+  categories: {
+    id: string
+    name: string
+    products: {
+      id: string
+      name: string
+      price: number
+      variants: { id: string; name: string }[]
+    }[]
+  }[]
+  sold_out: string[]
+}
+
+/** `GET /v1/panel/staff`. */
+export interface StaffAnswer {
+  server_now: string
+  people: {
+    id: string
+    name: string
+    role: string | null
+    blocked: { at: string; by: string | null; by_name: string | null; reason: string } | null
+  }[]
+}
+
 export type PanelErrorKind =
   | 'unauthorized'
   | 'rate_limited'
@@ -169,6 +258,8 @@ export type PanelErrorKind =
   | 'server'
   /** The password is right but temporary: a new one goes with the sign-in (ADR-019). */
   | 'must_change'
+  /** A remote action that cannot be applied now (the location offline, already decided…). */
+  | 'conflict'
 
 export class PanelError extends Error {
   readonly kind: PanelErrorKind
@@ -212,7 +303,7 @@ function errorOf(
   status: number,
   body: unknown,
   retryAfter: string | null,
-  kind: 'sign-in' | 'legacy-sign-in' | 'check' | 'session' | 'password',
+  kind: 'sign-in' | 'legacy-sign-in' | 'check' | 'session' | 'password' | 'action',
 ) {
   const said = (body as { message?: unknown } | null)?.message
   const text = typeof said === 'string' && said ? said : null
@@ -241,6 +332,11 @@ function errorOf(
       wait,
     )
   }
+  // A remote action (task 1.11d): the cloud's words say why (no permission for that, the location
+  // without connection, a request already decided).
+  if (kind === 'action' && status === 403 && code === 'no_permission' && text)
+    return new PanelError('forbidden', text, status)
+  if (status === 409) return new PanelError('conflict', text ?? 'No se pudo aplicar ahora.', status)
   if (status === 403 && code === 'must_change_password')
     return new PanelError('must_change', MUST_CHANGE, status)
   if (status === 403)
@@ -299,6 +395,12 @@ export interface PanelApi {
   register(): Promise<RegisterAnswer>
   /** Without a day, today's. */
   alerts(day: string | null): Promise<AlertsAnswer>
+  /** The remote actions of the location and the requests to authorize (task 1.11d). */
+  actions(): Promise<ActionsAnswer>
+  /** Sends a command to the location; fails with `conflict` if it has no connection. */
+  command(kind: CommandKind, data: object): Promise<{ id: string; expires_at: string }>
+  menu(): Promise<MenuAnswer>
+  staff(): Promise<StaffAnswer>
 }
 
 /**
@@ -322,7 +424,7 @@ export function panelApi({
       empty = false,
     }: {
       body?: object
-      kind?: 'sign-in' | 'legacy-sign-in' | 'check' | 'session' | 'password'
+      kind?: 'sign-in' | 'legacy-sign-in' | 'check' | 'session' | 'password' | 'action'
       /** The answer is a 204 with no body (signing out). */
       empty?: boolean
     } = {},
@@ -343,7 +445,10 @@ export function panelApi({
     const data: unknown = await r.json().catch(() => null)
     if (!r.ok) {
       const error = errorOf(r.status, data, r.headers.get('retry-after'), kind)
-      if (error.kind === 'unauthorized' && (kind === 'session' || kind === 'password'))
+      if (
+        error.kind === 'unauthorized' &&
+        (kind === 'session' || kind === 'password' || kind === 'action')
+      )
         onUnauthorized()
       throw error
     }
@@ -375,6 +480,14 @@ export function panelApi({
         'GET',
         day ? `/v1/panel/alerts?${new URLSearchParams({ day })}` : '/v1/panel/alerts',
       ),
+    actions: () => call<ActionsAnswer>('GET', '/v1/panel/actions'),
+    command: (kind, data) =>
+      call<{ id: string; expires_at: string }>('POST', '/v1/panel/commands', {
+        body: { kind, data },
+        kind: 'action',
+      }),
+    menu: () => call<MenuAnswer>('GET', '/v1/panel/menu'),
+    staff: () => call<StaffAnswer>('GET', '/v1/panel/staff'),
     reports: (p) =>
       call<PeriodReport>(
         'GET',

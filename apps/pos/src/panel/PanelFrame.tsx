@@ -8,6 +8,7 @@ import { useTheme } from '../ui/theme'
 import type { Me, PanelRestaurant } from './api'
 import { type LiveState, useLiveState } from './live'
 import { PanelPasswordForm } from './PanelAccount'
+import { PendingRequests } from './PanelActions'
 import { RestaurantChoice } from './PanelSignIn'
 
 // The frame of the owner's panel: the restaurant and who entered at the top, with dark mode and
@@ -20,7 +21,7 @@ export interface Section {
   name: string
   icon: IconName
   /** The permission it asks for, besides the session. */
-  needs: 'view_reports' | 'remote_access'
+  needs: 'view_reports' | 'remote_access' | 'manage_users'
   /** On the phone it goes in «Más», not in the bar. */
   more?: boolean
 }
@@ -32,6 +33,9 @@ export const SECTIONS: readonly Section[] = [
   { route: '/alerts', name: 'Alertas', icon: 'warning', needs: 'view_reports' },
   { route: '/register', name: 'Caja', icon: 'bill', needs: 'view_reports', more: true },
   { route: '/reports', name: 'Reportes', icon: 'chart', needs: 'view_reports', more: true },
+  // Task 1.11d: sold out from the panel, and closing sessions or blocking a person.
+  { route: '/menu', name: 'Carta', icon: 'menu', needs: 'remote_access', more: true },
+  { route: '/staff', name: 'Personal', icon: 'person', needs: 'manage_users', more: true },
 ]
 
 /** The sections this person can open, in order. */
@@ -161,6 +165,8 @@ export function PanelFrame({
       </header>
 
       <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 p-4 pb-28 md:p-6 md:pb-6">
+        {/* A waiter's request for authorization shows on every tab (task 1.11d). */}
+        <PendingRequests />
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <h1

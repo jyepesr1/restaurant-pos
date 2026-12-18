@@ -29,6 +29,7 @@ const person = (p: Partial<StaffMember> & Pick<StaffMember, 'id' | 'name' | 'rol
     account: 'local',
     mustChangePassword: false,
     onlyThisPc: false,
+    blocked: null,
     ...p,
   }) satisfies StaffMember
 

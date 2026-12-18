@@ -1,4 +1,12 @@
-import { itemTotals, newId, type OrderItem, type OrderState, pendingChanges } from '@pos/core'
+import {
+  itemTotals,
+  newId,
+  type OrderItem,
+  type OrderState,
+  orderTotals,
+  pendingChanges,
+  pricePerUnit,
+} from '@pos/core'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
 import { pesos } from '../ui/format'
@@ -48,6 +56,7 @@ import {
   unsentChangeCount,
   type VisibleOrder,
 } from './projection'
+import type { RemoteAsk } from './RemoteAuthorization'
 import { Confirm } from './Staff'
 
 // Order entry (brief §4.2 and §5, rule 2): tap products and "Enviar". Every tap is an event
@@ -416,6 +425,86 @@ export function OrderEntry() {
           : `Anulado aquí: llega a cocina cuando vuelva la conexión`,
       )
     })
+
+  /**
+   * The same void asked from the panel (task 1.11d): the event is built now and saved only once
+   * someone with «Autorizar a distancia» approves it.
+   */
+  const voidRemotely =
+    (itemId: string) =>
+    (d: { quantity: number; reason: string; alreadyPrepared: boolean }): RemoteAsk => ({
+      follower: floor,
+      ask: async () => {
+        const status = await savedOrder()
+        const item = status?.items[itemId]
+        if (!status || !item) throw new Error('El pedido cambió: ciérralo y ábrelo de nuevo')
+        return floor.requestRemoteAuthorization(
+          'ItemVoided',
+          status.id,
+          {
+            item_id: item.id,
+            quantity: d.quantity,
+            already_prepared: d.alreadyPrepared,
+            ticket_id: newId(),
+          },
+          {
+            reason: d.reason,
+            permission: 'void_sent_item',
+            summary: {
+              table: title,
+              order_number: status.dayNumber,
+              product: item.name,
+              quantity: d.quantity,
+              // What is voided, as the check shows it (docs/DINERO.md#línea-de-pedido).
+              amount: d.quantity * pricePerUnit(item),
+              reason: d.reason,
+            },
+          },
+        )
+      },
+      onApproved: (r) =>
+        withoutBlockingQueue(async () => {
+          await floor.recordRemotelyAuthorized(r.id, r.authorizationId as string)
+          setVoiding(null)
+          setEditing(null)
+          notify(`Anulaste ${d.quantity}: lo autorizó ${r.decidedBy ?? 'el panel'}`)
+        }),
+    })
+
+  /** Cancel asked from the panel (task 1.11d). */
+  const cancelRemotely = (d: { reason: string }): RemoteAsk => ({
+    follower: floor,
+    ask: async () => {
+      const status = await savedOrder()
+      if (!status) throw new Error('El pedido cambió: ciérralo y ábrelo de nuevo')
+      if (Object.values(status.payments).some((p) => !p.voided))
+        throw new Error('Este pedido ya tiene pagos: primero hay que anularlos en caja')
+      return floor.requestRemoteAuthorization(
+        'OrderCanceled',
+        status.id,
+        {},
+        {
+          reason: d.reason,
+          permission: 'cancel_order',
+          summary: {
+            table: title,
+            order_number: status.dayNumber,
+            product: null,
+            quantity: null,
+            amount: orderTotals(status).net,
+            reason: d.reason,
+          },
+        },
+      )
+    },
+    onApproved: (r) =>
+      withoutBlockingQueue(async () => {
+        await floor.recordRemotelyAuthorized(r.id, r.authorizationId as string)
+        setAction(null)
+        notify(`Cancelaste el pedido: lo autorizó ${r.decidedBy ?? 'el panel'}`)
+        navigate('/')
+      }),
+  })
 
   /** Cancel the whole order; the table becomes free and the kitchen gets the void. */
   const cancelOrder = (d: { reason: string; pin: string | null }) =>
@@ -1099,6 +1188,7 @@ export function OrderEntry() {
           inKitchen={currentItems(order.status).filter((i) => IN_KITCHEN.has(i.status)).length}
           onClose={() => setAction(null)}
           onCancel={cancelOrder}
+          remote={cancelRemotely}
         />
       )}
       {order && voiding && order.status.items[voiding] && (
@@ -1108,6 +1198,7 @@ export function OrderEntry() {
           online={online}
           onClose={() => setVoiding(null)}
           onVoid={(d) => voidItem(voiding, d)}
+          remote={voidRemotely(voiding)}
         />
       )}
 

@@ -75,6 +75,7 @@ export function SignIn() {
   }
 
   const dueToInactivity = sessionClosedBy === 'inactivity'
+  const fromPanel = sessionClosedBy === 'remote'
   return (
     <FloorFrame title={catalog?.restaurant.name ?? device?.name ?? 'Entrar'}>
       <div className="mx-3 my-4 flex max-w-md sm:mx-auto flex-col gap-6 rounded-3xl border border-divider bg-surface p-5 shadow-float sm:my-10 sm:p-8">
@@ -84,7 +85,9 @@ export function SignIn() {
               title={
                 dueToInactivity
                   ? 'Se cerró tu sesión por no usarla un rato. Escribe tu PIN'
-                  : 'Escribe tu PIN'
+                  : fromPanel
+                    ? 'Cerraron tu sesión desde el panel. Escribe tu PIN'
+                    : 'Escribe tu PIN'
               }
               error={error}
               attempt={attempt}
@@ -99,7 +102,13 @@ export function SignIn() {
         ) : (
           <>
             <WithPassword
-              title={dueToInactivity ? 'Se cerró tu sesión por no usarla un rato' : 'Entrar'}
+              title={
+                dueToInactivity
+                  ? 'Se cerró tu sesión por no usarla un rato'
+                  : fromPanel
+                    ? 'Cerraron tu sesión desde el panel'
+                    : 'Entrar'
+              }
               error={error}
               attempt={attempt}
               waitMs={waitMs}

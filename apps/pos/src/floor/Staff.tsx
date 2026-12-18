@@ -247,6 +247,19 @@ export function Staff() {
             await saveStaffMember(b, person === 'new' ? null : person, extras)
             setPerson(null)
           }}
+          onBlock={async (p, reason) => {
+            if (reason === null) {
+              await floor.unblockStaffMember(p.id)
+              notify(`Desbloqueaste a ${p.name}: ya puede entrar`)
+            } else {
+              const closed = await floor.blockStaffMember(p.id, reason)
+              notify(
+                `Bloqueaste a ${p.name}${closed > 0 ? `: se cerraron ${closed === 1 ? 'su sesión' : `sus ${closed} sesiones`}` : ''}`,
+              )
+            }
+            await read()
+            setPerson(null)
+          }}
           onReset={async (p) => {
             const password = temporaryPassword()
             const scope = await floor.resetPassword(p.id, password)
@@ -554,7 +567,14 @@ function StaffMemberRow({
             ...(p.active ? [] : ['archivada']),
           ].join(' · ')}
         </span>
-        {p.active && account && account.tone !== 'free' && (
+        {p.active && p.blocked && (
+          <span className="mt-1">
+            <Label tone="warning" icon="key">
+              {`Bloqueada: ${p.blocked.reason}`}
+            </Label>
+          </span>
+        )}
+        {p.active && !p.blocked && account && account.tone !== 'free' && (
           <span className="mt-1">
             <Label tone={account.tone} icon={account.icon}>
               {account.label}
@@ -748,6 +768,7 @@ function StaffMemberPanel({
   onClose,
   onSave,
   onReset,
+  onBlock,
 }: {
   person: StaffMember | null
   data: StaffData
@@ -759,6 +780,8 @@ function StaffMemberPanel({
   ) => Promise<void>
   /** «Restablecer contraseña»: a temporary password for someone who signs in with email. */
   onReset: (person: StaffMember) => Promise<void>
+  /** Block (with the reason) or unblock (task 1.11d). */
+  onBlock: (person: StaffMember, reason: string | null) => Promise<void>
 }) {
   // Someone's archived role is shown too, marked: otherwise none would appear selected.
   const roleOptions = data.roles.filter((r) => r.active || r.id === person?.roleId)
@@ -771,8 +794,9 @@ function StaffMemberPanel({
   const [attempt, setAttempt] = useState(0)
   const [taken, setTaken] = useState(false)
   const [confirming, setConfirming] = useState<
-    'archive' | 'exit' | 'lose' | 'reset' | 'pin' | null
+    'archive' | 'exit' | 'lose' | 'reset' | 'pin' | 'block' | 'unblock' | null
   >(null)
+  const [blockReason, setBlockReason] = useState('')
   const helpId = useId()
   const patch = (partial: Partial<StaffMemberDraft>) => setB((x) => ({ ...x, ...partial }))
   const issues = issuesOf(b, person, data.people, data.roles)
@@ -854,6 +878,45 @@ function StaffMemberPanel({
               yes="Sí, archivar"
               taken={taken}
               onConfirm={() => void act(() => onSave(b, { active: false }))}
+              onCancel={() => setConfirming(null)}
+            />
+          ) : confirming === 'block' && person ? (
+            <div className="flex flex-col gap-2 rounded-xl bg-alert-soft p-3" role="alertdialog">
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-alert-text">Motivo del bloqueo</span>
+                <input
+                  className={fieldClass}
+                  value={blockReason}
+                  maxLength={200}
+                  placeholder="Por qué no puede entrar"
+                  // biome-ignore lint/a11y/noAutofocus: «Bloquear» was tapped precisely to write it
+                  autoFocus
+                  onChange={(e) => setBlockReason(e.target.value)}
+                />
+              </label>
+              <p className="text-alert-text">
+                {`¿Seguro? Se cierran ya sus sesiones en todos los equipos y no podrá entrar, ni con PIN ni con correo, hasta que la desbloquees.`}
+              </p>
+              <div className="flex gap-2">
+                <Button
+                  variant="danger"
+                  className="flex-1"
+                  disabled={taken || blockReason.trim() === ''}
+                  onClick={() => void act(() => onBlock(person, blockReason.trim()))}
+                >
+                  {blockReason.trim() === '' ? 'Escribe el motivo' : 'Sí, bloquear'}
+                </Button>
+                <Button className="flex-1" onClick={() => setConfirming(null)}>
+                  No
+                </Button>
+              </div>
+            </div>
+          ) : confirming === 'unblock' && person ? (
+            <Confirm
+              question={`Desbloquear a ${person.name}: podrá entrar otra vez con su PIN o su correo.`}
+              yes="Sí, desbloquear"
+              taken={taken}
+              onConfirm={() => void act(() => onBlock(person, null))}
               onCancel={() => setConfirming(null)}
             />
           ) : confirming === 'pin' && person ? (
@@ -1015,10 +1078,40 @@ function StaffMemberPanel({
           </p>
         )}
 
+        {person?.active && person.blocked && (
+          <div className="flex flex-col items-start gap-2 rounded-xl bg-alert-soft p-3 text-alert-text">
+            <p className="font-semibold">{`Bloqueada: «${person.blocked.reason}»`}</p>
+            <p className="text-sm">
+              {`La bloqueó ${person.blocked.byName ?? 'alguien'} el ${new Date(person.blocked.at).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short' })}. No puede entrar hasta que la desbloquees.`}
+            </p>
+            {!isYou && confirming === null && (
+              <Button onClick={() => setConfirming('unblock')}>Desbloquear</Button>
+            )}
+          </div>
+        )}
         {person?.active && !isYou && confirming === null && (
-          <Button variant="danger" className="mt-4" onClick={() => setConfirming('archive')}>
-            Archivar
-          </Button>
+          <div className="mt-4 flex flex-wrap gap-2">
+            {!person.blocked && (
+              <Button
+                variant="danger"
+                onClick={() => {
+                  setBlockReason('')
+                  setConfirming('block')
+                }}
+              >
+                Bloquear
+              </Button>
+            )}
+            <Button variant="danger" onClick={() => setConfirming('archive')}>
+              Archivar
+            </Button>
+          </div>
+        )}
+        {person?.active && !isYou && !person.blocked && confirming === null && (
+          <p className="text-sm text-muted">
+            Bloquear es para un problema del momento: cierra sus sesiones y no la deja entrar hasta
+            desbloquearla. Archivar es para quien ya no trabaja aquí.
+          </p>
         )}
       </div>
     </SidePanel>

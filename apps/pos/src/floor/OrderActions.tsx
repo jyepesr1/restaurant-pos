@@ -10,6 +10,7 @@ import { SidePanel } from '../ui/SidePanel'
 import { ApiError } from './api'
 import { VOID_REASONS } from './order'
 import type { VisibleOrder } from './projection'
+import { AskRemotely, type RemoteAsk } from './RemoteAuthorization'
 import { fieldClass } from './SignIn'
 
 // What is done with an order already taken (task 1.5): void what was sent, cancel the order,
@@ -44,7 +45,9 @@ const failure = (e: unknown, previous: PinState): PinState => ({
 
 /**
  * The PIN of whoever authorizes, on the same sign-in keypad: on the fourth digit it is sent by
- * itself. The waiter hands the phone to the cashier; the PIN is not shown or remembered.
+ * itself. The waiter hands the phone to the cashier; the PIN is not shown or remembered. If nobody
+ * who authorizes is in the restaurant, it can be asked from the panel instead (task 1.11d): while
+ * that wait lasts, the keypad is hidden.
  */
 function AuthorizeWithPin({
   ready,
@@ -53,6 +56,7 @@ function AuthorizeWithPin({
   status,
   taken,
   onPin,
+  remote,
 }: {
   ready: boolean
   /** What is left to choose before the PIN. */
@@ -61,21 +65,35 @@ function AuthorizeWithPin({
   status: PinState
   taken: boolean
   onPin: (pin: string) => void
+  remote?: RemoteAsk
 }) {
+  const [waitingRemote, setWaitingRemote] = useState(false)
   if (!online)
     return <p className="rounded-xl bg-alert-soft p-3 text-alert-text">{NO_CONNECTION}</p>
   if (!ready) return <p className="text-muted">{missing}</p>
   return (
-    <div className="flex flex-col gap-2 rounded-2xl border border-divider bg-surface-2/60 p-3">
-      <p className="font-semibold">Pásale el celular al cajero o al administrador</p>
-      <PinPad
-        title={taken ? 'Comprobando el PIN…' : 'Que escriba su PIN para autorizar'}
-        error={status.error}
-        attempt={status.attempt}
-        waitMs={status.waitMs}
-        taken={taken}
-        onComplete={onPin}
-      />
+    <div className="flex flex-col gap-3">
+      {!waitingRemote && (
+        <div className="flex flex-col gap-2 rounded-2xl border border-divider bg-surface-2/60 p-3">
+          <p className="font-semibold">Pásale el celular al cajero o al administrador</p>
+          <PinPad
+            title={taken ? 'Comprobando el PIN…' : 'Que escriba su PIN para autorizar'}
+            error={status.error}
+            attempt={status.attempt}
+            waitMs={status.waitMs}
+            taken={taken}
+            onComplete={onPin}
+          />
+        </div>
+      )}
+      {remote && !taken && (
+        <div className="flex flex-col gap-2">
+          {!waitingRemote && (
+            <p className="text-sm text-muted">¿No hay quién autorice en el local?</p>
+          )}
+          <AskRemotely remote={remote} onWaiting={setWaitingRemote} />
+        </div>
+      )}
     </div>
   )
 }
@@ -135,6 +153,7 @@ export function VoidPanel({
   online,
   onClose,
   onVoid,
+  remote,
 }: {
   item: OrderItem
   withPermission: boolean
@@ -146,6 +165,8 @@ export function VoidPanel({
     alreadyPrepared: boolean
     pin: string | null
   }) => Promise<void>
+  /** To ask from the panel instead of the PIN (task 1.11d), with what is chosen here. */
+  remote?: (d: { quantity: number; reason: string; alreadyPrepared: boolean }) => RemoteAsk
 }) {
   const netQuantity = item.quantity - item.voidedQuantity
   const [quantity, setQuantity] = useState(1)
@@ -238,6 +259,7 @@ export function VoidPanel({
             status={pin}
             taken={taken}
             onPin={(key) => voidItem(key)}
+            remote={m && remote ? remote({ quantity, reason: m, alreadyPrepared }) : undefined}
           />
         )}
         <p className="text-sm text-muted">
@@ -553,6 +575,7 @@ export function CancelPanel({
   withPayments,
   onClose,
   onCancel,
+  remote,
 }: {
   /** «Mesa 5», so the button says which order. */
   table: string
@@ -562,6 +585,8 @@ export function CancelPanel({
   withPayments: boolean
   onClose: () => void
   onCancel: (d: { reason: string; pin: string | null }) => Promise<void>
+  /** To ask from the panel instead of the PIN (task 1.11d), with the chosen reason. */
+  remote?: (d: { reason: string }) => RemoteAsk
 }) {
   const [reason, setReason] = useState<string | null>(null)
   const [other, setOther] = useState('')
@@ -632,6 +657,7 @@ export function CancelPanel({
             status={pin}
             taken={taken}
             onPin={(key) => cancel(key)}
+            remote={m && remote ? remote({ reason: m }) : undefined}
           />
         )}
       </div>

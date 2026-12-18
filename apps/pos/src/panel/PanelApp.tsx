@@ -13,6 +13,7 @@ import {
 } from './api'
 import { Dashboard } from './Dashboard'
 import { createLive, LiveContext, type LiveFeed, liveUrl } from './live'
+import { PanelMenu, PanelStaff, RemoteProvider } from './PanelActions'
 import { PanelAlerts } from './PanelAlerts'
 import { PanelFloor } from './PanelFloor'
 import { PanelFrame, SECTIONS } from './PanelFrame'
@@ -292,50 +293,68 @@ function SignedIn({
     </PanelFrame>
   )
   const timeZone = me.restaurant.time_zone
-  switch (section) {
-    case '/floor':
-      return frame('Salón', <PanelFloor api={api} timeZone={timeZone} />)
-    case '/kitchen':
-      return frame('Cocina', <PanelKitchen api={api} timeZone={timeZone} />)
-    case '/alerts':
-      return frame(
-        'Alertas',
-        allowed ? (
-          <PanelAlerts api={api} place={{ timeZone, rules: rulesOf(me) }} />
+  return (
+    <RemoteProvider api={api} me={me}>
+      {screen()}
+    </RemoteProvider>
+  )
+  function screen() {
+    switch (section) {
+      case '/floor':
+        return frame('Salón', <PanelFloor api={api} timeZone={timeZone} />)
+      case '/kitchen':
+        return frame('Cocina', <PanelKitchen api={api} timeZone={timeZone} />)
+      case '/menu':
+        return frame('Carta', <PanelMenu api={api} />)
+      case '/staff':
+        return frame(
+          'Personal',
+          me.user.permissions.includes('manage_users') ? (
+            <PanelStaff api={api} />
+          ) : (
+            <NoPermission />
+          ),
+        )
+      case '/alerts':
+        return frame(
+          'Alertas',
+          allowed ? (
+            <PanelAlerts api={api} place={{ timeZone, rules: rulesOf(me) }} />
+          ) : (
+            <NoPermission />
+          ),
+        )
+      case '/register':
+        return frame(
+          'Caja',
+          allowed ? (
+            <PanelRegister api={api} place={{ timeZone, rules: rulesOf(me) }} />
+          ) : (
+            <NoPermission />
+          ),
+        )
+      case '/reports':
+        return allowed ? (
+          <ReportsSection
+            api={api}
+            me={me}
+            onSignOut={onSignOut}
+            onSwitchRestaurant={onSwitchRestaurant}
+            onChangePassword={onChangePassword}
+          />
         ) : (
-          <NoPermission />
-        ),
-      )
-    case '/register':
-      return frame(
-        'Caja',
-        allowed ? (
-          <PanelRegister api={api} place={{ timeZone, rules: rulesOf(me) }} />
-        ) : (
-          <NoPermission />
-        ),
-      )
-    case '/reports':
-      return allowed ? (
-        <ReportsSection
-          api={api}
-          me={me}
-          onSignOut={onSignOut}
-          onSwitchRestaurant={onSwitchRestaurant}
-          onChangePassword={onChangePassword}
-        />
-      ) : (
-        frame('Reportes', <NoPermission />)
-      )
-    default:
-      return frame(
-        'Hoy',
-        allowed ? (
-          <Dashboard api={api} place={{ timeZone, rules: rulesOf(me) }} />
-        ) : (
-          <NoPermission />
-        ),
-      )
+          frame('Reportes', <NoPermission />)
+        )
+      default:
+        return frame(
+          'Hoy',
+          allowed ? (
+            <Dashboard api={api} place={{ timeZone, rules: rulesOf(me) }} />
+          ) : (
+            <NoPermission />
+          ),
+        )
+    }
   }
 }
 

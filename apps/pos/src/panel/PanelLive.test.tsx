@@ -455,11 +455,19 @@ describe('the sections', () => {
     expect(html.match(/class="max-w-full truncate"/g)?.length).toBe(4)
   })
 
-  it('with only remote_access: the floor and the kitchen, and no «Más»', () => {
+  it('with only remote_access: the floor and the kitchen, and the menu in «Más» (task 1.11d)', () => {
     const html = frame(['remote_access'])
-    expect(phoneBar(html).trim()).toBe('Salón Cocina')
+    expect(phoneBar(html).trim()).toBe('Salón Cocina Más')
     expect(text(html)).not.toContain('Hoy')
-    expect(sectionsFor(me(['remote_access'])).map((s) => s.route)).toEqual(['/floor', '/kitchen'])
+    expect(sectionsFor(me(['remote_access'])).map((s) => s.route)).toEqual([
+      '/floor',
+      '/kitchen',
+      '/menu',
+    ])
+    // «Personal» only with manage_users.
+    expect(sectionsFor(me(['remote_access', 'manage_users'])).map((s) => s.route)).toContain(
+      '/staff',
+    )
   })
 
   it('«Más» is marked when one of its sections is open', () => {
