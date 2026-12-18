@@ -10,6 +10,7 @@
     "dev": "turbo run dev",
     "seed": "pnpm --filter @pos/hub seed",
     "reset-admin": "pnpm --filter @pos/hub reset-admin",
+    "test-register": "pnpm --filter @pos/app build && pnpm --filter @pos/hub test-register",
     "build": "turbo run build",
     "lint": "biome check .",
     "format": "biome check --write .",

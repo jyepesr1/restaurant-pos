@@ -200,7 +200,7 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
     // ── Faro administration ──
     if (pathname.startsWith('/v1/admin/')) {
       if (!(await isAdmin(req, environment.adminToken)))
-        return error(401, 'no_permission', 'Falta el token de administración')
+        return error(401, 'no_permission', 'El token de administración falta o no es el correcto')
       const body = await jsonBody(req)
       if (body === TOO_LARGE) return tooLarge()
       if (route === 'POST /v1/admin/restaurants') {

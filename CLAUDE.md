@@ -92,6 +92,7 @@ Requiere Node 24 (`.nvmrc`) y pnpm por corepack (`corepack enable pnpm`). En una
 | `pnpm --filter @pos/cloud run deploy` | Publica el Worker `faro-api` en Cloudflare con wrangler (lleva `run` porque `pnpm deploy` es otro comando de pnpm) |
 | `pnpm --filter @pos/hub installer` | Arma el instalador de Windows del hub (`apps/hub/installer/dist/Faro-PC-de-caja-<versión>.exe`, ADR-003). Requiere `makensis` (`brew install makensis`); baja Node para Windows y WinSW con su huella fijada |
 | `FARO_SETUP=cloud` | Al arrancar el hub sin restaurante, abre la instalación con la cuenta de Faro (tarea 1.12): entrar con el correo, elegir la sede y bajar sus datos de la nube. El instalador de Windows lo pone solo |
+| `pnpm test-register` | Un PC de caja de pruebas en el Mac (puerto 4200, datos en `~/Library/Application Support/Faro/test-register`), que se instala desde la nube con la cuenta de Faro como uno nuevo; para el restaurante «Faro Pruebas», no para el piloto. `pnpm --filter @pos/hub test-register seed` le carga la carta, el plano y el personal de ejemplo (con la caja cerrada). Ver `docs/PUESTA_EN_MARCHA.md` |
 | `pnpm reset-admin` | Da una contraseña nueva al administrador (si la olvidó) y la muestra una vez. Con el hub cerrado. Si el administrador ya entra con correo, su contraseña es la de Faro: se restablece con `admin reset-password` |
 
 Biome no formatea los archivos Markdown (están excluidos en `biome.json`).

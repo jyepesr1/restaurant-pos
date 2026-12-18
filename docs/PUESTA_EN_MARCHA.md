@@ -260,6 +260,38 @@ Hazla con una mesa de prueba, de principio a fin:
 | Un equipo muestra en rojo «No se aplicó…» con «Entendido» | Otro equipo ya había cerrado esa cuenta. Haz lo que dice el aviso con el dinero (por ejemplo, si ya recibiste ese pago, devuélvelo al cliente) y toca «Entendido»; si hay varios, sale el siguiente («1 de 3»). Al cerrar la caja sale en «Movimientos no aplicados» y hay que escribir qué pasó |
 | Al cerrar la caja dice «Esperando a que el PC de caja confirme N movimientos» | El equipo de caja tiene pagos o movimientos que el PC de caja aún no recibió. Revisa que esté conectado al Wi-Fi y que el PC de caja esté encendido; en cuanto los confirme, sigue el cierre. Si a los 20 segundos sigue igual, dice «Todavía no confirma»: mira el contador «sin confirmar» arriba y, si no baja, avisa al dueño |
 
+## Un PC de caja de pruebas en el Mac
+
+Para probar Faro en el Mac como si fuera un PC de caja, sin instalador y sin tocar el piloto. Usa el restaurante **«Faro Pruebas»** de la nube (slug `faro-pruebas`, creado el 18-dic-2026), que es solo para pruebas: nada de lo que se haga ahí aparece en el panel ni en los reportes de La Spritzzería.
+
+**No lo instales en La Spritzzería:** cada sede tiene un solo PC de caja, y si el Mac se instala en Envigado, desconecta el PC de Windows de la nube.
+
+**Abrirlo** (en la carpeta `restaurant-pos`, con `nvm use 24` primero):
+
+```bash
+pnpm test-register
+```
+
+Compila la app y abre la caja de pruebas en http://127.0.0.1:4200 (en los celulares, la dirección que muestra la terminal). Usa el puerto 4200, así que puede estar abierta junto a `pnpm dev`. Sus datos quedan en `~/Library/Application Support/Faro/test-register`. Se cierra con **Ctrl+C**; no arranca sola al prender el Mac.
+
+**La primera vez** (ya hecho el 18-dic-2026):
+
+1. Abre http://127.0.0.1:4200. Debes ver **«Instalar este PC de caja»**.
+2. Entra con tu correo y tu contraseña de Faro. Si tu cuenta administra varios restaurantes, elige **Faro Pruebas**.
+3. Escribe el nombre de la sede (**Pruebas**) y toca **Instalar aquí**. Debes ver **«Listo: este PC de caja quedó instalado»**.
+4. Cierra la caja (**Ctrl+C**) y carga la carta, el plano y el personal de ejemplo de La Spritzzería:
+
+```bash
+pnpm --filter @pos/hub test-register seed
+```
+
+   Muestra los PIN de los meseros y del supervisor y las contraseñas temporales de Caja y Reportes: anótalos.
+5. Vuelve a abrirla con `pnpm test-register`. Debes ver **«Escribe tu PIN»**.
+
+**Empezar de cero:** cierra la caja, borra la carpeta `~/Library/Application Support/Faro/test-register` y repite «La primera vez». Sale «Esa sede ya tiene un PC de caja» con el Mac anterior: toca **Reemplazar ese PC de caja**.
+
+**Sin impresora:** en otra terminal, `pnpm --filter @pos/hub test-printer` abre una impresora de mentira en el puerto 9100; agrégala en **Cocina e impresoras** con la IP `127.0.0.1`.
+
 ## Pendiente para esta guía
 
 - **Contacto de Faro** (WhatsApp o teléfono) para pedir códigos y para «avisa a Faro»: falta definirlo **(validar con el dueño)**.
