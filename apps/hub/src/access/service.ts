@@ -1,9 +1,11 @@
 import {
   AUTHORIZABLE_PERMISSIONS,
   authorizableFingerprint,
+  businessDay,
   CHECKOUT_PERMISSIONS,
   constantTimeEqual,
   EMAIL_PERMISSIONS,
+  fullConfig,
   isPermission,
   type NewEvent,
   newId,
@@ -1408,8 +1410,97 @@ export class AccessService implements AccessControl {
     const delay = this.attempts.waitMs(who)
     if (delay > 0) return wait(delay)
     const user = isWellFormedPin(pin) ? this.userByPin(pin) : undefined
-    if (!user || !isValid(user)) return error('wrong_pin', message, this.attempts.failure(who))
+    if (!user || !isValid(user)) {
+      const ms = this.attempts.failure(who)
+      // The PIN is never kept: only whose it was, if it is someone's.
+      this.recordFailure('pin', who, user ? { id: user.id, label: user.name } : null, ms)
+      return error('wrong_pin', message, ms)
+    }
     return { ok: true, user }
+  }
+
+  /**
+   * Leaves a failed sign-in recorded on this PC (`sign_in_failures`, migration 0008) so the register
+   * can warn about it: the kind, whose it was if the hub knows (`target`), from which device, and
+   * whether it now has to wait (`waitMs`). Never what was typed. A failure to record it does not
+   * change the answer.
+   */
+  private recordFailure(
+    kind: 'pin' | 'password',
+    who: string,
+    target: { id: string | null; label: string } | null,
+    waitMs: number,
+  ) {
+    try {
+      const now = this.clock()
+      const location = this.db
+        .prepare(
+          'SELECT time_zone FROM locations WHERE restaurant_id = ? AND active = 1 ORDER BY created_at LIMIT 1',
+        )
+        .get(this.restaurantId)
+      const config = fullConfig(
+        JSON.parse(
+          String(
+            this.db.prepare('SELECT config FROM restaurants WHERE id = ?').get(this.restaurantId)
+              ?.config ?? '{}',
+          ),
+        ),
+      )
+      const day = businessDay(
+        now,
+        String(location?.time_zone ?? 'America/Bogota'),
+        config.business_day_start,
+      )
+      const deviceId = who.startsWith('device:') ? who.slice('device:'.length) : null
+      const label = (
+        target?.label ||
+        (kind === 'pin' ? 'PIN que no es de nadie' : 'Usuario o correo desconocido')
+      ).slice(0, 200)
+      this.db
+        .prepare(
+          `INSERT INTO sign_in_failures
+             (restaurant_id, id, at, business_day, kind, user_id, label, device_id, locked)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          this.restaurantId,
+          newId(),
+          now,
+          day,
+          kind,
+          target?.id ?? null,
+          label,
+          deviceId,
+          waitMs > 0 ? 1 : 0,
+        )
+    } catch {
+      // The log is a help for the register: a sign-in never fails because of it.
+    }
+  }
+
+  /**
+   * The failed sign-ins of a business day on this PC, newest first (at most `limit`): for the
+   * register's warning. With the person's and the device's name when the hub knows them.
+   */
+  signInFailures(day: string, limit = 50) {
+    return this.db
+      .prepare(
+        `SELECT f.at, f.kind, f.label, f.locked, u.name AS user_name, d.name AS device_name
+         FROM sign_in_failures f
+         LEFT JOIN users u ON u.restaurant_id = f.restaurant_id AND u.id = f.user_id
+         LEFT JOIN devices d ON d.restaurant_id = f.restaurant_id AND d.id = f.device_id
+         WHERE f.restaurant_id = ? AND f.business_day = ?
+         ORDER BY f.at DESC, f.id DESC LIMIT ?`,
+      )
+      .all(this.restaurantId, day, limit)
+      .map((r) => ({
+        at: String(r.at),
+        kind: r.kind === 'pin' ? ('pin' as const) : ('password' as const),
+        label: String(r.label),
+        user_name: r.user_name === null ? null : String(r.user_name),
+        device_name: r.device_name === null ? null : String(r.device_name),
+        locked: r.locked === 1,
+      }))
   }
 
   /**
@@ -1448,6 +1539,14 @@ export class AccessService implements AccessControl {
       const ms = Math.max(
         this.attempts.failure(who),
         this.attempts.failure(check, { count: false, cap: MAX_USERNAME_WAIT_MS }),
+      )
+      // What was typed is not kept (it could be the password in the wrong field): only the
+      // account's person, if the username is someone's.
+      this.recordFailure(
+        'password',
+        who,
+        f ? { id: String(f.id), label: String(f.name) } : null,
+        ms,
       )
       return error('invalid_credentials', INVALID_CREDENTIALS, ms)
     }
@@ -1494,6 +1593,17 @@ export class AccessService implements AccessControl {
       const ms = Math.max(
         this.attempts.failure(who),
         this.attempts.failure(check, { count: false, cap: MAX_USERNAME_WAIT_MS }),
+      )
+      // The email typed (if it is one: a password in the wrong field is not), and its person.
+      this.recordFailure(
+        'password',
+        who,
+        f
+          ? { id: String(f.id), label: address ?? String(f.name) }
+          : address
+            ? { id: null, label: address }
+            : null,
+        ms,
       )
       return error('invalid_credentials', INVALID_CREDENTIALS, ms)
     }

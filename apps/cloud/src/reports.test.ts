@@ -71,6 +71,55 @@ describe('the same report as the hub', () => {
     )
   })
 
+  it('the tip pool before the period is the same in Postgres: voided payouts and unapplied money', async () => {
+    // The first sampled history with a tip payout and a payment.
+    const h = (fc.sample(plan, { seed: 5, numRuns: 60 }) as HistoryPlan[])
+      .map(buildHistory)
+      .find(
+        (x) =>
+          x.events.some((e) => e.type === 'CashMovementRecorded' && e.data.type === 'tip_payout') &&
+          x.events.some((e) => e.type === 'PaymentRecorded'),
+      )
+    if (!h) throw new Error('no history with a payout')
+    const payout = h.events.find(
+      (e) => e.type === 'CashMovementRecorded' && e.data.type === 'tip_payout',
+    ) as OrderEvent<'CashMovementRecorded'>
+    const last = Math.max(...h.events.map((e) => e.sequence))
+    // The payout voided by mistake (once, even if the void came twice) and a tip the hub saved
+    // without applying (it does not count).
+    const voided = (n: number) =>
+      ({
+        ...payout,
+        id: newId(),
+        type: 'CashMovementVoided',
+        sequence: last + n,
+        reason: 'Error',
+        data: { movement_id: payout.data.movement_id },
+      }) as unknown as OrderEvent
+    const payment = h.events.find(
+      (e) => e.type === 'PaymentRecorded',
+    ) as OrderEvent<'PaymentRecorded'>
+    const unapplied = {
+      ...payment,
+      id: newId(),
+      sequence: last + 3,
+      unapplied: true,
+      data: { ...payment.data, payment_id: newId(), tip: 99_999 },
+    } as OrderEvent
+    const events = [...h.events, voided(1), voided(2), unapplied]
+    const hub = await m.newHub()
+    await upload(hub.hub, events)
+    const day = DAYS[2] as string
+    const inHub = reportData(hubStore(events), day, day)
+    const { data } = await fromCloud(scopeOf(hub), day, day)
+    expect(data.tipPoolOpening).toBe(inHub.tipPoolOpening)
+    // The void gave the payout back once, and the unapplied tip did not count.
+    expect(inHub.tipPoolOpening).toBe(
+      (reportData(hubStore(h.events), day, day).tipPoolOpening ?? 0) + payout.data.amount,
+    )
+    expect(data).toEqual(inHub)
+  })
+
   it('a re-registered PC (another hub_id, same location) continues the same series', async () => {
     const h = buildHistory(fc.sample(plan, { seed: 7, numRuns: 1 })[0] as HistoryPlan)
     const first = await m.newHub()

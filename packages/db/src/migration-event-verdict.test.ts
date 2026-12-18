@@ -33,9 +33,10 @@ describe('migration 0002: the verdict of each event', () => {
       [4, 'email_sign_in'],
       [5, 'local_recovery'],
       [6, 'remote_actions'],
+      [8, 'sign_in_failures'],
     ])
     expect(applyMigrations(db)).toEqual(ALL_VERSIONS)
-    expect(currentVersion(db)).toBe(ALL_VERSIONS.length)
+    expect(currentVersion(db)).toBe(ALL_VERSIONS.at(-1))
     expect(db.prepare('SELECT name, hash FROM migrations WHERE version = 2').get()).toEqual({
       name: 'event_verdict',
       hash: sqlFingerprint(MIGRATIONS[1]?.sql as string),

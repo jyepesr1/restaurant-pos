@@ -14,6 +14,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { insertVersioned, updateVersioned } from '../access/records'
 import { type AccessService, forbidden } from '../access/service'
+import { type Audit, auditedAction, recordAudit } from '../audit'
 import { CashDrawer } from './cash-drawer'
 import type { PrintQueue, PrintTest } from './queue'
 import { PrinterError } from './transport'
@@ -44,6 +45,13 @@ export interface PrintingOptions {
   drawer?: CashDrawer
   /** The printers installed in Windows, or `null` if the hub is not on Windows. */
   windowsPrinters?: () => Promise<WindowsPrinter[] | null>
+  /**
+   * Records a sensitive action without an event of its own (`ActionAudited`: the drawer tested, a
+   * ticket discarded, a Z report reprinted). Without it, nothing is recorded (tests).
+   */
+  audit?: Audit
+  /** The tip pool's balance now (the hub keeps it in memory); without it, read from the events. */
+  tipPool?: () => number
 }
 
 /**
@@ -178,6 +186,7 @@ export async function printingRoutes(
     isHubDevice = () => false,
     drawer = new CashDrawer({ db, restaurantId }),
     windowsPrinters = () => listWindowsPrinters(),
+    audit,
   }: PrintingOptions,
 ) {
   const { connectionOf, withDevice, invalidData, who } = deviceGuards(access)
@@ -431,6 +440,20 @@ export async function printingRoutes(
       )
       .run(clock(), author.userId, author.deviceId, restaurantId, body.data.job_id)
     if (Number(r.changes) === 0) return invalidData(reply, 'Esa comanda ya salió o ya se descartó')
+    const job = db
+      .prepare(
+        `SELECT t.type, p.name FROM print_jobs t LEFT JOIN printers p ON p.id = t.printer_id
+         WHERE t.restaurant_id = ? AND t.id = ?`,
+      )
+      .get(restaurantId, body.data.job_id)
+    recordAudit(audit, () =>
+      auditedAction(
+        'print_job_discarded',
+        { ...author, sessionId: body.data.session_id, secret: body.data.secret },
+        { id: body.data.job_id, detail: job ? `${job.type} · ${job.name ?? ''}` : null },
+        clock(),
+      ),
+    )
     queue.wake()
     return reply.code(204).send()
   })
@@ -580,7 +603,8 @@ export async function printingRoutes(
   app.post('/api/register/cash-drawer/test', withDevice, async (req, reply) => {
     const body = Session.safeParse(req.body)
     if (!body.success) return invalidData(reply)
-    if (!who(req, reply, body.data, ['manage_devices'])) return reply
+    const author = who(req, reply, body.data, ['manage_devices'])
+    if (!author) return reply
     if (!drawer.connected())
       return invalidData(reply, 'Elige primero a qué impresora está conectado el cajón monedero')
     try {
@@ -589,6 +613,15 @@ export async function printingRoutes(
       if (!(error instanceof PrinterError)) throw error
       return reply.code(502).send({ error: 'printer_failed', message: error.message })
     }
+    // The drawer opened without a sale: it stays recorded with who opened it.
+    recordAudit(audit, () =>
+      auditedAction(
+        'cash_drawer_tested',
+        { ...author, sessionId: body.data.session_id, secret: body.data.secret },
+        { id: null },
+        clock(),
+      ),
+    )
     return reply.code(204).send()
   })
 
@@ -639,8 +672,36 @@ export async function printingRoutes(
       custom_methods: config.custom_methods,
       suggested_tip: config.suggested_tip,
       register_variance_threshold: config.register_variance_threshold,
+      checkout_order: config.checkout_order,
       cardTerminals: cardTerminals(),
     }
+  })
+
+  // The order of the methods at checkout: keys of the methods and ids of the custom ones. Repeats
+  // are dropped; an unknown key is refused. What is not listed goes after, as usual.
+  app.post('/api/register/checkout-order', withDevice, async (req, reply) => {
+    const body = Session.extend({
+      order: z.array(z.string().min(1).max(40)).max(40),
+    }).safeParse(req.body)
+    if (!body.success) return invalidData(reply)
+    const author = who(req, reply, body.data, ['manage_devices'])
+    if (!author) return reply
+    const current = fullConfig(
+      JSON.parse(
+        String(
+          db.prepare('SELECT config FROM restaurants WHERE id = ?').get(restaurantId)?.config ??
+            '{}',
+        ),
+      ),
+    )
+    const known = new Set<string>([
+      ...PaymentMethod.options.filter((m) => m !== 'other'),
+      ...current.custom_methods.map((m) => m.id),
+    ])
+    const order = [...new Set(body.data.order)]
+    if (order.some((k) => !known.has(k))) return invalidData(reply, 'Ese medio de pago no existe')
+    updateConfig({ checkout_order: order }, author)
+    return { checkout_order: order }
   })
 
   app.post('/api/register/payment-methods', withDevice, async (req, reply) => {

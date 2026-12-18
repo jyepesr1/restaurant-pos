@@ -81,6 +81,8 @@ export function readCatalog(db: SqliteDatabase, restaurantId: string): Catalog {
         archivedCustomMethods: config.custom_methods
           .filter((m) => !m.active)
           .map(({ id, name }) => ({ id, name })),
+        // The order of the methods at checkout (keys of methods and ids of custom ones).
+        order: config.checkout_order,
         suggestedTip: config.suggested_tip,
         roundingMode: config.rounding_mode,
         cashRounding: config.cash_rounding,

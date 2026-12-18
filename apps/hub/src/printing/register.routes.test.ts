@@ -322,6 +322,7 @@ describe('catalog: restaurant.checkout and cardTerminals', () => {
       paymentMethods: ['cash', 'card', 'nequi', 'daviplata', 'breb', 'transfer'],
       customMethods: [],
       archivedCustomMethods: [],
+      order: [],
       suggestedTip: 1000,
       roundingMode: 'half_up',
       cashRounding: 100,

@@ -8,6 +8,7 @@ import { staffRoutes } from './access/staff-routes'
 import { type CatalogOptions, catalogRoutes } from './catalog'
 import { type CloudRouteOptions, cloudRoutes } from './cloud/routes'
 import { type DiagnosticsOptions, diagnosticsRoutes } from './diagnostics'
+import { registerStatusRoutes } from './printing/register-status'
 import { type PrintingOptions, printingRoutes } from './printing/routes'
 import type { RemoteActions } from './remote/actions'
 import { remoteRoutes } from './remote/routes'
@@ -71,6 +72,7 @@ export function createAppServer({
   if (printOptions) {
     app.register(printingRoutes, printOptions)
     app.register(reportRoutes, printOptions)
+    app.register(registerStatusRoutes, printOptions)
   }
   if (cloud) {
     app.register(cloudRoutes, cloud)

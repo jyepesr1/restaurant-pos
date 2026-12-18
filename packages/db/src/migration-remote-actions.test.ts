@@ -14,7 +14,7 @@ describe('migration 0006: remote actions', () => {
     const { restaurant } = seed(db)
     const role = insertVersioned(db, 'roles', restaurant, { name: 'Mesero', system: 1 })
     const person = insertVersioned(db, 'users', restaurant, { name: 'Luis', role_id: role })
-    expect(applyMigrations(db)).toEqual([6])
+    expect(applyMigrations(db, MIGRATIONS.slice(0, 6))).toEqual([6])
     // Whoever existed is not blocked.
     expect(db.prepare('SELECT blocked_at FROM users WHERE id = ?').get(person)).toEqual({
       blocked_at: null,

@@ -27,6 +27,11 @@ export interface Catalog {
       customMethods?: { id: string; name: string }[]
       /** The archived ones: no longer offered at checkout, but their payments still name them. */
       archivedCustomMethods?: { id: string; name: string }[]
+      /**
+       * The order of the methods at checkout: keys of methods (`cash`, `card`, `nequi`…) and ids of
+       * custom ones. What is not listed goes after, in the usual order. Absent or empty: the usual.
+       */
+      order?: string[]
       suggestedTip: number
       roundingMode: 'half_up' | 'half_even'
       cashRounding: number

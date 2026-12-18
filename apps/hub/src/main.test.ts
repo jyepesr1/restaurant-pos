@@ -9,7 +9,7 @@ import { openDatabase } from '@pos/db/node'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 const DIR_HUB = fileURLToPath(new URL('..', import.meta.url))
-const LATEST = MIGRATIONS.length
+const LATEST = MIGRATIONS.at(-1)?.version ?? 0
 
 /** A free system port, so as not to depend on 4000 (which may be in use). */
 function freePort(): Promise<number> {

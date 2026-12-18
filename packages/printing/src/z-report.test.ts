@@ -76,6 +76,44 @@ describe('zReportLines', () => {
     expect(t).not.toContain('Reimpresión')
   })
 
+  it('withdrawals, voided movements, drawer openings, orphan voids and the tip pool (58 and 80 mm)', () => {
+    const z: ZReport = {
+      ...closeout,
+      cash: { ...closeout.cash, withdrawals: 500_000 },
+      voidedMovements: [{ name: 'Salida', amount: 30_000, reason: 'Se registró dos veces' }],
+      drawerOpenings: [
+        { byName: 'Caja', time: '3:10 p. m.', reason: 'Cambiar un billete' },
+        { byName: 'Admin', time: '9:00 p. m.', reason: null },
+      ],
+      orphanVoids: 1,
+      tipPool: { opening: 20_000, tips: 150_300, paidOut: 60_000, balance: 110_300 },
+    }
+    for (const width of [58, 80] as const) {
+      // Long paragraphs wrap at 58 mm: compared as one line.
+      const t = text(z, width).replace(/\s+/g, ' ')
+      for (const share of [
+        'Retiros parciales',
+        '-$500.000',
+        'Movimientos anulados',
+        '$30.000 ANULADO',
+        'Se registró dos veces',
+        'Cajón abierto sin venta (2)',
+        'Cambiar un billete',
+        'ATENCIÓN: 1 anulación de pago',
+        'Fondo de propinas',
+        'Saldo anterior',
+        '$20.000',
+        '-$60.000',
+        '$110.300',
+      ])
+        expect(t).toContain(share)
+    }
+    // Without them, nothing of it is printed.
+    const plain = text(closeout)
+    for (const absent of ['Retiros', 'ANULADO', 'Cajón', 'ATENCIÓN', 'Fondo de propinas'])
+      expect(plain).not.toContain(absent)
+  })
+
   it('a positive variance says Sobran, and the reprint says when', () => {
     const t = text({
       ...closeout,

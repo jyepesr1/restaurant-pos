@@ -299,6 +299,8 @@ describe('movement, cash count and close: shift and register', () => {
   it('movements and cash counts of the own shift are accepted and the reconciliation reflects them', () => {
     const e = environment()
     const shift = e.openShift(e.register, 100_000)
+    // Tips charged by Nequi: the pool has them, the drawer does not.
+    e.charge(e.register, e.openOrder(e.register), e.nequiPaymentOf(shift, 10_000, 3_000))
     expect(reason(e.movement(e.register, shift, 'cash_in', 20_000))).toBe('confirmed')
     expect(reason(e.movement(e.register, shift, 'cash_out', 5_000))).toBe('confirmed')
     expect(reason(e.movement(e.register, shift, 'tip_payout', 3_000))).toBe('confirmed')
@@ -1402,5 +1404,155 @@ describe('hub report (task 1.9): reportData and shiftClose', () => {
     ])
     expect(e.newHub().reportData('2026-10-25', '2026-10-25')).toEqual(today)
     expect(e.status.hub.shiftClose(shift)).toBeNull()
+  })
+})
+
+// The register's pending items closed for Phase 1 (task «Caja y dinero»): partial withdrawals,
+// voiding a mistaken movement, the drawer without a sale, a repeated movement id and the tip
+// payout controlled against the pool carried from day to day.
+describe('withdrawals, voided movements, drawer and tip pool on the hub', () => {
+  function charged() {
+    const e = environment()
+    const shift = e.openShift(e.register, 100_000)
+    const order = e.openOrder(e.register)
+    // $30.000 cash with $2.000 of tip: the drawer expects 132.000 and the pool has 2.000.
+    e.charge(e.register, order, e.cashPaymentOf(shift, 30_000, 2_000))
+    const move = (
+      type: 'cash_in' | 'cash_out' | 'tip_payout' | 'withdrawal',
+      amount: number,
+      id = newId(),
+      node = e.register,
+      onShift = shift,
+    ) =>
+      e.one(
+        node,
+        e.raw(node, 'CashMovementRecorded', onShift, {
+          movement_id: id,
+          type,
+          amount,
+          description: 'Prueba',
+          to_whom: type === 'tip_payout' ? 'Equipo' : null,
+          days: type === 'tip_payout' ? ['2026-10-24'] : [],
+        }),
+      )
+    const voidMove = (id: string, node = e.register, onShift = shift) =>
+      e.one(
+        node,
+        e.raw(node, 'CashMovementVoided', onShift, { movement_id: id }, { reason: 'Error' }),
+      )
+    const drawer = (node = e.register, onShift = shift) =>
+      e.one(node, e.raw(node, 'CashDrawerOpened', onShift, {}, { reason: 'Cambiar un billete' }))
+    return { ...e, shift, order, move, voidMove, drawer }
+  }
+
+  it('a partial withdrawal leaves the drawer and the close matches with it', () => {
+    const t = charged()
+    expect(reason(t.move('withdrawal', 100_000))).toBe('confirmed')
+    expect(t.status.hub.reconciliation(t.shift)?.cash).toMatchObject({
+      withdrawals: 100_000,
+      expected: 32_000,
+    })
+    const { cashCount } = t.count(t.register, t.shift, 32_000)
+    expect(reason(t.close(t.register, t.shift, cashCount, 32_000, 32_000))).toBe('confirmed')
+  })
+
+  it('voiding a movement takes it out of the expected cash, once, and the original stays', () => {
+    const t = charged()
+    const id = newId()
+    expect(reason(t.move('cash_out', 10_000, id))).toBe('confirmed')
+    expect(t.status.hub.reconciliation(t.shift)?.cash.expected).toBe(122_000)
+    expect(reason(t.voidMove(id))).toBe('confirmed')
+    const r = t.status.hub.reconciliation(t.shift)
+    expect(r?.cash.expected).toBe(132_000)
+    expect(r?.movements.map((m) => [m.amount, m.voided?.reason ?? null])).toEqual([
+      [10_000, 'Error'],
+    ])
+    expect(reason(t.voidMove(id))).toBe('movement_already_voided')
+    expect(reason(t.voidMove(newId()))).toBe('movement_not_found')
+    // After a restart the hub still knows it was voided.
+    t.status.hub = t.newHub()
+    expect(reason(t.voidMove(id))).toBe('movement_already_voided')
+    expect(t.status.hub.reconciliation(t.shift)?.cash.expected).toBe(132_000)
+  })
+
+  it("a movement of another register's shift is not voided from here", () => {
+    const t = charged()
+    const other = t.openShift(t.register2, 0)
+    const id = newId()
+    expect(reason(t.move('cash_in', 5_000, id, t.register2, other))).toBe('confirmed')
+    // From its own shift: the movement is not there.
+    expect(reason(t.voidMove(id))).toBe('movement_not_found')
+    // On the other register's shift: not this register's.
+    expect(reason(t.voidMove(id, t.register, other))).toBe('other_register_shift')
+    expect(reason(t.voidMove(id, t.register, newId()))).toBe('no_shift')
+  })
+
+  it('a void after counting makes the count stale', () => {
+    const t = charged()
+    const id = newId()
+    t.move('cash_out', 10_000, id)
+    const { cashCount } = t.count(t.register, t.shift, 122_000)
+    t.voidMove(id)
+    expect(reason(t.close(t.register, t.shift, cashCount, 132_000, 122_000, 'x'))).toBe(
+      'stale_cash_count',
+    )
+  })
+
+  it('the same movement id twice is rejected (it would count twice)', () => {
+    const t = charged()
+    const id = newId()
+    expect(reason(t.move('cash_in', 1_000, id))).toBe('confirmed')
+    expect(reason(t.move('cash_in', 1_000, id))).toBe('movement_already_exists')
+    expect(t.status.hub.reconciliation(t.shift)?.cash.cashIn).toBe(1_000)
+  })
+
+  it('a tip payout cannot exceed the pool; a voided payout returns to it', () => {
+    const t = charged()
+    expect(t.status.hub.tipPool()).toBe(2_000)
+    expect(reason(t.move('tip_payout', 2_001))).toBe('tip_pool_exceeded')
+    const id = newId()
+    expect(reason(t.move('tip_payout', 2_000, id))).toBe('confirmed')
+    expect(t.status.hub.tipPool()).toBe(0)
+    expect(reason(t.move('tip_payout', 1))).toBe('tip_pool_exceeded')
+    expect(reason(t.voidMove(id))).toBe('confirmed')
+    expect(t.status.hub.tipPool()).toBe(2_000)
+    // The pool is carried across shifts and survives a restart.
+    t.status.hub = t.newHub()
+    expect(t.status.hub.tipPool()).toBe(2_000)
+  })
+
+  it('the drawer without a sale needs this register open shift and is listed in the close', () => {
+    const t = charged()
+    expect(reason(t.drawer())).toBe('confirmed')
+    expect(reason(t.drawer(t.register, newId()))).toBe('no_shift')
+    expect(reason(t.drawer(t.register2))).toBe('other_register_shift')
+    const r = t.status.hub.reconciliation(t.shift)
+    expect(r?.drawerOpenings.map((a) => a.reason)).toEqual(['Cambiar un billete'])
+    expect(r?.cash.expected).toBe(132_000)
+    // It moves no money: a count made before it is still current.
+    const { cashCount } = t.count(t.register, t.shift, 132_000)
+    expect(reason(t.drawer())).toBe('confirmed')
+    expect(reason(t.close(t.register, t.shift, cashCount, 132_000, 132_000))).toBe('confirmed')
+  })
+
+  it('an audited action is saved by the hub (sequence, day) and only that type', () => {
+    const t = charged()
+    const before = t.m.store.maxSequence()
+    const audit = {
+      ...t.raw(t.register, 'ActionAudited', newId(), {
+        action: 'z_report_reprinted',
+        target_id: t.shift,
+        detail: null,
+      }),
+    }
+    const saved = t.status.hub.recordAudit(audit as never)
+    expect(saved).toMatchObject({ sequence: before + 1, aggregate_type: 'system' })
+    expect(saved.business_day).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    // The same one again is not saved twice.
+    expect(t.status.hub.recordAudit(audit as never).sequence).toBe(before + 1)
+    expect(t.m.store.maxSequence()).toBe(before + 1)
+    expect(() =>
+      t.status.hub.recordAudit(t.raw(t.register, 'CashDrawerOpened', t.shift, {}) as never),
+    ).toThrow()
   })
 })

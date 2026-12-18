@@ -123,11 +123,34 @@ describe('migrations', () => {
     expect(db.prepare('SELECT max(version) AS v FROM migrations').get()?.v).toBe(1)
   })
 
-  it('require consecutive numbering', () => {
+  it('require numbering upward: repeated or going back is refused', () => {
     const db = openDatabase(':memory:')
-    const migrations = [{ version: 2, name: 'salta', sql: 'SELECT 1;' }]
+    for (const migrations of [
+      [
+        { version: 2, name: 'dos', sql: 'SELECT 1;' },
+        { version: 1, name: 'uno', sql: 'SELECT 1;' },
+      ],
+      [
+        { version: 1, name: 'uno', sql: 'SELECT 1;' },
+        { version: 1, name: 'otra uno', sql: 'SELECT 1;' },
+      ],
+      [{ version: 0, name: 'cero', sql: 'SELECT 1;' }],
+    ])
+      expect(() => applyMigrations(db, migrations)).toThrow(/numbered/)
+  })
 
-    expect(() => applyMigrations(db, migrations)).toThrow(/numbered/)
+  it('accept a gap (two branches at once) and apply the missing one when it arrives', () => {
+    const db = openDatabase(':memory:')
+    const one = { version: 1, name: 'uno', sql: 'CREATE TABLE a (x INTEGER) STRICT;' }
+    const three = { version: 3, name: 'tres', sql: 'CREATE TABLE c (x INTEGER) STRICT;' }
+    const two = { version: 2, name: 'dos', sql: 'CREATE TABLE b (x INTEGER) STRICT;' }
+    expect(applyMigrations(db, [one, three])).toEqual([1, 3])
+    // The other branch's migration arrives after merging: it is applied, once.
+    expect(applyMigrations(db, [one, two, three])).toEqual([2])
+    expect(applyMigrations(db, [one, two, three])).toEqual([])
+    expect(tableNames(db)).toEqual(expect.arrayContaining(['a', 'b', 'c']))
+    // An app without the one already applied: the database is newer than it.
+    expect(() => applyMigrations(db, [one, three])).toThrow(/newer than this app/)
   })
 })
 

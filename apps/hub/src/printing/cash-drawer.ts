@@ -6,7 +6,8 @@ import { type Send, sendToPrinter, type Target } from './transport'
 
 // The cash drawer (task 1.13): it is wired to a printer (the RJ11 port on its back) and opens with
 // a pulse sent to that printer. The hub opens it on its own when cash goes in or out: a cash
-// payment, a cash refund or a cash movement. The pulse is not a print job: it is not stored in
+// payment, a cash refund, a cash movement, the void of a cash payment (the money goes back) and
+// the drawer opened without a sale (`CashDrawerOpened`, with its reason). The pulse is not a print job: it is not stored in
 // `print_jobs` (a drawer that opens hours later, when the printer comes back, is worse than one
 // that does not open) and it gets one attempt plus one retry. Over USB it goes "now or never":
 // Windows would keep it queued while the printer is off and open the drawer when it comes back.
@@ -17,15 +18,23 @@ export const STALE_MS = 2 * 60_000
 export const RETRY_MS = 1500
 
 /**
- * Whether the hub opens the drawer for this event it just saved: cash moved, the hub applied it
- * (not saved as a conflict, task 1.7b) and it was created just now (by its `hub_estimated_time`).
+ * Whether the hub opens the drawer for this event it just saved: cash moved (or someone opened it
+ * without a sale), the hub applied it (not saved as a conflict, task 1.7b) and it was created just
+ * now (by its `hub_estimated_time`). `paymentMethod` says the method of a voided payment.
  */
-export function opensDrawer(event: OrderEvent, now: number): boolean {
+export function opensDrawer(
+  event: OrderEvent,
+  now: number,
+  paymentMethod: (orderId: string, paymentId: string) => string | null = () => null,
+): boolean {
   if (event.unapplied) return false
   const cash =
     (event.type === 'PaymentRecorded' && event.data.method === 'cash') ||
     (event.type === 'RefundRecorded' && event.data.method === 'cash') ||
-    event.type === 'CashMovementRecorded'
+    (event.type === 'PaymentVoided' &&
+      paymentMethod(event.aggregate_id, event.data.payment_id) === 'cash') ||
+    event.type === 'CashMovementRecorded' ||
+    event.type === 'CashDrawerOpened'
   if (!cash) return false
   const created = Date.parse(event.hub_estimated_time)
   return Number.isFinite(created) && now - created <= STALE_MS
@@ -58,7 +67,11 @@ export class CashDrawer {
   afterSave(event: OrderEvent): void {
     let target: Target | null
     try {
-      if (!opensDrawer(event, this.o.clock()) || !this.saved(event.id)) return
+      if (
+        !opensDrawer(event, this.o.clock(), (order, payment) => this.methodOf(order, payment)) ||
+        !this.saved(event.id)
+      )
+        return
       target = this.target()
     } catch (error) {
       this.o.onFailure?.(error)
@@ -93,6 +106,18 @@ export class CashDrawer {
     return !!this.o.db
       .prepare('SELECT 1 FROM events WHERE restaurant_id = ? AND id = ?')
       .get(this.o.restaurantId, eventId)
+  }
+
+  /** The method of a stored payment (to know if voiding it returns cash). */
+  private methodOf(orderId: string, paymentId: string): string | null {
+    const row = this.o.db
+      .prepare(
+        `SELECT json_extract(data, '$.method') AS method FROM events
+         WHERE restaurant_id = ? AND aggregate_id = ? AND type = 'PaymentRecorded'
+           AND json_extract(data, '$.payment_id') = ?`,
+      )
+      .get(this.o.restaurantId, orderId, paymentId)
+    return row ? String(row.method) : null
   }
 
   /** The chosen printer, if it is still active; otherwise there is no drawer. */

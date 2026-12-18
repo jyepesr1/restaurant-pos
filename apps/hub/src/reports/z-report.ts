@@ -5,6 +5,7 @@ import {
   type OrderEvent,
   type PaymentMethod,
   report,
+  type ShiftMovement,
 } from '@pos/core'
 import type { SqliteDatabase } from '@pos/db'
 import { taxName, type ZReport } from '@pos/printing'
@@ -60,6 +61,14 @@ const dateTime = (iso: string, timeZone: string) =>
     timeZone: timeZone,
   }).format(new Date(iso))
 
+/** A cash movement's name on paper. */
+const MOVEMENT_NAME: Record<ShiftMovement['type'], string> = {
+  cash_in: 'Entrada',
+  cash_out: 'Salida',
+  tip_payout: 'Pago de propinas',
+  withdrawal: 'Retiro parcial',
+}
+
 /** The Z report of a closed shift; null if the shift does not exist or is still open. */
 export function buildZReport(
   o: ZReportOptions,
@@ -75,10 +84,14 @@ export function buildZReport(
   // it opened.
   const day = closeout.openingDay
   const r = report({ ...reportData(store, day, day), config })
-  const names = userNames(o, [closeout.openedBy, closeout.closedBy])
+  const c = closeout.reconciliation
+  const names = userNames(o, [
+    closeout.openedBy,
+    closeout.closedBy,
+    ...c.drawerOpenings.map((a) => a.userId),
+  ])
   const method = (m: { method: PaymentMethod; customMethodId: string | null }) =>
     methodName(m.method, m.customMethodId, config.custom_methods)
-  const c = closeout.reconciliation
   return {
     restaurant: String(
       o.db.prepare('SELECT name FROM restaurants WHERE id = ?').get(o.restaurantId)?.name ?? '',
@@ -95,6 +108,7 @@ export function buildZReport(
       cashIn: c.cash.cashIn,
       cashOut: c.cash.cashOut,
       tipPayouts: c.cash.tipPayouts,
+      withdrawals: c.cash.withdrawals,
       expected: closed.expected,
       counted: closed.counted,
       variance: closed.variance,
@@ -106,6 +120,20 @@ export function buildZReport(
       variance: m.variance,
     })),
     justification: closed.justification,
+    voidedMovements: c.movements
+      .filter((m) => m.voided)
+      .map((m) => ({
+        name: MOVEMENT_NAME[m.type],
+        amount: m.amount,
+        reason: m.voided?.reason ?? null,
+      })),
+    drawerOpenings: c.drawerOpenings.map((a) => ({
+      byName: names[a.userId] ?? '',
+      time: dateTime(a.time, o.timeZone),
+      reason: a.reason,
+    })),
+    orphanVoids: c.orphanVoids.length,
+    tipPool: r.tipPool,
     charged: c.byMethod.map((m) => ({ name: method(m), sale: m.sale, tip: m.tip })),
     sales: {
       net: r.sales.net,

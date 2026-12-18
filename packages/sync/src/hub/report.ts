@@ -5,6 +5,7 @@ import {
   rebuild,
   type ShiftReconciliation,
   shiftReconciliation,
+  tipPoolBalance,
 } from '@pos/core'
 import type { HubStore } from './store'
 
@@ -20,7 +21,33 @@ const PERIOD_EVENT_TYPES = [
   'ItemVoided',
   'OrderCanceled',
   'CashMovementRecorded',
+  'CashMovementVoided',
+  'CashDrawerOpened',
 ]
+
+/** What moves the tip pool (`tipPoolBalance`): its balance before a period comes from them. */
+export const TIP_POOL_EVENT_TYPES = [
+  'PaymentRecorded',
+  'PaymentVoided',
+  'RefundRecorded',
+  'CashMovementRecorded',
+  'CashMovementVoided',
+]
+
+/** The business day before `day` (YYYY-MM-DD). */
+export function dayBefore(day: string): string {
+  const t = Date.parse(`${day}T00:00:00Z`) - 86_400_000
+  return new Date(t).toISOString().slice(0, 10)
+}
+
+/**
+ * The tip pool's balance at the start of `day`: every tip recorded minus every payout before it
+ * (DINERO.md#fondo-de-propinas). It reads every earlier money event: the hub has years at most of
+ * them, and they go through the `events_by_type_and_day` index.
+ */
+export function tipPoolBefore(store: HubStore, day: string): number {
+  return tipPoolBalance(store.periodEvents(TIP_POOL_EVENT_TYPES, '0000-01-01', dayBefore(day)))
+}
 
 /** A closed shift, with its reconciliation and who opened and closed it. */
 export interface ShiftClose {
@@ -58,6 +85,26 @@ function withOriginalPayments(store: HubStore, events: OrderEvent[]): OrderEvent
     if (payment && !ids.has(payment.id)) {
       ids.add(payment.id)
       extra.push(payment)
+    }
+  }
+  return [...events, ...extra].sort((a, b) => a.sequence - b.sequence)
+}
+
+/**
+ * Adds to the events the movements that their voids (`CashMovementVoided`) take out, even if they
+ * were recorded on another day: without them the void does not know how much it returns.
+ */
+function withOriginalMovements(store: HubStore, events: OrderEvent[]): OrderEvent[] {
+  const ids = new Set(events.map((e) => e.id))
+  const extra: OrderEvent[] = []
+  for (const e of events) {
+    if (e.type !== 'CashMovementVoided') continue
+    const movement = store
+      .aggregateEvents(e.aggregate_id)
+      .find((m) => m.type === 'CashMovementRecorded' && m.data.movement_id === e.data.movement_id)
+    if (movement && !ids.has(movement.id)) {
+      ids.add(movement.id)
+      extra.push(movement)
     }
   }
   return [...events, ...extra].sort((a, b) => a.sequence - b.sequence)
@@ -104,7 +151,17 @@ export function shiftClose(store: HubStore, shiftId: string): ShiftClose | null 
   }
 }
 
-export function reportData(store: HubStore, from: string, until: string): ReportData {
+/**
+ * What the report of a period needs. `tipPoolOpening`, the tip pool's balance before the period:
+ * computed from the store unless it is given (the cloud computes it in Postgres instead of loading
+ * every earlier money event).
+ */
+export function reportData(
+  store: HubStore,
+  from: string,
+  until: string,
+  options: { tipPoolOpening?: number } = {},
+): ReportData {
   // Each order's events, read once.
   const fromOrder = new Map<string, OrderEvent[]>()
   const eventsOf = (id: string) => {
@@ -138,7 +195,10 @@ export function reportData(store: HubStore, from: string, until: string): Report
       after,
     })
   }
-  const events = withOriginalPayments(store, store.periodEvents(PERIOD_EVENT_TYPES, from, until))
+  const events = withOriginalMovements(
+    store,
+    withOriginalPayments(store, store.periodEvents(PERIOD_EVENT_TYPES, from, until)),
+  )
   const related = ordersById(
     store,
     events
@@ -159,6 +219,7 @@ export function reportData(store: HubStore, from: string, until: string): Report
     related,
     onVoid,
     events,
+    tipPoolOpening: options.tipPoolOpening ?? tipPoolBefore(store, from),
     registerClosings: store
       .periodEvents(['ShiftClosed'], from, until)
       .map((e) => shiftClose(store, e.aggregate_id))

@@ -116,7 +116,7 @@ describe('tickets: overview', () => {
     expect(MIGRATIONS[0]?.name).toBe('initial')
     expect(currentVersion(db)).toBe(0)
     expect(applyMigrations(db)).toEqual(ALL_VERSIONS)
-    expect(currentVersion(db)).toBe(ALL_VERSIONS.length)
+    expect(currentVersion(db)).toBe(ALL_VERSIONS.at(-1))
     const entry = db.prepare('SELECT * FROM migrations WHERE version = 1').get()
     expect(entry).toMatchObject({
       name: 'initial',

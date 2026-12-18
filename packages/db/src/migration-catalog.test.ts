@@ -123,7 +123,7 @@ describe('catalog history on a migrated database', () => {
     expect(MIGRATIONS[0]?.name).toBe('initial')
     expect(currentVersion(db)).toBe(0)
     expect(applyMigrations(db)).toEqual(ALL_VERSIONS)
-    expect(currentVersion(db)).toBe(ALL_VERSIONS.length)
+    expect(currentVersion(db)).toBe(ALL_VERSIONS.at(-1))
     expect(
       db
         .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'catalog_changes'")
@@ -275,7 +275,7 @@ describe('catalog history on a migrated database', () => {
     const { db, restaurant } = catalogDatabase()
     insertVersioned(db, 'stations', restaurant, { name: 'Repetida', version: 1 })
     expect(() => recordAllHistory(db)).toThrow(/no se reemplazan/)
-    expect(currentVersion(db)).toBe(ALL_VERSIONS.length)
+    expect(currentVersion(db)).toBe(ALL_VERSIONS.at(-1))
     expect(history(db)).toEqual([])
   })
 })

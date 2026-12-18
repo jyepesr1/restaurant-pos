@@ -42,7 +42,7 @@ describe('username and password', () => {
     const { db, applied, ana } = migratedDatabase()
     expect(MIGRATIONS[0]?.name).toBe('initial')
     expect(applied).toEqual(ALL_VERSIONS)
-    expect(currentVersion(db)).toBe(ALL_VERSIONS.length)
+    expect(currentVersion(db)).toBe(ALL_VERSIONS.at(-1))
     const credential = () => db.prepare('SELECT * FROM user_credentials WHERE user_id = ?').get(ana)
     expect(credential()).toMatchObject({
       pin_hash: 'huella-ana',

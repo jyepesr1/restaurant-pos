@@ -3,6 +3,7 @@ import { reportData } from '@pos/sync'
 import { SqliteStore } from '@pos/sync/sqlite'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
+import { auditedAction, recordAudit } from '../audit'
 import { historyFrom } from '../cloud/copy'
 import { deviceGuards, type PrintingOptions } from '../printing/routes'
 import { configOf, enqueueZReport, userNames, zReportPrinter } from './z-report'
@@ -87,7 +88,8 @@ export async function reportRoutes(app: FastifyInstance, o: PrintingOptions) {
   app.post('/api/reports/z-report', withDevice, async (req, reply) => {
     const body = Session.extend({ shift_id: z.string().length(26) }).safeParse(req.body)
     if (!body.success) return invalidData(reply)
-    if (!who(req, reply, body.data, ['view_reports'])) return reply
+    const author = who(req, reply, body.data, ['view_reports'])
+    if (!author) return reply
     const r = enqueueZReport(options, body.data.shift_id, { reprintedAt: clock() })
     if (r === 'no_printer')
       return reply.code(409).send({
@@ -98,6 +100,14 @@ export async function reportRoutes(app: FastifyInstance, o: PrintingOptions) {
       return reply
         .code(404)
         .send({ error: 'no_closeout', message: 'Ese turno no existe o sigue abierto' })
+    recordAudit(o.audit, () =>
+      auditedAction(
+        'z_report_reprinted',
+        { ...author, sessionId: body.data.session_id, secret: body.data.secret },
+        { id: body.data.shift_id },
+        clock(),
+      ),
+    )
     queue.wake()
     return reply.code(204).send()
   })

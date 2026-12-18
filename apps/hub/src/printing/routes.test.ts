@@ -754,6 +754,16 @@ describe('POST /api/printing/pending and /discard', () => {
     expect(m.t.db.prepare('SELECT count(*) AS n FROM print_jobs').get()).toEqual({ n: 3 })
     const list = (await m.makeCall(m.admin, '/api/printing/pending')).json()
     expect(list).toHaveLength(2)
+    // It stays audited, with who discarded it (ActionAudited).
+    expect(m.t.audits()).toEqual([
+      expect.objectContaining({
+        aggregate_type: 'system',
+        user_id: m.cashier.session.user.id,
+        device_id: m.cashier.connection.deviceId,
+        session_id: m.cashier.session.sessionId,
+        data: expect.objectContaining({ action: 'print_job_discarded', target_id: first.id }),
+      }),
+    ])
   })
 
   it('discarding twice, or something already printed, or something that does not exist, gives 400', async () => {

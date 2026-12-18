@@ -655,8 +655,17 @@ describe('a range is the sum of its days', () => {
         expect(ids(everything.voids)).toEqual(ids(byDay.flatMap((d) => d.voids)))
         expect(ids(everything.cancellations)).toEqual(ids(byDay.flatMap((d) => d.cancellations)))
         expect(everything.discounts).toHaveLength(sum(byDay.map((d) => d.discounts.length)))
-        for (const field of ['tips', 'paidOut', 'balance'] as const)
+        for (const field of ['tips', 'paidOut'] as const)
           expect(everything.tipPool[field]).toBe(sum(byDay.map((d) => d.tipPool[field])))
+        // The pool is a balance carried from day to day (DINERO.md#fondo-de-propinas): each day
+        // starts with the previous one's balance, and the range goes from the first day's opening
+        // to the last one's balance.
+        for (const [i, d] of byDay.entries()) {
+          expect(d.tipPool.balance).toBe(d.tipPool.opening + d.tipPool.tips - d.tipPool.paidOut)
+          if (i > 0) expect(d.tipPool.opening).toBe(byDay[i - 1]?.tipPool.balance)
+        }
+        expect(everything.tipPool.opening).toBe(byDay[0]?.tipPool.opening)
+        expect(everything.tipPool.balance).toBe(byDay.at(-1)?.tipPool.balance)
       }),
       { ...CONFIG, seed: 20_261_056 },
     )

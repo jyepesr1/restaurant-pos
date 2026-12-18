@@ -4,6 +4,7 @@ import { applyMigrations } from './migrate'
 import { MIGRATIONS } from './migrations'
 import { openDatabase } from './node'
 import { insertIntoTable, insertVersioned, NOW, seed } from './testing/utils'
+import { ALL_VERSIONS } from './testing-versions'
 
 // Migration 0005 (task 1.15, second review): who set a temporary password of this PC alone. The
 // staff's go up to the cloud when it is reachable; a recovery of `reset-admin` never does.
@@ -54,7 +55,7 @@ const kindOf = (db: Db, id: string) =>
 describe('migration 0005: where a temporary password of this PC came from', () => {
   it('the ones that existed have no known origin: they stay on this PC; nobody else gets one', () => {
     const { db, withOverride, without } = version4()
-    expect(applyMigrations(db)).toEqual([5, 6])
+    expect(applyMigrations(db)).toEqual(ALL_VERSIONS.filter((v) => v >= 5))
     expect(kindOf(db, withOverride)).toBe('recovery')
     expect(kindOf(db, without)).toBeNull()
     expect(applyMigrations(db)).toEqual([])

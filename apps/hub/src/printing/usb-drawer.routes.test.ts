@@ -294,6 +294,13 @@ describe('POST /api/register/cash-drawer/test', () => {
     expect(r.statusCode).toBe(204)
     expect(p.paper.received.map((b) => [...b])).toEqual([[...drawerPulse()]])
     expect(m.t.jobs()).toEqual([])
+    // The drawer opened without a sale: audited with who opened it.
+    expect(m.t.audits()).toEqual([
+      expect.objectContaining({
+        user_id: m.admin.session.user.id,
+        data: { action: 'cash_drawer_tested', target_id: null, detail: null },
+      }),
+    ])
   })
 
   it('without a drawer chosen, 400 saying to choose it first', async () => {
@@ -327,5 +334,7 @@ describe('POST /api/register/cash-drawer/test', () => {
     })
     expect(p.paper.attempts).toBe(1)
     expect(m.t.jobs()).toEqual([])
+    // It did not open: nothing is audited.
+    expect(m.t.audits()).toEqual([])
   })
 })

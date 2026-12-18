@@ -189,6 +189,8 @@ export function setupPrinting(options: SetupOptions = {}) {
       isHubDevice: options.isHubDevice,
       drawer,
       windowsPrinters: options.windowsPrinters ?? (async () => null),
+      audit: (event) => hub.recordAudit(event),
+      tipPool: () => hub.tipPool(),
     },
   })
   const post = (url: string, body: unknown, token?: string) =>
@@ -307,7 +309,17 @@ export function setupPrinting(options: SetupOptions = {}) {
   const content = (row: Record<string, SqlValue> | undefined) =>
     JSON.parse(String(row?.content ?? 'null'))
 
+  /** The audited actions saved (`ActionAudited`), oldest first. */
+  const audits = () =>
+    m.db
+      .prepare(
+        "SELECT user_id, device_id, session_id, data, aggregate_type FROM events WHERE type = 'ActionAudited' ORDER BY sequence",
+      )
+      .all()
+      .map((r) => ({ ...r, data: JSON.parse(String(r.data)) }))
+
   return {
+    audits,
     ...m,
     timeZone,
     kitchen,
