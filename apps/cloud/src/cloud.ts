@@ -402,6 +402,24 @@ export class Cloud {
            WHERE restaurant_id = $1 AND location_id = $2 AND kind = 'remote_users'`,
           [hub.restaurant_id, hub.location_id],
         )
+        // The same for the Faro accounts (ADR-019): with no register PC in the location, nobody
+        // there opens the panel or installs a PC by what its last hub said, and the sessions the
+        // accounts opened in that location end. Faro's own access (`source = 'faro'`) stays.
+        await tx.query(
+          'DELETE FROM restaurant_members WHERE restaurant_id = $1 AND location_id = $2',
+          [hub.restaurant_id, hub.location_id],
+        )
+        await tx.query(
+          `UPDATE panel_sessions SET revoked_at = $3
+           WHERE restaurant_id = $1 AND location_id = $2 AND account_id IS NOT NULL
+             AND revoked_at IS NULL`,
+          [hub.restaurant_id, hub.location_id, now],
+        )
+        await tx.query(
+          `UPDATE snapshots SET fingerprint = '', content = '{"members": 0}'::jsonb
+           WHERE restaurant_id = $1 AND location_id = $2 AND kind = 'members'`,
+          [hub.restaurant_id, hub.location_id],
+        )
       }
       return true
     })

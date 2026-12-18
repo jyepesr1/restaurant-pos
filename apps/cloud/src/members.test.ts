@@ -1,6 +1,9 @@
 import { newId } from '@pos/core'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { Accounts } from './accounts'
+import { Members } from './members'
+import { passwordMatches as passwordMatchesFor } from './password'
+import type { Sql } from './sql'
 import { cookieFrom, panelRequest, putSnapshot, verifierFor } from './testing/panel'
 import { ADMIN, createWorld, type TestHub, type World } from './testing/world'
 
@@ -449,5 +452,257 @@ describe('review of 1.15 (Codex)', () => {
       members: { must_change_password: boolean }[]
     }
     expect(list.members[0]?.must_change_password).toBe(true)
+  })
+})
+
+describe('review of 1.15, second pass (Codex)', () => {
+  /** A confirmed person with their own password, in the location's `members` snapshot. */
+  async function confirmedPerson(
+    hub: Awaited<ReturnType<typeof withHub>>,
+    permissions = ['remote_access', 'view_reports', 'manage_devices'],
+  ) {
+    const p = await uploaded(hub.call)
+    await hub.call('POST', '/password', {
+      user_id: p.userId,
+      email: p.email,
+      current_password: PASSWORD,
+      new_password: 'clave-propia-1',
+    })
+    expect(await publishMembers(hub.h, [{ user_id: p.userId, email: p.email, permissions }])).toBe(
+      204,
+    )
+    return p
+  }
+  const panelSignIn = (address: string, password = 'clave-propia-1') =>
+    panelRequest(m, 'POST', '/v1/panel/sign-in', { body: { email: address, password } })
+  const installPlaces = async (address: string) => {
+    const r = await new Accounts(m.sql, () => m.clock.now).signIn({
+      email: address,
+      password: 'clave-propia-1',
+      ip: null,
+    })
+    if (!r.ok) throw new Error(r.reason)
+    return r.restaurants.map((x) => x.id)
+  }
+
+  it('revoking the last register PC of the location ends what its accounts could do there', async () => {
+    const hub = await withHub()
+    const p = await confirmedPerson(hub)
+    const r = await panelSignIn(p.email)
+    expect(r.status).toBe(200)
+    const cookie = cookieFrom(r)
+    expect(await installPlaces(p.email)).toEqual([hub.h.restaurantId])
+    expect(await m.cloud.revokeHub(hub.h.hub.id)).toBe(true)
+    // Her open session dies, she cannot open another one, nor install a PC by what that hub said.
+    expect((await panelRequest(m, 'GET', '/v1/panel/me', { cookie })).status).toBe(401)
+    expect((await panelSignIn(p.email)).status).toBe(401)
+    expect(await installPlaces(p.email)).toEqual([])
+    const [left] = await m.sql.query<{ n: string | number }>(
+      'SELECT count(*) AS n FROM restaurant_members WHERE restaurant_id = $1',
+      [hub.h.restaurantId],
+    )
+    expect(Number(left?.n)).toBe(0)
+  })
+
+  it('a snapshot that already has the new email does not let the old account in', async () => {
+    const hub = await withHub()
+    const p = await confirmedPerson(hub)
+    const r = await panelSignIn(p.email)
+    expect(r.status).toBe(200)
+    const cookie = cookieFrom(r)
+    // The admin changed her email at the register: the snapshot arrives before the new account.
+    expect(
+      await publishMembers(hub.h, [
+        {
+          user_id: p.userId,
+          email: email(),
+          permissions: ['remote_access', 'view_reports', 'manage_devices'],
+        },
+      ]),
+    ).toBe(204)
+    expect((await panelRequest(m, 'GET', '/v1/panel/me', { cookie })).status).toBe(401)
+    expect((await panelSignIn(p.email)).status).toBe(401)
+    expect(await installPlaces(p.email)).toEqual([])
+  })
+
+  it("an owner with Faro's access elsewhere is protected even while that membership waits to confirm", async () => {
+    // Faro gives the owner restaurant A.
+    const a = await withHub()
+    const owner = email()
+    const created = await m.request(
+      'POST',
+      '/v1/admin/accounts',
+      { email: owner, name: 'Dueña', restaurant_id: a.h.restaurantId },
+      ADMIN,
+    )
+    const temporary = ((await created.json()) as { temporary_password: string }).temporary_password
+    // She also works in B, and links her account there with her Faro password.
+    const b = await withHub()
+    const inB = newId()
+    await b.call('POST', '', {
+      user_id: inB,
+      email: owner,
+      name: 'Dueña',
+      verifier: verifierFor('x-x-x-x-x-x'),
+    })
+    expect(
+      (await b.call('POST', '/confirm', { user_id: inB, email: owner, password: temporary }))
+        .status,
+    ).toBe(200)
+    // A's register PC writes her email: A's membership waits for her to confirm it.
+    expect(
+      await (
+        await a.call('POST', '', {
+          user_id: newId(),
+          email: owner,
+          name: 'Dueña',
+          verifier: verifierFor('y-y-y-y-y-y'),
+        })
+      ).json(),
+    ).toMatchObject({ status: 'needs_confirmation' })
+    // B's admin cannot give her a temporary password: she still administers A.
+    const reset = await b.call('POST', '/reset', {
+      user_id: inB,
+      email: owner,
+      verifier: verifierFor('temporal-de-b-1'),
+    })
+    expect(reset.status).toBe(409)
+    expect(await reset.json()).toMatchObject({ error: 'other_restaurant' })
+  })
+
+  it('someone archived or moved to PIN stops getting the verifier, unless another location has them', async () => {
+    const hub = await withHub()
+    const p = await confirmedPerson(hub)
+    const before = (await (await hub.call('GET', '')).json()) as {
+      members: { user_id: string }[]
+      stamp: string
+    }
+    expect(before.members.map((x) => x.user_id)).toEqual([p.userId])
+    // Archived at the register: gone from the snapshot.
+    expect(await publishMembers(hub.h, [])).toBe(204)
+    const after = (await (await hub.call('GET', '')).json()) as {
+      members: unknown[]
+      stamp: string
+    }
+    expect(after.members).toEqual([])
+    expect(after.stamp).not.toBe(before.stamp)
+    const header = (
+      await m.request('GET', '/v1/events/last', undefined, hub.h.credential)
+    ).headers.get('x-faro-members')
+    expect(header).toBe(after.stamp)
+    // Another location of the restaurant still has her: she gets it again.
+    const other = await m.newHub(hub.h.restaurantId)
+    expect(
+      await putSnapshot(m, other, 'members', [
+        { user_id: p.userId, email: p.email, name: 'Persona', permissions: [] },
+      ]),
+    ).toBe(204)
+    const back = (await (await hub.call('GET', '')).json()) as { members: { user_id: string }[] }
+    expect(back.members.map((x) => x.user_id)).toEqual([p.userId])
+  })
+
+  it('a stale membership in another restaurant does not block the reset where the person works', async () => {
+    const a = await withHub()
+    const p = await confirmedPerson(a)
+    // She also worked in B (linked with her Faro password)…
+    const b = await withHub()
+    const inB = newId()
+    await b.call('POST', '', {
+      user_id: inB,
+      email: p.email,
+      name: 'Persona',
+      verifier: verifierFor('x-x-x-x-x-x'),
+    })
+    await b.call('POST', '/confirm', { user_id: inB, email: p.email, password: 'clave-propia-1' })
+    await publishMembers(b.h, [{ user_id: inB, email: p.email, permissions: [] }])
+    const blocked = await a.call('POST', '/reset', {
+      user_id: p.userId,
+      email: p.email,
+      verifier: verifierFor('temporal-nueva-1'),
+    })
+    expect(blocked.status).toBe(409)
+    // …and B archived her: A's admin can give her a temporary password again.
+    await publishMembers(b.h, [])
+    const reset = await a.call('POST', '/reset', {
+      user_id: p.userId,
+      email: p.email,
+      verifier: verifierFor('temporal-nueva-1'),
+    })
+    expect(reset.status).toBe(200)
+    // And B no longer gets her verifier.
+    expect(((await (await b.call('GET', '')).json()) as { members: unknown[] }).members).toEqual([])
+  })
+
+  it('the list and its stamp come from the same moment: a change in between is downloaded again', async () => {
+    const hub = await withHub()
+    const p = await confirmedPerson(hub)
+    let changed = false
+    // A password change lands right after the list is read.
+    const racing: Sql = {
+      execute: (script) => m.sql.execute(script),
+      transaction: (job) => m.sql.transaction(job),
+      query: async (text, params) => {
+        const rows = await m.sql.query(text, params)
+        if (!changed && text.includes('ORDER BY ar.user_id')) {
+          changed = true
+          m.clock.now = new Date(m.clock.now.getTime() + 60_000)
+          const r = await new Members(m.sql, () => m.clock.now).changePassword(hub.h.hub, {
+            user_id: p.userId,
+            email: p.email,
+            current_password: 'clave-propia-1',
+            new_password: 'otra-clave-propia',
+          })
+          expect(r.ok).toBe(true)
+        }
+        return rows as never
+      },
+    }
+    const listed = await new Members(racing, () => m.clock.now).list(hub.h.hub)
+    const old = listed.members[0]
+    expect(old && (await passwordMatchesFor('clave-propia-1', old.verifier))).toBe(true)
+    // The stamp is the old list's: the hub sees the new one differ and downloads it.
+    expect(listed.stamp).not.toBe(
+      await new Members(m.sql, () => m.clock.now).stamp(hub.h.restaurantId),
+    )
+  })
+
+  it('a reset between checking the Faro password and linking leaves the account unlinked', async () => {
+    // The owner, in A only (Faro).
+    const a = await withHub()
+    const p = await confirmedPerson(a)
+    const b = await withHub()
+    const inB = newId()
+    await b.call('POST', '', {
+      user_id: inB,
+      email: p.email,
+      name: 'Persona',
+      verifier: verifierFor('x-x-x-x-x-x'),
+    })
+    let raced = false
+    // A's admin gives her a temporary password right after B checked her old one.
+    const racing: Sql = {
+      execute: (script) => m.sql.execute(script),
+      transaction: (job) => m.sql.transaction(job),
+      query: async (text, params) => {
+        if (!raced && text.startsWith('UPDATE account_attempts SET failures = 0')) {
+          raced = true
+          const r = await new Members(m.sql, () => m.clock.now).reset(a.h.hub, {
+            user_id: p.userId,
+            email: p.email,
+            verifier: verifierFor('temporal-nueva-1'),
+          })
+          expect(r.ok).toBe(true)
+        }
+        return m.sql.query(text, params)
+      },
+    }
+    const confirmed = await new Members(racing, () => m.clock.now).confirm(b.h.hub, {
+      user_id: inB,
+      email: p.email,
+      password: 'clave-propia-1',
+    })
+    expect(raced).toBe(true)
+    expect(confirmed).toMatchObject({ ok: false, reason: 'invalid_credentials' })
+    expect(((await (await b.call('GET', '')).json()) as { members: unknown[] }).members).toEqual([])
   })
 })

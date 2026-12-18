@@ -332,10 +332,13 @@ export class Accounts {
       source: string
       user_id: string | null
       confirmed: boolean
+      email: string
     }>(
-      `SELECT r.id, r.name, r.slug, ar.source, ar.user_id, ar.confirmed_at IS NOT NULL AS confirmed
+      `SELECT r.id, r.name, r.slug, ar.source, ar.user_id, ar.confirmed_at IS NOT NULL AS confirmed,
+              a.email
        FROM account_restaurants ar
        JOIN restaurants r ON r.id = ar.restaurant_id
+       JOIN accounts a ON a.id = ar.account_id
        WHERE ar.account_id = $1 AND ar.revoked_at IS NULL ORDER BY r.name, r.id`,
       [accountId],
     )
@@ -353,6 +356,8 @@ export class Accounts {
     source: string
     user_id: string | null
     confirmed: boolean
+    /** The account's email: the person in the snapshot must have that same one. */
+    email: string
   }): Promise<boolean> {
     if (m.source === 'faro') return true
     if (!m.confirmed || !m.user_id) return false
@@ -360,9 +365,10 @@ export class Accounts {
     return inRestaurant(this.sql, m.id, async (tx) => {
       const [row] = await tx.query(
         `SELECT 1 FROM restaurant_members
-         WHERE restaurant_id = $1 AND user_id = $2 AND 'manage_devices' = ANY(permissions)
+         WHERE restaurant_id = $1 AND user_id = $2 AND email = $3
+           AND 'manage_devices' = ANY(permissions)
          LIMIT 1`,
-        [m.id, userId],
+        [m.id, userId, m.email],
       )
       return row !== undefined
     })
@@ -426,7 +432,10 @@ export class Accounts {
        WHERE account_id = $1 AND restaurant_id = $2 AND revoked_at IS NULL`,
       [account.id, data.restaurant_id],
     )
-    if (!link || !(await this.canInstall({ id: data.restaurant_id, ...link })))
+    if (
+      !link ||
+      !(await this.canInstall({ id: data.restaurant_id, ...link, email: account.email }))
+    )
       return { ok: false, reason: 'no_access' }
     const credential = newCredential()
     const credentialHash = await sha256(credential)

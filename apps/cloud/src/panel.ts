@@ -634,9 +634,11 @@ export class Panel {
       user_id: string
       name: string
       slug: string
+      email: string
     }>(
-      `SELECT ar.restaurant_id, ar.user_id, r.name, r.slug FROM account_restaurants ar
+      `SELECT ar.restaurant_id, ar.user_id, r.name, r.slug, a.email FROM account_restaurants ar
        JOIN restaurants r ON r.id = ar.restaurant_id
+       JOIN accounts a ON a.id = ar.account_id
        WHERE ar.account_id = $1 AND ar.revoked_at IS NULL AND ar.confirmed_at IS NOT NULL
          AND ar.user_id IS NOT NULL
        ORDER BY r.name, r.id`,
@@ -648,9 +650,11 @@ export class Panel {
         const locationId = await currentLocation(tx, link.restaurant_id)
         if (!locationId) return null
         const [member] = await tx.query<{ name: string; permissions: string[] }>(
+          // The person with the account's email: a snapshot that arrived before the account changed
+          // email does not give the old account the new one's permissions.
           `SELECT name, permissions FROM restaurant_members
-           WHERE restaurant_id = $1 AND location_id = $2 AND user_id = $3`,
-          [link.restaurant_id, locationId, link.user_id],
+           WHERE restaurant_id = $1 AND location_id = $2 AND user_id = $3 AND email = $4`,
+          [link.restaurant_id, locationId, link.user_id, link.email],
         )
         if (!member?.permissions.includes(REMOTE_ACCESS)) return null
         return {
@@ -762,8 +766,12 @@ export class Panel {
         }
         if (s.account_id !== null) {
           // A Faro account (ADR-019): its password, its membership and «Entrar desde fuera».
-          const [account] = await tx.query<{ password_hash: string; confirmed: boolean }>(
-            `SELECT a.password_hash, ar.confirmed_at IS NOT NULL AS confirmed
+          const [account] = await tx.query<{
+            password_hash: string
+            confirmed: boolean
+            email: string
+          }>(
+            `SELECT a.password_hash, ar.confirmed_at IS NOT NULL AS confirmed, a.email
              FROM accounts a JOIN account_restaurants ar ON ar.account_id = a.id
              WHERE a.id = $1 AND ar.restaurant_id = $2 AND ar.user_id = $3
                AND ar.revoked_at IS NULL`,
@@ -772,13 +780,14 @@ export class Panel {
           // It stays in the location where it was opened: another location's activity does not
           // move it (as the sessions of before, point 14).
           const locationId = s.location_id
-          const [member] = locationId
-            ? await tx.query<{ name: string; permissions: string[] }>(
-                `SELECT name, permissions FROM restaurant_members
-                 WHERE restaurant_id = $1 AND location_id = $2 AND user_id = $3`,
-                [restaurantId, locationId, s.user_id],
-              )
-            : []
+          const [member] =
+            locationId && account
+              ? await tx.query<{ name: string; permissions: string[] }>(
+                  `SELECT name, permissions FROM restaurant_members
+                   WHERE restaurant_id = $1 AND location_id = $2 AND user_id = $3 AND email = $4`,
+                  [restaurantId, locationId, s.user_id, account.email],
+                )
+              : []
           if (
             !account?.confirmed ||
             (await sha256(account.password_hash)) !== s.verifier_fingerprint ||

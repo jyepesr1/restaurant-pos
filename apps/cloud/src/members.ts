@@ -71,6 +71,65 @@ export type MemberAnswer =
 
 const iso = (v: unknown) => new Date(v as string).toISOString()
 
+/**
+ * A membership whose verifier goes to the restaurant's register PC: confirmed, with a person, and
+ * that person still in the restaurant with that email (in the `members` snapshot of one of its
+ * locations). A restaurant whose hubs never sent that snapshot (from before task 1.15) keeps them
+ * all. `ar` is the membership and `a` its account.
+ */
+const ACTIVE_LINK = `ar.revoked_at IS NULL AND ar.confirmed_at IS NOT NULL AND ar.user_id IS NOT NULL
+  AND (NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.restaurant_id = ar.restaurant_id
+                     AND s.kind = 'members' AND s.fingerprint <> '')
+       OR EXISTS (SELECT 1 FROM restaurant_members rm WHERE rm.restaurant_id = ar.restaurant_id
+                    AND rm.user_id = ar.user_id AND rm.email = a.email))`
+
+/** FNV-1a (32 bits) of a text, in base 36: short and enough to notice a change. */
+const fnv = (text: string) => {
+  let h = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i)
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return h.toString(36)
+}
+
+/** The stamp of a list of members: how many, the last change, the last link and who they are. */
+function stampOf(
+  rows: readonly {
+    user_id: string
+    email: string
+    password_changed_at: unknown
+    confirmed_at: unknown
+  }[],
+): string {
+  const last = (values: unknown[]) => {
+    const times = values.filter((v) => v !== null && v !== undefined).map((v) => Date.parse(iso(v)))
+    return times.length === 0 ? '-' : new Date(Math.max(...times)).toISOString()
+  }
+  const who = fnv(rows.map((r) => `${r.user_id}:${r.email}`).join(','))
+  return `${rows.length}.${last(rows.map((r) => r.password_changed_at))}.${last(rows.map((r) => r.confirmed_at))}.${who}`
+}
+
+/** Inside a transaction: the account's new verifier, and its tickets die. */
+async function setVerifier(
+  tx: Sql,
+  accountId: string,
+  verifier: string,
+  mustChange: boolean,
+  now: string,
+): Promise<AccountRow> {
+  const [account] = await tx.query<AccountRow>(
+    `UPDATE accounts SET password_hash = $2, must_change_password = $3, password_changed_at = $4
+     WHERE id = $1 RETURNING id, email, password_hash, must_change_password, password_changed_at`,
+    [accountId, verifier, mustChange, now],
+  )
+  await tx.query(
+    'UPDATE account_tickets SET used_at = $2 WHERE account_id = $1 AND used_at IS NULL',
+    [accountId, now],
+  )
+  return account as AccountRow
+}
+
 type AccountRow = {
   id: string
   email: string
@@ -97,36 +156,36 @@ export class Members {
   }
 
   /**
-   * What changes when a password of the restaurant changes or an account is linked: the hub
-   * compares it in every answer (`x-faro-members`) and downloads the list when it is different.
+   * The restaurant's confirmed accounts that still belong to someone active there, with their
+   * verifier (one query: the list and its stamp come from the same rows).
    */
-  async stamp(restaurantId: string): Promise<string> {
-    const [row] = await this.sql.query<{ n: string | number; p: unknown; c: unknown }>(
-      `SELECT count(*) AS n, max(a.password_changed_at) AS p, max(ar.confirmed_at) AS c
-       FROM account_restaurants ar JOIN accounts a ON a.id = ar.account_id
-       WHERE ar.restaurant_id = $1 AND ar.revoked_at IS NULL AND ar.confirmed_at IS NOT NULL
-         AND ar.user_id IS NOT NULL`,
-      [restaurantId],
-    )
-    const at = (v: unknown) => (v === null || v === undefined ? '-' : iso(v))
-    return `${Number(row?.n ?? 0)}.${at(row?.p)}.${at(row?.c)}`
-  }
-
-  /** The restaurant's confirmed accounts, with their verifier, for its register PC. */
-  async list(hub: AuthenticatedHub): Promise<{ members: CloudMember[]; stamp: string }> {
-    const rows = await this.sql.query<AccountRow & { user_id: string }>(
-      `SELECT ar.user_id, a.id, a.email, a.password_hash, a.must_change_password,
+  private async activeMembers(sql: Sql, restaurantId: string) {
+    return sql.query<AccountRow & { user_id: string; confirmed_at: unknown }>(
+      `SELECT ar.user_id, ar.confirmed_at, a.id, a.email, a.password_hash, a.must_change_password,
               a.password_changed_at
        FROM account_restaurants ar JOIN accounts a ON a.id = ar.account_id
-       WHERE ar.restaurant_id = $1 AND ar.revoked_at IS NULL AND ar.confirmed_at IS NOT NULL
-         AND ar.user_id IS NOT NULL
+       WHERE ar.restaurant_id = $1 AND ${ACTIVE_LINK}
        ORDER BY ar.user_id`,
-      [hub.restaurantId],
+      [restaurantId],
     )
-    return {
-      members: rows.map((r) => memberOf(r.user_id, r)),
-      stamp: await this.stamp(hub.restaurantId),
-    }
+  }
+
+  /**
+   * What changes when a password of the restaurant changes, an account is linked or someone stops
+   * being in the restaurant: the hub compares it in every answer (`x-faro-members`) and downloads
+   * the list when it is different.
+   */
+  async stamp(restaurantId: string): Promise<string> {
+    return stampOf(await this.activeMembers(this.sql, restaurantId))
+  }
+
+  /**
+   * The restaurant's confirmed accounts, with their verifier, for its register PC. Someone archived
+   * or moved to PIN (gone from every `members` snapshot of the restaurant) no longer gets theirs.
+   */
+  async list(hub: AuthenticatedHub): Promise<{ members: CloudMember[]; stamp: string }> {
+    const rows = await this.activeMembers(this.sql, hub.restaurantId)
+    return { members: rows.map((r) => memberOf(r.user_id, r)), stamp: stampOf(rows) }
   }
 
   /**
@@ -209,14 +268,25 @@ export class Members {
     const checked = await this.checkPassword(hub, data.email, data.password)
     if (!checked.ok) return checked
     const now = this.clock().toISOString()
-    const [link] = await this.sql.query<{ user_id: string | null }>(
-      `UPDATE account_restaurants SET confirmed_at = coalesce(confirmed_at, $4)
-       WHERE account_id = $1 AND restaurant_id = $2 AND user_id = $3 AND revoked_at IS NULL
-       RETURNING user_id`,
-      [checked.account.id, hub.restaurantId, data.user_id, now],
-    )
-    if (!link) return { ok: false, reason: 'not_member' }
-    return { ok: true, status: 'linked', member: memberOf(data.user_id, checked.account) }
+    return this.sql.transaction(async (tx) => {
+      // The same account row as a reset: one waits for the other. If the password changed since it
+      // was checked (a reset in between), the one typed is no longer the account's.
+      const [account] = await tx.query<AccountRow>(
+        `SELECT id, email, password_hash, must_change_password, password_changed_at
+         FROM accounts WHERE id = $1 FOR UPDATE`,
+        [checked.account.id],
+      )
+      if (!account || account.password_hash !== checked.account.password_hash)
+        return { ok: false, reason: 'invalid_credentials' } as const
+      const [link] = await tx.query<{ user_id: string | null }>(
+        `UPDATE account_restaurants SET confirmed_at = coalesce(confirmed_at, $4)
+         WHERE account_id = $1 AND restaurant_id = $2 AND user_id = $3 AND revoked_at IS NULL
+         RETURNING user_id`,
+        [account.id, hub.restaurantId, data.user_id, now],
+      )
+      if (!link) return { ok: false, reason: 'not_member' } as const
+      return { ok: true, status: 'linked', member: memberOf(data.user_id, account) } as const
+    })
   }
 
   /** The person changes their password from the register PC: with the current one. */
@@ -248,20 +318,29 @@ export class Members {
    * only Faro restores it (`admin reset-password`).
    */
   async reset(hub: AuthenticatedHub, data: z.infer<typeof Reset>): Promise<MemberAnswer> {
-    const [row] = await this.sql.query<{ id: string; others: string | number }>(
-      `SELECT a.id,
-         (SELECT count(*) FROM account_restaurants o
-          WHERE o.account_id = a.id AND o.restaurant_id <> $2 AND o.revoked_at IS NULL
-            AND o.confirmed_at IS NOT NULL) AS others
-       FROM accounts a JOIN account_restaurants ar ON ar.account_id = a.id
-       WHERE a.email = $1 AND ar.restaurant_id = $2 AND ar.user_id = $3
-         AND ar.revoked_at IS NULL AND ar.confirmed_at IS NOT NULL`,
-      [data.email, hub.restaurantId, data.user_id],
-    )
-    if (!row) return { ok: false, reason: 'not_member' }
-    if (Number(row.others) > 0) return { ok: false, reason: 'other_restaurant' }
-    const account = await this.setPassword(row.id, data.verifier, true)
-    return { ok: true, status: 'linked', member: memberOf(data.user_id, account) }
+    const now = this.clock().toISOString()
+    return this.sql.transaction(async (tx) => {
+      const [row] = await tx.query<{ id: string }>(
+        `SELECT a.id FROM accounts a JOIN account_restaurants ar ON ar.account_id = a.id
+         WHERE a.email = $1 AND ar.restaurant_id = $2 AND ar.user_id = $3
+           AND ar.revoked_at IS NULL AND ar.confirmed_at IS NOT NULL`,
+        [data.email, hub.restaurantId, data.user_id],
+      )
+      if (!row) return { ok: false, reason: 'not_member' } as const
+      // The account row locked: a confirmation in another restaurant waits, or is seen here.
+      await tx.query('SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE', [row.id])
+      // Another restaurant counts if Faro gave the account access there (confirmed or not: it can
+      // install there), or if the account is linked there to someone still active.
+      const [others] = await tx.query<{ n: string | number }>(
+        `SELECT count(*) AS n FROM account_restaurants ar JOIN accounts a ON a.id = ar.account_id
+         WHERE ar.account_id = $1 AND ar.restaurant_id <> $2
+           AND (ar.source = 'faro' AND ar.revoked_at IS NULL OR ${ACTIVE_LINK})`,
+        [row.id, hub.restaurantId],
+      )
+      if (Number(others?.n ?? 0) > 0) return { ok: false, reason: 'other_restaurant' } as const
+      const account = await setVerifier(tx, row.id, data.verifier, true, now)
+      return { ok: true, status: 'linked', member: memberOf(data.user_id, account) } as const
+    })
   }
 
   private async isLinked(hub: AuthenticatedHub, email: string, userId: string) {
@@ -281,18 +360,7 @@ export class Members {
     mustChange: boolean,
   ): Promise<AccountRow> {
     const now = this.clock().toISOString()
-    return this.sql.transaction(async (tx) => {
-      const [account] = await tx.query<AccountRow>(
-        `UPDATE accounts SET password_hash = $2, must_change_password = $3, password_changed_at = $4
-         WHERE id = $1 RETURNING id, email, password_hash, must_change_password, password_changed_at`,
-        [accountId, verifier, mustChange, now],
-      )
-      await tx.query(
-        'UPDATE account_tickets SET used_at = $2 WHERE account_id = $1 AND used_at IS NULL',
-        [accountId, now],
-      )
-      return account as AccountRow
-    })
+    return this.sql.transaction((tx) => setVerifier(tx, accountId, verifier, mustChange, now))
   }
 
   /**
