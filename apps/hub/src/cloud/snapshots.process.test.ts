@@ -217,13 +217,13 @@ const call = (p: Person, route: string, body: object = {}) =>
 const lastOf = (kind: string) => cloud.state.puts.filter((p) => p.kind === kind).at(-1)
 
 describe('the hub process uploads the snapshots for the panel', () => {
-  it('registering the PC sends the six, remote_users first, with the credential and without any secret', async () => {
+  it('registering the PC sends them all, remote_users first, with the credential and without any secret', async () => {
     const env = await environment()
     hub = await startHub(env)
     const admin = await signIn(env)
     expect(cloud.state.puts).toEqual([])
     expect((await call(admin, '/api/cloud/register', { code: 'AAAA-BBBB-CCCC' })).status).toBe(200)
-    await until(() => new Set(cloud.kinds()).size === SNAPSHOT_KINDS.length, 'all six snapshots')
+    await until(() => new Set(cloud.kinds()).size === SNAPSHOT_KINDS.length, 'all the snapshots')
 
     expect(cloud.kinds().slice(0, SNAPSHOT_KINDS.length)).toEqual([...SNAPSHOT_KINDS])
     expect(cloud.kinds()[0]).toBe('remote_users')
@@ -254,11 +254,13 @@ describe('the hub process uploads the snapshots for the panel', () => {
     const copyRaw = lastOf('copy')?.raw as string
     expect(copyRaw).not.toMatch(/"pin"|"password"/)
     const copy = lastOf('copy')?.content as {
-      credentials: { user_id: string; pin_hash: string; password_hash: string | null }[]
+      credentials: { user_id: string; pin_hash: string | null; password_hash: string | null }[]
     }
     expect(copy.credentials.length).toBeGreaterThan(0)
     for (const c of copy.credentials) {
-      expect(c.pin_hash, c.user_id).toMatch(/^scrypt\$15\$8\$1\$[\w-]+\$[\w-]+$/)
+      // Whoever signs in with a password has no PIN since ADR-019 (the admin).
+      if (c.pin_hash !== null)
+        expect(c.pin_hash, c.user_id).toMatch(/^scrypt\$15\$8\$1\$[\w-]+\$[\w-]+$/)
       if (c.password_hash !== null)
         expect(c.password_hash, c.user_id).toMatch(/^scrypt\$15\$8\$1\$[\w-]+\$[\w-]+$/)
     }
@@ -278,23 +280,32 @@ describe('the hub process uploads the snapshots for the panel', () => {
     const staff = (await (await call(admin, '/api/staff/read')).json()) as {
       roles: { id: string; name: string }[]
     }
-    const role = staff.roles.find((r) => r.name === 'Administrador')?.id as string
+    const role = staff.roles.find((r) => r.name === 'Administrador del sistema')?.id as string
     const before = cloud.state.puts.length
     const saved = await call(admin, '/api/staff/people', {
       person: {
         name: 'Gerente Nuevo',
         role_id: role,
-        access: { type: 'password', user: 'gerente', password: 'clave-larga-de-gerente' },
+        access: {
+          type: 'email',
+          email: 'gerente@ejemplo.test',
+          password: 'clave-larga-de-gerente',
+        },
       },
     })
     expect(saved.status).toBe(200)
+    // With an email (ADR-019) the person goes in `members`, without any verifier.
     await until(
-      () => (lastOf('remote_users')?.content as unknown[] | undefined)?.length === 2,
-      'the new person in remote_users',
+      () => (lastOf('members')?.content as unknown[] | undefined)?.length === 1,
+      'the new person in members',
     )
+    const members = lastOf('members')?.content as { email: string }[]
+    expect(members.map((u) => u.email)).toEqual(['gerente@ejemplo.test'])
+    expect(lastOf('members')?.raw).not.toContain('scrypt')
+    // The admin from before (with a username) is still the only one in remote_users.
     const users = lastOf('remote_users')?.content as { username: string }[]
-    expect(users.map((u) => u.username).sort()).toEqual(['admin', 'gerente'])
-    // The users go first (they are what takes access away); the people follow in the same check.
+    expect(users.map((u) => u.username)).toEqual(['admin'])
+    // The members go first (they are what takes access away); the people follow in the same check.
     await until(
       () =>
         (lastOf('people')?.content as { name: string }[] | undefined)?.some(
@@ -307,7 +318,7 @@ describe('the hub process uploads the snapshots for the panel', () => {
     // The password in clear never travelled.
     expect(cloud.state.puts.map((p) => p.raw).join('\n')).not.toContain('clave-larga-de-gerente')
 
-    // Archiving them takes them out of remote_users right away too.
+    // Archiving them takes them out of members right away too.
     const id = (people as unknown as { id: string; name: string }[]).find(
       (p) => p.name === 'Gerente Nuevo',
     )?.id
@@ -316,8 +327,8 @@ describe('the hub process uploads the snapshots for the panel', () => {
     })
     expect(archived.status).toBe(200)
     await until(
-      () => (lastOf('remote_users')?.content as unknown[] | undefined)?.length === 1,
-      'the archived person leaving remote_users',
+      () => (lastOf('members')?.content as unknown[] | undefined)?.length === 0,
+      'the archived person leaving members',
     )
   })
 

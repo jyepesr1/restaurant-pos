@@ -82,6 +82,10 @@ const failing = (status: number) => new Response(JSON.stringify({ error: 'x' }),
 /** A hub with its history, connected to the cloud, and the panel pointed at the same cloud. */
 async function world() {
   const t = setupPrinting()
+  // These people are from before ADR-019: they still sign in with their username, and the panel
+  // through `remote_users` (the transition). The panel with a Faro account is tested in
+  // members.integration.test.ts.
+  t.withUsernames('admin', 'manager', 'cashier')
   const dir = mkdtempSync(join(tmpdir(), 'hub-panel-'))
   folders.push(dir)
   const net = internet(t)
@@ -835,9 +839,10 @@ describe('a re-registered PC', () => {
     )
     expect(summary.local.pending).toBe(0)
     expect(summary.local.last_seen_at).toBe(new Date(w.hubNow()).toISOString())
+    // One per kind (the copy goes in its own table): with `members` since ADR-019.
     expect(
       await w.cloudRows('SELECT kind FROM snapshots WHERE restaurant_id = $1 ORDER BY kind'),
-    ).toHaveLength(5)
+    ).toHaveLength(6)
   })
 
   it('new sales after the re-registration appear in the panel next to the old ones', async () => {

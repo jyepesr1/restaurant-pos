@@ -88,7 +88,7 @@ export function setupAccess() {
   }
   const people: Record<
     'admin' | 'manager' | 'cashier' | 'supervisor' | 'waiter' | 'waiter2',
-    { userId: string; pin: string; email?: string; password?: string }
+    { userId: string; pin: string; email?: string; user?: string; password?: string }
   > = {
     admin: {
       userId: adminId,
@@ -113,8 +113,11 @@ export function setupAccess() {
    */
   function adminRegister() {
     if (!approver) {
+      const admin = people.admin
       const a = access.signIn(
-        { email: people.admin.email as string, password: people.admin.password as string },
+        admin.email
+          ? { email: admin.email, password: admin.password as string }
+          : { user: admin.user as string, password: admin.password as string },
         null,
         '10.0.0.8',
       )
@@ -150,7 +153,9 @@ export function setupAccess() {
     const r =
       p.email && p.password
         ? access.signIn({ email: p.email, password: p.password }, connection, '10.0.0.9')
-        : access.startSession(connection, p.pin)
+        : p.user && p.password
+          ? access.signIn({ user: p.user, password: p.password }, connection, '10.0.0.9')
+          : access.startSession(connection, p.pin)
     if (!r.ok) throw new Error(r.message)
     return r
   }
@@ -197,6 +202,21 @@ export function setupAccess() {
       ms += n
     },
     pair,
+    /**
+     * Those people as from before ADR-019: with a username instead of their email (the register
+     * still takes it while someone has one, and the panel through `remote_users`).
+     */
+    withUsernames(...who: ('admin' | 'manager' | 'cashier')[]) {
+      const usernames = { admin: 'admin', manager: 'gloria', cashier: 'carlos' } as const
+      for (const key of who) {
+        const p = people[key]
+        access.removePassword(p.userId)
+        access.assignPassword(p.userId, usernames[key], p.password as string)
+        p.user = usernames[key]
+        delete p.email
+      }
+      approver = null
+    },
     /** The admin's register (signed in with email): it approves the pairings. */
     adminRegister,
     signIn,
