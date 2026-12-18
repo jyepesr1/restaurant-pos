@@ -6,7 +6,7 @@ import type { PeriodReport } from './engine'
 // What the Reportes screen computes (task 1.9) without drawing anything: the periods picked
 // with one tap, the dates in words and the CSV for Excel (docs/KPIS.md#exportar).
 
-export type Shortcut = 'today' | 'yesterday' | 'week' | 'month' | 'lastMonth'
+export type Shortcut = 'today' | 'yesterday' | 'week' | 'month' | 'lastMonth' | 'year'
 
 /** The longest period the hub returns (`MAX_REPORT_DAYS`). */
 export const MAX_DAYS = 62
@@ -27,8 +27,12 @@ export function addDays(day: string, days: number): string {
 export const daysIn = ({ from, until }: Period) =>
   Math.round((Date.parse(`${until}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1
 
-/** Today, yesterday, last 7 days, this month (to date) or last month, from today's business day. */
+/**
+ * Today, yesterday, last 7 days, this month (to date), last month or this year (to date), from
+ * today's business day.
+ */
 export function periodOf(shortcut: Shortcut, today: string): Period {
+  if (shortcut === 'year') return { from: `${today.slice(0, 4)}-01-01`, until: today }
   if (shortcut === 'yesterday') return { from: addDays(today, -1), until: addDays(today, -1) }
   if (shortcut === 'week') return { from: addDays(today, -6), until: today }
   const monthStart = `${today.slice(0, 8)}01`
@@ -152,6 +156,82 @@ export function reportCsv(
       ...summary.byWaiter.map((m) => [who(m.userId), m.net, m.checks, m.averageTicket]),
     ],
     [['Producto', 'Unidades', 'Neto'], ...summary.byProduct.map((p) => [p.name, p.units, p.net])],
+    ...detailSections(r, order, who, time),
+    ...(r.by_day && period.from !== period.until
+      ? [
+          [
+            ['Día', 'Ventas', 'Cuentas', 'Comensales', 'Propinas'],
+            ...r.by_day.map((d) => [d.day, d.net, d.checks, d.guests, d.tips]),
+          ],
+        ]
+      : []),
+    [
+      [
+        'Cierre de caja',
+        'Abrió',
+        'Cerró',
+        'Base',
+        'Esperado',
+        'Contado',
+        'Diferencia',
+        'Justificación',
+      ],
+      ...r.closings.map((c) => [
+        c.businessDay,
+        who(c.openedBy),
+        who(c.closedBy),
+        c.base,
+        c.closed.expected,
+        c.closed.counted,
+        c.closed.variance,
+        c.closed.justification ?? '',
+      ]),
+    ],
+    [
+      ['Cierre de caja', 'Otro medio', 'Según el sistema', 'Según su cierre', 'Diferencia'],
+      ...r.closings.flatMap((c) =>
+        c.closed.otherMethods.map((m) => [
+          c.businessDay,
+          method(m),
+          m.expected,
+          m.reported,
+          m.variance,
+        ]),
+      ),
+    ],
+    [
+      ['Fondo de propinas', 'Pesos'],
+      ['Propinas registradas', summary.tipPool.tips],
+      ['Pagadas desde la caja', summary.tipPool.paidOut],
+      ['Saldo', summary.tipPool.balance],
+    ],
+  ]
+  return `﻿${sections.map((s) => s.map(csvRow).join('\r\n')).join('\r\n\r\n')}\r\n`
+}
+
+/**
+ * The voids, cancellations and discounts one by one; in a long period of the owner's panel (more
+ * than 31 days, task 1.11c-3), only how many and how much, with a line that says so.
+ */
+function detailSections(
+  r: PeriodReport,
+  order: (n: number | null) => string | number,
+  who: (id: string | null) => string,
+  time: (iso: string) => string,
+): (string | number)[][][] {
+  const summary = r.report
+  const totals = r.detail_totals
+  if (totals)
+    return [
+      [
+        ['Anulaciones y descuentos', 'Cuántos', 'Unidades', 'Pesos'],
+        ['Anulaciones', totals.voids.count, totals.voids.units, totals.voids.value],
+        ['Pedidos cancelados', totals.cancellations.count, '', totals.cancellations.value],
+        ['Descuentos y cortesías', totals.discounts.count, '', totals.discounts.amount],
+        [DETAIL_NOTE],
+      ],
+    ]
+  return [
     [
       [
         'Anulación',
@@ -197,49 +277,11 @@ export function reportCsv(
         d.reason ?? '',
       ]),
     ],
-    [
-      [
-        'Cierre de caja',
-        'Abrió',
-        'Cerró',
-        'Base',
-        'Esperado',
-        'Contado',
-        'Diferencia',
-        'Justificación',
-      ],
-      ...r.closings.map((c) => [
-        c.businessDay,
-        who(c.openedBy),
-        who(c.closedBy),
-        c.base,
-        c.closed.expected,
-        c.closed.counted,
-        c.closed.variance,
-        c.closed.justification ?? '',
-      ]),
-    ],
-    [
-      ['Cierre de caja', 'Otro medio', 'Según el sistema', 'Según su cierre', 'Diferencia'],
-      ...r.closings.flatMap((c) =>
-        c.closed.otherMethods.map((m) => [
-          c.businessDay,
-          method(m),
-          m.expected,
-          m.reported,
-          m.variance,
-        ]),
-      ),
-    ],
-    [
-      ['Fondo de propinas', 'Pesos'],
-      ['Propinas registradas', summary.tipPool.tips],
-      ['Pagadas desde la caja', summary.tipPool.paidOut],
-      ['Saldo', summary.tipPool.balance],
-    ],
   ]
-  return `﻿${sections.map((s) => s.map(csvRow).join('\r\n')).join('\r\n\r\n')}\r\n`
 }
+
+/** Said where a long period gives only totals. */
+export const DETAIL_NOTE = 'El detalle uno por uno se ve en períodos de hasta 31 días.'
 
 /** The file name: «reporte-2026-10-24.csv» or «reporte-2026-10-18-a-2026-10-24.csv». */
 export const csvName = ({ from, until }: Period) =>

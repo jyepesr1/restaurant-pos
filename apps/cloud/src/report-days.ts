@@ -37,7 +37,7 @@ export interface Budget {
   days: number
   ms: number
 }
-export const DEFAULT_BUDGET: Budget = { days: 62, ms: 8_000 }
+export const DEFAULT_BUDGET: Budget = { days: 62, ms: 5_000 }
 
 /** Consecutive days loaded together: one read of a week's events serves its seven days. */
 const CHUNK_DAYS = 7

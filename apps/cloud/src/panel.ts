@@ -980,6 +980,13 @@ export class Panel {
         PeriodReport,
       ]
       const live = await liveOrders(tx, c.live, addDays(c.today, -LIVE_WINDOW_DAYS))
+      // «Cajas abiertas» (task 1.11c-3): the registers open right now, as «Caja» shows them.
+      const registers = await registersNow(
+        tx,
+        { open: c.live, closed: c.scope },
+        addDays(c.today, -LIVE_WINDOW_DAYS),
+        c.today,
+      )
       // «Alertas de hoy»: over today's report, already loaded and computed.
       const todayAlerts = await dayAlerts(tx, c.scope, c.today, c.config, {
         ...today,
@@ -994,15 +1001,24 @@ export class Panel {
           report_until_now: lastWeekUntilNow.report,
           report_full: lastWeekFull.report,
         },
-        users: userNames(
-          c.names,
-          [now, lastWeekUntilNow, lastWeekFull].flatMap((r) => Object.keys(r.users)),
-        ),
+        users: userNames(c.names, [
+          ...[now, lastWeekUntilNow, lastWeekFull].flatMap((r) => Object.keys(r.users)),
+          ...registers.open.map((o) => o.opened_by),
+        ]),
         local: await this.local(tx, s),
         /** «Mesas abiertas»: what is open right now and not yet in the sales (D2). */
         open: openSummary(live.orders, live.closedNet),
         /** How many alerts today has (task 1.11c-2, `GET /v1/panel/alerts`). */
         alerts: todayAlerts.alerts.length,
+        /** «Cajas abiertas» (task 1.11c-3): who opened each one, when, and the cash it should have. */
+        registers: {
+          open: registers.open.map((o) => ({
+            opened_by: o.opened_by,
+            opened_at: o.opened_at,
+            expected_cash: o.reconciliation.cash.expected,
+          })),
+          expected_cash: registers.open.reduce((sum, o) => sum + o.reconciliation.cash.expected, 0),
+        },
       }
     })
   }

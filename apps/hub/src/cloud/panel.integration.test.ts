@@ -320,6 +320,11 @@ async function connected(withHistory = true) {
 }
 
 const norm = (v: unknown) => JSON.parse(JSON.stringify(v))
+/** The hub's report without what only the register says (where the earlier days came from). */
+const hubOnly = (v: unknown) => {
+  const { earlier: _earlier, ...rest } = norm(v) as Record<string, unknown>
+  return rest
+}
 
 /**
  * The panel's report without what only the panel adds (task 1.11c-3): the totals of the detail and
@@ -355,7 +360,7 @@ describe('the panel gives the same numbers as the hub', () => {
         await w.json(`/v1/panel/reports?from=${from}&until=${until}`, session.cookie),
       )
       const fromHub = await w.hubReport(from, until)
-      expect(fromPanel, `${from} → ${until}`).toEqual({ ...norm(fromHub), printer: false })
+      expect(fromPanel, `${from} → ${until}`).toEqual({ ...hubOnly(fromHub), printer: false })
     }
     // The figures are not trivially empty.
     const week = (await w.json(
@@ -369,7 +374,7 @@ describe('the panel gives the same numbers as the hub', () => {
     expect(week.closings).toHaveLength(1)
     // Without dates: today's business day, as the hub.
     expect(panelOnly(await w.json('/v1/panel/reports', session.cookie))).toEqual({
-      ...norm(await w.hubReport()),
+      ...hubOnly(await w.hubReport()),
       printer: false,
     })
   })
@@ -902,7 +907,7 @@ describe('a re-registered PC', () => {
       await w.json('/v1/panel/reports?from=2026-10-24&until=2026-10-31', session.cookie),
     )
     expect(fromPanel).toEqual({
-      ...norm(await w.hubReport('2026-10-24', '2026-10-31')),
+      ...hubOnly(await w.hubReport('2026-10-24', '2026-10-31')),
       printer: false,
     })
   })

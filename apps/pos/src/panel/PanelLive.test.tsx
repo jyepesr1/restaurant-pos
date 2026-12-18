@@ -1,11 +1,12 @@
 import { newId, type OrderState, type Payment } from '@pos/core'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
+import type { TableSummary } from '../floor/TablesView'
 import { TIME } from '../floor/testing'
 import type { FloorAnswer } from './live-floor'
 import { EMPTY } from './poller'
 import { NO_NEWS_MS, type Polled } from './summary'
-import { BAR, floorAnswerOf, me, summaryOf } from './testing'
+import { BAR, floorAnswerOf, me, summaryOf, TABLE_1, TABLE_2 } from './testing'
 
 // «Salón», «Cocina», «Mesas abiertas» and the sections of the owner's panel (task 1.11c-2),
 // rendered on the server (no browser).
@@ -14,7 +15,8 @@ vi.mock('../ui/theme', () => ({
   useTheme: () => ({ theme: 'system', dark: false, select: () => {} }),
 }))
 
-const { FloorView, OrderDetail } = await import('./PanelFloor')
+const { FloorView, OrderDetail, withDelays } = await import('./PanelFloor')
+const { describeTable, tableSummaries } = await import('../floor/TablesView')
 const { KitchenView } = await import('./PanelKitchen')
 const { PanelFrame, sectionsFor } = await import('./PanelFrame')
 const { sectionOf } = await import('./PanelApp')
@@ -47,6 +49,41 @@ const floor = (
   )
 
 describe('«Salón»', () => {
+  it('marks the tables whose kitchen is late, with text, by the kitchen’s own times (task 1.11c-3)', () => {
+    // Twenty minutes after sending, with «demorada» at 15 and «muy demorada» at 30.
+    const data = floorAnswerOf()
+    const list = floor(answered(data), atAnswer(data))
+    expect(list).toContain('Cocina demorada')
+    expect(list).not.toContain('Cocina muy demorada')
+    // The legend counts them.
+    expect(list).toMatch(/Cocina demorada 1/)
+    // On the plan, the table's label says it (the plan itself is drawn only in a browser).
+    const orders = visibleOrders(data.orders)
+    const place = placeOf(data)
+    const summaries = withDelays(
+      tableSummaries(place, orders, atAnswer(data)),
+      data,
+      orders,
+      atAnswer(data),
+    )
+    const table1 = place.tables.find((m) => m.id === TABLE_1)
+    if (!table1) throw new Error('no table')
+    expect(describeTable(table1, summaries.get(TABLE_1) as TableSummary)).toContain(
+      'cocina demorada',
+    )
+    expect(summaries.get(TABLE_2)?.delay).toBe('on_time')
+    // Later, very late; with longer thresholds, on time and nothing is marked.
+    const at35 = new Date(Date.parse(TIME) + 35 * 60_000).toISOString()
+    // (The hub was heard from then too: otherwise the times stop at its last news.)
+    const later = { ...data, server_now: at35, local: { ...data.local, last_seen_at: at35 } }
+    expect(floor(answered(later), atAnswer(later))).toContain('Cocina muy demorada')
+    const patient = { ...data, timers: { yellow: 60, red: 90 } }
+    expect(floor(answered(patient), atAnswer(patient))).not.toContain('demorada')
+    // What is ready to take does not count: with everything ready, no mark.
+    const ready = { ...data, tickets: data.tickets.map((t) => ({ ...t, ready: true })) }
+    expect(floor(answered(ready), atAnswer(ready))).not.toContain('Cocina demorada')
+  })
+
   it('while the first answer has not arrived it says it is reading', () => {
     expect(floor(EMPTY, Date.parse(TIME))).toContain('Leyendo el salón…')
   })
@@ -66,7 +103,8 @@ describe('«Salón»', () => {
     expect(t).toContain('Salón')
     expect(t).toContain('Terraza')
     // Mesa 1: a lemonade ready in the kitchen; opened 20 minutes ago; the courtesy is discounted.
-    expect(t).toMatch(/1 Listo para llevar Ana Gómez · 20 min \$40\.000/)
+    // The pizza has been in the kitchen 20 minutes («demorada» from 15, task 1.11c-3).
+    expect(t).toMatch(/1 Listo para llevar Cocina demorada Ana Gómez · 20 min \$40\.000/)
     expect(t).toContain('Libre')
     // How many tables are in each state.
     expect(t).toMatch(/Libre 2 /)

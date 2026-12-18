@@ -7,7 +7,7 @@ import type { CloudStatus, HubMessage } from '@pos/sync'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { setupAccess } from '../access/setup'
 import { prepareSync } from '../startup'
-import { CloudConnection } from './connection'
+import { CloudConnection, EARLIER_ROUNDS } from './connection'
 import { LINK_FILE, readLink } from './link'
 
 // The real hub uploading to the real cloud API (on embedded Postgres): registering with the code,
@@ -267,5 +267,66 @@ describe('revoked', () => {
     expect(readLink(h.dir)?.hubId).not.toBe(first)
     expect(h.connection.status()).toMatchObject({ state: 'up_to_date', pending: 0 })
     expect(await h.inCloud()).toBe(5)
+  })
+})
+
+describe('the reports of the days before this PC (task 1.11c-3)', () => {
+  it('asks the cloud for its summary of those days; without internet, revoked or not connected, nothing', async () => {
+    const h = hub()
+    expect(await h.connection.earlierReport('2026-10-01', '2026-10-31')).toBeNull()
+    h.openOrders(2)
+    expect(await h.connection.register(await h.newCode())).toEqual({ ok: true })
+    await h.settle()
+    const day = String(h.m.db.prepare('SELECT min(business_day) AS d FROM events').get()?.d ?? '')
+    const answer = await h.connection.earlierReport(day, day)
+    expect(answer).toMatchObject({
+      status: 'ready',
+      config: { sales_by_waiter: expect.any(String), rounding_mode: expect.any(String) },
+      summary: { report: expect.any(Object), closings: [] },
+    })
+    // More than 62 days is not asked (the cloud refuses it): nothing, not an error.
+    expect(await h.connection.earlierReport('2026-01-01', '2026-10-31')).toBeNull()
+    h.net.state.up = false
+    expect(await h.connection.earlierReport(day, day)).toBeNull()
+    h.net.state.up = true
+    const [registered] = (
+      await cloud.db.query<{ id: string }>('SELECT id FROM hubs WHERE restaurant_id = $1', [
+        h.m.restaurantId,
+      ])
+    ).rows
+    await cloud.cloud.revokeHub(registered?.id as string)
+    expect(await h.connection.earlierReport(day, day)).toBeNull()
+  })
+
+  it('while the cloud still adds the days up it asks again, a few times, and then says so', async () => {
+    const h = hub()
+    h.openOrders(1)
+    expect(await h.connection.register(await h.newCode())).toEqual({ ok: true })
+    await h.settle()
+    const day = String(h.m.db.prepare('SELECT min(business_day) AS d FROM events').get()?.d ?? '')
+    let preparing = 2
+    let calls = 0
+    // Another connection over the same link: its `fetch` answers «preparing» first.
+    const slow = new CloudConnection({
+      db: h.m.db,
+      restaurantId: h.m.restaurantId,
+      dataDir: h.dir,
+      instance: 'instancia-de-prueba',
+      url: 'https://cloud.faro.test',
+      fetch: async (input, init) => {
+        calls += 1
+        if (preparing-- > 0)
+          return Response.json({ preparing: { ready: 1, total: 9 } }, { status: 202 })
+        return h.net.fetchCloud(input, init)
+      },
+      clock: () => cloud.clock.now,
+      uploader: { timers: h.t.timers },
+    })
+    expect(await slow.earlierReport(day, day)).toMatchObject({ status: 'ready' })
+    expect(calls).toBe(3)
+    preparing = 10
+    calls = 0
+    expect(await slow.earlierReport(day, day)).toEqual({ status: 'preparing', ready: 1, total: 9 })
+    expect(calls).toBe(EARLIER_ROUNDS)
   })
 })

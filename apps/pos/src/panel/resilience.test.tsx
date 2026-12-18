@@ -2,11 +2,19 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { addDays, daysIn, periodOf } from '../floor/periods'
 import { shortcutsFor } from '../floor/ReportsView'
-import { OFFLINE, type PanelApi, PanelError, panelApi, SESSION_CLOSED, type Summary } from './api'
-import { PANEL_MAX_DAYS } from './PanelReports'
+import {
+  MAX_PREPARING_ROUNDS,
+  OFFLINE,
+  type PanelApi,
+  PanelError,
+  panelApi,
+  SESSION_CLOSED,
+  type Summary,
+  TAKING_LONG,
+} from './api'
 import { startPolling, type Visibility } from './poller'
 import { dataState, EVERY_MS, NO_NEWS_MS, type Polled } from './summary'
-import { me, periodReportOf, rules, summaryOf } from './testing'
+import { periodReportOf, rules, summaryOf } from './testing'
 
 // How the owner's panel lives through a flaky connection and a session that dies in the middle of
 // use (task 1.11c-1): the real client and the real poller against a cloud that answers as told, the
@@ -379,31 +387,27 @@ describe('the periods the reports ask for', () => {
   const days = (from: string, count: number) =>
     Array.from({ length: count }, (_, i) => addDays(from, i))
 
-  it('every shortcut the panel offers fits in the 14 days the cloud answers, for every day of three years', () => {
-    const offered = shortcutsFor(PANEL_MAX_DAYS)
-      .filter((s) => !s.disabled)
+  it('every shortcut the register offers fits in its 62 days, for every day of three years; the panel offers them all', () => {
+    const offered = shortcutsFor(62)
       .map((s) => s.value)
       .filter((v) => v !== 'range')
-    expect(offered.length).toBeGreaterThanOrEqual(3)
-    for (const today of days('2026-01-01', 1096))
+    expect(offered).toEqual(['today', 'yesterday', 'week', 'month', 'lastMonth'])
+    expect(shortcutsFor(null).map((s) => s.value)).toContain('year')
+    for (const today of days('2026-01-01', 1096)) {
       for (const value of offered) {
         const period = periodOf(value as Parameters<typeof periodOf>[0], today)
-        expect(daysIn(period), `${value} ${today}`).toBeLessThanOrEqual(PANEL_MAX_DAYS)
+        expect(daysIn(period), `${value} ${today}`).toBeLessThanOrEqual(62)
         expect(period.from <= period.until).toBe(true)
         expect(period.until <= today).toBe(true)
       }
-  })
-
-  it('the shortcuts that do not fit are the months, shown disabled; the register has them all enabled', () => {
-    const disabled = (max: number) =>
-      shortcutsFor(max)
-        .filter((s) => s.disabled)
-        .map((s) => s.value)
-    expect(disabled(PANEL_MAX_DAYS)).toEqual(['month', 'lastMonth'])
-    expect(disabled(62)).toEqual([])
-    // «Este mes» on the 31st would be 31 days: that is why it is disabled.
+      // «Este año»: from 1 January to today, at most 366 days.
+      const year = periodOf('year', today)
+      expect(year).toEqual({ from: `${today.slice(0, 4)}-01-01`, until: today })
+      expect(daysIn(year)).toBeLessThanOrEqual(366)
+    }
     expect(daysIn(periodOf('month', '2026-10-31'))).toBe(31)
     expect(daysIn(periodOf('lastMonth', '2026-11-05'))).toBe(31)
+    expect(daysIn(periodOf('year', '2028-12-31'))).toBe(366)
   })
 
   it('«Últimos 7 días» counts today and crosses months and years', () => {
@@ -450,8 +454,54 @@ describe('the periods the reports ask for', () => {
     expect(onUnauthorized).not.toHaveBeenCalled()
   })
 
-  it('the panel limit is the cloud’s (14 days) and the register’s is not', () => {
-    expect(PANEL_MAX_DAYS).toBe(14)
-    expect(me(['view_reports']).user.permissions).toContain('view_reports')
+  it('a period the cloud is still adding up (202) is asked again, with its progress, until it is ready', async () => {
+    vi.useFakeTimers()
+    try {
+      const report = periodReportOf()
+      const c = cloud([
+        json(202, { preparing: { ready: 0, total: 300 } }),
+        json(202, { preparing: { ready: 62, total: 300 } }),
+        json(200, report),
+      ])
+      const seen: unknown[] = []
+      const api = panelApi({ fetch: c.fetch })
+      const answer = api.reports(
+        { from: '2026-01-01', until: '2026-10-27' },
+        { onProgress: (p) => seen.push(p) },
+      )
+      await vi.runAllTimersAsync()
+      expect(await answer).toEqual(report)
+      expect(seen).toEqual([
+        { ready: 0, total: 300 },
+        { ready: 62, total: 300 },
+      ])
+      expect(c.calls).toHaveLength(3)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a period nobody waits for any more stops asking; one that never ends gives up with a message', async () => {
+    vi.useFakeTimers()
+    try {
+      const forever = () => json(202, { preparing: { ready: 1, total: 300 } })
+      const c = cloud([forever])
+      const api = panelApi({ fetch: c.fetch })
+      const stopped = api.reports(
+        { from: '2026-01-01', until: '2026-10-27' },
+        { stale: () => true },
+      )
+      const check = expect(stopped).rejects.toBeInstanceOf(PanelError)
+      await vi.runAllTimersAsync()
+      await check
+      expect(c.calls).toHaveLength(1)
+      const endless = api.reports({ from: '2026-01-01', until: '2026-10-27' })
+      const gaveUp = expect(endless).rejects.toMatchObject({ message: TAKING_LONG })
+      await vi.runAllTimersAsync()
+      await gaveUp
+      expect(c.calls).toHaveLength(1 + MAX_PREPARING_ROUNDS)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

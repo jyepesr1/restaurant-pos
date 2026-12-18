@@ -243,6 +243,8 @@ const app = createAppServer({
     drawer,
     allowLocal: process.env.TEST_PRINTER === '1',
     isHubDevice: (ip) => ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1',
+    // The days before what this PC brought when it was installed from the cloud (task 1.11c-3).
+    earlierReport: (from, until) => cloud.earlierReport(from, until),
   },
   cloud: { access, cloud },
   remote,

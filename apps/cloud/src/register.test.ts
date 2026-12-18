@@ -307,6 +307,32 @@ describe('GET /v1/panel/register', () => {
     expect(body.users).toEqual({ [CASHIER]: 'Carla Caja' })
   })
 
+  it('«Cajas abiertas» in Hoy: the same open registers, with their expected cash (task 1.11c-3)', async () => {
+    const open = shift('2026-10-26', { time: '2026-10-26T13:00:00.000Z' })
+    const closed = shift('2026-10-26')
+    await upload(hub.hub, numbered([...open.events, ...closed.events, ...closed.close(140_900)]))
+    const cookie = await signedIn(hub, ['remote_access', 'view_reports'])
+    const register = (await (await get(cookie)).json()) as RegisterAnswer
+    const summary = (await (
+      await panelRequest(m, 'GET', '/v1/panel/summary', { cookie })
+    ).json()) as {
+      registers: {
+        open: { opened_by: string; opened_at: string; expected_cash: number }[]
+        expected_cash: number
+      }
+      users: Record<string, string>
+    }
+    const expected = register.open[0]?.reconciliation.cash.expected as number
+    expect(expected).toBeGreaterThan(0)
+    expect(summary.registers).toEqual({
+      open: [
+        { opened_by: CASHIER, opened_at: '2026-10-26T13:00:00.000Z', expected_cash: expected },
+      ],
+      expected_cash: expected,
+    })
+    expect(summary.users[CASHIER]).toBe('Carla Caja')
+  })
+
   it('the threshold is the location’s config', async () => {
     expect(
       await putSnapshot(m, hub, 'config', {

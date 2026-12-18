@@ -1,9 +1,10 @@
 import { type OrderItem, orderTotals, pricePerUnit } from '@pos/core'
-import { currentItems, tableStatus, type VisibleOrder } from '@pos/sync/views'
+import { currentItems, type Delay, delay, tableStatus, type VisibleOrder } from '@pos/sync/views'
 import { useMemo, useState } from 'react'
 import {
   DOT,
   type FloorPlace,
+  lateOf,
   orderName,
   STATUSES,
   TableInList,
@@ -24,6 +25,7 @@ import {
   type FloorAnswer,
   floorFetcher,
   floorState,
+  kitchenOf,
   type LiveTime,
   placeOf,
   visibleOrders,
@@ -77,8 +79,11 @@ export function FloorView({
   const orders = useMemo(() => visibleOrders(data?.orders ?? []), [data])
   const place = useMemo<FloorPlace | null>(() => (data ? placeOf(data) : null), [data])
   const summaries = useMemo(
-    () => (place ? tableSummaries(place, orders, time.now) : new Map<string, TableSummary>()),
-    [place, orders, time.now],
+    () =>
+      data && place
+        ? withDelays(tableSummaries(place, orders, time.now), data, orders, time.now)
+        : new Map<string, TableSummary>(),
+    [data, place, orders, time.now],
   )
 
   return (
@@ -116,6 +121,38 @@ export function FloorView({
         />
       )}
     </div>
+  )
+}
+
+const DELAY_ORDER: Record<Delay, number> = { on_time: 0, late: 1, very_late: 2 }
+
+/**
+ * Each table with how late its slowest ticket still in the kitchen is (task 1.11c-3), with the
+ * kitchen's own thresholds: what the owner looks for in the Salón is which tables are waiting.
+ * What is ready to take to the table no longer counts.
+ */
+export function withDelays(
+  summaries: Map<string, TableSummary>,
+  data: FloorAnswer,
+  orders: readonly VisibleOrder[],
+  now: number,
+): Map<string, TableSummary> {
+  const worst = new Map<string, Delay>()
+  for (const t of kitchenOf(data, orders)) {
+    if (t.list) continue
+    const d = delay(t.sentAt, now, data.timers)
+    const id = t.order.status.id
+    if (DELAY_ORDER[d] > DELAY_ORDER[worst.get(id) ?? 'on_time']) worst.set(id, d)
+  }
+  return new Map(
+    [...summaries].map(([id, r]) => {
+      let d: Delay = 'on_time'
+      for (const p of r.orders) {
+        const w = worst.get(p.status.id) ?? 'on_time'
+        if (DELAY_ORDER[w] > DELAY_ORDER[d]) d = w
+      }
+      return [id, { ...r, delay: d }]
+    }),
   )
 }
 
@@ -163,6 +200,10 @@ function Floor({
       currentItems(p.status).length > 0,
   )
   const currentZone = view === 'floorPlan' ? zone : undefined
+  const late = place.tables.filter((m) => {
+    const r = summaries.get(m.id)
+    return (!currentZone || m.zoneId === currentZone.id) && r && lateOf(r)
+  }).length
   const inZone = (status: TableSummary['status']) =>
     place.tables.filter(
       (m) =>
@@ -216,6 +257,13 @@ function Floor({
             <span className="figures text-muted">{inZone(status)}</span>
           </li>
         ))}
+        {late > 0 && (
+          <li className="flex items-center gap-2">
+            <Icon name="warning" className="size-4 text-alert-text" />
+            <span className="font-medium">Cocina demorada</span>
+            <span className="figures text-muted">{late}</span>
+          </li>
+        )}
       </ul>
 
       {/* What is not on the plan goes after it; up here, a pill with how many that leads there. */}

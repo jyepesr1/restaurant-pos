@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef } from 'react'
 import type { CheckoutRules } from '../floor/checks'
-import type { Period } from '../floor/periods'
-import { downloadCsv, ReportsBody, type ReportsState, useReports } from '../floor/ReportsView'
+import {
+  downloadCsv,
+  type FetchReport,
+  ReportsBody,
+  type ReportsState,
+  useReports,
+} from '../floor/ReportsView'
 import { Button } from '../ui/Button'
 import { useNotify } from '../ui/toasts'
 import type { PanelApi } from './api'
@@ -12,14 +17,8 @@ import { documentVisibility, type Visibility } from './visibility'
 // The register's Reportes, with the cloud's numbers (docs/PANEL.md): the same screen and the same
 // formulas, without reprinting the Z report (the panel has no printer).
 
-/**
- * The longest period the cloud answers in task 1.11c-1: a longer one weighs too much in the Worker
- * (31 days were about 35 MB). The long ones come with 1.11c-3.
- */
-export const PANEL_MAX_DAYS = 14
-
 export function useCloudReports(api: Pick<PanelApi, 'reports'>): ReportsState {
-  const fetchReport = useCallback((p: Period | null) => api.reports(p), [api])
+  const fetchReport = useCallback<FetchReport>((p, options) => api.reports(p, options), [api])
   const state = useReports(fetchReport)
   const current = useRef(state)
   current.current = state
@@ -103,5 +102,6 @@ export function PanelReports({
   state: ReportsState
   rules: CheckoutRules | null
 }) {
-  return <ReportsBody state={state} rules={rules} maxDays={PANEL_MAX_DAYS} />
+  // Any period (task 1.11c-3): the cloud adds up the summaries of its business days.
+  return <ReportsBody state={state} rules={rules} maxDays={null} />
 }

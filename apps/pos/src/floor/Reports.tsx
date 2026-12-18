@@ -29,9 +29,11 @@ export function Reports() {
   const rules = rulesOf(catalog)
   const state = useReports(fromHub)
   const { shown } = state
-  // A PC installed from the cloud (task 1.12) only brought the recent days: the rest is online.
+  // A PC installed from the cloud (task 1.12) only brought the recent days: the hub asks the cloud
+  // for the days before (task 1.11c-3); without internet, the totals start on its first day.
   const historyFrom = shown?.report.history_from ?? null
   const before = historyFrom !== null && shown !== null && shown.period.from < historyFrom
+  const earlier = shown?.report.earlier ?? null
 
   const download = () => {
     if (!shown) return
@@ -52,12 +54,24 @@ export function Reports() {
       <div className="mx-auto flex max-w-6xl flex-col gap-4 p-4 md:p-6">
         {/* Always there, so a screen reader announces the notice when a period shows it. */}
         <div role="status">
-          {before && (
-            <p className="rounded-2xl border border-alert-strong bg-surface-2/60 p-4">
-              <strong>Estos totales solo cuentan desde el {dayName(historyFrom)}</strong>: este PC
-              de caja no tiene los días anteriores. Para ver el período completo, abre el panel del
-              dueño en internet.
+          {before && earlier === 'cloud' && (
+            <p className="text-sm text-muted">
+              Los días antes del {dayName(historyFrom)} vienen de la nube: este PC de caja no los
+              tiene guardados.
             </p>
+          )}
+          {before && earlier !== 'cloud' && (
+            <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-alert-strong bg-surface-2/60 p-4">
+              <p className="flex-1">
+                <strong>Estos totales solo cuentan desde el {dayName(historyFrom)}</strong>:{' '}
+                {earlier === 'preparing'
+                  ? 'la nube todavía está sumando los días anteriores. Intenta de nuevo en un momento.'
+                  : 'este PC de caja no tiene los días anteriores y no pudo pedirlos a la nube. Revisa el internet e intenta de nuevo, o ábrelos en el panel del dueño.'}
+              </p>
+              <Button onClick={() => state.load(state.requested)} disabled={state.loading}>
+                Intentar de nuevo
+              </Button>
+            </div>
           )}
         </div>
         <ReportsBody

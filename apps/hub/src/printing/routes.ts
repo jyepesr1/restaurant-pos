@@ -14,6 +14,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { insertVersioned, updateVersioned } from '../access/records'
 import { type AccessService, forbidden } from '../access/service'
+import type { EarlierReport } from '../cloud/connection'
 import { CashDrawer } from './cash-drawer'
 import type { PrintQueue, PrintTest } from './queue'
 import { PrinterError } from './transport'
@@ -44,6 +45,11 @@ export interface PrintingOptions {
   drawer?: CashDrawer
   /** The printers installed in Windows, or `null` if the hub is not on Windows. */
   windowsPrinters?: () => Promise<WindowsPrinter[] | null>
+  /**
+   * The reports of the days before what a PC installed from the cloud has (task 1.11c-3): asked to
+   * the cloud. Without it, the report covers only the days this PC has, and says so.
+   */
+  earlierReport?: (from: string, until: string) => Promise<EarlierReport>
 }
 
 /**

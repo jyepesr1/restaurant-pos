@@ -1,7 +1,7 @@
 import type { RemoteCommand } from '@pos/core'
 import { newId } from '@pos/core'
 import type { SqliteDatabase } from '@pos/db'
-import { type CloudStatus, cloudReachable, fingerprint } from '@pos/sync'
+import { type CloudStatus, cloudReachable, fingerprint, type PeriodSummary } from '@pos/sync'
 import { SqliteStore } from '@pos/sync/sqlite'
 import type { AccessService } from '../access/service'
 import { type ChannelOptions, CloudChannel } from './channel'
@@ -85,6 +85,24 @@ export interface CloudConnectionOptions {
     reporter?: Pick<ReporterOptions, 'timers' | 'retryDelaysMs' | 'requestTimeoutMs'>
   }
 }
+
+/**
+ * The days before this PC's history (task 1.11c-3), added up by the cloud: `ready` with its
+ * configuration, `preparing` while it still adds them up, or null when it cannot be asked (no
+ * internet, not connected, revoked, an answer it does not understand).
+ */
+export type EarlierReport =
+  | {
+      status: 'ready'
+      config: PeriodSummary['report']['config']
+      summary: PeriodSummary
+    }
+  | { status: 'preparing'; ready: number; total: number }
+  | null
+
+/** How many times the register asks again while the cloud adds the days up, and the pause. */
+export const EARLIER_ROUNDS = 3
+export const EARLIER_GAP_MS = 300
 
 /** The cloud did not answer the registration (no internet, timeout). */
 class NetworkError extends Error {}
@@ -292,6 +310,49 @@ export class CloudConnection {
    * the answer is lost the same code works again. A revoked PC gets a new id: the cloud does not
    * revive a revoked one.
    */
+  /**
+   * The summary of the business days `from`–`until` that the cloud keeps (task 1.11c-3), for the
+   * reports of a register PC installed from the cloud that does not have them. At most 62 days.
+   */
+  async earlierReport(from: string, until: string): Promise<EarlierReport> {
+    const credential =
+      this.uploader.current().state === 'revoked' ? null : (this.link?.credential ?? null)
+    if (!credential) return null
+    const path = `${this.url}/v1/hubs/report-summary?${new URLSearchParams({ from, until })}`
+    let last: EarlierReport = null
+    for (let round = 0; round < EARLIER_ROUNDS; round++) {
+      if (round > 0) await new Promise((done) => setTimeout(done, EARLIER_GAP_MS))
+      let r: Response
+      try {
+        r = await this.fetch(path, {
+          headers: { authorization: `Bearer ${credential}` },
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        })
+      } catch {
+        return null
+      }
+      const data = (await r.json().catch(() => null)) as Record<string, unknown> | null
+      if (r.status === 202) {
+        const p = data?.preparing as { ready?: unknown; total?: unknown } | undefined
+        last = { status: 'preparing', ready: Number(p?.ready) || 0, total: Number(p?.total) || 0 }
+        continue
+      }
+      if (r.status !== 200 || !data) return null
+      const summary = data.summary as PeriodSummary | undefined
+      const config = data.config as { sales_by_waiter?: unknown; rounding_mode?: unknown }
+      if (
+        !summary?.report ||
+        !Array.isArray(summary.closings) ||
+        typeof config?.sales_by_waiter !== 'string' ||
+        typeof config.rounding_mode !== 'string'
+      )
+        return null
+      // Compared with this PC's own configuration before adding anything up.
+      return { status: 'ready', config: config as PeriodSummary['report']['config'], summary }
+    }
+    return last
+  }
+
   async register(rawCode: string): Promise<RegistrationResult> {
     const state = this.uploader.current().state
     if (this.link?.credential && state !== 'revoked')

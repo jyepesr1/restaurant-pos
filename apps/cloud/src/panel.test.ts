@@ -423,6 +423,8 @@ describe('dashboard and reports', () => {
       open: { orders: 0, tables: 0, guests: 0, total: 0 },
       // No voids, discounts or variances today.
       alerts: 0,
+      // No register open right now (task 1.11c-3).
+      registers: { open: [], expected_cash: 0 },
     })
     const lastWeek = body.last_week as Record<string, { sales?: unknown }>
     expect(lastWeek.report_until_now).not.toEqual(lastWeek.report_full)

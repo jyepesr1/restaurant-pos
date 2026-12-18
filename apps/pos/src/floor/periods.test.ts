@@ -110,6 +110,48 @@ describe('CSV', () => {
     expect(csv).not.toMatch(/\d\.\d{3}/)
   })
 
+  it('a long period of the panel: sales by day, and the voids, cancellations and discounts as totals', () => {
+    const period = { from: '2026-01-01', until: '2026-03-31' }
+    const csv = reportCsv(
+      {
+        ...empty,
+        detail_totals: {
+          voids: { count: 3, units: 4, value: 52_000 },
+          cancellations: { count: 1, value: 30_000 },
+          discounts: { count: 2, amount: 12_500 },
+        },
+        by_day: [
+          { day: '2026-01-01', net: 20_000, checks: 1, guests: 2, tips: 2_000 },
+          { day: '2026-03-31', net: 30_000, checks: 2, guests: 3, tips: 3_000 },
+        ],
+      },
+      period,
+      null,
+      'R',
+    )
+    expect(csv).toContain(
+      '\r\n\r\nDía;Ventas;Cuentas;Comensales;Propinas\r\n2026-01-01;20000;1;2;2000\r\n2026-03-31;30000;2;3;3000\r\n',
+    )
+    expect(csv).toContain('Anulaciones;3;4;52000\r\nPedidos cancelados;1;;30000\r\n')
+    expect(csv).toContain('Descuentos y cortesías;2;;12500\r\n')
+    expect(csv).toContain('El detalle uno por uno se ve en períodos de hasta 31 días.')
+    expect(csv).not.toContain('Anulación;Pedido')
+    // A single day has no «Ventas por día»; without totals, the lists as always.
+    const one = reportCsv(
+      { ...empty, by_day: [] },
+      { from: '2026-10-24', until: '2026-10-24' },
+      null,
+      'R',
+    )
+    expect(one).not.toContain('Día;Ventas')
+    expect(one).toContain('Anulación;Pedido')
+  })
+
+  it('«Este año» goes from 1 January to today', () => {
+    expect(periodOf('year', '2026-10-24')).toEqual({ from: '2026-01-01', until: '2026-10-24' })
+    expect(periodOf('year', '2027-01-01')).toEqual({ from: '2027-01-01', until: '2027-01-01' })
+  })
+
   it('file name', () => {
     expect(csvName({ from: '2026-10-24', until: '2026-10-24' })).toBe('reporte-2026-10-24.csv')
     expect(csvName({ from: '2026-10-18', until: '2026-10-24' })).toBe(

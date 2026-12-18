@@ -11,6 +11,7 @@ import { type CheckoutRules, methodName, taxName } from './checks'
 import type { PeriodReport, ReportClose } from './engine'
 import {
   csvName,
+  DETAIL_NOTE,
   daysIn,
   type Period,
   percent,
@@ -34,19 +35,27 @@ const SHORTCUTS: { value: Shortcut | 'range'; name: string; longest: number }[] 
   { value: 'week', name: 'Últimos 7 días', longest: 7 },
   { value: 'month', name: 'Este mes', longest: 31 },
   { value: 'lastMonth', name: 'Mes pasado', longest: 31 },
+  { value: 'year', name: 'Este año', longest: 366 },
   { value: 'range', name: 'Otras fechas', longest: 1 },
 ]
 
 /**
- * The shortcuts, and whether each always fits in `maxDays`: the cloud panel (14 days) shows the
- * months disabled, so it never asks for a period it would refuse. In the register (62) all fit.
+ * The shortcuts that always fit in `maxDays`: the register (62 days) has no «Este año», which is
+ * in the owner's panel (no limit, task 1.11c-3), so it never asks for a period it would refuse.
  */
-export const shortcutsFor = (maxDays: number) =>
-  SHORTCUTS.map((a) => ({ ...a, disabled: a.longest > maxDays }))
+export const shortcutsFor = (maxDays: number | null) =>
+  SHORTCUTS.filter((a) => maxDays === null || a.longest <= maxDays)
 
-/** Why a shortcut is disabled. */
-export const longPeriodsSoon = (maxDays: number) =>
-  `Los períodos de más de ${maxDays} días llegan pronto.`
+/** Where the longer periods are, said under the dates of the register. */
+export const longerInPanel = (maxDays: number) =>
+  `Hasta ${maxDays} días. Los períodos más largos se ven en el panel del dueño.`
+
+/** The cloud is adding up the days of a long period (task 1.11c-3). */
+export const preparingMessage = ({ ready, total }: Progress) =>
+  `Preparando el reporte: ${ready} de ${total} días…`
+
+/** «1 anulación», «3 anulaciones». */
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 /** How many products are shown before «Ver todos». */
 const VISIBLE_PRODUCTS = 10
@@ -66,8 +75,21 @@ export interface Reprint {
   canSelectPrinter: boolean
 }
 
-/** Without dates, today's business day according to whoever answers. */
-export type FetchReport = (period: Period | null) => Promise<PeriodReport>
+/** How many of the period's days the cloud already added up (task 1.11c-3). */
+export interface Progress {
+  ready: number
+  total: number
+}
+
+/**
+ * Without dates, today's business day according to whoever answers. The cloud may say how far it
+ * got with a long period (`onProgress`) before answering; `stale` says the person already asked
+ * for something else, so it stops asking.
+ */
+export type FetchReport = (
+  period: Period | null,
+  options?: { onProgress?: (p: Progress) => void; stale?: () => boolean },
+) => Promise<PeriodReport>
 
 export interface ReportsState {
   shortcut: Shortcut | 'range'
@@ -76,6 +98,8 @@ export interface ReportsState {
   requested: Period | null
   shown: { report: PeriodReport; period: Period } | null
   loading: boolean
+  /** While the cloud adds up the days of a long period; null otherwise. */
+  progress: Progress | null
   error: string | null
   load: (period: Period | null) => void
 }
@@ -86,6 +110,7 @@ export function useReports(fetchReport: FetchReport): ReportsState {
   const [requested, setRequested] = useState<Period | null>(null)
   const [shown, setShown] = useState<{ report: PeriodReport; period: Period } | null>(null)
   const [loading, setLoading] = useState(true)
+  const [progress, setProgress] = useState<Progress | null>(null)
   const [error, setError] = useState<string | null>(null)
   // Only the latest request's response counts: a slow earlier one does not overwrite the new one.
   const latest = useRef(0)
@@ -96,9 +121,11 @@ export function useReports(fetchReport: FetchReport): ReportsState {
     const number = ++latest.current
     setRequested(p)
     setLoading(true)
+    setProgress(null)
     setError(null)
+    const stale = () => number !== latest.current
     fetcher
-      .current(p)
+      .current(p, { onProgress: (x) => !stale() && setProgress(x), stale })
       .then((r) => {
         if (number !== latest.current) return
         setShown({ report: r, period: p ?? { from: r.today, until: r.today } })
@@ -107,7 +134,9 @@ export function useReports(fetchReport: FetchReport): ReportsState {
         if (number === latest.current) setError(message(e))
       })
       .finally(() => {
-        if (number === latest.current) setLoading(false)
+        if (number !== latest.current) return
+        setLoading(false)
+        setProgress(null)
       })
   }, [])
   useEffect(() => load(null), [load])
@@ -117,7 +146,7 @@ export function useReports(fetchReport: FetchReport): ReportsState {
     setShortcut(value)
     if (value !== 'range' && today) load(periodOf(value, today))
   }
-  return { shortcut, select, requested, shown, loading, error, load }
+  return { shortcut, select, requested, shown, loading, progress, error, load }
 }
 
 /** Downloads the shown report as CSV for Excel; returns the file name. */
@@ -146,32 +175,21 @@ export function ReportsBody({
 }: {
   state: ReportsState
   rules: CheckoutRules | null
-  maxDays: number
+  /** The longest period it may ask for; null: any (the owner's panel, task 1.11c-3). */
+  maxDays: number | null
   reprint?: Reprint
 }) {
-  const { shortcut, select, shown, loading, error, load, requested } = state
+  const { shortcut, select, shown, loading, progress, error, load, requested } = state
   const today = shown?.report.today ?? null
-  const shortcuts = shortcutsFor(maxDays)
   return (
     <>
       <Group label="Período" className="flex flex-wrap gap-2">
-        {shortcuts.map((a) => (
-          <Option
-            key={a.value}
-            selected={shortcut === a.value}
-            onChoose={() => select(a.value)}
-            disabled={a.disabled}
-            describedBy={a.disabled ? 'reports-long-periods' : undefined}
-          >
+        {shortcutsFor(maxDays).map((a) => (
+          <Option key={a.value} selected={shortcut === a.value} onChoose={() => select(a.value)}>
             {a.name}
           </Option>
         ))}
       </Group>
-      {shortcuts.some((a) => a.disabled) && (
-        <p id="reports-long-periods" className="-mt-2 text-sm text-muted">
-          {longPeriodsSoon(maxDays)}
-        </p>
-      )}
       {shortcut === 'range' && today && (
         <DateRange
           today={today}
@@ -193,12 +211,17 @@ export function ReportsBody({
           <Button onClick={() => load(requested)}>Intentar de nuevo</Button>
         </div>
       )}
-      {!shown && !error && <p className="text-muted">Leyendo las ventas…</p>}
+      {!shown && !error && (
+        <p role="status" className="text-muted">
+          {progress ? preparingMessage(progress) : 'Leyendo las ventas…'}
+        </p>
+      )}
       {shown && (
         <ReportContent
           report={shown.report}
           period={shown.period}
           loading={loading}
+          progress={progress}
           rules={rules}
           reprint={reprint}
         />
@@ -219,7 +242,7 @@ function DateRange({
   initial: Period | null
   /** The period whose figures are below: said when the chosen one is not valid. */
   shown: Period | null
-  maxDays: number
+  maxDays: number | null
   onView: (p: Period) => void
 }) {
   const [from, setFrom] = useState(initial?.from ?? today)
@@ -229,7 +252,7 @@ function DateRange({
     if (!d || !h) return
     const period = d <= h ? { from: d, until: h } : { from: h, until: d }
     // Asked here, not to the server: the message is clear and nothing is loaded in vain.
-    const long = daysIn(period) > maxDays
+    const long = maxDays !== null && daysIn(period) > maxDays
     setTooLong(long)
     if (!long) onView(period)
   }
@@ -271,9 +294,11 @@ function DateRange({
         role={tooLong ? 'alert' : undefined}
         className={`pb-3 text-sm ${tooLong ? 'font-semibold text-alert-text' : 'text-muted'}`}
       >
-        {tooLong
-          ? `${tooLongMessage(maxDays)}${shown ? ` Abajo siguen las cifras de ${periodInWords(shown)}.` : ''}`
-          : `Hasta ${maxDays} días.`}
+        {maxDays === null
+          ? 'Cualquier período. Uno largo puede tardar unos segundos la primera vez.'
+          : tooLong
+            ? `${tooLongMessage(maxDays)}${shown ? ` Abajo siguen las cifras de ${periodInWords(shown)}.` : ''}`
+            : longerInPanel(maxDays)}
       </p>
     </form>
   )
@@ -283,16 +308,19 @@ export function ReportContent({
   report,
   period,
   loading,
+  progress = null,
   rules,
   reprint,
 }: {
   report: PeriodReport
   period: Period
   loading: boolean
+  progress?: Progress | null
   rules: CheckoutRules | null
   reprint?: Reprint
 }) {
   const { report: summary, users } = report
+  const totals = report.detail_totals ?? null
   const v = summary.sales
   const who = (id: string | null) => (id ? (users[id] ?? 'Alguien') : '')
   const noSales = v.net === 0 && v.checks === 0 && summary.byMethod.length === 0
@@ -302,7 +330,11 @@ export function ReportContent({
         <h2 className="font-heading text-2xl font-bold tracking-tight first-letter:uppercase">
           {periodInWords(period)}
         </h2>
-        {loading && <p className="text-sm text-muted">Actualizando…</p>}
+        {loading && (
+          <p role="status" className="text-sm text-muted">
+            {progress ? preparingMessage(progress) : 'Actualizando…'}
+          </p>
+        )}
       </div>
 
       <dl className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-5">
@@ -407,7 +439,25 @@ export function ReportContent({
         <Products report={report} />
 
         <Card title="Anulaciones y cancelaciones">
-          {summary.voids.length === 0 && summary.cancellations.length === 0 ? (
+          {totals ? (
+            <>
+              <Rows>
+                <Row
+                  name={`${plural(totals.voids.count, 'anulación', 'anulaciones')} · ${plural(totals.voids.units, 'unidad', 'unidades')}`}
+                  value={pesos(totals.voids.value)}
+                />
+                <Row
+                  name={plural(
+                    totals.cancellations.count,
+                    'pedido cancelado',
+                    'pedidos cancelados',
+                  )}
+                  value={pesos(totals.cancellations.value)}
+                />
+              </Rows>
+              <Note>{DETAIL_NOTE}</Note>
+            </>
+          ) : summary.voids.length === 0 && summary.cancellations.length === 0 ? (
             <EmptyState>Nada anulado ni cancelado.</EmptyState>
           ) : (
             <ul className="flex flex-col divide-y divide-divider">
@@ -454,7 +504,21 @@ export function ReportContent({
         </Card>
 
         <Card title="Descuentos y cortesías">
-          {summary.discounts.length === 0 ? (
+          {totals ? (
+            <>
+              <Rows>
+                <Row
+                  name={plural(
+                    totals.discounts.count,
+                    'descuento o cortesía',
+                    'descuentos y cortesías',
+                  )}
+                  value={pesos(totals.discounts.amount)}
+                />
+              </Rows>
+              <Note>{DETAIL_NOTE}</Note>
+            </>
+          ) : summary.discounts.length === 0 ? (
             <EmptyState>Sin descuentos en este período.</EmptyState>
           ) : (
             <ul className="flex flex-col divide-y divide-divider">

@@ -1,5 +1,11 @@
-import { businessDay, report } from '@pos/core'
-import { reportData } from '@pos/sync'
+import { businessDay, report, summaryReport } from '@pos/core'
+import {
+  closingJson,
+  type PeriodSummary,
+  periodSummary,
+  reportData,
+  sumPeriodSummaries,
+} from '@pos/sync'
 import { SqliteStore } from '@pos/sync/sqlite'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
@@ -29,6 +35,13 @@ const Session = z.strictObject({
   secret: z.string().min(1).max(100),
 })
 
+/** The business day before (YYYY-MM-DD). */
+const dayBefore = (day: string) => {
+  const date = new Date(`${day}T12:00:00Z`)
+  date.setUTCDate(date.getUTCDate() - 1)
+  return date.toISOString().slice(0, 10)
+}
+
 const daysBetween = (from: string, until: string) =>
   Math.round((Date.parse(`${until}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1
 
@@ -51,35 +64,57 @@ export async function reportRoutes(app: FastifyInstance, o: PrintingOptions) {
     if (daysBetween(from, until) > MAX_REPORT_DAYS)
       return invalidData(reply, `Elige un período de ${MAX_REPORT_DAYS} días o menos`)
 
-    const data = reportData(new SqliteStore(db, restaurantId), from, until)
-    const result = report({
-      ...data,
-      config: { sales_by_waiter: cfg.sales_by_waiter, rounding_mode: cfg.rounding_mode },
-    })
+    const config = { sales_by_waiter: cfg.sales_by_waiter, rounding_mode: cfg.rounding_mode }
+    const store = new SqliteStore(db, restaurantId)
+    // A PC installed from the cloud (task 1.12) has the events from this day on. The days before
+    // it come from the cloud's summaries, if it answers (task 1.11c-3, docs/KPIS.md#sumar-períodos).
+    const since = historyFrom(db, restaurantId)
+    let earlier: 'cloud' | 'preparing' | 'missing' | null = null
+    let joined: PeriodSummary | null = null
+    if (since !== null && from < since) {
+      const answer = o.earlierReport
+        ? await o.earlierReport(from, until < since ? until : dayBefore(since)).catch(() => null)
+        : null
+      const same =
+        answer?.status === 'ready' &&
+        answer.config.sales_by_waiter === config.sales_by_waiter &&
+        answer.config.rounding_mode === config.rounding_mode
+      if (answer?.status === 'ready' && same) {
+        const parts = [answer.summary]
+        if (until >= since) parts.push(periodSummary(reportData(store, since, until), config))
+        try {
+          joined = sumPeriodSummaries(parts, config)
+          earlier = 'cloud'
+        } catch {
+          // A summary that does not add up with this one (another configuration): only what is here.
+          earlier = 'missing'
+        }
+      } else earlier = answer?.status === 'preparing' ? 'preparing' : 'missing'
+    }
+    let result: ReturnType<typeof report>
+    let closings: ReturnType<typeof closingJson>[]
+    if (joined) {
+      result = summaryReport(joined.report, from, until)
+      closings = joined.closings.map((c) => c.closing)
+    } else {
+      const data = reportData(store, from, until)
+      result = report({ ...data, config })
+      closings = data.registerClosings.map(closingJson)
+    }
     const users = userNames(options, [
       ...result.byWaiter.map((m) => m.userId),
       ...result.voids.flatMap((a) => [a.userId, a.authorizedById ?? a.userId]),
       ...result.cancellations.flatMap((c) => [c.userId, c.authorizedById ?? c.userId]),
-      ...data.registerClosings.flatMap((c) => [c.openedBy, c.closedBy]),
+      ...closings.flatMap((c) => [c.openedBy, c.closedBy]),
     ])
     return {
       today,
       report: result,
-      closings: data.registerClosings.map((c) => ({
-        shiftId: c.reconciliation.shiftId,
-        businessDay: c.businessDay,
-        openedAt: c.reconciliation.openedAt,
-        openedBy: c.openedBy,
-        closedBy: c.closedBy,
-        base: c.reconciliation.base,
-        byMethod: c.reconciliation.byMethod,
-        closed: c.reconciliation.closed,
-      })),
+      closings,
       users,
       printer: zReportPrinter(options) !== null,
-      // A PC installed from the cloud (task 1.12) has the events from this day on: before it, the
-      // report is in the owner's panel.
-      history_from: historyFrom(db, restaurantId),
+      history_from: since,
+      earlier,
     }
   })
 
