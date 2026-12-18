@@ -96,6 +96,7 @@ const NO_PERMISSION: Record<CommandKind, string> = {
   block_user: 'Tu rol no puede administrar el personal',
   unblock_user: 'Tu rol no puede administrar el personal',
   authorization_decision: 'Tu rol no puede autorizar a distancia',
+  records_changed: 'Acción desconocida',
 }
 
 export class RemoteActions {
@@ -119,7 +120,8 @@ export class RemoteActions {
   ): Promise<{ ok: true; command: RemoteCommand } | CommandRefusal> {
     const parsed = CommandBody.safeParse(body)
     const kind = parsed.success ? parsed.data.kind : ''
-    if (!parsed.success || !Object.hasOwn(COMMAND_DATA, kind))
+    // `records_changed` is the cloud's own notice to the hubs (task 1.11b), never the panel's.
+    if (!parsed.success || !Object.hasOwn(COMMAND_DATA, kind) || kind === 'records_changed')
       return { ok: false, status: 400, code: 'invalid_data', message: 'Acción desconocida' }
     const k = kind as CommandKind
     const data = COMMAND_DATA[k].safeParse(parsed.data.data)
@@ -238,8 +240,8 @@ export class RemoteActions {
       async (tx) => {
         // Only the kinds this person could send: a block's reason or an authorization's answer is
         // not for whoever cannot manage the staff or authorize.
-        const kinds = COMMAND_KINDS.filter((k) =>
-          s.user.permissions.includes(COMMAND_PERMISSION[k]),
+        const kinds = COMMAND_KINDS.filter(
+          (k) => k !== 'records_changed' && s.user.permissions.includes(COMMAND_PERMISSION[k]),
         )
         const commands =
           kinds.length === 0

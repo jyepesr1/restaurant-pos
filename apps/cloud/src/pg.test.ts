@@ -3,7 +3,7 @@ import { newId } from '@pos/core'
 import { describe, expect, it } from 'vitest'
 import { event, itemCopy } from '../../../packages/core/src/testing/factory'
 import { Cloud } from './cloud'
-import { migrate } from './migrations'
+import { CLOUD_MIGRATIONS, migrate } from './migrations'
 import { sqlFromPg } from './pg'
 
 // The `pg` connector (the one used by the Worker and the commands) over an embedded Postgres: a
@@ -26,7 +26,7 @@ describe('sqlFromPg', () => {
   it('migrates, registers a hub and saves a batch just like with PGlite directly', async () => {
     const db = new PGlite()
     const sql = sqlFromPg(clientOf(db) as never)
-    expect(await migrate(sql)).toEqual([1, 2, 3, 4, 5])
+    expect(await migrate(sql)).toEqual(CLOUD_MIGRATIONS.map((m) => m.version))
     const cloud = new Cloud(sql, () => new Date('2026-10-26T15:00:00Z'))
     const restaurant = newId()
     await cloud.createRestaurant({ id: restaurant, name: 'R' })

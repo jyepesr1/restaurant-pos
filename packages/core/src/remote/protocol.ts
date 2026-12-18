@@ -30,6 +30,9 @@ export const COMMAND_KINDS = [
   'block_user',
   'unblock_user',
   'authorization_decision',
+  // A hint, not an action (task 1.11b): the restaurant's data changed in the cloud; the hub
+  // downloads it (`GET /v1/hubs/records`). It has no result and no row in `remote_commands`.
+  'records_changed',
 ] as const
 export type CommandKind = (typeof COMMAND_KINDS)[number]
 
@@ -54,6 +57,8 @@ export const COMMAND_DATA = {
     approve: z.boolean(),
     reason: ActionReason.nullable(),
   }),
+  /** The cloud's counter after the change: the hub downloads up to it. */
+  records_changed: z.strictObject({ version: z.int().min(1) }),
 } as const satisfies Record<CommandKind, z.ZodType>
 
 export type CommandData<K extends CommandKind> = z.infer<(typeof COMMAND_DATA)[K]>
@@ -65,6 +70,8 @@ export const COMMAND_PERMISSION: Record<CommandKind, Permission> = {
   block_user: 'manage_users',
   unblock_user: 'manage_users',
   authorization_decision: 'authorize_remotely',
+  // Not checked: the hub only downloads, and what it downloads was already checked in the cloud.
+  records_changed: 'edit_catalog',
 }
 
 /** Who asked from the panel: the person of the restaurant (the hub's `users.id`). */

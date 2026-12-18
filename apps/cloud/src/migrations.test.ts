@@ -29,7 +29,7 @@ const sqlTables = async (db: ReturnType<typeof emptyDatabase>['db']) =>
 describe('apply', () => {
   it('on an empty database applies them all and leaves the registry with their fingerprints', async () => {
     const { sql, db } = emptyDatabase()
-    expect(await migrate(sql)).toEqual([1, 2, 3, 4, 5])
+    expect(await migrate(sql)).toEqual(CLOUD_MIGRATIONS.map((m) => m.version))
     const rows = (
       await db.query<{ version: number; name: string; fingerprint: string }>(
         'SELECT version, name, fingerprint FROM migrations',
@@ -45,6 +45,11 @@ describe('apply', () => {
         name: 'remote_actions',
         fingerprint: sqlFingerprint(CLOUD_MIGRATIONS[4]?.sql ?? ''),
       },
+      ...CLOUD_MIGRATIONS.slice(5).map((m) => ({
+        version: m.version,
+        name: m.name,
+        fingerprint: sqlFingerprint(m.sql),
+      })),
     ])
     expect(await sqlTables(db)).toEqual(
       expect.arrayContaining([
@@ -110,7 +115,7 @@ describe('apply', () => {
   it('if the faro_data role already exists on the server (another database), the migration neither fails nor duplicates it', async () => {
     const { sql, db } = emptyDatabase()
     await db.exec('CREATE ROLE faro_data NOLOGIN NOBYPASSRLS')
-    await expect(migrate(sql)).resolves.toEqual([1, 2, 3, 4, 5])
+    await expect(migrate(sql)).resolves.toEqual(CLOUD_MIGRATIONS.map((m) => m.version))
     expect(
       (await db.query("SELECT count(*)::int AS n FROM pg_roles WHERE rolname = 'faro_data'")).rows,
     ).toEqual([{ n: 1 }])
@@ -132,6 +137,10 @@ describe('apply', () => {
       'events',
       'panel_attempts',
       'panel_sessions',
+      'photos',
+      'record_changes',
+      'record_counters',
+      'records',
       'remote_commands',
       'remote_users',
       'restaurant_members',
@@ -168,6 +177,11 @@ describe('apply', () => {
     // The panel's actions (task 1.11d): never deleted.
     expect(src('remote_commands')).toEqual(['INSERT', 'SELECT'])
     expect(src('authorization_requests')).toEqual(['INSERT', 'SELECT'])
+    // The restaurant's data (task 1.11b): records change in place, their history is only added.
+    expect(src('records')).toEqual(['INSERT', 'SELECT'])
+    expect(src('record_changes')).toEqual(['INSERT', 'SELECT'])
+    expect(src('record_counters')).toEqual(['INSERT', 'SELECT'])
+    expect(src('photos')).toEqual(['INSERT', 'SELECT'])
     // The hubs are read by column: never the credential fingerprint.
     expect(src('hubs')).toEqual(['INSERT'])
     expect(src('migrations')).toEqual([])
@@ -217,6 +231,11 @@ describe('apply', () => {
       'panel_attempts.last_failure_at',
       'panel_sessions.last_used_at',
       'panel_sessions.revoked_at',
+      'record_counters.version',
+      'records.content',
+      'records.location_id',
+      'records.updated_at',
+      'records.version',
       'registration_codes.hub_id',
       'registration_codes.used_at',
       'remote_commands.finished_at',
@@ -290,8 +309,19 @@ describe('numbering', () => {
     expect(await sqlTables(db)).toEqual([])
   }
 
-  it('starting at 2 fails', () => untouched([{ ...m2, version: 2 }]))
-  it('skipping one (1 and 3) fails', () => untouched([m1, { ...m3 }]))
+  // A gap is allowed: branches developed at the same time take their own numbers (task 1.11b).
+  it('a gap (1 and 3) applies both, and the missing one is applied when it arrives', async () => {
+    const { sql, db } = emptyDatabase()
+    const later: CloudMigration = {
+      version: 3,
+      name: 'later',
+      sql: 'CREATE TABLE later (x integer);',
+    }
+    expect(await migrate(sql, [m1, later])).toEqual([1, 3])
+    expect(await migrate(sql, [m1, m2, later])).toEqual([2])
+    expect(await sqlTables(db)).toEqual(expect.arrayContaining(['later', 'thing']))
+    expect(await migrate(sql, [m1, m2, later])).toEqual([])
+  })
   it('repeating a version (1 and 1) fails', () => untouched([m1, { ...m2, version: 1 }]))
   it('a swapped order (2 and 1) fails', () => untouched([{ ...m2 }, m1]))
   it('starting at 0 fails', () => untouched([{ ...m1, version: 0 }]))

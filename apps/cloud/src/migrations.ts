@@ -1,3 +1,4 @@
+import { importAllCopies } from './copy-import'
 import type { Sql } from './sql'
 
 // Cloud database migrations (Postgres on Neon, ADR-016). Same as in the hub (ADR-012):
@@ -9,6 +10,11 @@ export interface CloudMigration {
   version: number
   name: string
   sql: string
+  /**
+   * Data moved after the SQL, in the same transaction and as the owner (task 1.11b: the copies
+   * become records). Not part of the fingerprint: it runs once, with the migration.
+   */
+  data?: (tx: Sql) => Promise<void>
 }
 
 const initial = `
@@ -487,12 +493,98 @@ CREATE POLICY authorization_requests_of_restaurant ON authorization_requests TO 
   WITH CHECK (restaurant_id = current_setting('faro.restaurant_id', true));
 `
 
+// The cloud owns the restaurant's data (task 1.11b, ADR-021): the menu, the configuration, the
+// staff and roles, and each location's floor plan, printers and card terminals. Each record is a
+// row of the hub's table of the same name (`content`, without its id, restaurant and version);
+// every change takes the next number of the restaurant's counter and leaves its history.
+const records = `
+CREATE TABLE record_counters (
+  restaurant_id text PRIMARY KEY REFERENCES restaurants (id),
+  version bigint NOT NULL DEFAULT 0 CHECK (version >= 0)
+);
+
+-- The location's records have it (floor plan, printers, card terminals); the restaurant's do not.
+CREATE TABLE records (
+  restaurant_id text NOT NULL REFERENCES restaurants (id),
+  entity text NOT NULL CHECK (entity IN ('restaurants', 'locations', 'zones', 'dining_tables',
+    'floor_plan_elements', 'roles', 'role_permissions', 'users', 'user_credentials', 'taxes',
+    'stations', 'categories', 'products', 'variants', 'modifier_groups',
+    'product_modifier_groups', 'modifiers', 'product_stations', 'printers', 'card_terminals')),
+  id text NOT NULL CHECK (length(id) = 26),
+  location_id text CHECK (location_id IS NULL OR length(location_id) = 26),
+  version bigint NOT NULL CHECK (version > 0),
+  content jsonb NOT NULL CHECK (jsonb_typeof(content) = 'object'),
+  updated_at timestamptz NOT NULL,
+  PRIMARY KEY (restaurant_id, entity, id)
+);
+-- What a hub downloads: everything after the last version it has.
+CREATE INDEX records_by_version ON records (restaurant_id, version);
+
+-- Each change of a record, as it was and as it ended up: who, from where and when. Only added.
+CREATE TABLE record_changes (
+  restaurant_id text NOT NULL REFERENCES restaurants (id),
+  version bigint NOT NULL CHECK (version > 0),
+  entity text NOT NULL,
+  id text NOT NULL CHECK (length(id) = 26),
+  location_id text CHECK (location_id IS NULL OR length(location_id) = 26),
+  before jsonb,
+  after jsonb NOT NULL,
+  user_id text CHECK (user_id IS NULL OR length(user_id) = 26),
+  -- panel: an edit from the panel; hub: one the register forwarded; copy: brought from a hub's copy
+  -- (the migration, or a hub from before 1.11b); system: the cloud itself.
+  origin text NOT NULL CHECK (origin IN ('panel', 'hub', 'copy', 'system')),
+  hub_id text REFERENCES hubs (id),
+  done_at timestamptz NOT NULL,
+  PRIMARY KEY (restaurant_id, version)
+);
+CREATE INDEX record_changes_of_record ON record_changes (restaurant_id, entity, id, version);
+CREATE TRIGGER record_changes_append_only BEFORE UPDATE OR DELETE ON record_changes
+  FOR EACH ROW EXECUTE FUNCTION append_only();
+
+-- The product photos (R2, docs/integraciones/cloudflare-fotos.md): the bucket is never listed;
+-- this is the manifest. The name is the content's fingerprint (the same as in the hub).
+CREATE TABLE photos (
+  restaurant_id text NOT NULL REFERENCES restaurants (id),
+  name text NOT NULL CHECK (name ~ '^[a-f0-9]{24}\\.(webp|jpg|png)$'),
+  bytes integer NOT NULL CHECK (bytes BETWEEN 1 AND 1048576),
+  etag text NOT NULL CHECK (length(etag) BETWEEN 1 AND 200),
+  uploaded_at timestamptz NOT NULL,
+  hub_id text REFERENCES hubs (id),
+  user_id text CHECK (user_id IS NULL OR length(user_id) = 26),
+  PRIMARY KEY (restaurant_id, name)
+);
+
+GRANT SELECT, INSERT, UPDATE (version) ON record_counters TO faro_data;
+GRANT SELECT, INSERT, UPDATE (location_id, version, content, updated_at) ON records TO faro_data;
+GRANT SELECT, INSERT ON record_changes TO faro_data;
+GRANT SELECT, INSERT ON photos TO faro_data;
+
+ALTER TABLE record_counters ENABLE ROW LEVEL SECURITY;
+CREATE POLICY record_counters_of_restaurant ON record_counters TO faro_data
+  USING (restaurant_id = current_setting('faro.restaurant_id', true))
+  WITH CHECK (restaurant_id = current_setting('faro.restaurant_id', true));
+ALTER TABLE records ENABLE ROW LEVEL SECURITY;
+CREATE POLICY records_of_restaurant ON records TO faro_data
+  USING (restaurant_id = current_setting('faro.restaurant_id', true))
+  WITH CHECK (restaurant_id = current_setting('faro.restaurant_id', true));
+ALTER TABLE record_changes ENABLE ROW LEVEL SECURITY;
+CREATE POLICY record_changes_of_restaurant ON record_changes TO faro_data
+  USING (restaurant_id = current_setting('faro.restaurant_id', true))
+  WITH CHECK (restaurant_id = current_setting('faro.restaurant_id', true));
+ALTER TABLE photos ENABLE ROW LEVEL SECURITY;
+CREATE POLICY photos_of_restaurant ON photos TO faro_data
+  USING (restaurant_id = current_setting('faro.restaurant_id', true))
+  WITH CHECK (restaurant_id = current_setting('faro.restaurant_id', true));
+`
+
 export const CLOUD_MIGRATIONS: readonly CloudMigration[] = [
   { version: 1, name: 'initial', sql: initial },
   { version: 2, name: 'panel', sql: panel },
   { version: 3, name: 'accounts', sql: accounts },
   { version: 4, name: 'members', sql: members },
   { version: 5, name: 'remote_actions', sql: remoteActions },
+  // 6 and 7 are other branches' (they are applied by number, whatever the order: see `migrate`).
+  { version: 8, name: 'records', sql: records, data: importAllCopies },
 ]
 
 /** 64-bit FNV-1a fingerprint of the SQL (the same idea as in `@pos/db`). */
@@ -522,16 +614,24 @@ export async function migrate(
   sql: Sql,
   migrations: readonly CloudMigration[] = CLOUD_MIGRATIONS,
 ): Promise<number[]> {
+  // Increasing numbers, without repeating one. A gap is allowed: branches developed at the same
+  // time take their own numbers (6 and 7 in one, 8 in another), and each is applied once by its
+  // number, whichever arrives first.
   migrations.forEach((m, i) => {
-    if (m.version !== i + 1)
-      throw new Error(`Migrations must be numbered 1, 2, 3…: "${m.name}" is out of order`)
+    const previous = migrations[i - 1]
+    if (
+      !Number.isSafeInteger(m.version) ||
+      m.version < 1 ||
+      (previous && m.version <= previous.version)
+    )
+      throw new Error(`Migrations must be numbered 1, 2, 3… in order: "${m.name}" is out of order`)
   })
   await sql.query(CREATE_REGISTRY)
   const appliedMigrations = await sql.query<{ version: number; name: string; fingerprint: string }>(
     'SELECT version, name, fingerprint FROM migrations ORDER BY version',
   )
   for (const row of appliedMigrations) {
-    const m = migrations[row.version - 1]
+    const m = migrations.find((x) => x.version === row.version)
     if (m && sqlFingerprint(m.sql) !== row.fingerprint)
       throw new Error(
         `Migration ${row.version} ("${row.name}") changed after it was applied. Published migrations are not edited: create a new one.`,
@@ -542,9 +642,10 @@ export async function migrate(
     const applied = await sql.transaction(async (tx) => {
       // The registry is locked: two concurrent processes do not apply the same migration.
       await tx.query('LOCK TABLE migrations IN EXCLUSIVE MODE')
-      const [row] = await tx.query<{ v: number | null }>('SELECT max(version) AS v FROM migrations')
-      if ((row?.v ?? 0) >= m.version) return false
+      const [row] = await tx.query('SELECT 1 FROM migrations WHERE version = $1', [m.version])
+      if (row) return false
       await tx.execute(m.sql)
+      if (m.data) await m.data(tx)
       await tx.query('INSERT INTO migrations (version, name, fingerprint) VALUES ($1, $2, $3)', [
         m.version,
         m.name,

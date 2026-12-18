@@ -4,6 +4,7 @@ import { SETTINGS_OPERATIONS } from './settings'
 import { STAFF_OPERATIONS } from './staff'
 
 export * from './catalog'
+export * from './content'
 export * from './entities'
 export * from './operation'
 export * from './record-set'

@@ -347,6 +347,8 @@ describe('the location copy: what is refused', () => {
     expect((await upload(hub, copyOf(hub.restaurantId, hub.hub.locationId), 'good')).status).toBe(
       204,
     )
+    // A new PC gets the location's records as a copy (task 1.11b): what it had before the refusal.
+    const before = await (await w.request('GET', '/v1/hubs/copy', undefined, hub.credential)).json()
     const huge = copyOf(hub.restaurantId, hub.hub.locationId)
     ;(huge.tables.users[0] as Record<string, unknown>).notes = 'x'.repeat(190_000)
     const many = {
@@ -356,7 +358,8 @@ describe('the location copy: what is refused', () => {
     const r = await upload(hub, many, 'huge')
     expect(r.status).toBe(413)
     const saved = await (await w.request('GET', '/v1/hubs/copy', undefined, hub.credential)).json()
-    expect(saved.fingerprint).toBe('good')
+    expect(saved.fingerprint).toBe(before.fingerprint)
+    expect(saved.content).toEqual(before.content)
   })
 
   it('a copy that changes replaces the old one, and a revoked PC cannot overwrite the new one', async () => {
@@ -382,7 +385,9 @@ describe('the location copy: what is refused', () => {
     const saved = await (
       await w.request('GET', '/v1/hubs/copy', undefined, fresh.credential)
     ).json()
-    expect(saved.content.catalog_version).toBe(3)
+    // Built from the records (task 1.11b): the revoked PC's copy did not get in.
+    expect(saved.fingerprint).toMatch(/^records-/)
+    expect(saved.content.catalog_version).not.toBe(99)
   })
 })
 

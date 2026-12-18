@@ -1,0 +1,556 @@
+import { Buffer } from 'node:buffer'
+import { randomInt, scryptSync } from 'node:crypto'
+import {
+  EditConflict,
+  EditError,
+  isPermission,
+  isRecordEntity,
+  LOCATION_ENTITIES,
+  operationNamed,
+  type Permission,
+  type RecordEntity,
+  type RecordRow,
+  RecordSet,
+  type RecordWrite,
+  type Secrets,
+  sameContent,
+  withoutSecrets,
+} from '@pos/core'
+import { inRestaurant } from './cloud'
+import { liveOrders } from './live'
+import { uploadMember } from './members'
+import { hubsOfLocation } from './reports'
+import type { Sql } from './sql'
+
+// The restaurant's data, owned by the cloud (task 1.11b, ADR-021): the menu, the configuration,
+// the staff and roles, and each location's floor plan, printers and card terminals. An edit (from
+// the panel, or from the register through its hub) runs the shared rules of `@pos/core` over the
+// records loaded from Postgres, under a lock per restaurant: one edit at a time, each change with
+// the next number of the restaurant's counter and its history. With `after` (the last version the
+// editor had), a record that changed since gives `EditConflict`: «Esto cambió, revisa antes de
+// guardar». The hubs download what changed (`pull`) and serve it to their devices offline.
+
+export interface StoredRecord {
+  entity: RecordEntity
+  id: string
+  location_id: string | null
+  version: number
+  content: RecordRow
+}
+
+/** How a change got here (`record_changes.origin`). */
+export type Origin = 'panel' | 'hub' | 'copy' | 'system'
+
+/** The PIN cost the hubs use (`PASSWORD_COST` of the hub): a PIN verifier is compared as text. */
+export const PIN_COST = 15
+
+const scryptOptions = (cost: number) => ({
+  N: 2 ** cost,
+  r: 8,
+  p: 1,
+  maxmem: Math.max(32 * 1024 * 1024, 2 * 128 * 2 ** cost * 8),
+})
+
+/** Not all the same nor consecutive (as the hub's `isTrivialPin`). */
+const trivialPin = (pin: string) => {
+  const d = [...pin].map(Number)
+  const steps = d.slice(1).map((x, i) => x - (d[i] as number))
+  return steps.every((s) => s === 0) || steps.every((s) => s === 1) || steps.every((s) => s === -1)
+}
+
+/**
+ * The credentials of the cloud's edits, in the hub's formats (`apps/hub/src/access/secrets.ts`): the
+ * PIN verifier is scrypt of `restaurant:PIN` with the restaurant's salt, so the hub finds it as
+ * its own. scrypt at cost 15 takes some tens of milliseconds of CPU, inside the Worker's limit
+ * (docs/integraciones/neon-cloudflare.md): an edit computes a few at most.
+ */
+export function cloudSecrets(
+  restaurantId: string,
+  pinSalt: string,
+  cost = PIN_COST,
+  passwordCost = PIN_COST,
+): Secrets {
+  const verifiers = new Map<string, string>()
+  return {
+    newPin() {
+      for (;;) {
+        const pin = String(randomInt(10_000)).padStart(4, '0')
+        if (!trivialPin(pin)) return pin
+      }
+    },
+    pinVerifier(pin) {
+      let v = verifiers.get(pin)
+      if (v === undefined) {
+        const key = scryptSync(
+          `${restaurantId}:${pin}`,
+          Buffer.from(pinSalt, 'base64url'),
+          32,
+          scryptOptions(cost),
+        )
+        v = ['scrypt', cost, 8, 1, pinSalt, key.toString('base64url')].join('$')
+        verifiers.set(pin, v)
+      }
+      return v
+    },
+    passwordHash(password) {
+      const salt = Buffer.from(crypto.getRandomValues(new Uint8Array(16)))
+      const key = scryptSync(password.normalize('NFC'), salt, 32, scryptOptions(passwordCost))
+      return [
+        'scrypt',
+        passwordCost,
+        8,
+        1,
+        salt.toString('base64url'),
+        key.toString('base64url'),
+      ].join('$')
+    },
+  }
+}
+
+const newPinSalt = () =>
+  Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64url')
+
+/** The records of the restaurant: all, or those of one location (with the restaurant's). */
+export async function readRecords(
+  tx: Sql,
+  restaurantId: string,
+  locationId: string | null,
+): Promise<StoredRecord[]> {
+  const rows = await tx.query<{
+    entity: string
+    id: string
+    location_id: string | null
+    version: string
+    content: RecordRow
+  }>(
+    `SELECT entity, id, location_id, version::text, content FROM records
+     WHERE restaurant_id = $1 AND ($2::text IS NULL OR location_id IS NULL OR location_id = $2)
+     ORDER BY records.version`,
+    [restaurantId, locationId],
+  )
+  return rows
+    .filter((r) => isRecordEntity(r.entity))
+    .map((r) => ({
+      entity: r.entity as RecordEntity,
+      id: r.id,
+      location_id: r.location_id,
+      version: Number(r.version),
+      content: r.content,
+    }))
+}
+
+/** The records as the editing rules see them: each row with its id and its version. */
+export function setOf(restaurantId: string, records: readonly StoredRecord[]): RecordSet {
+  const set = new RecordSet()
+  for (const r of records)
+    set.load(r.entity, {
+      ...r.content,
+      id: r.id,
+      ...(r.entity === 'user_credentials'
+        ? { user_id: r.id }
+        : { restaurant_id: restaurantId, version: r.version }),
+    })
+  return set
+}
+
+/** The restaurant's counter: the last version given. */
+export async function counterOf(tx: Sql, restaurantId: string): Promise<number> {
+  const [row] = await tx.query<{ version: string }>(
+    'SELECT version::text FROM record_counters WHERE restaurant_id = $1',
+    [restaurantId],
+  )
+  return Number(row?.version ?? 0)
+}
+
+/** Takes the restaurant's counter for this transaction: edits of one restaurant go one at a time. */
+export async function lockCounter(tx: Sql, restaurantId: string): Promise<number> {
+  await tx.query(
+    'INSERT INTO record_counters (restaurant_id) VALUES ($1) ON CONFLICT (restaurant_id) DO NOTHING',
+    [restaurantId],
+  )
+  const [row] = await tx.query<{ version: string }>(
+    'SELECT version::text FROM record_counters WHERE restaurant_id = $1 FOR UPDATE',
+    [restaurantId],
+  )
+  return Number(row?.version ?? 0)
+}
+
+/** Saves one record with the next version and its history. Returns the version. */
+export async function saveRecord(
+  tx: Sql,
+  restaurantId: string,
+  r: {
+    entity: RecordEntity
+    id: string
+    locationId: string | null
+    content: RecordRow
+    before: RecordRow | null
+    userId: string | null
+    origin: Origin
+    hubId: string | null
+    now: string
+  },
+): Promise<number> {
+  const [counter] = await tx.query<{ version: string }>(
+    `UPDATE record_counters SET version = version + 1 WHERE restaurant_id = $1
+     RETURNING version::text`,
+    [restaurantId],
+  )
+  const version = Number(counter?.version)
+  await tx.query(
+    `INSERT INTO records (restaurant_id, entity, id, location_id, version, content, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
+     ON CONFLICT (restaurant_id, entity, id) DO UPDATE
+       SET version = EXCLUDED.version, content = EXCLUDED.content, updated_at = EXCLUDED.updated_at`,
+    [restaurantId, r.entity, r.id, r.locationId, version, r.content, r.now],
+  )
+  await tx.query(
+    `INSERT INTO record_changes (restaurant_id, version, entity, id, location_id, before, after,
+                                 user_id, origin, hub_id, done_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+    [
+      restaurantId,
+      version,
+      r.entity,
+      r.id,
+      r.locationId,
+      r.before,
+      r.content,
+      r.userId,
+      r.origin,
+      r.hubId,
+      r.now,
+    ],
+  )
+  return version
+}
+
+/** The permissions of a person of the restaurant, from its records (none if archived). */
+export function permissionsIn(set: RecordSet, userId: string): Set<Permission> {
+  const user = set.get('users', userId)
+  if (!user || user.active !== 1) return new Set()
+  const role = set.get('roles', String(user.role_id))
+  if (!role || role.active !== 1) return new Set()
+  return new Set(
+    set
+      .active('role_permissions')
+      .filter((p) => p.role_id === role.id)
+      .map((p) => String(p.permission))
+      .filter(isPermission),
+  )
+}
+
+/** The tables with an open order at the location (an occupied table is not archived). */
+async function occupiedTables(tx: Sql, restaurantId: string, locationId: string) {
+  const hubIds = await hubsOfLocation(tx, restaurantId, locationId)
+  const live = await liveOrders(tx, { restaurantId, hubIds }, '2000-01-01')
+  const tables = new Set<string>()
+  for (const o of live.orders) {
+    if (o.status.tableId && !o.status.emptiedOnMove) tables.add(o.status.tableId)
+    for (const t of o.status.mergedTables) tables.add(t)
+  }
+  return tables
+}
+
+/** Whether an edit archives a table: only then are the open orders read. */
+const archivesTable = (name: string, data: unknown) =>
+  name === 'catalog.changes' &&
+  Array.isArray((data as { changes?: unknown } | null)?.changes) &&
+  (data as { changes: { entity?: unknown; data?: { active?: unknown } }[] }).changes.some(
+    (c) => c.entity === 'dining_tables' && (c.data?.active === 0 || c.data?.active === false),
+  )
+
+export type EditAnswer =
+  | { ok: true; result: unknown; version: number; records: StoredRecord[] }
+  | { ok: false; status: 400 | 403 | 404; code: string; message: string }
+  | { ok: false; status: 409; code: 'conflict'; message: string; records: StoredRecord[] }
+
+export interface EditRequest {
+  restaurantId: string
+  locationId: string
+  operation: string
+  data: unknown
+  userId: string
+  origin: 'panel' | 'hub'
+  hubId: string | null
+  /** The last version the editor had: a record changed after it is a conflict. */
+  after?: number
+}
+
+const COMMON = ['created_at', 'updated_at', 'user_id', 'device_id'] as const
+
+export class CloudRecords {
+  private readonly sql: Sql
+  private readonly clock: () => Date
+  private readonly pinCost: number
+  private readonly passwordCost: number
+
+  constructor(
+    sql: Sql,
+    clock: () => Date = () => new Date(),
+    options: { pinCost?: number; passwordCost?: number } = {},
+  ) {
+    this.sql = sql
+    this.clock = clock
+    this.pinCost = options.pinCost ?? PIN_COST
+    this.passwordCost = options.passwordCost ?? PIN_COST
+  }
+
+  /**
+   * Runs an edit and saves it, all or nothing. The person must be active in the restaurant and
+   * their role must have the operation's permission (the same rules as at the register).
+   */
+  async edit(req: EditRequest): Promise<EditAnswer> {
+    const op = operationNamed(req.operation)
+    if (!op) return { ok: false, status: 404, code: 'not_found', message: 'Esa edición no existe' }
+    const parsed = op.schema.safeParse(req.data)
+    if (!parsed.success)
+      return {
+        ok: false,
+        status: 400,
+        code: 'invalid_data',
+        message: 'Datos con formato inesperado',
+      }
+    const now = this.clock().toISOString()
+    try {
+      return await inRestaurant(this.sql, req.restaurantId, async (tx) => {
+        await lockCounter(tx, req.restaurantId)
+        const stored = await readRecords(tx, req.restaurantId, req.locationId)
+        const byKey = new Map(stored.map((r) => [`${r.entity}:${r.id}`, r]))
+        const set = setOf(req.restaurantId, stored)
+        const needs = op.permission(parsed.data)
+        if (!permissionsIn(set, req.userId).has(needs))
+          return {
+            ok: false,
+            status: 403,
+            code: 'no_permission',
+            message: 'Tu rol no permite hacer este cambio',
+          } as const
+        if (!set.get('locations', req.locationId))
+          return {
+            ok: false,
+            status: 404,
+            code: 'not_found',
+            message: 'Esa sede no existe',
+          } as const
+        const restaurant = set.get('restaurants', req.restaurantId)
+        if (!restaurant)
+          return {
+            ok: false,
+            status: 404,
+            code: 'not_found',
+            message: 'Este restaurante aún no tiene sus datos en la nube',
+          } as const
+        let pinSalt = typeof restaurant.pin_salt === 'string' ? restaurant.pin_salt : null
+        const occupied = archivesTable(req.operation, parsed.data)
+          ? await occupiedTables(tx, req.restaurantId, req.locationId)
+          : new Set<string>()
+        const secrets = cloudSecrets(
+          req.restaurantId,
+          pinSalt ?? '',
+          this.pinCost,
+          this.passwordCost,
+        )
+        const outcome = op.apply(set, parsed.data, {
+          restaurantId: req.restaurantId,
+          locationId: req.locationId,
+          now,
+          userId: req.userId,
+          occupiedTable: (id) => occupied.has(id),
+          secrets: {
+            ...secrets,
+            pinVerifier: (pin) => {
+              // A restaurant whose hub never had a PIN salt gets one with its first PIN.
+              if (pinSalt === null) {
+                pinSalt = newPinSalt()
+                set.update('restaurants', req.restaurantId, { pin_salt: pinSalt })
+              }
+              return cloudSecrets(req.restaurantId, pinSalt, this.pinCost).pinVerifier(pin)
+            },
+          },
+        })
+        const writes = set.writes()
+        if (req.after !== undefined) {
+          const stale = writes.filter((w) => {
+            if (w.created) return false
+            const r = byKey.get(`${w.entity}:${w.id}`)
+            return r !== undefined && r.version > (req.after as number)
+          })
+          if (stale.length > 0)
+            throw new ConflictWith(
+              stale.map((w) => byKey.get(`${w.entity}:${w.id}`) as StoredRecord),
+            )
+        }
+        // A new email: its Faro account, created or left to confirm (ADR-019), in this transaction.
+        const links = new Map<string, 'linked' | 'needs_confirmation'>()
+        for (const a of outcome.effects.accounts ?? []) {
+          const answer = await uploadMember(
+            tx,
+            req.restaurantId,
+            { user_id: a.userId, email: a.email, name: a.name, verifier: a.verifier },
+            now,
+          )
+          links.set(a.userId, answer.status)
+        }
+        const saved: StoredRecord[] = []
+        for (const w of writes) {
+          const previous = byKey.get(`${w.entity}:${w.id}`)
+          const content = contentAfter(w, previous, req, now, links)
+          const locationId = previous
+            ? previous.location_id
+            : LOCATION_ENTITIES.has(w.entity)
+              ? req.locationId
+              : null
+          const version = await saveRecord(tx, req.restaurantId, {
+            entity: w.entity,
+            id: w.id,
+            locationId,
+            content,
+            before: previous?.content ?? null,
+            userId: req.userId,
+            origin: req.origin,
+            hubId: req.hubId,
+            now,
+          })
+          saved.push({ entity: w.entity, id: w.id, location_id: locationId, version, content })
+        }
+        return {
+          ok: true,
+          result: outcome.result,
+          version: await counterOf(tx, req.restaurantId),
+          records: saved,
+        } as const
+      })
+    } catch (e) {
+      if (e instanceof ConflictWith)
+        return {
+          ok: false,
+          status: 409,
+          code: 'conflict',
+          message: new EditConflict().message,
+          records: e.records,
+        }
+      if (e instanceof EditError)
+        return { ok: false, status: 400, code: 'invalid_data', message: e.message }
+      throw e
+    }
+  }
+
+  /**
+   * What a hub downloads: its location's records and the restaurant's, after `after`, in order.
+   * `next` is where it goes on from (the counter, if nothing is left: the versions of other
+   * locations are skipped).
+   */
+  async pull(
+    hub: { restaurantId: string; locationId: string },
+    after: number,
+    limit = 500,
+  ): Promise<{ records: StoredRecord[]; next: number; more: boolean }> {
+    return inRestaurant(
+      this.sql,
+      hub.restaurantId,
+      async (tx) => {
+        const rows = await tx.query<{
+          entity: string
+          id: string
+          location_id: string | null
+          version: string
+          content: RecordRow
+        }>(
+          `SELECT entity, id, location_id, version::text, content FROM records
+           WHERE restaurant_id = $1 AND (location_id IS NULL OR location_id = $2) AND version > $3
+           ORDER BY records.version LIMIT $4`,
+          [hub.restaurantId, hub.locationId, after, limit + 1],
+        )
+        const more = rows.length > limit
+        const records = rows.slice(0, limit).map((r) => ({
+          entity: r.entity as RecordEntity,
+          id: r.id,
+          location_id: r.location_id,
+          version: Number(r.version),
+          content: r.content,
+        }))
+        const counter = await counterOf(tx, hub.restaurantId)
+        const next = more
+          ? (records.at(-1)?.version ?? after)
+          : Math.max(after, counter, records.at(-1)?.version ?? 0)
+        return { records, next, more }
+      },
+      { readOnly: true },
+    )
+  }
+
+  /** What the panel edits: the location's records and the restaurant's, without secrets. */
+  async forPanel(
+    restaurantId: string,
+    locationId: string,
+  ): Promise<{ version: number; records: StoredRecord[] }> {
+    return inRestaurant(
+      this.sql,
+      restaurantId,
+      async (tx) => ({
+        version: await counterOf(tx, restaurantId),
+        records: (await readRecords(tx, restaurantId, locationId)).map(panelRecord),
+      }),
+      { readOnly: true },
+    )
+  }
+}
+
+/** A record as the panel may see it. */
+export const panelRecord = (r: StoredRecord): StoredRecord => ({
+  ...r,
+  content: withoutSecrets(r.entity, r.content),
+})
+
+class ConflictWith extends Error {
+  readonly records: StoredRecord[]
+  constructor(records: StoredRecord[]) {
+    super('conflict')
+    this.records = records
+  }
+}
+
+/** The record's content after a write of the rules, with who and when. */
+function contentAfter(
+  w: RecordWrite,
+  previous: StoredRecord | undefined,
+  req: EditRequest,
+  now: string,
+  links: ReadonlyMap<string, 'linked' | 'needs_confirmation'>,
+): RecordRow {
+  const base: RecordRow = { ...(previous?.content ?? {}) }
+  for (const [k, v] of Object.entries(w.fields)) {
+    if (k === 'id' || k === 'restaurant_id' || k === 'version') continue
+    if (w.entity === 'user_credentials' && (k === 'user_id' || k === 'current')) continue
+    base[k] = v
+  }
+  if (w.entity === 'user_credentials') {
+    const link = links.get(w.id)
+    if (link) base.account_link = link
+    // An email person's password is their account's (`accounts`), never the record's.
+    if (base.email !== null && base.email !== undefined) {
+      base.password_hash = null
+      base.password_changed_at = null
+    }
+    for (const f of [
+      'must_change_password',
+      'local_override',
+      'local_override_kind',
+      'cloud_password_at',
+    ])
+      delete base[f]
+    return base
+  }
+  if (!previous) {
+    base.created_at = now
+    base.active = base.active ?? 1
+  }
+  base.updated_at = now
+  base.user_id = req.userId
+  base.device_id = null
+  for (const f of COMMON) if (base[f] === undefined) base[f] = null
+  return base
+}
+
+export { sameContent }

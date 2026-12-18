@@ -47,5 +47,10 @@
       // lives only in Hyperdrive, never in this file.
       "id": "482abd5728404ed88ce40944a75e52df"
     }
-  ]
+  ],
+  // The product photos (task 1.11b, docs/integraciones/cloudflare-fotos.md): one private bucket,
+  // never public and never listed; the Worker serves each photo to whoever has a session or a hub
+  // credential of its restaurant. Created once with `npx wrangler@4.149.0 r2 bucket create
+  // faro-photos` (docs/PUESTA_EN_MARCHA.md).
+  "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "faro-photos" }]
 }

@@ -153,16 +153,24 @@ export class Accounts {
         ? inserted
         : await tx.query<{ id: string }>('SELECT id FROM accounts WHERE email = $1', [data.email])
       if (!account) throw new Error('The account was neither created nor found')
+      // How it stood: a membership revoked, or one the register PC gave (not Faro's), did not
+      // administer the restaurant; giving it now is a new link, not «ya administraba».
+      const [before] = await tx.query<{ revoked: boolean; source: string }>(
+        `SELECT revoked_at IS NOT NULL AS revoked, source FROM account_restaurants
+         WHERE account_id = $1 AND restaurant_id = $2 FOR UPDATE`,
+        [account.id, data.restaurantId],
+      )
       // Faro's own membership: whoever it is for administers the restaurant (installs its PCs).
-      const link = await tx.query<{ revoked: boolean; inserted: boolean }>(
+      await tx.query(
         `INSERT INTO account_restaurants (account_id, restaurant_id, source, confirmed_at)
          VALUES ($1, $2, 'faro', now())
-         ON CONFLICT (account_id, restaurant_id) DO UPDATE SET revoked_at = NULL, source = 'faro'
-         RETURNING (xmax = 0) AS inserted, false AS revoked`,
+         ON CONFLICT (account_id, restaurant_id) DO UPDATE SET revoked_at = NULL, source = 'faro'`,
         [account.id, data.restaurantId],
       )
       if (inserted.length) return { status: 'created', temporaryPassword: password }
-      return { status: link[0]?.inserted ? 'linked' : 'already_linked' }
+      return {
+        status: before && !before.revoked && before.source === 'faro' ? 'already_linked' : 'linked',
+      }
     })
   }
 

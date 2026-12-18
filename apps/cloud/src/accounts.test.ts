@@ -150,6 +150,19 @@ describe('accounts created by the Faro admin', () => {
     expect(me.restaurants.map((r: { name: string }) => r.name)).toEqual(['Dos', 'Uno'])
   })
 
+  it('giving back a revoked membership is a new link, not «ya administraba» (task 1.11b)', async () => {
+    const one = newId()
+    await w.cloud.createRestaurant({ id: one, name: 'Uno' })
+    await account('socio@ejemplo.com', one)
+    await w.db.query(
+      `UPDATE account_restaurants SET revoked_at = now()
+       WHERE restaurant_id = $1 AND account_id = (SELECT id FROM accounts WHERE email = $2)`,
+      [one, 'socio@ejemplo.com'],
+    )
+    expect((await account('socio@ejemplo.com', one)).body.status).toBe('linked')
+    expect((await account('socio@ejemplo.com', one)).body.status).toBe('already_linked')
+  })
+
   it('a restaurant that does not exist, or no token, is refused', async () => {
     expect((await account('x@ejemplo.com', newId())).status).toBe(404)
     const r = await w.request('POST', '/v1/admin/accounts', {
@@ -313,7 +326,8 @@ describe("replacing a location's register PC", () => {
     expect((await next.json()).last_sequence).toBe(8)
     // The copy comes down whole.
     const copy = await (await w.request('GET', '/v1/hubs/copy', undefined, body.credential)).json()
-    expect(copy.content.catalog_version).toBe(12)
+    // Built from the records the old PC's copy became (task 1.11b).
+    expect(copy.fingerprint).toMatch(/^records-/)
     expect(copy.content.credentials[0].pin_hash).toMatch(/^scrypt\$/)
   })
 

@@ -1,4 +1,4 @@
-import { newId } from '@pos/core'
+import { COMMAND_TTL_MS, newId } from '@pos/core'
 import { z } from 'zod'
 import { Accounts, Claim, Email, type SignInResult } from './accounts'
 import { bootstrapEvents } from './bootstrap'
@@ -6,6 +6,7 @@ import {
   type AuthenticatedHub,
   Cloud,
   hubMaxOf,
+  inRestaurant,
   isValidText,
   MAX_EVENTS_PER_BATCH,
   NewRestaurant,
@@ -13,6 +14,7 @@ import {
   sha256,
 } from './cloud'
 import { MAX_COPY_BYTES, readCopy, saveCopy } from './copies'
+import { copyFromRecords, importHubCopy } from './copy-import'
 import { HUB_HEADER, type HubChannels } from './hub-channel-protocol'
 import {
   EXPIRES_HEADER,
@@ -39,6 +41,8 @@ import {
   VIEW_REPORTS,
 } from './panel'
 import { normalizeUsername } from './password'
+import { bytesOfDataUrl, MAX_PHOTO_BYTES, PHOTO_NAME, type PhotoBucket, Photos } from './photos'
+import { CloudRecords, type EditAnswer, panelRecord, type StoredRecord } from './records'
 import { RemoteActions, RequestsBody, ResultsBody } from './remote'
 import { isSnapshotKind, MAX_SNAPSHOT_BYTES, saveSnapshot } from './snapshots'
 import type { Sql } from './sql'
@@ -78,6 +82,8 @@ export interface ApiEnv {
   channels?: HubChannels
   /** Keeps a promise going after the response (the Worker's `ctx.waitUntil`). */
   waitUntil?: (promise: Promise<unknown>) => void
+  /** The R2 bucket of the product photos (`PHOTOS`, task 1.11b). Without it, no photos. */
+  photos?: PhotoBucket
 }
 
 /** A location that said nothing for longer than this is «back» on its next call (as the panel's NO_NEWS_MS). */
@@ -359,6 +365,8 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
 
     // ── The owner's panel (session cookie) ──
     if (pathname.startsWith('/v1/panel/')) return await panelRoute(req, route, environment)
+    if (req.method === 'GET' && pathname.startsWith('/v1/photos/'))
+      return await photoRoute(req, route, environment)
 
     // ── What a registered hub does ──
     const snapshotKind = /^PUT \/v1\/snapshots\/([a-z_]{1,30})$/.exec(route)?.[1]
@@ -372,6 +380,10 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
       route === 'GET /v1/hubs/channel' ||
       route === 'POST /v1/hubs/commands/results' ||
       route === 'POST /v1/hubs/authorization-requests' ||
+      route === 'GET /v1/hubs/records' ||
+      route === 'POST /v1/hubs/edits' ||
+      route === 'GET /v1/hubs/photos' ||
+      /^(GET|PUT) \/v1\/hubs\/photos\/[^/]+$/.test(route) ||
       snapshotKind
     ) {
       // The channel's upgrade says what is wrong before the credential (as the panel's live).
@@ -394,6 +406,10 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
       if (pathname.startsWith('/v1/hubs/members'))
         return await membersRoute(req, route, hub, environment)
       if (route === 'GET /v1/hubs/channel') return await channelRoute(req, hub, environment)
+      if (route === 'GET /v1/hubs/records' || route === 'POST /v1/hubs/edits')
+        return await hubRecordsRoute(req, route, hub, environment)
+      if (pathname.startsWith('/v1/hubs/photos'))
+        return await hubPhotoRoute(req, route, hub, environment)
       if (
         route === 'POST /v1/hubs/commands/results' ||
         route === 'POST /v1/hubs/authorization-requests'
@@ -430,10 +446,17 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
             'invalid_credential',
             'Este PC de caja no está registrado o fue revocado',
           )
+        // A hub from before 1.11b still edits on its own, and one that seeds an empty cloud sends
+        // it once: what it brings becomes records (task 1.11b), without undoing the cloud's edits.
+        const imported = await importHubCopy(environment.sql, hub, body, clock())
+        if (imported.changed > 0) tellHubs(environment, hub.restaurantId, imported.version, null)
         return noContent()
       }
       if (route === 'GET /v1/hubs/copy') {
-        const copy = await readCopy(environment.sql, hub)
+        // A new register PC starts from the records (task 1.11b); from the last copy only if the
+        // restaurant has none yet.
+        const copy =
+          (await copyFromRecords(environment.sql, hub)) ?? (await readCopy(environment.sql, hub))
         return copy ? json(200, copy) : error(404, 'no_copy', 'Esta sede no tiene copia en la nube')
       }
       if (route === 'GET /v1/hubs/events') {
@@ -702,6 +725,10 @@ const PANEL_ROUTES = {
   'POST /v1/panel/commands': REMOTE_ACCESS,
   'GET /v1/panel/menu': REMOTE_ACCESS,
   'GET /v1/panel/staff': MANAGE_USERS,
+  // The restaurant's data (task 1.11b): each edit asks for its own permission (`records.ts`).
+  'GET /v1/panel/records': REMOTE_ACCESS,
+  'POST /v1/panel/edits': REMOTE_ACCESS,
+  'POST /v1/panel/photos': REMOTE_ACCESS,
 } as const satisfies Record<string, string | null>
 type PanelRoute = keyof typeof PANEL_ROUTES
 
@@ -878,6 +905,12 @@ async function panelRoute(req: Request, route: string, environment: ApiEnv): Pro
   }
   if (route === 'GET /v1/panel/register') return json(200, await panel.register(session))
   if (
+    route === 'GET /v1/panel/records' ||
+    route === 'POST /v1/panel/edits' ||
+    route === 'POST /v1/panel/photos'
+  )
+    return await panelRecordsRoute(req, route, session, environment)
+  if (
     route === 'GET /v1/panel/actions' ||
     route === 'POST /v1/panel/commands' ||
     route === 'GET /v1/panel/menu' ||
@@ -1026,5 +1059,218 @@ async function liveRoute(req: Request, panel: Panel, environment: ApiEnv): Promi
   return environment.live.connect(
     roomOf(session.restaurant.id, session.locationId),
     new Request(`${url.origin}/v1/panel/live`, { method: 'GET', headers }),
+  )
+}
+
+// ── The restaurant's data, owned by the cloud (task 1.11b, ADR-021) ────────
+
+const EditBody = z.strictObject({
+  operation: z.string().min(1).max(60),
+  data: z.unknown(),
+  /** The last version the editor had (the hub's cursor, or the panel's `version`). */
+  after: z.int().min(0).optional(),
+})
+const HubEditBody = EditBody.extend({ user_id: z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/) })
+
+/** The answer of an edit as HTTP: a conflict carries the records as they are now. */
+function editResponse(
+  r: EditAnswer,
+  view: (records: StoredRecord[]) => StoredRecord[],
+  headers: Record<string, string> = {},
+): Response {
+  if (r.ok)
+    return json(200, { result: r.result, version: r.version, records: view(r.records) }, headers)
+  if (r.status === 409)
+    return json(409, { error: r.code, message: r.message, records: view(r.records) }, headers)
+  return error(r.status, r.code, r.message, headers)
+}
+
+/**
+ * Tells every location's hub that the restaurant's data changed (a `records_changed` command on
+ * its channel, ADR-020): it downloads what it is missing. Only a hint: a hub that is not connected
+ * downloads everything when it comes back (its `welcome`, and on startup).
+ */
+function tellHubs(environment: ApiEnv, restaurantId: string, version: number, by: string | null) {
+  tellChannel(environment, 'records', async (channels) => {
+    const hubs = await inRestaurant(environment.sql, restaurantId, (tx) =>
+      tx.query<{ id: string; location_id: string }>(
+        `SELECT DISTINCT ON (location_id) id, location_id FROM hubs
+         WHERE restaurant_id = $1 AND revoked_at IS NULL
+         ORDER BY location_id, created_at DESC, id DESC`,
+        [restaurantId],
+      ),
+    )
+    const now = (environment.clock ?? (() => new Date()))()
+    await Promise.all(
+      hubs.map((h) =>
+        channels.send(
+          roomOf(restaurantId, h.location_id),
+          {
+            id: newId(),
+            kind: 'records_changed',
+            data: { version },
+            // Whoever edited; for what the cloud itself brought (a copy), the restaurant's id.
+            by: { user_id: by ?? restaurantId, name: '' },
+            issued_at: now.toISOString(),
+            expires_at: new Date(now.getTime() + COMMAND_TTL_MS).toISOString(),
+          },
+          h.id,
+        ),
+      ),
+    )
+  })
+}
+
+/** The records a hub downloads, and the edits its register forwards. */
+async function hubRecordsRoute(
+  req: Request,
+  route: string,
+  hub: AuthenticatedHub,
+  environment: ApiEnv,
+): Promise<Response> {
+  const records = new CloudRecords(environment.sql, environment.clock)
+  if (route === 'GET /v1/hubs/records') {
+    const query = new URL(req.url).searchParams
+    const after = Number(query.get('after') ?? '0')
+    const limit = Number(query.get('limit') ?? '500')
+    if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(limit) || limit < 1)
+      return error(400, 'invalid_data', 'Falta desde qué versión')
+    return json(200, await records.pull(hub, after, Math.min(limit, 1000)))
+  }
+  const body = await jsonBody(req, 512 * 1024)
+  if (body === TOO_LARGE) return tooLarge()
+  const data = HubEditBody.safeParse(body)
+  if (!data.success || !isValidText(data.data))
+    return error(400, 'invalid_data', 'Edición con formato inesperado')
+  const r = await records.edit({
+    restaurantId: hub.restaurantId,
+    locationId: hub.locationId,
+    operation: data.data.operation,
+    data: data.data.data,
+    userId: data.data.user_id,
+    origin: 'hub',
+    hubId: hub.id,
+    ...(data.data.after !== undefined ? { after: data.data.after } : {}),
+  })
+  if (r.ok) tellHubs(environment, hub.restaurantId, r.version, data.data.user_id)
+  // A new email may have created an account: the hub reads the members if this changed.
+  const members = {
+    'x-faro-members': await new Members(environment.sql, environment.clock)
+      .stamp(hub.restaurantId)
+      .catch(() => ''),
+  }
+  return editResponse(r, (x) => x, members)
+}
+
+/** Which entities the panel sees: the staff only for whoever manages it. */
+const STAFF_ENTITIES = new Set(['roles', 'role_permissions', 'users', 'user_credentials'])
+
+/** What the panel edits (`GET /v1/panel/records`) and its edits (`POST /v1/panel/edits`). */
+async function panelRecordsRoute(
+  req: Request,
+  route: string,
+  session: PanelSession,
+  environment: ApiEnv,
+): Promise<Response> {
+  const records = new CloudRecords(environment.sql, environment.clock)
+  const sees = (list: StoredRecord[]) =>
+    list
+      .filter(
+        (r) => !STAFF_ENTITIES.has(r.entity) || session.user.permissions.includes(MANAGE_USERS),
+      )
+      .map(panelRecord)
+  if (route === 'GET /v1/panel/records') {
+    const r = await records.forPanel(session.restaurant.id, session.locationId)
+    return json(200, {
+      version: r.version,
+      location_id: session.locationId,
+      records: sees(r.records),
+    })
+  }
+  if (route === 'POST /v1/panel/photos') {
+    if (!session.user.permissions.includes('edit_catalog'))
+      return error(403, 'no_permission', 'Tu rol no puede cambiar la carta')
+    const body = await jsonBody(req, 2 * 1024 * 1024)
+    if (body === TOO_LARGE) return error(413, 'too_large', 'La foto pesa más de 1 MB')
+    const bytes = bytesOfDataUrl((body as { image?: unknown } | null)?.image)
+    if (!bytes) return error(400, 'invalid_data', 'La foto debe ser una imagen WebP, JPEG o PNG')
+    const r = await new Photos(environment.sql, environment.photos, environment.clock).save(
+      session.restaurant.id,
+      bytes,
+      { userId: session.user.id },
+    )
+    if (!r.ok) return error(r.status, r.status === 503 ? 'no_photos' : 'invalid_data', r.message)
+    return json(201, { photo: r.name })
+  }
+  const body = await jsonBody(req, 512 * 1024)
+  if (body === TOO_LARGE) return tooLarge()
+  const data = EditBody.safeParse(body)
+  if (!data.success || !isValidText(data.data))
+    return error(400, 'invalid_data', 'Edición con formato inesperado')
+  const r = await records.edit({
+    restaurantId: session.restaurant.id,
+    locationId: session.locationId,
+    operation: data.data.operation,
+    data: data.data.data,
+    userId: session.user.id,
+    origin: 'panel',
+    hubId: null,
+    ...(data.data.after !== undefined ? { after: data.data.after } : {}),
+  })
+  if (r.ok) tellHubs(environment, session.restaurant.id, r.version, session.user.id)
+  return editResponse(r, sees)
+}
+
+/** Reads a raw body (a photo) without going over the limit. */
+async function bytesBody(req: Request, maxBytes: number): Promise<Uint8Array | typeof TOO_LARGE> {
+  if (Number(req.headers.get('content-length') ?? 0) > maxBytes) return TOO_LARGE
+  const buffer = new Uint8Array(await req.arrayBuffer())
+  return buffer.byteLength > maxBytes ? TOO_LARGE : buffer
+}
+
+/** A hub uploads its photos (once) and downloads the ones it is missing. */
+async function hubPhotoRoute(
+  req: Request,
+  route: string,
+  hub: AuthenticatedHub,
+  environment: ApiEnv,
+): Promise<Response> {
+  const photos = new Photos(environment.sql, environment.photos, environment.clock)
+  if (route === 'GET /v1/hubs/photos')
+    return json(200, { photos: await photos.names(hub.restaurantId) })
+  const name = route.split('/').pop() ?? ''
+  if (!PHOTO_NAME.test(name)) return error(404, 'not_found', 'Esa foto no existe')
+  if (req.method === 'GET')
+    return photos.serve(hub.restaurantId, name, req.headers.get('if-none-match'))
+  const bytes = await bytesBody(req, MAX_PHOTO_BYTES)
+  if (bytes === TOO_LARGE) return error(413, 'too_large', 'La foto pesa más de 1 MB')
+  const r = await photos.save(hub.restaurantId, bytes, { hubId: hub.id }, name)
+  if (!r.ok) return error(r.status, r.status === 503 ? 'no_photos' : 'invalid_data', r.message)
+  return noContent()
+}
+
+/**
+ * `GET /v1/photos/<restaurant>/<name>`: a product photo for the panel (its session must be of that
+ * restaurant) or for a hub of it (its credential). Never listed; with its ETag and cached by the
+ * browser a year (`private`: no shared cache keeps it).
+ */
+async function photoRoute(req: Request, route: string, environment: ApiEnv): Promise<Response> {
+  const [, , , restaurantId = '', name = ''] = route.split(' ')[1]?.split('/') ?? []
+  if (!PHOTO_NAME.test(name) || !/^[0-9A-HJKMNP-TV-Z]{26}$/.test(restaurantId))
+    return error(404, 'not_found', 'Esa foto no existe')
+  const credential = bearer(req)
+  let allowed = false
+  if (credential) {
+    const hub = await new Cloud(environment.sql, environment.clock).authenticate(credential)
+    allowed = hub?.restaurantId === restaurantId
+  } else {
+    const session = await new Panel(environment.sql, environment.clock).session(cookieOf(req))
+    allowed = session?.restaurant.id === restaurantId
+  }
+  if (!allowed) return error(404, 'not_found', 'Esa foto no existe')
+  return new Photos(environment.sql, environment.photos, environment.clock).serve(
+    restaurantId,
+    name,
+    req.headers.get('if-none-match'),
   )
 }

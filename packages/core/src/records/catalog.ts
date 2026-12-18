@@ -18,6 +18,14 @@ const Id = z.string().refine(isValidId, 'Debe ser un ULID')
 const Name = z.string().trim().min(1).max(80)
 const Position = z.int().min(0).max(10_000)
 const Active = z.boolean()
+
+/** The name a photo is saved with: the first 24 hex digits of its SHA-256 and its type. */
+export const PHOTO_NAME = /^[a-f0-9]{24}\.(webp|jpg|png)$/
+
+export const PhotoChange = z.strictObject({
+  product_id: z.string().refine(isValidId, 'Debe ser un ULID'),
+  photo: z.string().regex(PHOTO_NAME).nullable(),
+})
 /** Position on the floor plan, in centimeters (a dining room up to 100 m). */
 const Coordinate = z.int().min(-10_000).max(10_000)
 const Size = z.int().min(5).max(10_000)
@@ -367,5 +375,20 @@ export const CATALOG_OPERATIONS = {
       result: applyCatalogChanges(set, data.changes, ctx),
       effects: {},
     }),
+  }),
+  /**
+   * A product's photo (task 1.3c): the name of one already saved (the hub's folder, or R2 in the
+   * cloud: the content's fingerprint), or `null` to take it away.
+   */
+  'catalog.photo': operation({
+    schema: PhotoChange,
+    permission: () => 'edit_catalog',
+    apply: (set, data) => {
+      if (!set.get('products', data.product_id)) throw new EditError('Ese producto no existe')
+      return {
+        result: { changed: set.update('products', data.product_id, { photo: data.photo }) },
+        effects: {},
+      }
+    },
   }),
 }

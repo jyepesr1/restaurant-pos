@@ -484,3 +484,30 @@ describe('RecordSet', () => {
     expect(new EditConflict('Otra cosa').message).toBe('Otra cosa')
   })
 })
+
+describe('a product photo (catalog.photo)', () => {
+  const op = CATALOG_OPERATIONS['catalog.photo']
+  const ctx = { locationId: LOCATION } as EditContext
+  const name = `${'a'.repeat(24)}.webp`
+
+  it('sets the photo by its name, takes it away, and refuses a product that does not exist', () => {
+    const { set, ids } = world()
+    expect(op.permission({ product_id: ids.product, photo: name })).toBe('edit_catalog')
+    expect(op.apply(set, { product_id: ids.product, photo: name }, ctx).result).toEqual({
+      changed: true,
+    })
+    expect(set.get('products', ids.product)?.photo).toBe(name)
+    expect(op.apply(set, { product_id: ids.product, photo: name }, ctx).result).toEqual({
+      changed: false,
+    })
+    op.apply(set, { product_id: ids.product, photo: null }, ctx)
+    expect(set.get('products', ids.product)?.photo).toBeNull()
+    expect(() => op.apply(set, { product_id: newId(), photo: null }, ctx)).toThrow(EditError)
+  })
+
+  it('accepts only a name the store could have given', () => {
+    const { ids } = world()
+    expect(op.schema.safeParse({ product_id: ids.product, photo: '../x.webp' }).success).toBe(false)
+    expect(op.schema.safeParse({ product_id: ids.product, photo: name }).success).toBe(true)
+  })
+})

@@ -171,6 +171,82 @@ const memberOf = (userId: string, a: AccountRow): CloudMember => ({
   must_change_password: a.must_change_password,
 })
 
+/**
+ * Inside a transaction: a person given an email (at the register PC, or in an edit of the cloud,
+ * task 1.11b). An email without an account gets one, with the temporary password's verifier and
+ * the obligation to change it; one that had an account is left to confirm. Repeating it (the
+ * answer was lost) gives the same.
+ */
+export async function uploadMember(
+  tx: Sql,
+  restaurantId: string,
+  data: z.infer<typeof NewMember>,
+  now: string,
+): Promise<Extract<MemberAnswer, { ok: true }>> {
+  const hub = { restaurantId }
+  // One registration at a time per email: two PCs at once do not both create the account.
+  await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`account:${data.email}`])
+  const [existing] = await tx.query<AccountRow>(
+    `SELECT id, email, password_hash, must_change_password, password_changed_at
+     FROM accounts WHERE email = $1`,
+    [data.email],
+  )
+  // Someone else of the restaurant already has that person id (another account): refused.
+  const [other] = await tx.query<{ account_id: string }>(
+    `SELECT account_id FROM account_restaurants
+     WHERE restaurant_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+    [hub.restaurantId, data.user_id],
+  )
+  if (other && other.account_id !== existing?.id) {
+    // The person changed email at the register: the old link is let go.
+    await tx.query(
+      `UPDATE account_restaurants SET revoked_at = $3
+       WHERE restaurant_id = $1 AND account_id = $2`,
+      [hub.restaurantId, other.account_id, now],
+    )
+  }
+  if (!existing) {
+    const id = newId()
+    const [account] = await tx.query<AccountRow>(
+      `INSERT INTO accounts (id, email, name, password_hash, must_change_password,
+                       created_at, password_changed_at)
+       VALUES ($1, $2, $3, $4, true, $5, $5)
+       RETURNING id, email, password_hash, must_change_password, password_changed_at`,
+      [id, data.email, data.name, data.verifier, now],
+    )
+    await tx.query(
+      `INSERT INTO account_restaurants (account_id, restaurant_id, user_id, source, confirmed_at)
+       VALUES ($1, $2, $3, 'hub', $4)`,
+      [id, hub.restaurantId, data.user_id, now],
+    )
+    return { ok: true, status: 'linked', member: memberOf(data.user_id, account as AccountRow) }
+  }
+  const [link] = await tx.query<{
+    user_id: string | null
+    confirmed_at: unknown
+    revoked_at: unknown
+  }>(
+    `SELECT user_id, confirmed_at, revoked_at FROM account_restaurants
+     WHERE account_id = $1 AND restaurant_id = $2 FOR UPDATE`,
+    [existing.id, hub.restaurantId],
+  )
+  if (link && !link.revoked_at && link.confirmed_at && link.user_id === data.user_id)
+    return { ok: true, status: 'linked', member: memberOf(data.user_id, existing) }
+  if (link)
+    await tx.query(
+      `UPDATE account_restaurants SET user_id = $3, confirmed_at = NULL, revoked_at = NULL
+       WHERE account_id = $1 AND restaurant_id = $2`,
+      [existing.id, hub.restaurantId, data.user_id],
+    )
+  else
+    await tx.query(
+      `INSERT INTO account_restaurants (account_id, restaurant_id, user_id, source)
+       VALUES ($1, $2, $3, 'hub')`,
+      [existing.id, hub.restaurantId, data.user_id],
+    )
+  return { ok: true, status: 'needs_confirmation' }
+}
+
 export class Members {
   private readonly sql: Sql
   private readonly clock: () => Date
@@ -222,69 +298,7 @@ export class Members {
    */
   async upload(hub: AuthenticatedHub, data: z.infer<typeof NewMember>): Promise<MemberAnswer> {
     const now = this.clock().toISOString()
-    return this.sql.transaction(async (tx) => {
-      // One registration at a time per email: two PCs at once do not both create the account.
-      await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`account:${data.email}`])
-      const [existing] = await tx.query<AccountRow>(
-        `SELECT id, email, password_hash, must_change_password, password_changed_at
-         FROM accounts WHERE email = $1`,
-        [data.email],
-      )
-      // Someone else of the restaurant already has that person id (another account): refused.
-      const [other] = await tx.query<{ account_id: string }>(
-        `SELECT account_id FROM account_restaurants
-         WHERE restaurant_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
-        [hub.restaurantId, data.user_id],
-      )
-      if (other && other.account_id !== existing?.id) {
-        // The person changed email at the register: the old link is let go.
-        await tx.query(
-          `UPDATE account_restaurants SET revoked_at = $3
-           WHERE restaurant_id = $1 AND account_id = $2`,
-          [hub.restaurantId, other.account_id, now],
-        )
-      }
-      if (!existing) {
-        const id = newId()
-        const [account] = await tx.query<AccountRow>(
-          `INSERT INTO accounts (id, email, name, password_hash, must_change_password,
-                                 created_at, password_changed_at)
-           VALUES ($1, $2, $3, $4, true, $5, $5)
-           RETURNING id, email, password_hash, must_change_password, password_changed_at`,
-          [id, data.email, data.name, data.verifier, now],
-        )
-        await tx.query(
-          `INSERT INTO account_restaurants (account_id, restaurant_id, user_id, source, confirmed_at)
-           VALUES ($1, $2, $3, 'hub', $4)`,
-          [id, hub.restaurantId, data.user_id, now],
-        )
-        return { ok: true, status: 'linked', member: memberOf(data.user_id, account as AccountRow) }
-      }
-      const [link] = await tx.query<{
-        user_id: string | null
-        confirmed_at: unknown
-        revoked_at: unknown
-      }>(
-        `SELECT user_id, confirmed_at, revoked_at FROM account_restaurants
-         WHERE account_id = $1 AND restaurant_id = $2 FOR UPDATE`,
-        [existing.id, hub.restaurantId],
-      )
-      if (link && !link.revoked_at && link.confirmed_at && link.user_id === data.user_id)
-        return { ok: true, status: 'linked', member: memberOf(data.user_id, existing) }
-      if (link)
-        await tx.query(
-          `UPDATE account_restaurants SET user_id = $3, confirmed_at = NULL, revoked_at = NULL
-           WHERE account_id = $1 AND restaurant_id = $2`,
-          [existing.id, hub.restaurantId, data.user_id],
-        )
-      else
-        await tx.query(
-          `INSERT INTO account_restaurants (account_id, restaurant_id, user_id, source)
-           VALUES ($1, $2, $3, 'hub')`,
-          [existing.id, hub.restaurantId, data.user_id],
-        )
-      return { ok: true, status: 'needs_confirmation' }
-    })
+    return this.sql.transaction((tx) => uploadMember(tx, hub.restaurantId, data, now))
   }
 
   /**

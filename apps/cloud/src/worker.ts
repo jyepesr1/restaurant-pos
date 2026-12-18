@@ -5,6 +5,7 @@ import type { HubChannels } from './hub-channel-protocol'
 import type { PanelLive } from './live-object'
 import type { LiveRooms } from './live-protocol'
 import { lazySql, sqlFromPg } from './pg'
+import type { PhotoBucket } from './photos'
 
 // The Durable Object classes must be exported by the Worker's main module.
 export { HubChannel } from './hub-channel'
@@ -27,6 +28,8 @@ export interface Env {
   PANEL_LIVE?: DurableObjectNamespace<PanelLive>
   /** One Durable Object per location for the cloud → hub channel (task 1.11d, ADR-020). */
   HUB_CHANNEL?: DurableObjectNamespace<HubChannel>
+  /** The product photos (R2 bucket `faro-photos`, task 1.11b); optional: without it, no photos. */
+  PHOTOS?: PhotoBucket
 }
 
 /**
@@ -75,6 +78,7 @@ export default {
         live: environment.PANEL_LIVE ? liveRooms(environment.PANEL_LIVE) : undefined,
         channels: environment.HUB_CHANNEL ? hubChannels(environment.HUB_CHANNEL) : undefined,
         waitUntil: (promise) => context.waitUntil(promise),
+        photos: environment.PHOTOS,
       })
     } finally {
       const opened = client as Client | null
