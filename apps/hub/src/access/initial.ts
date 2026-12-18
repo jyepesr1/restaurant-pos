@@ -131,7 +131,8 @@ export function ensureRoles(
         )
       roles[key] = roleId
     }
-    grantRemoteAccessOnce(db, restaurantId, roles.admin, now)
+    grantOnce(db, restaurantId, roles.admin, 'remote_access', REMOTE_ACCESS_GRANTED, now)
+    grantOnce(db, restaurantId, roles.admin, 'authorize_remotely', AUTHORIZE_REMOTELY_GRANTED, now)
     return roles
   })
 }
@@ -139,37 +140,43 @@ export function ensureRoles(
 /** Local counter (`counters`, 1 = done): the one-time grant of `remote_access` already happened. */
 export const REMOTE_ACCESS_GRANTED = 'remote_access_granted'
 
+/** Local counter: the one-time grant of `authorize_remotely` (task 1.11d) already happened. */
+export const AUTHORIZE_REMOTELY_GRANTED = 'authorize_remotely_granted'
+
 /**
- * The cloud panel (ADR-017): in a hub from before it, the Administrador role gets «Entrar desde
- * fuera del local» once. A new restaurant's role already has it (`DEFAULT_ROLES`). If the admin
- * takes it away afterwards, it is not given back: the row stays archived and the counter says the
- * grant was already made.
+ * A permission that came after the restaurant was created goes to the Administrador del sistema
+ * once: «Entrar desde fuera del local» (the cloud panel, ADR-017) and «Autorizar a distancia»
+ * (ADR-020). A new restaurant's role already has them (`DEFAULT_ROLES`). If the admin takes one
+ * away afterwards, it is not given back: the row stays archived and the counter says the grant
+ * was already made.
  */
-function grantRemoteAccessOnce(
+function grantOnce(
   db: SqliteDatabase,
   restaurantId: string,
   adminRole: string,
+  permission: string,
+  counter: string,
   now: string,
 ) {
   const done = db
     .prepare('SELECT 1 FROM counters WHERE restaurant_id = ? AND name = ?')
-    .get(restaurantId, REMOTE_ACCESS_GRANTED)
+    .get(restaurantId, counter)
   if (done) return
   const row = db
     .prepare('SELECT 1 FROM role_permissions WHERE role_id = ? AND permission = ?')
-    .get(adminRole, 'remote_access')
+    .get(adminRole, permission)
   if (!row)
     insertVersioned(
       db,
       'role_permissions',
       restaurantId,
-      { role_id: adminRole, permission: 'remote_access' },
+      { role_id: adminRole, permission },
       SYSTEM,
       now,
     )
   db.prepare('INSERT INTO counters (restaurant_id, name, value) VALUES (?, ?, 1)').run(
     restaurantId,
-    REMOTE_ACCESS_GRANTED,
+    counter,
   )
 }
 

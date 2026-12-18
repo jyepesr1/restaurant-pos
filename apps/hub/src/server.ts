@@ -9,6 +9,8 @@ import { type CatalogOptions, catalogRoutes } from './catalog'
 import { type CloudRouteOptions, cloudRoutes } from './cloud/routes'
 import { type DiagnosticsOptions, diagnosticsRoutes } from './diagnostics'
 import { type PrintingOptions, printingRoutes } from './printing/routes'
+import type { RemoteActions } from './remote/actions'
+import { remoteRoutes } from './remote/routes'
 import { reportRoutes } from './reports/routes'
 import { type SyncOptions, syncRoutes } from './sync'
 
@@ -27,6 +29,8 @@ export interface ServerOptions {
   printOptions?: PrintingOptions
   /** Without this option the register PC cannot be connected to the cloud (task 1.11). */
   cloud?: CloudRouteOptions
+  /** The owner's panel acting on the location (task 1.11d): remote authorization requests. */
+  remote?: RemoteActions
   /** Database version, to show it in the health check. */
   dbVersion?: number
   /** Where the phones open the hub (`http://<ip>:<port>`), for the register to show them. */
@@ -42,6 +46,7 @@ export function createAppServer({
   catalog,
   printOptions,
   cloud,
+  remote,
   dbVersion,
   addresses,
   logger = false,
@@ -69,6 +74,9 @@ export function createAppServer({
   }
   if (cloud) {
     app.register(cloudRoutes, cloud)
+  }
+  if (remote && access) {
+    app.register(remoteRoutes, { access, remote })
   }
 
   // An internal error is not shown to the device (it could carry SQL or PC paths): it stays in the

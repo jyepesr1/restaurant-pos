@@ -52,6 +52,9 @@ export const LOCAL_TABLES = [
   'migrations',
   'print_jobs',
   'hub_settings',
+  // The panel's actions as they reached this PC (task 1.11d): the cloud keeps its own record.
+  'remote_commands',
+  'remote_authorizations',
 ] as const
 
 export const COMMON_COLUMNS = [

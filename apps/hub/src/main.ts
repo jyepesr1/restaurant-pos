@@ -9,6 +9,7 @@ import { readSnapshots } from './cloud/snapshots'
 import { CashDrawer } from './printing/cash-drawer'
 import { PrintQueue } from './printing/queue'
 import { jobsForEvent } from './printing/tickets'
+import { RemoteActions } from './remote/actions'
 import { createAppServer } from './server'
 import { type Installed, SetupCloud } from './setup/install'
 import { createSetupServer } from './setup/server'
@@ -86,9 +87,31 @@ function prepareAll(db: SqliteDatabase) {
       restaurantId: access.restaurantId,
       onFailure: (error) => console.error('The cash drawer did not open:', error),
     })
+    // The owner's panel acting on the location (task 1.11d, ADR-020): commands through the cloud's
+    // channel and the waiters' remote authorization requests.
+    let cloud: CloudConnection | null = null
+    const catalogVersion = () =>
+      Number(
+        db
+          .prepare("SELECT value FROM counters WHERE restaurant_id = ? AND name = 'catalog'")
+          .get(access.restaurantId)?.value ?? 0,
+      )
+    const remote = new RemoteActions({
+      db,
+      restaurantId: access.restaurantId,
+      access: access.access,
+      floor: () => floor,
+      connected: () => cloud?.channelConnected() ?? false,
+      onReport: () => cloud?.reporter?.wake(),
+      onStaffChange: () => {
+        floor?.notifyCatalog(catalogVersion())
+        cloud?.checkSnapshots()
+      },
+      onFailure: (error) => console.error('A remote action failed:', error),
+    })
     // Each event the hub saves goes up to the cloud right away; without internet it waits in the
     // hub and goes up when it comes back (ADR-016).
-    const cloud = new CloudConnection({
+    cloud = new CloudConnection({
       db,
       restaurantId: access.restaurantId,
       dataDir,
@@ -100,6 +123,7 @@ function prepareAll(db: SqliteDatabase) {
       snapshots: () => readSnapshots(db, access.restaurantId),
       // The people's Faro accounts and their passwords (ADR-019).
       access: access.access,
+      remote: { actions: remote },
     })
     floor = prepareSync(
       db,
@@ -111,7 +135,7 @@ function prepareAll(db: SqliteDatabase) {
         // Inside the event's transaction; the queue starts once it has been saved.
         onSave: (event, changes) => {
           if (jobsForEvent(tickets, event, changes) > 0) setImmediate(() => queue.wake())
-          setImmediate(() => cloud.uploader.wake())
+          setImmediate(() => cloud?.uploader.wake())
           // Once saved: the drawer must not open for a payment that was not stored.
           setImmediate(() => drawer.afterSave(event))
         },
@@ -124,7 +148,7 @@ function prepareAll(db: SqliteDatabase) {
     queue.wake()
     floor.notifyCloud(cloud.status())
     cloud.uploader.wake()
-    return { ...access, floor, queue, drawer, timeZone, cloud }
+    return { ...access, floor, queue, drawer, timeZone, cloud, remote }
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
     console.error(`Could not prepare the hub's access: ${detail}`)
@@ -182,7 +206,7 @@ async function setUpFromCloud(db: SqliteDatabase, port: number): Promise<Install
 const port = readPort()
 const db = prepareDatabase()
 await setUpFromCloud(db, port)
-const { access, restaurantId, floor, queue, drawer, timeZone, cloud, admin, alerts } =
+const { access, restaurantId, floor, queue, drawer, timeZone, cloud, remote, admin, alerts } =
   prepareAll(db)
 const app = createAppServer({
   appDir,
@@ -201,6 +225,7 @@ const app = createAppServer({
     occupiedTable: (tableId) => floor.hasOpenOrder(tableId),
     photosDir: join(dataDir, 'photos'),
     members: cloud.members ?? undefined,
+    onSessionsClosed: (ids) => floor.closeSessions(ids),
   },
   printOptions: {
     db,
@@ -218,6 +243,7 @@ const app = createAppServer({
     isHubDevice: (ip) => ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1',
   },
   cloud: { access, cloud },
+  remote,
   dbVersion: currentVersion(db),
   addresses: () => phoneAddresses(port),
   logger: true,
@@ -227,6 +253,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, async () => {
     queue.stop()
     cloud.stop()
+    remote.stop()
     await app.close()
     // Together: a stuck USB print and a drawer pulse must fit in the service's stop time.
     await Promise.all([queue.ready(), drawer.idle()])

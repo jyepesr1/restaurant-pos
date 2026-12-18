@@ -1,10 +1,13 @@
+import type { RemoteCommand } from '@pos/core'
 import { newId } from '@pos/core'
 import type { SqliteDatabase } from '@pos/db'
 import { type CloudStatus, cloudReachable, fingerprint } from '@pos/sync'
 import { SqliteStore } from '@pos/sync/sqlite'
 import type { AccessService } from '../access/service'
+import { type ChannelOptions, CloudChannel } from './channel'
 import { type CloudLink, readLink, saveLink } from './link'
 import { MembersSync } from './members'
+import { RemoteReporter, type RemoteSource, type ReporterOptions } from './remote-reporter'
 import {
   readAccepted,
   type Snapshots,
@@ -63,6 +66,18 @@ export interface CloudConnectionOptions {
   access?: AccessService
   /** For the tests: the cost of the verifiers this PC computes. */
   passwordCost?: number
+  /**
+   * The owner's panel acting on the location (task 1.11d, ADR-020): the cloud's channel brings the
+   * commands and the reporter takes back their results and the remote authorization requests.
+   * Without it, the panel sees this location as having no connection.
+   */
+  remote?: {
+    actions: RemoteSource & { receive(command: RemoteCommand): boolean }
+    onChannel?: (connected: boolean) => void
+    /** For the tests. */
+    channel?: Pick<ChannelOptions, 'socket' | 'timers' | 'random'>
+    reporter?: Pick<ReporterOptions, 'timers' | 'retryDelaysMs' | 'requestTimeoutMs'>
+  }
 }
 
 /** The cloud did not answer the registration (no internet, timeout). */
@@ -89,6 +104,8 @@ export class CloudConnection {
   readonly uploader: CloudUploader
   readonly snapshots: SnapshotUploader | null
   readonly members: MembersSync | null
+  readonly channel: CloudChannel | null
+  readonly reporter: RemoteReporter | null
   private readonly o: CloudConnectionOptions
   private readonly url: string
   private readonly fetch: typeof fetch
@@ -164,6 +181,40 @@ export class CloudConnection {
     options.access?.setCloudOnline(() => cloudReachable(this.uploader.current()))
     // On startup the whole list is read once, and whatever is pending goes up.
     this.members?.check()
+    const remote = options.remote
+    const credential = () =>
+      this.uploader.current().state === 'revoked' ? null : (this.link?.credential ?? null)
+    this.reporter = remote
+      ? new RemoteReporter({
+          url: this.url,
+          credential,
+          source: remote.actions,
+          fetch: this.fetch,
+          onFailure: options.onFailure,
+          ...remote.reporter,
+        })
+      : null
+    this.channel = remote
+      ? new CloudChannel({
+          url: this.url,
+          credential,
+          onCommand: (command) => remote.actions.receive(command),
+          onState: (connected) => {
+            remote.onChannel?.(connected)
+            // Back online: whatever could not go up goes now.
+            if (connected) this.reporter?.wake()
+          },
+          onFailure: options.onFailure,
+          ...remote.channel,
+        })
+      : null
+    this.channel?.start()
+    this.reporter?.wake()
+  }
+
+  /** Whether the cloud's channel is open: the panel can act on this location now. */
+  channelConnected(): boolean {
+    return this.channel?.connected() ?? false
   }
 
   /** The menu, the staff or the configuration changed: uploads the snapshots that differ. */
@@ -178,6 +229,8 @@ export class CloudConnection {
     this.uploader.stop()
     this.snapshots?.stop()
     this.members?.stop()
+    this.channel?.stop()
+    this.reporter?.stop()
   }
 
   /** Resolves once the uploads in progress finish. */
@@ -185,6 +238,7 @@ export class CloudConnection {
     await this.uploader.idle()
     await this.snapshots?.idle()
     await this.members?.idle()
+    await this.reporter?.idle()
   }
 
   status(): CloudStatus {
@@ -276,6 +330,9 @@ export class CloudConnection {
         this.uploader.restart()
         // The new registration has none of the snapshots yet (they are kept by hub id).
         this.checkSnapshots()
+        // And opens the panel's channel with the new credential.
+        this.channel?.restart()
+        this.reporter?.wake()
         return { ok: true }
       }
       const error = String((r.data as { error?: unknown } | null)?.error ?? '')

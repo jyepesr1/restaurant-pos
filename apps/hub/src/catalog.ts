@@ -201,6 +201,8 @@ export interface CatalogOptions {
   clock?: () => string
   /** The people's Faro accounts in the cloud (ADR-019). Without it, everything stays on this PC. */
   members?: MembersCloud
+  /** Sessions were closed (blocking someone, task 1.11d): their devices leave them now. */
+  onSessionsClosed?: (sessionIds: string[]) => void
 }
 
 const EditSession = z.strictObject({

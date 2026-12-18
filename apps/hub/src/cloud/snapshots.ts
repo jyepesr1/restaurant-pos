@@ -79,13 +79,27 @@ export function retryAfterMs(value: string | null, now: number): number | null {
 export function readSnapshots(db: SqliteDatabase, restaurantId: string): Snapshots {
   // All people, archived ones and kitchen screens included: the reports show old names.
   const people = db
-    .prepare('SELECT id, name, role_id, active FROM users WHERE restaurant_id = ? ORDER BY id')
+    .prepare(
+      `SELECT id, name, role_id, active, screen, blocked_at, blocked_by, blocked_reason
+       FROM users WHERE restaurant_id = ? ORDER BY id`,
+    )
     .all(restaurantId)
     .map((f) => ({
       id: String(f.id),
       name: String(f.name),
       role_id: String(f.role_id),
       active: f.active === 1,
+      // Task 1.11d: only when they say something, so an unchanged staff uploads exactly as before.
+      ...(f.screen === 1 ? { screen: true } : {}),
+      ...(f.blocked_at === null
+        ? {}
+        : {
+            blocked: {
+              at: String(f.blocked_at),
+              by: f.blocked_by === null ? null : String(f.blocked_by),
+              reason: String(f.blocked_reason),
+            },
+          }),
     }))
   const permissionsOf = new Map<string, string[]>()
   for (const f of db
@@ -114,7 +128,7 @@ export function readSnapshots(db: SqliteDatabase, restaurantId: string): Snapsho
        FROM users u
        JOIN user_credentials c ON c.user_id = u.id AND c.current = 1
        JOIN roles r ON r.id = u.role_id AND r.active = 1
-       WHERE u.restaurant_id = ? AND u.active = 1
+       WHERE u.restaurant_id = ? AND u.active = 1 AND u.blocked_at IS NULL
          AND c.username IS NOT NULL AND c.password_hash IS NOT NULL
        ORDER BY u.id`,
     )
@@ -130,7 +144,7 @@ export function readSnapshots(db: SqliteDatabase, restaurantId: string): Snapsho
   // Active people with a Faro account (ADR-019), with the permissions of their active role.
   const members = db
     .prepare(
-      `SELECT u.id, u.name, u.role_id, r.active AS role_active, c.email
+      `SELECT u.id, u.name, u.role_id, r.active AS role_active, u.blocked_at, c.email
        FROM users u
        JOIN user_credentials c ON c.user_id = u.id AND c.current = 1
        JOIN roles r ON r.id = u.role_id
@@ -142,7 +156,11 @@ export function readSnapshots(db: SqliteDatabase, restaurantId: string): Snapsho
       user_id: String(f.id),
       email: String(f.email),
       name: String(f.name),
-      permissions: f.role_active === 1 ? (permissionsOf.get(String(f.role_id)) ?? []) : [],
+      // Blocked (task 1.11d): no permission at all, so the panel closes their session too.
+      permissions:
+        f.role_active === 1 && f.blocked_at === null
+          ? (permissionsOf.get(String(f.role_id)) ?? [])
+          : [],
     }))
   return {
     catalog: readCatalog(db, restaurantId),

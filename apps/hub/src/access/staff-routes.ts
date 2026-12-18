@@ -4,7 +4,14 @@ import { z } from 'zod'
 import type { CatalogOptions } from '../catalog'
 import type { ResetResult } from '../cloud/members'
 import { forbidden } from './service'
-import { readStaff, StaffError, saveRole, saveStaffMember } from './staff'
+import {
+  blockStaffMember,
+  readStaff,
+  StaffError,
+  saveRole,
+  saveStaffMember,
+  unblockStaffMember,
+} from './staff'
 
 // Staff and roles API (task 1.3b, ADR-019): only with an open session whose role has
 // `manage_users`. Passwords go in the body, which Fastify does not write to the log.
@@ -54,6 +61,8 @@ const Bodies = {
     person_id: Id,
     password: z.string().max(200),
   }),
+  block: z.strictObject({ ...Session, person_id: Id, reason: z.string().max(300) }),
+  unblock: z.strictObject({ ...Session, person_id: Id }),
 }
 
 export async function staffRoutes(
@@ -64,6 +73,7 @@ export async function staffRoutes(
     access,
     onChange,
     members,
+    onSessionsClosed,
     clock = () => new Date().toISOString(),
   }: CatalogOptions,
 ) {
@@ -156,6 +166,34 @@ export async function staffRoutes(
         clock(),
       )
       return { id: r.userId, pin: r.pin }
+    })
+  })
+
+  // Block and unblock a person (task 1.11d, ADR-020): their sessions close now and they do not
+  // sign in, with a PIN or with their email, until unblocked. The reason is required.
+  app.post('/api/staff/people/block', async (req, reply) => {
+    const a = admin(Bodies.block, req, reply)
+    if (!a) return reply
+    return withErrors(reply, () => {
+      const r = blockStaffMember(
+        db,
+        restaurantId,
+        a.data.person_id,
+        a.data.reason,
+        a.author,
+        clock(),
+      )
+      onSessionsClosed?.(r.sessionIds)
+      return { closed_sessions: r.sessionIds.length }
+    })
+  })
+
+  app.post('/api/staff/people/unblock', async (req, reply) => {
+    const a = admin(Bodies.unblock, req, reply)
+    if (!a) return reply
+    return withErrors(reply, () => {
+      unblockStaffMember(db, restaurantId, a.data.person_id, a.author, clock())
+      return {}
     })
   })
 

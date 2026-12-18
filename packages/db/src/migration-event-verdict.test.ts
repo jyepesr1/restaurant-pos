@@ -32,6 +32,7 @@ describe('migration 0002: the verdict of each event', () => {
       [3, 'cloud_setup'],
       [4, 'email_sign_in'],
       [5, 'local_recovery'],
+      [6, 'remote_actions'],
     ])
     expect(applyMigrations(db)).toEqual(ALL_VERSIONS)
     expect(currentVersion(db)).toBe(ALL_VERSIONS.length)

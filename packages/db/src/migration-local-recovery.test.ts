@@ -54,7 +54,7 @@ const kindOf = (db: Db, id: string) =>
 describe('migration 0005: where a temporary password of this PC came from', () => {
   it('the ones that existed have no known origin: they stay on this PC; nobody else gets one', () => {
     const { db, withOverride, without } = version4()
-    expect(applyMigrations(db)).toEqual([5])
+    expect(applyMigrations(db)).toEqual([5, 6])
     expect(kindOf(db, withOverride)).toBe('recovery')
     expect(kindOf(db, without)).toBeNull()
     expect(applyMigrations(db)).toEqual([])

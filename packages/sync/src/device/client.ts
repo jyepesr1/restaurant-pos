@@ -153,7 +153,15 @@ export class SyncClient {
   receive(message: HubMessage): Promise<void> {
     const generation = this.generation
     // A heartbeat or a pong changes nothing stored: the screen has no reason to reread.
-    const writes = !['heartbeat', 'pong', 'catalog', 'printers', 'cloud'].includes(message.type)
+    const writes = ![
+      'heartbeat',
+      'pong',
+      'catalog',
+      'printers',
+      'cloud',
+      'sessions_closed',
+      'remote_authorization',
+    ].includes(message.type)
     return this.queued(async () => {
       if (generation === this.generation) await this.processEvent(message, generation)
     }, writes).catch((error) => this.onFailure?.(error))
@@ -311,6 +319,8 @@ export class SyncClient {
       case 'catalog':
       case 'printers':
       case 'cloud':
+      case 'sessions_closed':
+      case 'remote_authorization':
         return
     }
   }

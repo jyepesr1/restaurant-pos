@@ -71,10 +71,16 @@ export type AccessCode =
   | 'invalid_data'
   /** A temporary password and the cloud answers: they can only change it. */
   | 'must_change_password'
+  /** Blocked in this restaurant (task 1.11d): they do not sign in until unblocked. */
+  | 'blocked'
+  /** A remote authorization that is no longer waiting (decided, canceled or expired). */
+  | 'not_pending'
+  /** The register PC has no connection to the cloud: a remote authorization cannot be asked. */
+  | 'offline'
 
 /** The errors that are «not allowed» (403) and not «sign in again» (401). */
 export const forbidden = (code: AccessCode) =>
-  code === 'no_permission' || code === 'must_change_password'
+  code === 'no_permission' || code === 'must_change_password' || code === 'blocked'
 
 export interface AccessError {
   ok: false
@@ -164,6 +170,11 @@ const INVALID_CREDENTIALS = 'Correo o contraseña incorrectos'
 /** Cap on the per-username wait: guessing someone's password locks nobody out longer than this. */
 const MAX_USERNAME_WAIT_MS = 10_000
 const PIN_WITHOUT_PERMISSION = 'PIN incorrecto o sin permiso para esto'
+/** Said only after the PIN or the password matched: whoever typed them is that person. */
+export const BLOCKED = 'Tu acceso está bloqueado en este restaurante. Habla con quien administra.'
+/** The technical device the owner's panel acts from (task 1.11d), kept in `hub_settings`. */
+const PANEL_DEVICE = 'panel_device_id'
+export const PANEL_DEVICE_NAME = 'Panel en la nube'
 const SESSION_WITHOUT_DEVICES = 'Solo un administrador puede aprobar equipos'
 
 const wait = (ms: number) =>
@@ -620,6 +631,7 @@ export class AccessService implements AccessControl {
           ? this.withEmail(who, data.email, data.password)
           : this.withPassword(who, data.user, data.password)
     if (!r.ok) return r
+    if (this.isBlocked(r.user.id)) return error('blocked', BLOCKED)
     const mustChangePassword = 'mustChange' in r && r.mustChange === true
     const needsConfirmation =
       'email' in data && this.accountOf(r.user.id).link === 'needs_confirmation'
@@ -702,6 +714,7 @@ export class AccessService implements AccessControl {
       WRONG_PIN,
     )
     if (!r.ok) return r
+    if (this.isBlocked(r.user.id)) return error('blocked', BLOCKED)
     const session = inTransaction(this.db, () =>
       this.openSession(connection.deviceId, r.user.id, this.clock()),
     )
@@ -877,6 +890,9 @@ export class AccessService implements AccessControl {
     const change = this.lastChangeOf(event.user_id)
     if (!this.isUserActive(event.user_id))
       return time < change ? review('user_archived') : deny('user_inactive')
+    // Blocked (task 1.11d): what they did before the block (offline) is reviewed, not lost.
+    const blockedAt = this.blockedAt(event.user_id)
+    if (blockedAt !== null) return time < blockedAt ? review('user_blocked') : deny('user_blocked')
 
     // A temporary password and the cloud answers: they can only change it. What they did is kept
     // for review, not lost (it may have been done before the internet came back).
@@ -896,7 +912,12 @@ export class AccessService implements AccessControl {
     const a = this.db
       .prepare('SELECT * FROM authorizations WHERE restaurant_id = ? AND id = ?')
       .get(this.restaurantId, event.authorization_id)
-    if (!a || !this.approvalIsValid(a, event, permission, time))
+    if (
+      !a ||
+      !(a.remote_request_id === null
+        ? this.approvalIsValid(a, event, permission, time)
+        : this.remoteApprovalIsValid(a, event, permission, time))
+    )
       return deny('invalid_authorization')
     return { ok: true, authorizedById: String(a.supervisor_id), authorizationId: String(a.id) }
   }
@@ -1361,7 +1382,7 @@ export class AccessService implements AccessControl {
         `SELECT rp.permission FROM users u
          JOIN roles r ON r.id = u.role_id AND r.active = 1
          JOIN role_permissions rp ON rp.role_id = r.id AND rp.active = 1
-         WHERE u.restaurant_id = ? AND u.id = ? AND u.active = 1
+         WHERE u.restaurant_id = ? AND u.id = ? AND u.active = 1 AND u.blocked_at IS NULL
          ORDER BY rp.permission`,
       )
       .all(this.restaurantId, userId)
@@ -1534,7 +1555,8 @@ export class AccessService implements AccessControl {
       s.device_id === connection.deviceId &&
       s.closed_at === null &&
       sameHash(String(s.secret_hash), secretHash(secret)) &&
-      this.isUserActive(String(s.user_id))
+      this.isUserActive(String(s.user_id)) &&
+      !this.isBlocked(String(s.user_id))
     if (!isValid) return error('invalid_session', 'La sesión se cerró: vuelve a entrar')
     const userId = String(s.user_id)
     if (!options.allowMustChange && this.passwordChangeRequired(userId))
@@ -1566,6 +1588,148 @@ export class AccessService implements AccessControl {
       Date.parse(this.clock()) <= issued + AUTHORIZED_DELIVERY_MS &&
       this.hasPermission(String(a.supervisor_id), permission)
     )
+  }
+
+  /**
+   * An approval the owner's panel gave (task 1.11d, ADR-020): the same binding to the event's
+   * content and session as a PIN's, but the event was built when the waiter asked (its time is
+   * the request's), the answer may come up to 5 minutes later, and whoever decided needs
+   * «Autorizar a distancia» instead of the action's own permission.
+   */
+  private remoteApprovalIsValid(
+    a: Row,
+    event: NewEvent,
+    permission: Permission,
+    time: number,
+  ): boolean {
+    const r = this.db
+      .prepare(
+        'SELECT created_at, expires_at, status FROM remote_authorizations WHERE restaurant_id = ? AND id = ?',
+      )
+      .get(this.restaurantId, String(a.remote_request_id))
+    if (r?.status !== 'approved') return false
+    const issued = Date.parse(String(a.issued_at))
+    const created = Date.parse(String(r.created_at))
+    const expires = Date.parse(String(r.expires_at))
+    return (
+      a.event_id === event.id &&
+      a.aggregate_id === event.aggregate_id &&
+      a.action === permission &&
+      a.session_id === event.session_id &&
+      a.content_hash === authorizableFingerprint(event) &&
+      a.used_at === null &&
+      a.supervisor_id !== event.user_id &&
+      time >= created - CLOCK_TOLERANCE_MS &&
+      time <= expires &&
+      issued <= expires &&
+      Date.parse(this.clock()) <= issued + AUTHORIZED_DELIVERY_MS &&
+      this.hasPermission(String(a.supervisor_id), 'authorize_remotely')
+    )
+  }
+
+  /** Whether the person is blocked in this restaurant (task 1.11d). */
+  isBlocked(userId: string): boolean {
+    return this.blockedAt(userId) !== null
+  }
+
+  /** When the person was blocked (ms), or null. */
+  private blockedAt(userId: string): number | null {
+    const f = this.db
+      .prepare('SELECT blocked_at FROM users WHERE restaurant_id = ? AND id = ?')
+      .get(this.restaurantId, userId)
+    return f?.blocked_at == null ? null : Date.parse(String(f.blocked_at))
+  }
+
+  /** The open session of that device and its person, or why not (for routes that are not events). */
+  actingUser(
+    connection: Connection,
+    data: { sessionId: string; secret: string },
+  ): { ok: true; userId: string } | AccessError {
+    return this.activeSession(connection, data.sessionId, data.secret)
+  }
+
+  /** Whether that person, active and not blocked, has the permission now. */
+  can(userId: string, permission: Permission): boolean {
+    return this.hasPermission(userId, permission)
+  }
+
+  // ── The owner's panel acting on the location (task 1.11d, ADR-020) ───
+
+  /**
+   * The technical device the panel's actions are recorded from («Panel en la nube»): created the
+   * first time, and again if someone withdrew it. It has no token: nobody signs in from it.
+   */
+  panelDevice(now: string): Connection {
+    const saved = this.db
+      .prepare('SELECT value FROM hub_settings WHERE restaurant_id = ? AND name = ?')
+      .get(this.restaurantId, PANEL_DEVICE)
+    if (saved) {
+      const d = this.db
+        .prepare(
+          'SELECT id FROM devices WHERE restaurant_id = ? AND id = ? AND active = 1 AND revoked_at IS NULL',
+        )
+        .get(this.restaurantId, String(saved.value))
+      if (d) return { deviceId: String(d.id), type: 'waiter', revokedAt: null }
+    }
+    return inTransaction(this.db, () => {
+      const deviceId = insertVersioned(
+        this.db,
+        'devices',
+        this.restaurantId,
+        {
+          location_id: this.mainLocation(),
+          name: PANEL_DEVICE_NAME,
+          type: 'waiter',
+          paired_at: now,
+          revoked_at: null,
+          revocation_sequence: null,
+        },
+        SYSTEM,
+        now,
+      )
+      this.db
+        .prepare(
+          `INSERT INTO hub_settings (restaurant_id, name, value) VALUES (?, ?, ?)
+           ON CONFLICT (restaurant_id, name) DO UPDATE SET value = excluded.value`,
+        )
+        .run(this.restaurantId, PANEL_DEVICE, deviceId)
+      return { deviceId, type: 'waiter' as const, revokedAt: null }
+    })
+  }
+
+  /**
+   * A session of a person of the panel on the panel's device, to sign the event of their action:
+   * the hub then checks it with the same rules as a device's. Closed by `closePanelSession`.
+   */
+  openPanelSession(
+    userId: string,
+    now: string,
+  ): { connection: Connection; sessionId: string; secret: string } {
+    const connection = this.panelDevice(now)
+    const session = inTransaction(this.db, () => this.openSession(connection.deviceId, userId, now))
+    return { connection, ...session }
+  }
+
+  closePanelSession(sessionId: string) {
+    this.closeSessions('id = ?', sessionId, this.clock())
+  }
+
+  /** The name of a person (archived ones too), or null. */
+  nameOf(userId: string): string | null {
+    const f = this.db
+      .prepare('SELECT name FROM users WHERE restaurant_id = ? AND id = ?')
+      .get(this.restaurantId, userId)
+    return f ? String(f.name) : null
+  }
+
+  /** Whether that person exists, is active, is not a kitchen screen and is not blocked. */
+  canAct(userId: string): boolean {
+    const f = this.db
+      .prepare(
+        'SELECT 1 FROM users WHERE restaurant_id = ? AND id = ? AND active = 1 AND screen = 0 AND blocked_at IS NULL',
+      )
+      .get(this.restaurantId, userId)
+    return f !== undefined
   }
 
   private hasPermission(userId: string, permission: Permission): boolean {

@@ -84,8 +84,8 @@ describe('conversion of the old roles', () => {
     })
     expect(row(newer.supervisor)).toEqual({ name: 'Supervisor', system: 1, active: 1 })
     // Nobody loses their role or permissions: the conversion does not rewrite permissions. The
-    // only new rows are the one-time «Entrar desde fuera del local» for the Administrador
-    // (ADR-017) and those of the new Supervisor role.
+    // only new rows are the one-time «Entrar desde fuera del local» (ADR-017) and «Autorizar a
+    // distancia» (ADR-020) for the Administrador and those of the new Supervisor role.
     const after = permissions(b.db)
     const isNew = (p: (typeof after)[number]) =>
       !before.some((q) => q.role_id === p.role_id && q.permission === p.permission)
@@ -94,8 +94,12 @@ describe('conversion of the old roles', () => {
       after
         .filter(isNew)
         .filter((p) => p.role_id !== newer.supervisor)
-        .map((p) => [p.role_id, p.permission, p.active]),
-    ).toEqual([[b.roles.Administrador, 'remote_access', 1]])
+        .map((p) => [p.role_id, p.permission, p.active])
+        .sort((x, y) => String(x[1]).localeCompare(String(y[1]))),
+    ).toEqual([
+      [b.roles.Administrador, 'authorize_remotely', 1],
+      [b.roles.Administrador, 'remote_access', 1],
+    ])
     expect(
       after
         .filter((p) => p.role_id === newer.supervisor)

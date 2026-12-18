@@ -54,6 +54,13 @@ export type HubMessage =
   | { type: 'printers'; printers: PrinterStatus[] }
   /** How the upload to the cloud is going; sent on connect and every time it changes (ADR-016). */
   | { type: 'cloud'; cloud: CloudStatus }
+  /**
+   * These sessions were closed (from the panel or the staff screen, task 1.11d): a device whose
+   * session is among them leaves it right away instead of waiting for its next request.
+   */
+  | { type: 'sessions_closed'; session_ids: string[] }
+  /** A remote authorization this device asked for changed (task 1.11d): it reads it again. */
+  | { type: 'remote_authorization'; id: string; status: string }
 
 /**
  * The hub's upload to the cloud (task 1.11):

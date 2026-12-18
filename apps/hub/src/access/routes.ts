@@ -26,6 +26,9 @@ const STATUS: Record<AccessCode, number> = {
   revoked_device: 403,
   must_change_password: 403,
   already_authorized: 409,
+  blocked: 403,
+  not_pending: 409,
+  offline: 503,
 }
 
 const Id = z.string().length(26)
@@ -67,7 +70,7 @@ const Bodies = {
   }),
 }
 
-function sendError(reply: FastifyReply, e: AccessError) {
+export function sendError(reply: FastifyReply, e: AccessError) {
   if (e.waitMs) reply.header('retry-after', Math.ceil(e.waitMs / 1000))
   return reply.code(STATUS[e.code]).send({
     error: e.code,

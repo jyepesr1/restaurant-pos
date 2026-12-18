@@ -1,4 +1,11 @@
-import { type CloudStatus, DeviceMessage, type HubMessage, type PrinterStatus } from '../protocol'
+import type { OrderEvent } from '@pos/core'
+import {
+  type CloudStatus,
+  DeviceMessage,
+  type EventResult,
+  type HubMessage,
+  type PrinterStatus,
+} from '../protocol'
 import type { Connection, HubSync } from './hub'
 
 /** Validates a device's token (task 0.7). `null` if it is not valid. */
@@ -94,6 +101,47 @@ export class FloorSync {
       if (p.connection && !p.connection.revokedAt) this.safeSend(p, { type: 'cloud', cloud })
   }
 
+  /**
+   * Events the hub itself creates for someone acting from outside the local network (the owner's
+   * panel, task 1.11d): they go through the same checks as a device's (`receiveBatch`) and every
+   * connected device sees the accepted ones.
+   */
+  submit(connection: Connection, events: readonly unknown[]): EventResult[] {
+    const { results, acceptedEvents } = this.hub.receiveBatch(connection, events)
+    this.broadcast(acceptedEvents)
+    return results
+  }
+
+  /** Sessions were closed: the devices that have one of them leave it now (task 1.11d). */
+  closeSessions(sessionIds: readonly string[]) {
+    if (sessionIds.length === 0) return
+    for (const p of this.participants)
+      if (p.connection && !p.connection.revokedAt)
+        this.safeSend(p, { type: 'sessions_closed', session_ids: [...sessionIds] })
+  }
+
+  /** A remote authorization changed: only the device that asked for it hears it. */
+  notifyAuthorization(deviceId: string, id: string, status: string) {
+    for (const p of this.participants)
+      if (p.connection?.deviceId === deviceId && !p.connection.revokedAt)
+        this.safeSend(p, { type: 'remote_authorization', id, status })
+  }
+
+  private broadcast(acceptedEvents: readonly OrderEvent[]) {
+    for (const event of acceptedEvents) {
+      for (const other of this.participants) {
+        const c = other.connection
+        if (!c || c.revokedAt || !this.hub.sees(c.type, event)) continue
+        try {
+          other.send(this.hub.fresh(event, c.deviceId))
+        } catch {
+          // A broken connection must not leave the others without the event; it will catch up.
+          this.participants.delete(other)
+        }
+      }
+    }
+  }
+
   private safeSend(participant: Participant, message: HubMessage) {
     try {
       participant.send(message)
@@ -163,17 +211,6 @@ export class FloorSync {
 
     const { results, acceptedEvents } = this.hub.receiveBatch(connection, message.events)
     participant.send({ type: 'result', batch_id: message.batch_id, results })
-    for (const event of acceptedEvents) {
-      for (const other of this.participants) {
-        const c = other.connection
-        if (!c || c.revokedAt || !this.hub.sees(c.type, event)) continue
-        try {
-          other.send(this.hub.fresh(event, c.deviceId))
-        } catch {
-          // A broken connection must not leave the others without the event; it will catch up.
-          this.participants.delete(other)
-        }
-      }
-    }
+    this.broadcast(acceptedEvents)
   }
 }

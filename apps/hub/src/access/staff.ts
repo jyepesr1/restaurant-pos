@@ -46,6 +46,8 @@ export interface StaffMember {
   mustChangePassword: boolean
   /** They have a temporary password that works only on this PC (set without internet). */
   onlyThisPc: boolean
+  /** Blocked in the restaurant (task 1.11d): who, when and why; `null` if not. */
+  blocked: { at: string; by: string | null; byName: string | null; reason: string } | null
 }
 
 export interface StaffDevice {
@@ -93,7 +95,10 @@ export function readStaff(
   const people = db
     .prepare(
       // The technical users of kitchen screens are not people (ADR-015).
-      'SELECT id, name, role_id, active FROM users WHERE restaurant_id = ? AND screen = 0 ORDER BY active DESC, name, id',
+      `SELECT u.id, u.name, u.role_id, u.active, u.blocked_at, u.blocked_by, u.blocked_reason,
+              b.name AS blocked_by_name
+       FROM users u LEFT JOIN users b ON b.id = u.blocked_by
+       WHERE u.restaurant_id = ? AND u.screen = 0 ORDER BY u.active DESC, u.name, u.id`,
     )
     .all(restaurantId)
     .map((f) => {
@@ -109,6 +114,15 @@ export function readStaff(
         account: account.link,
         mustChangePassword: account.mustChange,
         onlyThisPc: account.onlyThisPc,
+        blocked:
+          f.blocked_at === null
+            ? null
+            : {
+                at: String(f.blocked_at),
+                by: f.blocked_by === null ? null : String(f.blocked_by),
+                byName: f.blocked_by_name === null ? null : String(f.blocked_by_name),
+                reason: String(f.blocked_reason),
+              },
       }
     })
   // Devices, most recently used first: the lost one is usually one that is not in use.
@@ -410,10 +424,113 @@ export function saveStaffMember(
   })
 }
 
-function closeSessionsOf(db: SqliteDatabase, restaurantId: string, userId: string, now: string) {
-  db.prepare(
-    'UPDATE sessions SET closed_at = ? WHERE restaurant_id = ? AND user_id = ? AND closed_at IS NULL',
-  ).run(now, restaurantId, userId)
+/** Closes every open session of the person; returns their ids (to tell the devices). */
+export function closeSessionsOf(
+  db: SqliteDatabase,
+  restaurantId: string,
+  userId: string,
+  now: string,
+): string[] {
+  return db
+    .prepare(
+      'UPDATE sessions SET closed_at = ? WHERE restaurant_id = ? AND user_id = ? AND closed_at IS NULL RETURNING id',
+    )
+    .all(now, restaurantId, userId)
+    .map((f) => String(f.id))
+}
+
+// ── Blocking (task 1.11d, ADR-020) ───────────────────────────────────
+
+export const BLOCK_REASON_MAX_LENGTH = 200
+
+/** An active person of the staff (not a kitchen screen), or a `StaffError`. */
+function staffMember(db: SqliteDatabase, restaurantId: string, userId: string) {
+  const f = db
+    .prepare(
+      'SELECT id, name, active, screen, blocked_at FROM users WHERE restaurant_id = ? AND id = ?',
+    )
+    .get(restaurantId, userId)
+  if (!f || f.screen === 1) throw new StaffError('Esa persona no existe')
+  if (f.active !== 1) throw new StaffError('Esa persona está archivada')
+  return { name: String(f.name), blocked: f.blocked_at !== null }
+}
+
+/**
+ * Blocks a person in the restaurant: their sessions close now and they do not sign in, with a PIN
+ * or with their email, until unblocked. Reversible and distinct from archiving (they keep their
+ * role, PIN and account). The reason is required. Nobody blocks themselves, and someone who can
+ * manage the staff must remain. Returns the sessions closed. Blocking someone already blocked
+ * changes nothing (the first block's who, when and why stay).
+ */
+export function blockStaffMember(
+  db: SqliteDatabase,
+  restaurantId: string,
+  userId: string,
+  reason: string,
+  author: Author,
+  now: string,
+): { sessionIds: string[]; changed: boolean } {
+  const why = reason.trim()
+  if (why.length === 0 || why.length > BLOCK_REASON_MAX_LENGTH)
+    throw new StaffError(`Escribe el motivo del bloqueo (hasta ${BLOCK_REASON_MAX_LENGTH} letras)`)
+  if (userId === author.userId) throw new StaffError('No puedes bloquearte a ti mismo')
+  return inTransaction(db, () => {
+    const member = staffMember(db, restaurantId, userId)
+    if (member.blocked)
+      return { sessionIds: closeSessionsOf(db, restaurantId, userId, now), changed: false }
+    updateVersioned(
+      db,
+      'users',
+      restaurantId,
+      userId,
+      { blocked_at: now, blocked_by: author.userId, blocked_reason: why },
+      author,
+      now,
+    )
+    const sessionIds = closeSessionsOf(db, restaurantId, userId, now)
+    requireAdmin(db, restaurantId)
+    return { sessionIds, changed: true }
+  })
+}
+
+/** Unblocks a person: they can sign in again. Unblocking someone not blocked changes nothing. */
+export function unblockStaffMember(
+  db: SqliteDatabase,
+  restaurantId: string,
+  userId: string,
+  author: Author,
+  now: string,
+): { changed: boolean } {
+  return inTransaction(db, () => {
+    const member = staffMember(db, restaurantId, userId)
+    if (!member.blocked) return { changed: false }
+    updateVersioned(
+      db,
+      'users',
+      restaurantId,
+      userId,
+      { blocked_at: null, blocked_by: null, blocked_reason: null },
+      author,
+      now,
+    )
+    return { changed: true }
+  })
+}
+
+/** Closes every session of an active person of the staff (from the panel). */
+export function closeStaffSessions(
+  db: SqliteDatabase,
+  restaurantId: string,
+  userId: string,
+  author: Author,
+  now: string,
+): string[] {
+  if (userId === author.userId)
+    throw new StaffError('Para cerrar tus propias sesiones, sal desde cada equipo')
+  return inTransaction(db, () => {
+    staffMember(db, restaurantId, userId)
+    return closeSessionsOf(db, restaurantId, userId, now)
+  })
 }
 
 const PERMISSION_NAME = new Map(
@@ -458,7 +575,8 @@ export function admins(db: SqliteDatabase, restaurantId: string): string[] {
        JOIN role_permissions rp ON rp.role_id = r.id AND rp.active = 1 AND rp.permission = 'manage_users'
        JOIN user_credentials c ON c.user_id = u.id
          AND (c.email IS NOT NULL OR c.username IS NOT NULL)
-       WHERE u.restaurant_id = ? AND u.active = 1 ORDER BY u.created_at, u.id`,
+       WHERE u.restaurant_id = ? AND u.active = 1 AND u.blocked_at IS NULL
+       ORDER BY u.created_at, u.id`,
     )
     .all(restaurantId)
     .map((f) => String(f.id))

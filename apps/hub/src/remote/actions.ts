@@ -1,0 +1,605 @@
+import {
+  AUTHORIZABLE_PERMISSIONS,
+  type AuthorizationRequest,
+  type AuthorizationStatus,
+  AuthorizationSummary,
+  COMMAND_DATA,
+  COMMAND_PERMISSION,
+  type CommandData,
+  type CommandResult,
+  isPermission,
+  type NewEvent,
+  newId,
+  REMOTE_AUTHORIZATION_TTL_MS,
+  RemoteCommand,
+  signEvent,
+} from '@pos/core'
+import { inTransaction, type SqliteDatabase } from '@pos/db'
+import type { Connection, FloorSync } from '@pos/sync'
+import type { Author } from '../access/records'
+import type { AccessError, AccessService } from '../access/service'
+import {
+  blockStaffMember,
+  closeStaffSessions,
+  StaffError,
+  unblockStaffMember,
+} from '../access/staff'
+import type { RemoteSource } from '../cloud/remote-reporter'
+
+// The owner's panel acting on the location (task 1.11d, ADR-020), on the register PC:
+// - the commands that arrive through the cloud's channel (sold out, close sessions, block,
+//   unblock, answer a remote authorization). The hub decides with its own rules and permissions,
+//   as for anything a device does (ADR-017), records who, from which device and when, and reports
+//   how it ended;
+// - the waiters' remote authorization requests: the 5 actions a supervisor's PIN authorizes, asked
+//   from the device when nobody with the PIN is around. An approval from the panel becomes the
+//   same `authorizations` row a PIN gives, bound to the same event and session.
+
+/** How a rejected command is told in the panel, by its reason. */
+const REASONS: Record<string, string> = {
+  expired: 'Llegó tarde al local: vuelve a intentarlo',
+  no_permission: 'En el local tu rol no permite esto',
+  no_author: 'En el local tu usuario no está activo o está bloqueado',
+  no_user: 'Esa persona ya no está en el local',
+  no_product: 'Ese producto ya no está en la carta del local',
+  not_pending: 'Esa solicitud ya no está esperando respuesta',
+  self: 'Otra persona con el permiso debe autorizar lo que tú pediste',
+  already_authorized: 'Esa acción ya tiene una autorización',
+  event_rejected: 'El local no aceptó el cambio',
+  internal_error: 'Algo falló en la caja del local',
+}
+
+export interface RemoteActionsOptions {
+  db: SqliteDatabase
+  restaurantId: string
+  access: AccessService
+  /** The floor, to submit the panel's events and tell the devices (null while starting). */
+  floor: () => FloorSync | null
+  /** Whether the cloud's channel is open now: without it a remote authorization is not asked. */
+  connected?: () => boolean
+  /** Something changed that the cloud must hear (a result, a request): the reporter goes. */
+  onReport?: () => void
+  /** The staff changed (blocked or unblocked): the devices and the cloud's copy read it again. */
+  onStaffChange?: () => void
+  clock?: () => string
+  timers?: { set: (job: () => void, ms: number) => unknown; clear: (handle: unknown) => void }
+  onFailure?: (error: unknown) => void
+}
+
+type Rejection = { reason: string; message?: string }
+
+const rejected = (reason: string, message?: string): Rejection => ({ reason, message })
+
+export interface RemoteRequestInput {
+  sessionId: string
+  secret: string
+  action: string
+  aggregateId: string
+  eventId: string
+  fingerprint: string
+  summary: unknown
+}
+
+export interface RemoteRequestState {
+  id: string
+  status: AuthorizationStatus
+  expires_at: string
+  /** Once approved: the approval the device puts in its event (`authorization_id`). */
+  authorization_id: string | null
+  decided_by: string | null
+  reason: string | null
+}
+
+const err = (code: AccessError['code'], message: string): AccessError => ({
+  ok: false,
+  code,
+  message,
+})
+
+export class RemoteActions implements RemoteSource {
+  private readonly o: RemoteActionsOptions
+  private readonly clock: () => string
+  private readonly timers: NonNullable<RemoteActionsOptions['timers']>
+  private readonly expiries = new Map<string, unknown>()
+
+  constructor(options: RemoteActionsOptions) {
+    this.o = options
+    this.clock = options.clock ?? (() => new Date().toISOString())
+    this.timers = options.timers ?? {
+      set: (job, ms) => {
+        const t = setTimeout(job, ms)
+        t.unref?.()
+        return t
+      },
+      clear: (handle) => clearTimeout(handle as NodeJS.Timeout),
+    }
+  }
+
+  private get db() {
+    return this.o.db
+  }
+
+  private get restaurantId() {
+    return this.o.restaurantId
+  }
+
+  // ── Commands from the panel ──────────────────────────────────────────
+
+  /**
+   * A command arrived through the channel: it is stored once (a resent one changes nothing) and
+   * applied. Returns true once stored, so the channel acknowledges it.
+   */
+  receive(raw: RemoteCommand): boolean {
+    const parsed = RemoteCommand.safeParse(raw)
+    if (!parsed.success) return true
+    const c = parsed.data as RemoteCommand
+    const inserted = this.db
+      .prepare(
+        `INSERT INTO remote_commands (id, restaurant_id, kind, data, requested_by, requested_by_name,
+           issued_at, expires_at, received_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+      )
+      .run(
+        c.id,
+        this.restaurantId,
+        c.kind,
+        JSON.stringify(c.data),
+        c.by.user_id,
+        c.by.name,
+        c.issued_at,
+        c.expires_at,
+        this.clock(),
+      )
+    if (Number(inserted.changes) === 0) return true
+    let outcome: Rejection | { message: string } | null
+    try {
+      outcome = this.apply(c)
+    } catch (error) {
+      this.o.onFailure?.(error)
+      outcome = rejected('internal_error')
+    }
+    const now = this.clock()
+    const isRejection = outcome !== null && 'reason' in outcome
+    this.db
+      .prepare(
+        `UPDATE remote_commands SET status = ?, reason = ?, message = ?, finished_at = ?
+         WHERE restaurant_id = ? AND id = ?`,
+      )
+      .run(
+        isRejection ? 'rejected' : 'applied',
+        isRejection ? (outcome as Rejection).reason : null,
+        isRejection
+          ? ((outcome as Rejection).message ?? REASONS[(outcome as Rejection).reason] ?? null)
+          : ((outcome as { message: string } | null)?.message ?? null),
+        now,
+        this.restaurantId,
+        c.id,
+      )
+    this.o.onReport?.()
+    return true
+  }
+
+  /** Applies the command; a rejection says why. `null` or a message: applied. */
+  private apply(c: RemoteCommand): Rejection | { message: string } | null {
+    const now = this.clock()
+    if (!(Date.parse(c.expires_at) > Date.parse(now))) return rejected('expired')
+    const author = c.by.user_id
+    if (!this.o.access.canAct(author)) return rejected('no_author')
+    if (!this.o.access.can(author, COMMAND_PERMISSION[c.kind])) return rejected('no_permission')
+    const data = COMMAND_DATA[c.kind].parse(c.data)
+    const by: Author = { userId: author, deviceId: this.o.access.panelDevice(now).deviceId }
+    try {
+      switch (c.kind) {
+        case 'product_availability':
+          return this.availability(author, data as CommandData<'product_availability'>, now)
+        case 'close_sessions': {
+          const d = data as CommandData<'close_sessions'>
+          const ids = closeStaffSessions(this.db, this.restaurantId, d.user_id, by, now)
+          this.o.floor()?.closeSessions(ids)
+          return {
+            message:
+              ids.length === 0
+                ? 'No tenía sesiones abiertas'
+                : ids.length === 1
+                  ? 'Se cerró 1 sesión'
+                  : `Se cerraron ${ids.length} sesiones`,
+          }
+        }
+        case 'block_user': {
+          const d = data as CommandData<'block_user'>
+          const r = blockStaffMember(this.db, this.restaurantId, d.user_id, d.reason, by, now)
+          this.o.floor()?.closeSessions(r.sessionIds)
+          if (r.changed) this.o.onStaffChange?.()
+          return { message: r.changed ? 'Bloqueada' : 'Ya estaba bloqueada' }
+        }
+        case 'unblock_user': {
+          const d = data as CommandData<'unblock_user'>
+          const r = unblockStaffMember(this.db, this.restaurantId, d.user_id, by, now)
+          if (r.changed) this.o.onStaffChange?.()
+          return { message: r.changed ? 'Desbloqueada' : 'No estaba bloqueada' }
+        }
+        case 'authorization_decision':
+          return this.decide(author, c.by.name, data as CommandData<'authorization_decision'>)
+      }
+    } catch (e) {
+      if (e instanceof StaffError) {
+        const gone =
+          e.message === 'Esa persona no existe' || e.message === 'Esa persona está archivada'
+        return rejected(gone ? 'no_user' : 'invalid', e.message)
+      }
+      throw e
+    }
+    return null
+  }
+
+  /**
+   * Sold out or available again: the event is signed in a session of that person on the panel's
+   * device and goes through the same checks as one from a phone (`receiveBatch`).
+   */
+  private availability(
+    userId: string,
+    d: CommandData<'product_availability'>,
+    now: string,
+  ): Rejection | { message: string } {
+    const product = this.db
+      .prepare('SELECT 1 FROM products WHERE restaurant_id = ? AND id = ? AND active = 1')
+      .get(this.restaurantId, d.product_id)
+    const variant =
+      d.variant_id === null
+        ? true
+        : this.db
+            .prepare(
+              'SELECT 1 FROM variants WHERE restaurant_id = ? AND id = ? AND product_id = ? AND active = 1',
+            )
+            .get(this.restaurantId, d.variant_id, d.product_id)
+    if (!product || !variant) return rejected('no_product')
+    const floor = this.o.floor()
+    if (!floor) return rejected('internal_error')
+    const session = this.o.access.openPanelSession(userId, now)
+    try {
+      const max = this.db
+        .prepare('SELECT coalesce(max(sequence), 0) AS m FROM events WHERE restaurant_id = ?')
+        .get(this.restaurantId)
+      const event = {
+        id: newId(),
+        schema_version: 1,
+        type: d.sold_out ? 'ProductSoldOut' : 'ProductAvailable',
+        aggregate_type: 'product',
+        aggregate_id: d.product_id,
+        related: [],
+        session_id: session.sessionId,
+        user_id: userId,
+        device_id: session.connection.deviceId,
+        authorization_id: null,
+        reason: null,
+        device_time: now,
+        hub_estimated_time: now,
+        base_sequence: Number(max?.m ?? 0),
+        data: { product_id: d.product_id, variant_id: d.variant_id },
+      } as NewEvent
+      const signed = { ...event, signature: signEvent(event, session.secret) }
+      const [result] = floor.submit(session.connection, [signed])
+      if (result?.status !== 'confirmed')
+        return rejected(
+          'event_rejected',
+          result?.status === 'rejected'
+            ? `El local no aceptó el cambio (${result.reason})`
+            : undefined,
+        )
+      return { message: d.sold_out ? 'Agotado' : 'Disponible otra vez' }
+    } finally {
+      this.o.access.closePanelSession(session.sessionId)
+    }
+  }
+
+  unreportedResults(): CommandResult[] {
+    return this.db
+      .prepare(
+        `SELECT id, status, reason, message FROM remote_commands
+         WHERE restaurant_id = ? AND status <> 'received' AND reported_at IS NULL
+         ORDER BY received_at, id LIMIT 500`,
+      )
+      .all(this.restaurantId)
+      .map((r) => ({
+        id: String(r.id),
+        status: String(r.status) as 'applied' | 'rejected',
+        reason: r.reason === null ? null : String(r.reason).slice(0, 60),
+        message: r.message === null ? null : String(r.message).slice(0, 300),
+      }))
+  }
+
+  markResultsReported(ids: readonly string[]) {
+    const now = this.clock()
+    const mark = this.db.prepare(
+      'UPDATE remote_commands SET reported_at = ? WHERE restaurant_id = ? AND id = ?',
+    )
+    inTransaction(this.db, () => {
+      for (const id of ids) mark.run(now, this.restaurantId, id)
+    })
+  }
+
+  // ── Remote authorization (the device asks) ───────────────────────────
+
+  /**
+   * The waiter asks for a remote authorization of an authorizable action, for the exact event
+   * (its `fingerprint`), from their open session. Without the cloud's channel it is not asked (the
+   * device says to ask for the PIN). Asking again for the same event gives the same request.
+   */
+  request(
+    connection: Connection,
+    data: RemoteRequestInput,
+  ): { ok: true; state: RemoteRequestState } | AccessError {
+    const session = this.o.access.actingUser(connection, data)
+    if (!session.ok) return session
+    if (!isPermission(data.action) || !AUTHORIZABLE_PERMISSIONS.has(data.action))
+      return err('invalid_data', 'Esa acción no se autoriza a distancia')
+    if (!/^[0-9a-f]{64}$/.test(data.fingerprint))
+      return err('invalid_data', 'Falta la huella del evento')
+    const summary = AuthorizationSummary.safeParse(data.summary)
+    if (!summary.success) return err('invalid_data', 'Datos con formato inesperado')
+    this.expire()
+    const existing = this.db
+      .prepare(
+        `SELECT * FROM remote_authorizations WHERE restaurant_id = ? AND event_id = ?
+           AND session_id = ? AND status IN ('pending', 'approved')
+         ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get(this.restaurantId, data.eventId, data.sessionId)
+    if (existing && existing.content_hash === data.fingerprint)
+      return { ok: true, state: this.stateOf(existing) }
+    const authorized = this.db
+      .prepare('SELECT 1 FROM authorizations WHERE restaurant_id = ? AND event_id = ?')
+      .get(this.restaurantId, data.eventId)
+    if (authorized) return err('already_authorized', 'Esa acción ya tiene una autorización')
+    if (!(this.o.connected?.() ?? false))
+      return err('offline', 'La caja no tiene conexión con la nube: pide el PIN de un supervisor')
+    const now = this.clock()
+    const id = newId()
+    const expiresAt = new Date(Date.parse(now) + REMOTE_AUTHORIZATION_TTL_MS).toISOString()
+    this.db
+      .prepare(
+        `INSERT INTO remote_authorizations (id, restaurant_id, session_id, requested_by, device_id,
+           action, aggregate_id, event_id, content_hash, summary, created_at, expires_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        this.restaurantId,
+        data.sessionId,
+        session.userId,
+        connection.deviceId,
+        data.action,
+        data.aggregateId,
+        data.eventId,
+        data.fingerprint,
+        JSON.stringify(summary.data),
+        now,
+        expiresAt,
+        now,
+      )
+    // When it expires the device and the cloud hear it, even if nobody asks.
+    this.expiries.set(
+      id,
+      this.timers.set(() => {
+        this.expiries.delete(id)
+        this.expire()
+      }, REMOTE_AUTHORIZATION_TTL_MS + 1000),
+    )
+    this.o.onReport?.()
+    return { ok: true, state: this.stateOf(this.row(id)) }
+  }
+
+  /** The request as the device that asked sees it (only from its session). */
+  state(
+    connection: Connection,
+    data: { sessionId: string; secret: string; id: string },
+  ): { ok: true; state: RemoteRequestState } | AccessError {
+    const session = this.o.access.actingUser(connection, data)
+    if (!session.ok) return session
+    this.expire()
+    const r = this.row(data.id)
+    if (!r || r.session_id !== data.sessionId) return err('invalid_data', 'Esa solicitud no existe')
+    return { ok: true, state: this.stateOf(r) }
+  }
+
+  /** The waiter cancels it before the answer (only one still waiting). */
+  cancel(
+    connection: Connection,
+    data: { sessionId: string; secret: string; id: string },
+  ): { ok: true; state: RemoteRequestState } | AccessError {
+    const session = this.o.access.actingUser(connection, data)
+    if (!session.ok) return session
+    this.expire()
+    const r = this.row(data.id)
+    if (!r || r.session_id !== data.sessionId) return err('invalid_data', 'Esa solicitud no existe')
+    if (r.status !== 'pending') return { ok: true, state: this.stateOf(r) }
+    const now = this.clock()
+    this.db
+      .prepare(
+        `UPDATE remote_authorizations SET status = 'canceled', updated_at = ?, reported_at = NULL
+         WHERE restaurant_id = ? AND id = ? AND status = 'pending'`,
+      )
+      .run(now, this.restaurantId, data.id)
+    this.clearExpiry(data.id)
+    this.o.onReport?.()
+    return { ok: true, state: this.stateOf(this.row(data.id)) }
+  }
+
+  /**
+   * The panel's answer. Whoever decides needs «Autorizar a distancia», must be active and not
+   * blocked, and is not whoever asked. Approving issues the same single-use approval a PIN gives,
+   * bound to the event's content and the waiter's session, and names the request.
+   */
+  private decide(
+    deciderId: string,
+    deciderName: string,
+    d: CommandData<'authorization_decision'>,
+  ): Rejection | { message: string } {
+    this.expire()
+    const now = this.clock()
+    return inTransaction(this.db, () => {
+      const r = this.row(d.request_id)
+      if (!r) return rejected('not_pending', 'Esa solicitud no existe en el local')
+      if (r.status !== 'pending')
+        return rejected(
+          'not_pending',
+          r.status === 'canceled'
+            ? 'El mesero ya la canceló'
+            : r.status === 'expired'
+              ? 'Ya venció'
+              : 'Ya tenía respuesta',
+        )
+      if (r.requested_by === deciderId) return rejected('self')
+      const name = (this.o.access.nameOf(deciderId) ?? deciderName).slice(0, 120)
+      let authorizationId: string | null = null
+      if (d.approve) {
+        const already = this.db
+          .prepare('SELECT 1 FROM authorizations WHERE restaurant_id = ? AND event_id = ?')
+          .get(this.restaurantId, String(r.event_id))
+        if (already) return rejected('already_authorized')
+        authorizationId = newId()
+        this.db
+          .prepare(
+            `INSERT INTO authorizations (id, restaurant_id, supervisor_id, action, aggregate_id,
+               event_id, issued_at, content_hash, session_id, remote_request_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            authorizationId,
+            this.restaurantId,
+            deciderId,
+            String(r.action),
+            String(r.aggregate_id),
+            String(r.event_id),
+            now,
+            String(r.content_hash),
+            String(r.session_id),
+            String(r.id),
+          )
+      }
+      this.db
+        .prepare(
+          `UPDATE remote_authorizations SET status = ?, decided_by = ?, decided_by_name = ?,
+             decided_at = ?, reason = ?, authorization_id = ?, updated_at = ?, reported_at = NULL
+           WHERE restaurant_id = ? AND id = ?`,
+        )
+        .run(
+          d.approve ? 'approved' : 'rejected',
+          deciderId,
+          name,
+          now,
+          d.approve ? null : d.reason,
+          authorizationId,
+          now,
+          this.restaurantId,
+          String(r.id),
+        )
+      this.clearExpiry(String(r.id))
+      this.o
+        .floor()
+        ?.notifyAuthorization(
+          String(r.device_id),
+          String(r.id),
+          d.approve ? 'approved' : 'rejected',
+        )
+      return { message: d.approve ? 'Autorizada' : 'Rechazada' }
+    })
+  }
+
+  /** The requests whose 5 minutes passed are expired now; the device and the cloud hear it. */
+  expire() {
+    const now = this.clock()
+    const gone = this.db
+      .prepare(
+        `UPDATE remote_authorizations SET status = 'expired', updated_at = ?, reported_at = NULL
+         WHERE restaurant_id = ? AND status = 'pending' AND expires_at <= ?
+         RETURNING id, device_id`,
+      )
+      .all(now, this.restaurantId, now)
+    for (const g of gone) {
+      this.clearExpiry(String(g.id))
+      this.o.floor()?.notifyAuthorization(String(g.device_id), String(g.id), 'expired')
+    }
+    if (gone.length > 0) this.o.onReport?.()
+  }
+
+  unreportedRequests(): { request: AuthorizationRequest; updatedAt: string }[] {
+    this.expire()
+    return this.db
+      .prepare(
+        `SELECT a.*, u.name AS requested_by_name, d.name AS device_name
+         FROM remote_authorizations a
+         LEFT JOIN users u ON u.id = a.requested_by
+         LEFT JOIN devices d ON d.id = a.device_id
+         WHERE a.restaurant_id = ? AND a.reported_at IS NULL
+         ORDER BY a.created_at, a.id LIMIT 500`,
+      )
+      .all(this.restaurantId)
+      .map((r) => ({
+        updatedAt: String(r.updated_at),
+        request: {
+          id: String(r.id),
+          action: String(r.action),
+          aggregate_id: String(r.aggregate_id),
+          summary: AuthorizationSummary.parse(JSON.parse(String(r.summary))),
+          requested_by: {
+            user_id: String(r.requested_by),
+            name: String(r.requested_by_name ?? '').slice(0, 120),
+          },
+          device_name: String(r.device_name ?? '').slice(0, 80),
+          created_at: String(r.created_at),
+          expires_at: String(r.expires_at),
+          status: String(r.status) as AuthorizationStatus,
+          decided_by:
+            r.decided_by === null
+              ? null
+              : {
+                  user_id: String(r.decided_by),
+                  name: String(r.decided_by_name ?? '').slice(0, 120),
+                },
+          decided_at: r.decided_at === null ? null : String(r.decided_at),
+          reason: r.reason === null ? null : String(r.reason).slice(0, 200),
+        },
+      }))
+  }
+
+  markRequestsReported(items: readonly { id: string; updatedAt: string }[]) {
+    const now = this.clock()
+    const mark = this.db.prepare(
+      'UPDATE remote_authorizations SET reported_at = ? WHERE restaurant_id = ? AND id = ? AND updated_at = ?',
+    )
+    inTransaction(this.db, () => {
+      for (const i of items) mark.run(now, this.restaurantId, i.id, i.updatedAt)
+    })
+  }
+
+  /** Stops the expiry timers (closing the hub). */
+  stop() {
+    for (const t of this.expiries.values()) this.timers.clear(t)
+    this.expiries.clear()
+  }
+
+  private clearExpiry(id: string) {
+    const t = this.expiries.get(id)
+    if (t !== undefined) this.timers.clear(t)
+    this.expiries.delete(id)
+  }
+
+  private row(id: string) {
+    return this.db
+      .prepare('SELECT * FROM remote_authorizations WHERE restaurant_id = ? AND id = ?')
+      .get(this.restaurantId, id)
+  }
+
+  private stateOf(r: Record<string, unknown> | undefined): RemoteRequestState {
+    if (!r) throw new Error('Missing remote authorization')
+    return {
+      id: String(r.id),
+      status: String(r.status) as AuthorizationStatus,
+      expires_at: String(r.expires_at),
+      authorization_id: r.authorization_id === null ? null : String(r.authorization_id),
+      decided_by: r.decided_by_name === null ? null : String(r.decided_by_name),
+      reason: r.reason === null ? null : String(r.reason),
+    }
+  }
+}

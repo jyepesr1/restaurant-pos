@@ -1146,7 +1146,7 @@ describe('review of 1.15, third pass (Codex)', () => {
     ).run(faro.verifier, passwordHash('recuperacion-v4-1', 1), id)
 
     // The update, and the first start with internet.
-    expect(applyMigrations(db)).toEqual([5])
+    expect(applyMigrations(db)).toEqual([5, 6])
     const sync = new MembersSync({
       url: 'https://cloud.test',
       db,
