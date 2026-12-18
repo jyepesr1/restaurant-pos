@@ -6,12 +6,13 @@ import { SOFT_TONES } from '../ui/Label'
 import { useNow } from '../ui/now'
 import { Group, Option } from '../ui/Options'
 import { navigate } from '../ui/route'
-import { useTheme } from '../ui/theme'
+import { ThemeButton } from '../ui/ThemeChoice'
 import { useNotify } from '../ui/toasts'
 import { floor, useFloor, useLocalView } from './context'
 import type { PendingJob } from './engine'
 import { FloorFrame } from './FloorFrame'
 import { DELAYS, KitchenCard, ticketTarget } from './KitchenCard'
+import { ScreenSettingsPanel, SoldOutPanel } from './KitchenScreenTools'
 import { Confirm } from './Staff'
 import { type Delay, delay, type KitchenTicket, timersOf } from './tickets'
 
@@ -35,8 +36,8 @@ export function OrdersInKitchen() {
 
 /** The kitchen screen: no frame, for a tablet or a touch TV in the kitchen or at the bar. */
 export function KitchenScreen() {
-  const { device, catalog, connection, pendingList, printers } = useFloor()
-  const { dark, select } = useTheme()
+  const { device, catalog, connection, pendingList, printers, session } = useFloor()
+  const [panel, setPanel] = useState<'soldOut' | 'settings' | null>(null)
   const now = useNow(15_000)
   const ownItem = (catalog?.screens ?? []).find((p) => p.deviceId === device?.deviceId)
   useEffect(() => {
@@ -63,15 +64,26 @@ export function KitchenScreen() {
           }
           pendingList={pendingList}
           failingPrinters={printers.filter((i) => i.status === 'failed').length}
+          printers={connection === 'connected' ? printers.length : 0}
         />
         <WithSound />
+        {ownItem && session?.permissions.includes('mark_product_sold_out') && (
+          <Button large icon="close" onClick={() => setPanel('soldOut')}>
+            Agotados
+          </Button>
+        )}
+        <ThemeButton />
         <Button
           variant="ghost"
-          icon={dark ? 'sun' : 'moon'}
-          aria-label={dark ? 'Modo claro' : 'Modo oscuro'}
-          onClick={() => select(dark ? 'light' : 'dark')}
+          icon="hamburger"
+          aria-label="Ajustes de la pantalla"
+          onClick={() => setPanel('settings')}
         />
       </header>
+      {panel === 'soldOut' && ownItem && (
+        <SoldOutPanel stations={ownItem.stationIds} onClose={() => setPanel(null)} />
+      )}
+      {panel === 'settings' && <ScreenSettingsPanel onClose={() => setPanel(null)} />}
       <main className="flex flex-1 flex-col gap-4 p-4">
         {connection !== 'connected' && (
           <p className="rounded-2xl bg-alert-soft p-4 text-xl font-semibold text-alert-text">

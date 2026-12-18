@@ -452,6 +452,67 @@ describe('what the screen can do with its session', () => {
   })
 })
 
+describe('stop being a screen from the tablet (closing of phase 1)', () => {
+  it('with the email of whoever manages the devices it becomes a register again, not retired', async () => {
+    const t = setupPrinting()
+    const p = await screen(t)
+    const r = await t.post(
+      '/api/screens/leave',
+      { email: t.people.admin.email, password: t.people.admin.password },
+      p.tablet.token,
+    )
+    expect(r.statusCode).toBe(201)
+    expect(r.json().type).toBe('register')
+    const row = t.db
+      .prepare('SELECT type, station_ids, revoked_at FROM devices WHERE id = ?')
+      .get(p.tablet.connection.deviceId)
+    expect(row).toEqual({ type: 'register', station_ids: null, revoked_at: null })
+    expect(t.db.prepare('SELECT active FROM users WHERE id = ?').get(p.userId)).toEqual({
+      active: 0,
+    })
+    expect(readCatalog(t.db, t.restaurantId).screens ?? []).toEqual([])
+    // The screen's session is closed: its events no longer count.
+    const cfg = await t.post('/api/kitchen/config', p.sessionBody, p.tablet.token)
+    expect(cfg.statusCode).toBe(401)
+  })
+
+  it('a PIN, a wrong password or someone without manage_devices does not take it out', async () => {
+    const t = setupPrinting()
+    const p = await screen(t)
+    const pin = await t.post('/api/screens/leave', { pin: t.people.waiter.pin }, p.tablet.token)
+    expect(pin.statusCode).toBe(400)
+    const wrong = await t.post(
+      '/api/screens/leave',
+      { email: t.people.admin.email, password: 'otra-clave' },
+      p.tablet.token,
+    )
+    expect(wrong.statusCode).toBe(401)
+    const cashier = await t.post(
+      '/api/screens/leave',
+      { email: t.people.cashier.email, password: t.people.cashier.password },
+      p.tablet.token,
+    )
+    expect(cashier.statusCode).toBe(403)
+    expect(
+      t.db.prepare('SELECT type FROM devices WHERE id = ?').get(p.tablet.connection.deviceId),
+    ).toEqual({ type: 'kds' })
+    // The screen keeps working.
+    const cfg = await t.post('/api/kitchen/config', p.sessionBody, p.tablet.token)
+    expect(cfg.statusCode).not.toBe(401)
+  })
+
+  it('a device that is not a screen is refused', async () => {
+    const t = setupPrinting()
+    const admin = t.device('admin', 'register')
+    const r = await t.post(
+      '/api/screens/leave',
+      { email: t.people.admin.email, password: t.people.admin.password },
+      admin.token,
+    )
+    expect(r.statusCode).toBe(400)
+  })
+})
+
 describe('retire a screen', () => {
   it('archives its user, closes its session and rejects its new events', async () => {
     const t = setupPrinting()

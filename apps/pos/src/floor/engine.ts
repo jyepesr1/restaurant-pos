@@ -536,7 +536,7 @@ export class Floor {
    * catalog. A browser without a device is not paired beforehand: on success, the hub registers it
    * and gives it its token (ADR-013). With a temporary password, the session asks for a new one.
    */
-  async signIn(data: SignInData) {
+  async signIn(data: SignInData, route: '/api/sign-in' | '/api/screens/leave' = '/api/sign-in') {
     const device = this.status.device
     const r = await this.api<{
       device: {
@@ -552,7 +552,7 @@ export class Floor {
       permissions: string[]
       must_change_password?: boolean
       needs_confirmation?: boolean
-    }>('POST', '/api/sign-in', {
+    }>('POST', route, {
       body: typeof data === 'string' ? { pin: data } : data,
       token: device?.token,
     })
@@ -1055,6 +1055,15 @@ export class Floor {
     await this.db.saveSetting(KEYS.session, session)
     this.patch({ device, session, sessionClosedBy: null })
     await this.updateCatalog().catch(() => {})
+  }
+
+  /**
+   * «Dejar de ser pantalla» from the kitchen tablet itself (closing of phase 1): whoever manages
+   * the devices signs in with email and password, and the tablet becomes a register or a phone
+   * again, with their session.
+   */
+  leaveScreen(email: string, password: string): Promise<void> {
+    return this.signIn({ email, password }, '/api/screens/leave')
   }
 
   /** Removes a device (lost, stolen): it stops syncing and nobody can sign in on it. */

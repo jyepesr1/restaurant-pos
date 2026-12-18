@@ -128,6 +128,22 @@ export function OrderEntry() {
   >(null)
   const [voiding, setVoiding] = useState<string | null>(null)
   const permissions = session?.permissions ?? []
+  // On the phone the order is a panel: a panel opened from it (a line, the note, the actions) takes
+  // its place instead of stacking on top, and the order comes back when that one closes.
+  const backToOrder = useRef(false)
+  const nested = editing !== null || editingNote || action !== null || voiding !== null
+  const fromOrder = (open: () => void) => () => {
+    if (viewOrder) {
+      backToOrder.current = true
+      setViewOrder(false)
+    }
+    open()
+  }
+  useEffect(() => {
+    if (nested || !backToOrder.current) return
+    backToOrder.current = false
+    setViewOrder(true)
+  }, [nested])
 
   // "/" goes to the search (register shortcut, brief §5, rule 8).
   useEffect(() => {
@@ -682,6 +698,8 @@ export function OrderEntry() {
       const data = now ? courseTickets(catalog, now, c) : null
       if (now && data) {
         await floor.record('ItemsSent', now.id, data)
+        // As with «Enviar»: a short vibration and no sound (owner, closing of phase 1).
+        navigator.vibrate?.(60)
         notifySent(
           data.tickets.reduce((s, x) => s + x.item_ids.length, 0),
           courseName(c),
@@ -767,6 +785,13 @@ export function OrderEntry() {
   const editedItem = order && editing ? (order.status.items[editing] ?? null) : null
 
   const inKitchen = order ? currentItems(order.status).filter((i) => IN_KITCHEN.has(i.status)) : []
+  // With courses, what waits: if nothing else is left to send, the phone's bar offers to fire the
+  // first held course instead of a dead «Enviar» (closing of phase 1).
+  const heldItems = order ? currentItems(order.status).filter((i) => i.status === 'held') : []
+  const firstHeld =
+    COURSES.map((c) => c.course).find(
+      (c): c is Course => c !== null && heldItems.some((i) => i.course === c),
+    ) ?? null
   const sendButton = (
     <Button
       variant="main"
@@ -816,13 +841,13 @@ export function OrderEntry() {
       guests={guests}
       dineIn={channel === 'dine_in'}
       onGuestsChange={changeGuests}
-      onItemTap={(i) => setEditing(i.id)}
+      onItemTap={(i) => fromOrder(() => setEditing(i.id))()}
       onIncrement={(i, delta) => increment(i.id, delta)}
       onHold={hold}
       onFire={fire}
       onServe={canServe ? serve : null}
-      onEditNote={() => setEditingNote(true)}
-      onActions={order || tableId ? () => setAction('menu') : null}
+      onEditNote={fromOrder(() => setEditingNote(true))}
+      onActions={order || tableId ? fromOrder(() => setAction('menu')) : null}
     />
   )
 
@@ -1078,7 +1103,20 @@ export function OrderEntry() {
         </Button>
         {/* With everything sent, the thumb delivers what is in the kitchen at once (ADR-015). */}
         <div className="flex-1">
-          {toSend === 0 && canServe && inKitchen.length > 0 ? (
+          {toSend === 0 && firstHeld ? (
+            <Button
+              variant="main"
+              large
+              icon="fire"
+              className="w-full flex-col gap-0! leading-tight"
+              onClick={() => fire(firstHeld)}
+            >
+              <span>{`Marchar ${courseName(firstHeld)}`}</span>
+              <span className="text-sm font-semibold">
+                {`${unitsOf(heldItems.filter((i) => i.course === firstHeld))} en espera`}
+              </span>
+            </Button>
+          ) : toSend === 0 && canServe && inKitchen.length > 0 ? (
             <Button
               variant="success"
               large
@@ -1221,6 +1259,21 @@ export function OrderEntry() {
           onIncrement={(delta) => increment(editedItem.id, delta)}
           coursesEnabled={coursesEnabled}
           onVoid={() => setVoiding(editedItem.id)}
+          onReturnToKitchen={
+            canServe && editedItem.status === 'served'
+              ? () => {
+                  const id = editedItem.id
+                  const name = editedItem.name
+                  setEditing(null)
+                  inOrder(async () => {
+                    const status = await savedOrder()
+                    if (!status) return
+                    await floor.record('ItemReturnedToQueue', status.id, { item_ids: [id] })
+                    notify(`${name} volvió a cocina: sale otra vez en «Pedidos en cocina»`)
+                  }, false)
+                }
+              : null
+          }
           onSentNoteChange={(notes) => changeSentNote(editedItem.id, notes)}
           onDuplicate={() => {
             duplicateSelected(editedItem.id)
@@ -1260,6 +1313,7 @@ const guestLabel = (c: number | null) => (c === null ? 'Mesa, para todos' : `P${
 const peopleFor = (guests: number) => [null, ...Array.from({ length: guests }, (_, i) => i + 1)]
 /** What gets tapped most when seating a table; more than 6 is raised with + in the order. */
 const QUICK_GUEST_COUNTS = [1, 2, 3, 4, 5, 6]
+const MANY_GUEST_COUNTS = Array.from({ length: 14 }, (_, i) => i + 7)
 
 /** Who it is for and which course what gets added goes in: it applies to what comes next. */
 function SelectFor({
@@ -1283,16 +1337,21 @@ function SelectFor({
 }) {
   // On the phone each row is a single line that scrolls; on wide screens everything fits.
   const row = '-mx-3 flex items-center gap-2 overflow-x-auto px-3 pb-1 md:flex-wrap'
+  const [manyGuests, setManyGuests] = useState(false)
   return (
     <div className="mt-3 flex flex-col gap-2">
       {askGuestCount && (
         <Group label="Cuántas personas hay en la mesa" className={row}>
           <span className="shrink-0 font-semibold text-muted">¿Cuántas personas?</span>
-          {QUICK_GUEST_COUNTS.map((n) => (
+          {(manyGuests ? MANY_GUEST_COUNTS : QUICK_GUEST_COUNTS).map((n) => (
             <Option key={n} selected={false} onChoose={() => onGuestCount(n)}>
               {String(n)}
             </Option>
           ))}
+          {/* A long table: 7 to 20 with one more tap (closing of phase 1); beyond, with + above. */}
+          <Option selected={manyGuests} onChoose={() => setManyGuests(!manyGuests)}>
+            {manyGuests ? 'Menos' : 'Más de 6'}
+          </Option>
         </Group>
       )}
       {guests > 0 && (
@@ -1537,14 +1596,15 @@ function TicketLine({
   const unsent = i.status === 'pending' || i.status === 'held'
   const pendingConfirmation = order.itemsToConfirm.has(i.id)
   return (
-    <li className="flex min-h-14 items-center gap-1 border-b border-divider pr-2">
+    // With «Entregar», the line wraps it below instead of squeezing the name into a narrow column.
+    <li className="flex min-h-14 flex-wrap items-center gap-1 border-b border-divider pr-2">
       <button
         type="button"
         onClick={onTap}
-        className="flex min-h-14 flex-1 items-start gap-3 px-3 py-2 text-left hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus"
+        className="flex min-h-14 min-w-0 flex-1 basis-56 items-start gap-3 px-3 py-2 text-left hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus"
       >
         <span className="figures w-6 font-semibold">{i.quantity - i.voidedQuantity}</span>
-        <span className="flex-1">
+        <span className="min-w-0 flex-1 break-words">
           <span className="font-semibold">{i.name}</span>
           {i.modifiers.length > 0 && (
             <span className="block text-sm font-semibold text-progress-text">
@@ -1597,7 +1657,7 @@ function TicketLine({
           variant={i.status === 'ready' ? 'success' : 'secondary'}
           icon="serve"
           aria-label={`Entregar: ${i.name}`}
-          className="px-3"
+          className="mb-2 ml-auto px-3 sm:mb-0"
           onClick={onServe}
         >
           Entregar
@@ -1827,6 +1887,7 @@ function PanelItem({
   onIncrement,
   coursesEnabled,
   onVoid,
+  onReturnToKitchen,
   onSentNoteChange,
   onDuplicate,
   onRemove,
@@ -1844,6 +1905,11 @@ function PanelItem({
   onIncrement: (delta: number) => void
   /** Already sent: void with a reason (and PIN if needed). */
   onVoid: () => void
+  /**
+   * Delivered by mistake, after the 5 s of «Deshacer»: back to the kitchen (`ItemReturnedToQueue`).
+   * Only for whoever can mark it; null hides it.
+   */
+  onReturnToKitchen: (() => void) | null
   /** Already sent: change its note; it waits for «Enviar», which takes it out as «CAMBIO». */
   onSentNoteChange: (notes: string | null) => void
   onDuplicate: () => void
@@ -1929,9 +1995,17 @@ function PanelItem({
       }
     >
       {!unsent && item.status === 'served' && (
-        <p className="rounded-xl bg-neutral-soft p-3 text-neutral-text">
-          Ya se entregó en la mesa. Si hay que anularlo, toca «Anular».
-        </p>
+        <div className="flex flex-col gap-3">
+          <p className="rounded-xl bg-neutral-soft p-3 text-neutral-text">
+            Ya se entregó en la mesa. Si se marcó por error, vuelve a cocina; si hay que anularlo,
+            toca «Anular».
+          </p>
+          {onReturnToKitchen && (
+            <Button icon="undo" className="w-max" onClick={onReturnToKitchen}>
+              Volver a cocina
+            </Button>
+          )}
+        </div>
       )}
       {!unsent && item.status !== 'served' && (
         <div className="flex flex-col gap-4">

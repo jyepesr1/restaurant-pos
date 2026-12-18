@@ -10,7 +10,7 @@ import { Icon, type IconName } from '../ui/icons'
 import { SOFT_TONES } from '../ui/Label'
 import { Logo } from '../ui/Logo'
 import { navigate, useRoute } from '../ui/route'
-import { useTheme } from '../ui/theme'
+import { ThemeButton, ThemeChoice } from '../ui/ThemeChoice'
 import { cloudLabel, SEES_CLOUD } from './cloud'
 import { floor, useFloor } from './context'
 import type { Session, UnappliedNotice } from './engine'
@@ -155,7 +155,6 @@ export function FloorFrame({
   actions?: ReactNode
   children: ReactNode
 }) {
-  const { dark, select } = useTheme()
   const {
     connection,
     pendingList,
@@ -350,6 +349,10 @@ export function FloorFrame({
                 pendingList={pendingList}
                 compact
                 hideStatus={cloudStatus !== null}
+                // Failing printers have their own button (below); here, that they are fine.
+                printers={
+                  downPrinters.length === 0 && connection === 'connected' ? printers.length : 0
+                }
               />
               {cloudStatus &&
                 (() => {
@@ -403,13 +406,7 @@ export function FloorFrame({
                     Simular corte
                   </button>
                 )}
-                <Button
-                  variant="ghost"
-                  icon={dark ? 'sun' : 'moon'}
-                  aria-label="Modo oscuro"
-                  aria-pressed={dark}
-                  onClick={() => select(dark ? 'light' : 'dark')}
-                />
+                <ThemeButton />
               </div>
             </div>
             <div className="brand-signature" aria-hidden="true" />
@@ -455,14 +452,7 @@ export function FloorFrame({
             </div>
             <div className="rounded-2xl bg-surface-2 p-3">{who}</div>
             <div className="-mx-1 flex-1 overflow-y-auto px-1 py-1">{navigation(false)}</div>
-            <Button
-              variant="ghost"
-              icon={dark ? 'sun' : 'moon'}
-              className="justify-start"
-              onClick={() => select(dark ? 'light' : 'dark')}
-            >
-              {dark ? 'Modo claro' : 'Modo oscuro'}
-            </Button>
+            <ThemeChoice />
             {exit}
           </div>
         </div>

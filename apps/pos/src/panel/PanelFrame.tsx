@@ -4,7 +4,7 @@ import { Icon, type IconName } from '../ui/icons'
 import { BrandMark } from '../ui/Logo'
 import { navigate } from '../ui/route'
 import { SidePanel } from '../ui/SidePanel'
-import { useTheme } from '../ui/theme'
+import { ThemeButton } from '../ui/ThemeChoice'
 import type { Me, PanelRestaurant } from './api'
 import { type LiveState, useLiveState } from './live'
 import { PanelPasswordForm } from './PanelAccount'
@@ -59,7 +59,6 @@ export function PanelFrame({
   onChangePassword?: (current: string, password: string) => Promise<void>
   children: ReactNode
 }) {
-  const { dark, select } = useTheme()
   const liveState = useLiveState()
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
@@ -146,13 +145,7 @@ export function PanelFrame({
           <nav aria-label="Secciones" className="hidden gap-1 md:flex">
             {sections.map((s) => tab(s, false))}
           </nav>
-          <Button
-            variant="ghost"
-            icon={dark ? 'sun' : 'moon'}
-            aria-label="Modo oscuro"
-            aria-pressed={dark}
-            onClick={() => select(dark ? 'light' : 'dark')}
-          />
+          <ThemeButton />
           <Button variant="ghost" icon="exit" onClick={onSignOut} className="max-sm:px-2">
             Salir
           </Button>

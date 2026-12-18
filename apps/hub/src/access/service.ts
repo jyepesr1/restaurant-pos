@@ -610,7 +610,10 @@ export class AccessService implements AccessControl {
     data: InputData,
     connection: Connection | null,
     source: string,
+    options: { leaveScreen?: boolean } = {},
   ): SignInResult | AccessError {
+    if (options.leaveScreen && connection?.type !== 'kds')
+      return error('invalid_data', 'Este equipo ya no es pantalla de cocina')
     if (connection?.revokedAt) return error('revoked_device', 'Este equipo fue retirado')
     const who = connection ? `device:${connection.deviceId}` : `ip:${source}`
     const r =
@@ -627,6 +630,14 @@ export class AccessService implements AccessControl {
     // Only someone who can charge makes the device a register: payments and closes come from there.
     const permissions = this.permissionsOf(r.user.id)
     const charges = !('pin' in data) && permissions.some((p) => CHECKOUT_PERMISSIONS.has(p))
+    // A kitchen screen stops being one from the tablet itself, with the password of whoever manages
+    // the devices (closing of phase 1): it becomes a phone or a register again, without retiring it.
+    const leavesScreen = options.leaveScreen === true
+    if (leavesScreen && ('pin' in data || !permissions.includes('manage_devices')))
+      return error(
+        'no_permission',
+        'Solo quien administra los equipos saca esta tablet de pantalla, con su correo y contraseña',
+      )
     const now = this.clock()
     return inTransaction(this.db, () => {
       let device: NewDevice | null = null
@@ -635,7 +646,30 @@ export class AccessService implements AccessControl {
       if (connection) {
         deviceId = connection.deviceId
         type = connection.type
-        if (charges && type === 'waiter') {
+        if (leavesScreen) {
+          type = charges ? 'register' : 'waiter'
+          updateVersioned(
+            this.db,
+            'devices',
+            this.restaurantId,
+            deviceId,
+            { type, station_ids: null },
+            { userId: r.user.id, deviceId },
+            now,
+          )
+          // Its technical user goes with it, as when it is retired; converting again brings it back.
+          const screen = this.screenUser(deviceId)
+          if (screen)
+            updateVersioned(
+              this.db,
+              'users',
+              this.restaurantId,
+              screen,
+              { active: 0 },
+              { userId: r.user.id, deviceId },
+              now,
+            )
+        } else if (charges && type === 'waiter') {
           type = 'register'
           updateVersioned(
             this.db,
