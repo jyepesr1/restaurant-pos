@@ -104,6 +104,13 @@ export function PanelFrame({
 
   return (
     <div className="flex min-h-dvh flex-col">
+      <button
+        type="button"
+        onClick={() => document.getElementById('content')?.focus()}
+        className="sr-only z-50 rounded-xl bg-action-strong px-4 py-3 font-semibold text-white focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
+      >
+        Saltar al contenido
+      </button>
       <header className="sticky top-0 z-30 border-b border-divider bg-sidebar">
         <div className="mx-auto flex min-h-16 max-w-6xl items-center gap-2 px-3 py-2 md:px-6">
           {/* The restaurant and who entered, where the logo with name says «con Faro». */}
@@ -153,7 +160,11 @@ export function PanelFrame({
         <div className="brand-signature" aria-hidden="true" />
       </header>
 
-      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 p-4 pb-28 md:p-6 md:pb-6">
+      <main
+        id="content"
+        tabIndex={-1}
+        className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 p-4 pb-28 outline-none md:p-6 md:pb-6"
+      >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <h1

@@ -9,7 +9,7 @@ import {
 import { Icon, type IconName } from '../ui/icons'
 import { SOFT_TONES } from '../ui/Label'
 import { Logo } from '../ui/Logo'
-import { navigate, useRoute } from '../ui/route'
+import { guardBack, navigate, useRoute } from '../ui/route'
 import { ThemeButton, ThemeChoice } from '../ui/ThemeChoice'
 import { cloudLabel, SEES_CLOUD } from './cloud'
 import { floor, useFloor } from './context'
@@ -170,6 +170,14 @@ export function FloorFrame({
   const [menuOpen, setMenuOpen] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
   const exitWith = (action: () => void) => (guardExit ? guardExit(action) : action())
+  // The back gesture asks too, like «Volver» (closing of phase 1).
+  const guardRef = useRef(guardExit)
+  guardRef.current = guardExit
+  const guarded = guardExit !== undefined
+  useEffect(() => {
+    if (!guarded) return
+    return guardBack((proceed) => (guardRef.current ? guardRef.current(proceed) : proceed()))
+  }, [guarded])
   const go = (target: string) =>
     exitWith(() => {
       setMenuOpen(false)
@@ -244,15 +252,16 @@ export function FloorFrame({
                 key={s.route}
                 type="button"
                 aria-current={current ? 'page' : undefined}
-                aria-label={isCompact ? s.name : undefined}
-                title={isCompact ? s.name : undefined}
                 onClick={() => go(s.route)}
                 className={`flex min-h-12 items-center gap-3 rounded-xl px-3 text-left font-medium transition-colors focus-visible:outline-3 focus-visible:outline-focus ${
                   current ? 'bg-action-soft text-action-text' : 'text-foreground hover:bg-surface-2'
-                } ${isCompact ? 'justify-center lg:justify-start' : ''}`}
+                } ${isCompact ? 'flex-col justify-center gap-1 px-1 py-2 text-xs lg:flex-row lg:justify-start lg:gap-3 lg:px-3 lg:py-0 lg:text-base' : ''}`}
               >
                 <Icon name={s.icon} className="size-5 shrink-0" />
-                <span className={isCompact ? 'hidden lg:inline' : ''}>{s.name}</span>
+                {/* On the tablet, the name under the icon (closing of phase 1), not the icon alone. */}
+                <span className={isCompact ? 'text-center leading-tight lg:text-left' : ''}>
+                  {s.name}
+                </span>
               </button>
             )
           })}
@@ -289,10 +298,18 @@ export function FloorFrame({
 
   return (
     <div className="flex min-h-dvh">
+      {/* The first Tab jumps over the sidebar and the header (closing of phase 1). */}
+      <button
+        type="button"
+        onClick={() => document.getElementById('content')?.focus()}
+        className="sr-only z-50 rounded-xl bg-action-strong px-4 py-3 font-semibold text-white focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
+      >
+        Saltar al contenido
+      </button>
       <div ref={page} className="contents">
-        {/* Register and tablet: the sidebar always visible (on tablet, icons only). */}
+        {/* Register and tablet: the sidebar always visible (on tablet, icons with short names). */}
         {withNavigation && (
-          <aside className="sticky top-0 hidden h-dvh w-20 shrink-0 flex-col gap-6 border-r border-divider bg-sidebar px-3 py-4 md:flex lg:w-64 lg:px-4">
+          <aside className="sticky top-0 hidden h-dvh w-24 shrink-0 flex-col gap-6 border-r border-divider bg-sidebar px-2 py-4 md:flex lg:w-64 lg:px-4">
             <div className="flex justify-center lg:justify-start lg:px-1">
               <span className="hidden lg:block">
                 <Logo name={restaurant} brand={catalog?.restaurant.brand} />
@@ -420,7 +437,9 @@ export function FloorFrame({
               />
             )}
           </header>
-          <main className="flex-1">{children}</main>
+          <main id="content" tabIndex={-1} className="flex-1 outline-none">
+            {children}
+          </main>
         </div>
       </div>
 

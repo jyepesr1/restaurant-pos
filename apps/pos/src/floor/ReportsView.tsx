@@ -3,6 +3,7 @@ import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useStat
 import { Button } from '../ui/Button'
 import { fieldClass } from '../ui/field'
 import { pesos } from '../ui/format'
+import { useHotkeys, useWithKeyboard } from '../ui/hotkeys'
 import { Label } from '../ui/Label'
 import { Group, Option } from '../ui/Options'
 import { navigate } from '../ui/route'
@@ -152,10 +153,17 @@ export function ReportsBody({
   const { shortcut, select, shown, loading, error, load, requested } = state
   const today = shown?.report.today ?? null
   const shortcuts = shortcutsFor(maxDays)
+  // The number of each period chooses it from the keyboard (closing of phase 1): 1 is «Hoy».
+  const withKeyboard = useWithKeyboard()
+  useHotkeys(
+    Object.fromEntries(
+      shortcuts.map((a, i) => [String(i + 1), a.disabled ? null : () => select(a.value)]),
+    ),
+  )
   return (
     <>
       <Group label="Período" className="flex flex-wrap gap-2">
-        {shortcuts.map((a) => (
+        {shortcuts.map((a, i) => (
           <Option
             key={a.value}
             selected={shortcut === a.value}
@@ -164,6 +172,9 @@ export function ReportsBody({
             describedBy={a.disabled ? 'reports-long-periods' : undefined}
           >
             {a.name}
+            {withKeyboard && i < 9 && (
+              <kbd className="ml-1 text-sm font-normal opacity-70">{String(i + 1)}</kbd>
+            )}
           </Option>
         ))}
       </Group>

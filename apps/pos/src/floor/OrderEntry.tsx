@@ -15,6 +15,7 @@ import { navigate, useRoute } from '../ui/route'
 import { SidePanel } from '../ui/SidePanel'
 import { search } from '../ui/search'
 import { useNotify } from '../ui/toasts'
+import { categoryIcon } from './category-icon'
 import { floor, useFloor, useLocalView } from './context'
 import { FloorFrame } from './FloorFrame'
 import {
@@ -182,11 +183,15 @@ export function OrderEntry() {
     ? `Mesa ${[table.name, ...merged].join(' + ')}`
     : `${channel === 'dine_in' ? 'Pedido' : CHANNELS[channel]}${order?.status.dayNumber ? ` #${order.status.dayNumber}` : ''}`
   const products = catalog.categories.flatMap((c) => c.products)
-  // Where each product goes out (kitchen or bar): gives its icon when it has no photo.
-  const stationOf = new Map(
-    catalog.categories.flatMap((c) =>
-      c.products.map((p) => [p.id, catalog.stations.find((e) => e.id === c.stationId)?.name ?? '']),
-    ),
+  // Its category (or else where it goes out, kitchen or bar) gives its icon when it has no photo.
+  const iconOfProduct = new Map(
+    catalog.categories.flatMap((c) => {
+      const icon = categoryIcon(
+        c.name,
+        catalog.stations.find((e) => e.id === c.stationId)?.name ?? '',
+      )
+      return c.products.map((p) => [p.id, icon] as const)
+    }),
   )
   const soldOut = (p: CatalogProduct) => soldOutIds.has(soldOutKey(p.id))
 
@@ -1019,7 +1024,7 @@ export function OrderEntry() {
                     >
                       <PhotoOrIcon
                         photo={p.photo ?? null}
-                        icon={iconOf(stationOf.get(p.id) ?? '')}
+                        icon={iconOfProduct.get(p.id) ?? 'dish'}
                         off={outOfStock}
                       />
                       {quantity > 0 && (
@@ -1306,7 +1311,6 @@ function PhotoOrIcon({ photo, icon, off }: { photo: string | null; icon: IconNam
 }
 
 /** Without a photo, the product shows an icon: a glass if it goes out at the bar, a dish if not. */
-const iconOf = (station: string): IconName => (/barra|bar|bebida/i.test(station) ? 'glass' : 'dish')
 
 const guestName = (c: number | null) => (c === null ? 'Mesa' : `P${c}`)
 const guestLabel = (c: number | null) => (c === null ? 'Mesa, para todos' : `P${c}, persona ${c}`)

@@ -66,7 +66,7 @@ describe('«Salón»', () => {
     expect(t).toContain('Salón')
     expect(t).toContain('Terraza')
     // Mesa 1: a lemonade ready in the kitchen; opened 20 minutes ago; the courtesy is discounted.
-    expect(t).toMatch(/1 Listo para llevar Ana Gómez · 20 min \$40\.000/)
+    expect(t).toMatch(/1 Listo para llevar Ana Gómez · 20 min · 3 personas \$40\.000/)
     expect(t).toContain('Libre')
     // How many tables are in each state.
     expect(t).toMatch(/Libre 2 /)

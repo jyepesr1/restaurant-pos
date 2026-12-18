@@ -427,6 +427,8 @@ function openWebSocket(m: Handlers): Channel {
 }
 
 export class Floor {
+  /** The brand chosen on this device, until a menu newer than the one it was chosen on arrives. */
+  private chosenBrand: { brand: string; since: number } | null = null
   private readonly db: DeviceDatabase
   private readonly store: IndexedDbStore
   private readonly open: (m: Handlers) => Channel
@@ -633,6 +635,12 @@ export class Floor {
       )
     // Two menu requests at once: the response that arrives late does not overwrite a newer one.
     if (!replace && catalog.version < (this.status.catalog?.version ?? -1)) return
+    // The brand just chosen here is shown before its menu arrives: a menu from before that change,
+    // arriving late, does not bring the previous brand back for a moment (closing of phase 1).
+    const chosen = this.chosenBrand
+    if (chosen && catalog.version <= chosen.since)
+      catalog.restaurant = { ...catalog.restaurant, brand: chosen.brand }
+    else this.chosenBrand = null
     const completed = completeCatalog(catalog)
     await this.db.saveSetting(KEYS.catalog, completed)
     this.patch({ catalog: completed })
@@ -684,8 +692,10 @@ export class Floor {
     await this.withSession('/api/restaurant/brand', { brand })
     // Here it shows at once, even if the new menu takes a while; the other devices, with it.
     const { catalog } = this.status
-    if (catalog)
+    if (catalog) {
+      this.chosenBrand = { brand, since: catalog.version }
       this.patch({ catalog: { ...catalog, restaurant: { ...catalog.restaurant, brand } } })
+    }
     await this.updateCatalog().catch(notifyFailure)
   }
 

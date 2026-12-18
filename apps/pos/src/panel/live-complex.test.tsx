@@ -109,7 +109,7 @@ describe('tables merged and separated', () => {
     const base = [opened(a, TABLE_1, 8), local('ItemAdded', a, itemData({ name: 'Parrilla' }))]
     const merged = answerFor([...base, local('TablesMerged', a, { table_ids: [TABLE_2] })])
     const t = list(merged)
-    expect(t).toContain('1 Tomando pedido 20 min · Unida con 2')
+    expect(t).toContain('1 Tomando pedido 20 min · 8 personas · Unida con 2')
     expect(t).toContain('2 Tomando pedido Unida a la mesa 1')
     expect(detail(merged, a)).toContain('Mesa 1 + 2')
     const separated = answerFor([

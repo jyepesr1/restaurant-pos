@@ -6,6 +6,42 @@ const NAV_EVENT = 'pos-navigate'
 
 const currentRoute = () => location.pathname.replace(/\/+$/, '') || '/'
 
+/**
+ * The browser's «atrás» (the phone's back gesture) on a screen with unsaved changes (closing of
+ * phase 1): the screen registers a guard, and going back first stays where it is and asks it. If
+ * the guard lets it go, it goes back for real.
+ */
+type Guard = { path: string; ask: (proceed: () => void) => void }
+let guard: Guard | null = null
+let passing = false
+
+if (typeof window !== 'undefined')
+  // Registered when the module loads, before any `useRoute`: it can stop the change in time.
+  window.addEventListener('popstate', (e) => {
+    if (!guard || passing) {
+      passing = false
+      return
+    }
+    const g = guard
+    e.stopImmediatePropagation()
+    // Back where it was (the address already changed): the screen stays as it is.
+    history.pushState(null, '', g.path)
+    g.ask(() => {
+      if (guard === g) guard = null
+      passing = true
+      history.back()
+    })
+  })
+
+/** Registers the guard while the screen is open; returns how to remove it. */
+export function guardBack(ask: (proceed: () => void) => void): () => void {
+  const g: Guard = { path: location.pathname + location.search, ask }
+  guard = g
+  return () => {
+    if (guard === g) guard = null
+  }
+}
+
 export function navigate(target: string) {
   if (target === location.pathname + location.search) return
   history.pushState(null, '', target)

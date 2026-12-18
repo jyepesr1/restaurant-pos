@@ -52,6 +52,13 @@ const strokes = {
     'M5 18a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm14 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM8 15h6l3-6h-4M15 6h3',
   glass: 'M7 3h10c0 5-2 8-5 8s-5-3-5-8zM12 11v8M8 21h8',
   dish: 'M3 14h18M5 14a7 7 0 0 1 14 0M12 5v2M2 18h20',
+  // By category, for products without a photo (closing of phase 1).
+  dessert: 'M8 10a4 4 0 0 1 8 0M7 10h10l-5 11z',
+  wine: 'M8 3h8l-1 6a3 3 0 0 1-6 0zM12 12v8M9 21h6',
+  coffee: 'M5 9h11v5a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5zM16 11h2a2 2 0 0 1 0 4h-2M8 3v3m4-3v3',
+  burger: 'M4 11a8 6 0 0 1 16 0zM4 15h16M5 18h14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z',
+  pizza: 'M12 21 3 6a14 14 0 0 1 18 0zM9 9h.5M13 12h.5',
+  bottle: 'M10 3h4v4l2 3v11H8V10l2-3z',
   brand:
     'M12 3a9 9 0 1 0 0 18c1.5 0 2-1 2-2s-1-1.5-1-2.5 1-1.5 2-1.5h2a4 4 0 0 0 4-4c0-4.4-4-8-9-8zM7.5 12h.01M10 7.5h.01M15 7.5h.01',
   seat: 'M7 3v9h10V3M7 12v9m10-9v9M7 16h10',

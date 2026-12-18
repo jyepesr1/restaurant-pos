@@ -1,8 +1,9 @@
 import { newId, type OrderState, orderTaxes, orderTotals } from '@pos/core'
 import type { Catalog } from '@pos/sync'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
 import { digitsOnly, pesos, withDots } from '../ui/format'
+import { useHotkeys, useWithKeyboard } from '../ui/hotkeys'
 import { Label } from '../ui/Label'
 import { Group, Option } from '../ui/Options'
 import { navigate, useRoute } from '../ui/route'
@@ -73,6 +74,16 @@ export function Check() {
   useEffect(() => {
     if (notApplied) focusUnappliedNotice()
   }, [notApplied])
+  // Register shortcuts (brief §5, rule 8; closing of phase 1): F6 the pre-bill, F9 charges the whole
+  // bill. They are set below, once the bill is known.
+  const keys = useRef<{ preBill?: () => void; charge?: () => void }>({})
+  useHotkeys(
+    Object.fromEntries([
+      ['F6', () => keys.current.preBill?.()],
+      ['F9', () => keys.current.charge?.()],
+    ]),
+  )
+  const withKeyboard = useWithKeyboard()
 
   if (closed)
     return (
@@ -271,6 +282,24 @@ export function Check() {
       return b
     })
 
+  const canPrint = !taken && balance > 0
+  const chargesAll = mode === 'single' && canCharge && balance > 0 && !noCheckout && !taken
+  keys.current = {
+    preBill: canPrint ? () => print(null, balance, shownTip) : undefined,
+    charge: chargesAll
+      ? () =>
+          openCheckout({
+            checkId: null,
+            name: title,
+            available: balance,
+            check: null,
+            initialTip: selectedTip,
+          })
+      : undefined,
+  }
+  const hint = (key: string) =>
+    withKeyboard ? <kbd className="ml-1 text-sm font-normal opacity-80">{key}</kbd> : null
+
   return (
     <FloorFrame title={`Cuenta · ${title}`} back={backToOrder}>
       <div className="mx-auto grid max-w-5xl gap-4 p-3 pb-28 md:grid-cols-[1fr_24rem] md:p-5">
@@ -457,6 +486,7 @@ export function Check() {
             onClick={() => print(null, balance, shownTip)}
           >
             {rules.printsPreBill ? 'Imprimir precuenta' : 'Pidió la cuenta'}
+            {hint('F6')}
           </Button>
           {!rules.printsPreBill && (
             <p className="text-sm text-muted">
@@ -554,6 +584,7 @@ export function Check() {
                   }
                 >
                   {`Cobrar ${pesos(balance)}`}
+                  {hint('F9')}
                 </Button>
               )}
               {mode === 'even' && (
