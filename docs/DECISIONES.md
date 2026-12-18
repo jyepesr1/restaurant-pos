@@ -985,9 +985,25 @@ El hub decide con sus propias reglas (`apps/hub/src/remote/actions.ts`). La copi
   - desbloquear va sin «¿Seguro?», porque no daña a nadie y se deshace bloqueando otra vez;
   - un cambio en el pedido mientras se espera invalida la aprobación, y hay que pedirla de nuevo.
 
+### Revisión de Codex (18-dic-2026)
+
+Lo que cambió tras la segunda revisión:
+
+- **Solo el hub activo recibe comandos.** El Worker pregunta a Postgres cuál es el PC de caja activo de la sede y se lo pasa al Durable Object en cada `send` y `status`. Cualquier otro socket se cierra con 4403 y pierde sus pendientes, aunque el aviso de revocación no le haya llegado (una llamada que falló, o una conexión validada justo antes de revocar). En el hub, el canal se cierra en cuanto la subida de eventos oye el 401, y no aplica un comando sin credencial.
+- **Bloquear cierra también el panel de inmediato.** Cuando la nube recibe las instantáneas `members` o `remote_users` sin «Entrar desde fuera del local» para alguien (bloqueado, archivado o sin el permiso), revoca sus sesiones del panel en ese momento y cierra sus sockets. Desbloquear no revive una cookie vieja: hay que volver a entrar.
+- **El bloqueo queda en las sesiones que cerró** (`sessions.closed_by_block`). Lo hecho sin conexión antes del bloqueo y que llega tarde va a revisión, aunque la persona ya esté desbloqueada.
+- **Permisos efectivos y configurados.** Bloqueada, la persona no tiene permisos efectivos. Las reglas de Personal y roles (quien entra con PIN no puede tener un permiso que exige correo) miran los permisos de su rol.
+- **Agotar es idempotente.** El evento `ProductSoldOut` o `ProductAvailable` lleva el id del comando. Si el PC se apaga entre el evento y el resultado, el reenvío o el arranque lo dan por aplicado, sin un segundo evento.
+- **El resumen llega hasta el tope de un pedido** (`ORDER_TOTAL_LIMIT`), no hasta mil millones. Se valida antes de guardar la solicitud. Una fila vieja que no pasa se aparta sin frenar las colas. Quitar un descuento o quitar adicionales de algo enviado no se piden a distancia: el panel no los mostraría como son.
+- **Texto que Postgres no guarda** (NUL, medio par sustituto) en resultados y solicitudes es un 400. El hub aparta ese registro en vez de reintentarlo siempre.
+- **En el equipo**, la acción aprobada solo se da por hecha cuando el hub acepta el evento. Si lo rechaza (el pedido cambió), dice que hay que pedir la autorización de nuevo. Sin conexión, la solicitud sigue en pantalla con su cuenta regresiva y no se cancela.
+- **En el panel:**
+  - un 403 esconde lo que se había leído y vuelve a preguntar los permisos de la sesión;
+  - un agotado ya aplicado espera a que la carta lo muestre («Actualizando…», hasta 2 minutos) en vez de ofrecer el estado viejo.
+
 ### Consecuencias
 
-- Migraciones nuevas: la **0006 del hub** (`users.blocked_at`, `blocked_by` y `blocked_reason`; `remote_commands`; `remote_authorizations`; `authorizations.remote_request_id`) y la **5 de la nube** (`remote_commands`, `authorization_requests`, con seguridad por fila). En `wrangler.jsonc`, la migración `v2` del Durable Object (`new_sqlite_classes: ["HubChannel"]`).
+- Migraciones nuevas: la **0006 del hub** (`users.blocked_at`, `blocked_by` y `blocked_reason`; `sessions.closed_by_block`; `remote_commands`; `remote_authorizations`; `authorizations.remote_request_id`) y la **5 de la nube** (`remote_commands`, `authorization_requests`, con seguridad por fila). En `wrangler.jsonc`, la migración `v2` del Durable Object (`new_sqlite_classes: ["HubChannel"]`).
 - **Orden de publicación:**
   1. la migración 5 de la nube;
   2. el Worker, con `HubChannel`;

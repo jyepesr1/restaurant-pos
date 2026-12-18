@@ -257,18 +257,20 @@ Cuando el hub guarda un evento como conflicto **que su pedido no aplica** (uno d
   - el hub abre `wss://<nube>/v1/hubs/channel` con `Authorization: Bearer <credencial>`;
   - el Worker valida la credencial antes de pasar al Durable Object `HubChannel` de la sede (uno por sede, `apps/cloud/src/hub-channel.ts`);
   - sin credencial (no conectado a la nube) mira otra vez cada 60 s;
-  - un 401 en el saludo, o un cierre 4403 (revocado), lo deja esperando hasta un registro nuevo.
+  - un 401 en el saludo, un cierre 4403 (revocado) o un 401 en la subida de eventos lo deja esperando hasta un registro nuevo; sin credencial no aplica ningún comando.
 - **Saludo:** al abrir, el hub manda `{"type":"hello"}`. El objeto responde `{"type":"welcome"}` y le reenvía los comandos suyos sin ack que no han vencido. Con `welcome` el hub se da por conectado.
 - **Latido:** el texto `ping` cada 30 s, respondido con `pong` por `setWebSocketAutoResponse`, sin despertar al objeto. Sin `pong` en 10 s el hub cierra. Reconecta a los 1, 2, 5, 10, 30 y 60 s, con azar.
 - **Comandos:** `{"type":"command","command":{ id, kind, data, by: { user_id, name }, issued_at, expires_at }}`.
   - El hub lo guarda en `remote_commands` y responde `{"type":"ack","id":…}`. Uno repetido no se vuelve a aplicar.
   - El objeto lo guarda con el id del hub al que lo mandó hasta recibir el ack, y solo a ese hub se lo reenvía.
+  - Solo va al PC de caja **activo** de la sede, como lo dice Postgres en ese momento: el Worker se lo pasa al objeto en cada `send` y `status`. Cualquier otro socket se cierra con 4403 y pierde sus pendientes.
+  - Agotar usa el id del comando como id del evento: aplicado dos veces, es un solo evento.
   - Cualquier otro mensaje del hub cierra el socket con 1008.
 - **Resultados** (`apps/hub/src/cloud/remote-reporter.ts`):
   - van por HTTP, con reintentos a los 2, 5, 15, 30 y 60 s: `POST /v1/hubs/commands/results` `{ results: [{ id, status, reason, message }] }` y `POST /v1/hubs/authorization-requests` `{ requests: [...] }` (cada solicitud al crearse y en cada cambio de estado);
   - en lotes de 100, hasta vaciar lo pendiente;
   - lo que no pasa el esquema compartido no se manda;
-  - un lote que la nube rechaza (400 o 413) se parte en mitades, para que un registro malo no frene a los demás;
+  - un lote que la nube rechaza (400 o 413, también por texto que Postgres no guarda) se parte en mitades, para que un registro malo no frene a los demás;
   - la nube avisa a los paneles con el motivo `actions`.
 - **Cierres:** 4403 revocado (`closeHub` al revocar el hub, `closeOthers` al registrar otro PC para la sede), 4409 reemplazado por un socket nuevo del mismo hub, 1008 mensaje inesperado.
 - **Equipos:**

@@ -308,7 +308,11 @@ Una sesión que muere sin pasar por una petición (el hub se revocó y la sede q
   - `rejected`: con el motivo del hub en palabras;
   - `not_delivered`: el local no tenía conexión;
   - `expired`: se calcula al leer, si sigue `sent` 15 s después de vencer (los comandos valen 2 minutos).
-- **Solicitudes de autorización:** `pending`, `approved`, `rejected`, `canceled` (el mesero) y `expired` (5 minutos). El resumen lo arma el hub desde su pedido: `{ table, order_number, product, quantity, amount, reason, detail }`.
+- **Solicitudes de autorización:** `pending`, `approved`, `rejected`, `canceled` (el mesero) y `expired` (5 minutos). El resumen lo arma el hub desde su pedido: `{ table, order_number, product, quantity, amount, reason, detail }` (`amount` hasta el tope de un pedido). Quitar un descuento o quitar adicionales de algo enviado no se piden a distancia.
+- **Sesiones del panel de alguien bloqueado:** cuando llega la instantánea `members` o `remote_users` sin «Entrar desde fuera del local» para una persona (bloqueada, archivada o sin el permiso), la nube revoca sus sesiones del panel en ese momento y cierra sus sockets. Desbloquearla no revive la cookie vieja.
+- **Pantallas:**
+  - un 403 en Carta o Personal esconde lo leído antes y vuelve a preguntar los permisos de la sesión (`/v1/panel/me`);
+  - un agotado ya aplicado que la carta todavía no muestra dice «Aplicado: … Esperando que la carta se actualice…» y el botón espera («Actualizando…», hasta 2 minutos).
 - **Tablas** (migración 5):
   - `remote_commands`: cada comando, quién lo pidió y desde qué sesión, y cómo terminó;
   - `authorization_requests`: cada solicitud como la subió el hub. Un estado final no cambia.

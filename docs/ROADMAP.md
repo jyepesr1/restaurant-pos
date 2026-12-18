@@ -128,6 +128,17 @@ Se corrigió, entre otras cosas:
 - un equipo sin conexión no se enteraba de que le cerraron la sesión;
 - la espera reiniciaba el contador de inactividad.
 
+Segunda revisión de Codex (12 puntos, todos corregidos y con pruebas; detalle en el ADR-020):
+- un hub revocado ya no recibe comandos aunque su socket siga abierto;
+- bloquear cierra de inmediato el panel de esa persona, y desbloquear no revive la cookie vieja;
+- lo hecho antes del bloqueo sigue yendo a revisión tras desbloquear;
+- agotar no duplica el evento si el PC se apaga en medio;
+- cancelar un pedido grande se puede pedir a distancia;
+- una fila mala no frena las colas, y un texto con caracteres inválidos no se reintenta para siempre;
+- quitar un descuento no se pide a distancia;
+- en el celular, la anulación aprobada solo se da por hecha si la caja la acepta, y la solicitud no se cancela si se va la conexión;
+- en el panel, un 403 esconde el personal, y un agotado aplicado espera a que la carta se actualice.
+
 **Queda pendiente:**
 - **Publicar, en este orden:**
   1. la migración 5 de la nube (`pnpm --filter @pos/cloud migrate`);
@@ -154,6 +165,9 @@ Se corrigió, entre otras cosas:
 8. En el panel, arriba de cualquier pestaña, debe salir **«Autorizaciones pendientes (1)»** con la mesa, el producto, el monto y quién lo pide. Toca **Autorizar**. En el celular del mesero, en segundos: «Anulaste 1: lo autorizó …», y en cocina sale la comanda «ANULAR». En **Alertas** la anulación sale con quién la autorizó.
 9. **Rechazar y vencer:** repite el paso 7 y toca **Rechazar** en el panel: el mesero ve «No lo autorizó …». Repite y no hagas nada: a los 5 minutos dice «Nadie respondió en 5 minutos: la solicitud venció.». Repite y toca **Cancelar la solicitud** en el celular: desaparece del panel.
 10. **Sin internet:** desconecta el internet del PC de caja y espera un par de minutos. En el panel, Carta y Personal deben decir «El local no tiene conexión: no se puede aplicar ahora», con los botones apagados. En el celular, «Pedir autorización a distancia» responde que pidas el PIN. Al volver el internet, todo funciona otra vez solo.
+11. **El panel de alguien bloqueado:** entra al panel en otro navegador con una cuenta que tenga «Entrar desde fuera del local» (por ejemplo la de Reportes). Desde tu panel, bloquéala. En segundos su panel debe volver a «Entrar». Desbloquéala: su pestaña sigue en «Entrar» y tiene que escribir su contraseña otra vez.
+12. **El pedido cambió mientras se esperaba:** repite el paso 7. Antes de autorizar en el panel, agrega otro producto a esa mesa desde la caja. Autoriza en el panel. El celular del mesero debe decir «La caja no lo aceptó: el pedido cambió mientras esperabas. Pide la autorización de nuevo.», y el producto sigue sin anular.
+13. **Se va la conexión mientras se espera:** repite el paso 7 y apaga el wifi del celular unos segundos. Debe decir «Se perdió la conexión con la caja: la solicitud sigue en pie…» con la cuenta regresiva. Vuelve a encender el wifi y autoriza en el panel: la anulación se hace.
 
 ### 1.15 — Una sola forma de entrar ✅
 
