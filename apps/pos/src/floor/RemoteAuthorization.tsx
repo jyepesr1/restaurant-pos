@@ -58,6 +58,16 @@ export function AskRemotely({
   remoteRef.current = remote
   const onWaitingRef = useRef(onWaiting)
   onWaitingRef.current = onWaiting
+  /** What to do once approved, as it was when asked (the panel's choices are frozen meanwhile). */
+  const approvedRef = useRef<RemoteAsk['onApproved'] | null>(null)
+  /** Closed while the request was still being created: it is canceled as soon as it exists. */
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
 
   const busy = phase.kind === 'asking' || phase.kind === 'waiting' || phase.kind === 'approved'
   useEffect(() => onWaitingRef.current?.(busy), [busy])
@@ -79,7 +89,7 @@ export function AskRemotely({
         }
         setPhase({ kind: 'approved', r })
         try {
-          await remoteRef.current.onApproved(r)
+          await (approvedRef.current ?? remoteRef.current.onApproved)(r)
         } catch (e) {
           setError(message(e))
           setPhase({ kind: 'idle' })
@@ -106,8 +116,13 @@ export function AskRemotely({
   const ask = async () => {
     setError(null)
     setPhase({ kind: 'asking' })
+    approvedRef.current = remote.onApproved
     try {
       const r = await remote.ask()
+      if (!mounted.current) {
+        remote.follower.cancelRemoteAuthorization(r.id).catch(() => {})
+        return
+      }
       setNow(Date.now())
       setPhase({ kind: 'waiting', r })
     } catch (e) {
@@ -150,18 +165,18 @@ export function RemoteView({
   if (phase.kind === 'waiting') {
     const left = phase.r.expiresAtMs - now
     return (
-      <div
-        role="status"
-        className="flex flex-col gap-3 rounded-2xl border border-divider bg-surface-2/60 p-3"
-      >
-        <p className="font-semibold">Esperando la autorización desde el panel…</p>
+      <div className="flex flex-col gap-3 rounded-2xl border border-divider bg-surface-2/60 p-3">
+        {/* Only the state is read aloud: the countdown changes every second. */}
+        <p role="status" className="font-semibold">
+          Esperando la autorización desde el panel…
+        </p>
         <p className="text-muted">
           {left > 0
             ? `Le llegó a quien puede autorizar a distancia. Vence en ${countdown(left)}.`
             : 'Se acabó el tiempo: revisando…'}
         </p>
         <Button large className="w-full" onClick={onCancel}>
-          Cancelar
+          Cancelar la solicitud
         </Button>
       </div>
     )

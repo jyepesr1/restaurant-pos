@@ -6,7 +6,7 @@ import { pesos } from '../ui/format'
 import { Icon, type IconName } from '../ui/icons'
 import { Label, SOFT_TONES, type Tone } from '../ui/Label'
 import { useNow } from '../ui/now'
-import { normalize } from '../ui/search'
+import { search } from '../ui/search'
 import {
   type ActionsAnswer,
   type CommandKind,
@@ -192,6 +192,7 @@ export function requestLine(r: PanelRequest): string {
     s.order_number !== null ? `#${s.order_number}` : null,
     s.product ? `${s.quantity !== null ? `${s.quantity} × ` : ''}${s.product}` : null,
     s.amount !== null ? pesos(s.amount) : null,
+    s.detail ?? null,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -290,7 +291,7 @@ function PendingRequest({ r, remote, now }: { r: PanelRequest; remote: Remote; n
       {own ? (
         <p className="text-sm text-muted">La pediste tú: la autoriza otra persona.</p>
       ) : (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-4">
           <Button
             variant="main"
             icon="check"
@@ -326,12 +327,15 @@ export function MenuView({
   polled,
   remote,
   deviceNow,
+  initialText = '',
 }: {
   polled: Polled<MenuAnswer>
   remote: Remote
   deviceNow: number
+  /** What is typed in the search (for the tests, which draw without typing). */
+  initialText?: string
 }) {
-  const [text, setText] = useState('')
+  const [text, setText] = useState(initialText)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [taken, setTaken] = useState<string | null>(null)
   const data = polled.data
@@ -348,7 +352,6 @@ export function MenuView({
   const offline = answer !== null && !answer.hub.connected
   const allowed = remote.can('mark_product_sold_out')
   const soldOut = new Set(data.sold_out)
-  const wanted = normalize(text.trim())
   const toggle = async (productId: string, variantId: string | null, nowSoldOut: boolean) => {
     const key = soldOutKey(productId, variantId)
     setTaken(key)
@@ -396,7 +399,7 @@ export function MenuView({
             )}
             {allowed && (
               <Button
-                variant={isSoldOut ? 'secondary' : 'danger'}
+                variant="secondary"
                 disabled={busy || offline}
                 onClick={() => void toggle(productId, variantId, isSoldOut)}
               >
@@ -417,11 +420,9 @@ export function MenuView({
   const categories = data.categories
     .map((c) => ({
       ...c,
-      products: c.products.filter(
-        (p) =>
-          !wanted ||
-          normalize(p.name).includes(wanted) ||
-          p.variants.some((v) => normalize(v.name).includes(wanted)),
+      // Tolerant, as everywhere in Faro: «apreol» finds «Aperol».
+      products: search(c.products, text, (p) =>
+        [p.name, ...p.variants.map((v) => v.name)].join(' '),
       ),
     }))
     .filter((c) => c.products.length > 0)
@@ -603,6 +604,8 @@ export function StaffView({
                     <span className="font-semibold text-alert-text">Motivo del bloqueo</span>
                     <input
                       className={fieldClass}
+                      // biome-ignore lint/a11y/noAutofocus: opened by tapping «Bloquear», the reason is what comes next
+                      autoFocus
                       value={reason}
                       maxLength={200}
                       placeholder="Por qué no puede entrar"

@@ -1,6 +1,5 @@
 import {
   type AuthorizationStatus,
-  type AuthorizationSummary,
   aggregateOf,
   authorizableFingerprint,
   type ChargedByMethod,
@@ -8,7 +7,6 @@ import {
   newId,
   type OrderEventType,
   type PaymentMethod,
-  type Permission,
   type PrintLogo,
   type Report,
   type ShiftReconciliation,
@@ -1107,8 +1105,13 @@ export class Floor {
   }
 
   /** A call with the open session. If the hub says it is no longer valid, asks to sign in again. */
-  private async withSession<T>(route: string, body: object): Promise<T> {
-    this.markUsed()
+  private async withSession<T>(
+    route: string,
+    body: object,
+    { touch = true }: { touch?: boolean } = {},
+  ): Promise<T> {
+    // A read that runs by itself (the wait for a remote authorization) is not someone's tap.
+    if (touch) this.markUsed()
     const session = this.status.session
     if (!session) throw new Error('Sin sesión: vuelve a entrar')
     try {
@@ -1176,6 +1179,8 @@ export class Floor {
         void client.onConnect()
         // It may have changed while there was no connection.
         this.fetchCatalogIfSession()
+        // Closed from the panel, or blocked, while this device was offline (task 1.11d).
+        this.checkSessionIfAny()
       },
       onDisconnect: () => {
         this.channel = null
@@ -1391,16 +1396,12 @@ export class Floor {
     type: T,
     orderId: string,
     data: Extract<NewEvent, { type: T }>['data'],
-    options: EventOptions & { permission: Permission; summary: AuthorizationSummary },
+    options: EventOptions = {},
   ): Promise<RemoteAuthorization> {
     const event = await this.newEvent(type, orderId, data as never, options)
-    const state = await this.withSession<RemoteState>('/api/authorizations/remote', {
-      action: options.permission,
-      aggregate_id: orderId,
-      event_id: event.id,
-      fingerprint: authorizableFingerprint(event),
-      summary: options.summary,
-    })
+    // The hub takes the action, the fingerprint and what the panel shows from the event and its
+    // own order: the device does not describe it.
+    const state = await this.withSession<RemoteState>('/api/authorizations/remote', { event })
     this.remoteEvents.set(state.id, event)
     return this.remoteOf(state)
   }
@@ -1408,7 +1409,11 @@ export class Floor {
   /** How a request is going (the hub also says it over the WebSocket: `onRemoteAuthorization`). */
   async remoteAuthorization(id: string): Promise<RemoteAuthorization> {
     return this.remoteOf(
-      await this.withSession<RemoteState>('/api/authorizations/remote/state', { id }),
+      await this.withSession<RemoteState>(
+        '/api/authorizations/remote/state',
+        { id },
+        { touch: false },
+      ),
     )
   }
 
@@ -1445,6 +1450,22 @@ export class Floor {
       decidedBy: s.decided_by,
       reason: s.reason,
     }
+  }
+
+  /** Asks the hub whether the saved session is still open; closed, out with the notice. */
+  private checkSessionIfAny() {
+    const session = this.status.session
+    const device = this.status.device
+    if (!session || !device) return
+    this.api('POST', '/api/sessions/check', {
+      body: { session_id: session.sessionId, secret: session.secret },
+      token: device.token,
+    })
+      .then(() => {})
+      .catch((e) => {
+        if (e instanceof ApiError && e.code === 'invalid_session')
+          this.sessionsClosed([session.sessionId])
+      })
   }
 
   /** Sessions closed from the panel (or by a block): if this one is among them, out now. */

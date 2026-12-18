@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
 import { fieldClass } from '../ui/field'
+import { Icon } from '../ui/icons'
 import { PinPad } from '../ui/PinPad'
 import { FORGOT_PASSWORD } from '../ui/password'
 import { ApiError } from './api'
@@ -79,15 +80,23 @@ export function SignIn() {
   return (
     <FloorFrame title={catalog?.restaurant.name ?? device?.name ?? 'Entrar'}>
       <div className="mx-3 my-4 flex max-w-md sm:mx-auto flex-col gap-6 rounded-3xl border border-divider bg-surface p-5 shadow-float sm:my-10 sm:p-8">
+        {fromPanel && (
+          // Closed by someone else, not by this person: it must be read before anything else.
+          <p
+            role="alert"
+            className="flex items-start gap-2 rounded-xl bg-alert-soft p-3 text-alert-text"
+          >
+            <Icon name="warning" className="mt-0.5 size-5 shrink-0" />
+            <span>{REMOTE_CLOSE}</span>
+          </p>
+        )}
         {mode === 'pin' ? (
           <>
             <PinPad
               title={
                 dueToInactivity
                   ? 'Se cerró tu sesión por no usarla un rato. Escribe tu PIN'
-                  : fromPanel
-                    ? 'Cerraron tu sesión desde el panel. Escribe tu PIN'
-                    : 'Escribe tu PIN'
+                  : 'Escribe tu PIN'
               }
               error={error}
               attempt={attempt}
@@ -102,13 +111,7 @@ export function SignIn() {
         ) : (
           <>
             <WithPassword
-              title={
-                dueToInactivity
-                  ? 'Se cerró tu sesión por no usarla un rato'
-                  : fromPanel
-                    ? 'Cerraron tu sesión desde el panel'
-                    : 'Entrar'
-              }
+              title={dueToInactivity ? 'Se cerró tu sesión por no usarla un rato' : 'Entrar'}
               error={error}
               attempt={attempt}
               waitMs={waitMs}
@@ -126,6 +129,10 @@ export function SignIn() {
     </FloorFrame>
   )
 }
+
+/** The session was closed from the owner's panel, or the person was blocked (task 1.11d). */
+export const REMOTE_CLOSE =
+  'Se cerró tu sesión desde la administración. Si no puedes entrar, pregunta en caja.'
 
 /** What to do when the password is forgotten (ADR-019): the same text everywhere. */
 export const FORGOT = FORGOT_PASSWORD

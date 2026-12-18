@@ -24,7 +24,8 @@ const json = (body: unknown, status = 200) =>
 
 interface Call {
   url: string
-  body: Record<string, unknown>
+  // biome-ignore lint/suspicious/noExplicitAny: what the device sent, read freely in the tests
+  body: Record<string, any>
 }
 
 function fakeHub(respond: (c: Call) => Response) {
@@ -68,18 +69,11 @@ async function open(s: Session = session()) {
   floors.push(floor)
   await floor.load()
   const say = (m: HubMessage) => (handlers as Handlers | null)?.onMessage(m)
-  return { floor, session: s, say }
+  const connect = () => (handlers as Handlers | null)?.onOpen()
+  return { floor, session: s, say, connect }
 }
 
 const VOID_ITEM = { item_id: newId(), quantity: 1, already_prepared: false, ticket_id: newId() }
-const SUMMARY = {
-  table: 'Mesa 4',
-  order_number: 7,
-  product: 'Aperol Spritz',
-  quantity: 1,
-  amount: 32_000,
-  reason: 'Error del mesero',
-}
 const REQUEST = newId()
 const APPROVAL = newId()
 const state = (status: string, extra: object = {}) =>
@@ -102,32 +96,31 @@ describe('Floor: remote authorization', () => {
     const order = newId()
     const r = await floor.requestRemoteAuthorization('ItemVoided', order, VOID_ITEM, {
       reason: 'Error del mesero',
-      permission: 'void_sent_item',
-      summary: SUMMARY,
     })
     expect(r).toMatchObject({ id: REQUEST, status: 'pending', authorizationId: null })
     // About 5 minutes from now, in this device's clock.
     expect(r.expiresAtMs - Date.now()).toBeGreaterThan(290_000)
     const asked = calls.find((c) => c.url === '/api/authorizations/remote')
+    // The event itself, unsigned: the hub describes it from its own order.
     expect(asked?.body).toMatchObject({
       session_id: s.sessionId,
       secret: 'secreto-ana',
-      action: 'void_sent_item',
-      aggregate_id: order,
-      summary: SUMMARY,
+      event: { type: 'ItemVoided', aggregate_id: order, authorization_id: null },
     })
+    expect(asked?.body.event.signature).toBeUndefined()
+    expect(asked?.body.summary).toBeUndefined()
     // Nothing is saved while waiting.
     expect(await floor.sync?.locals()).toEqual([])
 
     const event = await floor.recordRemotelyAuthorized(REQUEST, APPROVAL)
     expect(event).toMatchObject({
-      id: asked?.body.event_id,
+      id: asked?.body.event.id,
       authorization_id: APPROVAL,
       reason: 'Error del mesero',
       aggregate_id: order,
     })
     // The approval was for exactly this event: same fingerprint, valid signature.
-    expect(authorizableFingerprint(event)).toBe(asked?.body.fingerprint)
+    expect(authorizableFingerprint(event)).toBe(authorizableFingerprint(asked?.body.event))
     const { signature, ...unsigned } = event
     expect(signature).toBe(signEvent(unsigned as never, 'secreto-ana'))
     expect((await floor.sync?.locals())?.map((l) => l.event.id)).toEqual([event.id])
@@ -149,16 +142,7 @@ describe('Floor: remote authorization', () => {
     )
     const { floor } = await open()
     await expect(
-      floor.requestRemoteAuthorization(
-        'OrderCanceled',
-        newId(),
-        {},
-        {
-          reason: 'x',
-          permission: 'cancel_order',
-          summary: { ...SUMMARY, product: null, quantity: null },
-        },
-      ),
+      floor.requestRemoteAuthorization('OrderCanceled', newId(), {}, { reason: 'x' }),
     ).rejects.toThrow('pide el PIN')
     await expect(floor.recordRemotelyAuthorized(REQUEST, APPROVAL)).rejects.toThrow()
   })
@@ -172,11 +156,7 @@ describe('Floor: remote authorization', () => {
       return json({}, 404)
     })
     const { floor } = await open()
-    await floor.requestRemoteAuthorization('ItemVoided', newId(), VOID_ITEM, {
-      reason: 'x',
-      permission: 'void_sent_item',
-      summary: SUMMARY,
-    })
+    await floor.requestRemoteAuthorization('ItemVoided', newId(), VOID_ITEM, { reason: 'x' })
     expect(await floor.remoteAuthorization(REQUEST)).toMatchObject({
       status: 'rejected',
       decidedBy: 'Gloria',
@@ -207,5 +187,42 @@ describe('Floor: sessions closed from the panel', () => {
     expect(floor.snapshot().session?.sessionId).toBe(s.sessionId)
     say({ type: 'sessions_closed', session_ids: [newId(), s.sessionId] })
     expect(floor.snapshot()).toMatchObject({ session: null, sessionClosedBy: 'remote' })
+  })
+
+  it('reconnecting, it asks whether its session is still open; closed meanwhile, out with the notice', async () => {
+    const calls = fakeHub((c) =>
+      c.url === '/api/sessions/check'
+        ? json({ error: 'invalid_session', message: 'La sesión se cerró: vuelve a entrar' }, 401)
+        : json({}, 404),
+    )
+    const { floor, session: s, connect } = await open()
+    connect()
+    await vi.waitFor(() => expect(floor.snapshot().session).toBeNull())
+    expect(floor.snapshot().sessionClosedBy).toBe('remote')
+    expect(calls.find((c) => c.url === '/api/sessions/check')?.body).toEqual({
+      session_id: s.sessionId,
+      secret: 'secreto-ana',
+    })
+  })
+
+  it('reconnecting with the session still open, or without an answer, it stays', async () => {
+    fakeHub((c) =>
+      c.url === '/api/sessions/check' ? new Response(null, { status: 204 }) : json({}, 404),
+    )
+    const { floor, connect } = await open()
+    connect()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(floor.snapshot().session).not.toBeNull()
+  })
+
+  it('reading the state of a request does not count as using the device', async () => {
+    fakeHub((c) =>
+      c.url.startsWith('/api/authorizations/remote') ? state('pending') : json({}, 404),
+    )
+    const { floor } = await open()
+    const before = floor.snapshot().session?.lastUsed
+    await new Promise((r) => setTimeout(r, 5))
+    await floor.remoteAuthorization(REQUEST)
+    expect(floor.snapshot().session?.lastUsed).toBe(before)
   })
 })

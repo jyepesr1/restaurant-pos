@@ -794,7 +794,7 @@ function StaffMemberPanel({
   const [attempt, setAttempt] = useState(0)
   const [taken, setTaken] = useState(false)
   const [confirming, setConfirming] = useState<
-    'archive' | 'exit' | 'lose' | 'reset' | 'pin' | 'block' | 'unblock' | null
+    'archive' | 'exit' | 'lose' | 'reset' | 'pin' | 'block' | null
   >(null)
   const [blockReason, setBlockReason] = useState('')
   const helpId = useId()
@@ -911,14 +911,6 @@ function StaffMemberPanel({
                 </Button>
               </div>
             </div>
-          ) : confirming === 'unblock' && person ? (
-            <Confirm
-              question={`Desbloquear a ${person.name}: podrá entrar otra vez con su PIN o su correo.`}
-              yes="Sí, desbloquear"
-              taken={taken}
-              onConfirm={() => void act(() => onBlock(person, null))}
-              onCancel={() => setConfirming(null)}
-            />
           ) : confirming === 'pin' && person ? (
             <Confirm
               question={newPinQuestion(person.name)}
@@ -1085,7 +1077,10 @@ function StaffMemberPanel({
               {`La bloqueó ${person.blocked.byName ?? 'alguien'} el ${new Date(person.blocked.at).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short' })}. No puede entrar hasta que la desbloquees.`}
             </p>
             {!isYou && confirming === null && (
-              <Button onClick={() => setConfirming('unblock')}>Desbloquear</Button>
+              // Undoing a block harms nobody: it goes direct (it is undone by blocking again).
+              <Button disabled={taken} onClick={() => void act(() => onBlock(person, null))}>
+                Desbloquear
+              </Button>
             )}
           </div>
         )}
@@ -1102,7 +1097,7 @@ function StaffMemberPanel({
                 Bloquear
               </Button>
             )}
-            <Button variant="danger" onClick={() => setConfirming('archive')}>
+            <Button variant="secondary" onClick={() => setConfirming('archive')}>
               Archivar
             </Button>
           </div>

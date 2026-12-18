@@ -1,12 +1,4 @@
-import {
-  itemTotals,
-  newId,
-  type OrderItem,
-  type OrderState,
-  orderTotals,
-  pendingChanges,
-  pricePerUnit,
-} from '@pos/core'
+import { itemTotals, newId, type OrderItem, type OrderState, pendingChanges } from '@pos/core'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
 import { pesos } from '../ui/format'
@@ -447,19 +439,7 @@ export function OrderEntry() {
             already_prepared: d.alreadyPrepared,
             ticket_id: newId(),
           },
-          {
-            reason: d.reason,
-            permission: 'void_sent_item',
-            summary: {
-              table: title,
-              order_number: status.dayNumber,
-              product: item.name,
-              quantity: d.quantity,
-              // What is voided, as the check shows it (docs/DINERO.md#línea-de-pedido).
-              amount: d.quantity * pricePerUnit(item),
-              reason: d.reason,
-            },
-          },
+          { reason: d.reason },
         )
       },
       onApproved: (r) =>
@@ -479,23 +459,7 @@ export function OrderEntry() {
       if (!status) throw new Error('El pedido cambió: ciérralo y ábrelo de nuevo')
       if (Object.values(status.payments).some((p) => !p.voided))
         throw new Error('Este pedido ya tiene pagos: primero hay que anularlos en caja')
-      return floor.requestRemoteAuthorization(
-        'OrderCanceled',
-        status.id,
-        {},
-        {
-          reason: d.reason,
-          permission: 'cancel_order',
-          summary: {
-            table: title,
-            order_number: status.dayNumber,
-            product: null,
-            quantity: null,
-            amount: orderTotals(status).net,
-            reason: d.reason,
-          },
-        },
-      )
+      return floor.requestRemoteAuthorization('OrderCanceled', status.id, {}, { reason: d.reason })
     },
     onApproved: (r) =>
       withoutBlockingQueue(async () => {

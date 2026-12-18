@@ -217,6 +217,25 @@ describe('the requests to authorize, on every tab', () => {
       ),
     ).toBe('Mesa 2 · $0')
   })
+
+  it('passing a table says to whom', () => {
+    expect(
+      requestLine(
+        request({
+          action: 'reassign_table',
+          summary: {
+            table: 'Mesa 5',
+            order_number: 9,
+            product: null,
+            quantity: null,
+            amount: null,
+            reason: 'Cambio de turno',
+            detail: 'Pasa a Luis',
+          },
+        }),
+      ),
+    ).toBe('Mesa 5 · #9 · Pasa a Luis')
+  })
 })
 
 describe('«Carta»: sold out from the panel', () => {
@@ -249,6 +268,21 @@ describe('«Carta»: sold out from the panel', () => {
     expect(t).toContain('Ya hay')
     expect(t).toContain('Limonada · Jarra')
     expect(t).toContain('Agotar')
+  })
+
+  it('the search tolerates typos, as everywhere in Faro', () => {
+    const t = text(
+      renderToStaticMarkup(
+        <MenuView
+          polled={polledOf(menu)}
+          remote={remoteOf(actions())}
+          deviceNow={NOW}
+          initialText="apreol"
+        />,
+      ),
+    )
+    expect(t).toContain('Aperol')
+    expect(t).not.toContain('Limonada')
   })
 
   it('without the permission, only to look', () => {

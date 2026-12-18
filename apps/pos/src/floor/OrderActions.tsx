@@ -57,6 +57,7 @@ function AuthorizeWithPin({
   taken,
   onPin,
   remote,
+  onWaitingRemote,
 }: {
   ready: boolean
   /** What is left to choose before the PIN. */
@@ -66,6 +67,8 @@ function AuthorizeWithPin({
   taken: boolean
   onPin: (pin: string) => void
   remote?: RemoteAsk
+  /** Told while a remote request waits: the panel freezes what it asks for. */
+  onWaitingRemote?: (waiting: boolean) => void
 }) {
   const [waitingRemote, setWaitingRemote] = useState(false)
   if (!online)
@@ -88,10 +91,14 @@ function AuthorizeWithPin({
       )}
       {remote && !taken && (
         <div className="flex flex-col gap-2">
-          {!waitingRemote && (
-            <p className="text-sm text-muted">¿No hay quién autorice en el local?</p>
-          )}
-          <AskRemotely remote={remote} onWaiting={setWaitingRemote} />
+          {!waitingRemote && <p className="text-muted">¿No hay quién autorice en el local?</p>}
+          <AskRemotely
+            remote={remote}
+            onWaiting={(w) => {
+              setWaitingRemote(w)
+              onWaitingRemote?.(w)
+            }}
+          />
         </div>
       )}
     </div>
@@ -177,6 +184,8 @@ export function VoidPanel({
   )
   const [pin, setPin] = useState(noError)
   const [taken, setTaken] = useState(false)
+  /** A remote request waiting: what it asks for cannot change meanwhile. */
+  const [frozen, setFrozen] = useState(false)
   const m = finalReason(reason, other)
 
   const voidItem = async (key: string | null) => {
@@ -217,40 +226,42 @@ export function VoidPanel({
       }
     >
       <div className="flex flex-col gap-5">
-        {netQuantity > 1 && (
-          <div className="flex flex-col gap-2">
-            <span className="font-semibold">Cuántas</span>
-            <div className="flex items-center gap-3">
-              <Button
-                icon="minus"
-                aria-label="Una menos"
-                disabled={quantity <= 1}
-                onClick={() => setQuantity((c) => Math.max(1, c - 1))}
-              />
-              <span className="figures w-10 text-center text-xl font-bold">{quantity}</span>
-              <Button
-                icon="more"
-                aria-label="Una más"
-                disabled={quantity >= netQuantity}
-                onClick={() => setQuantity((c) => Math.min(netQuantity, c + 1))}
-              />
-              <span className="text-muted">{`de ${netQuantity}`}</span>
+        <fieldset disabled={frozen} className="m-0 flex min-w-0 flex-col gap-5 border-0 p-0">
+          {netQuantity > 1 && (
+            <div className="flex flex-col gap-2">
+              <span className="font-semibold">Cuántas</span>
+              <div className="flex items-center gap-3">
+                <Button
+                  icon="minus"
+                  aria-label="Una menos"
+                  disabled={quantity <= 1}
+                  onClick={() => setQuantity((c) => Math.max(1, c - 1))}
+                />
+                <span className="figures w-10 text-center text-xl font-bold">{quantity}</span>
+                <Button
+                  icon="more"
+                  aria-label="Una más"
+                  disabled={quantity >= netQuantity}
+                  onClick={() => setQuantity((c) => Math.min(netQuantity, c + 1))}
+                />
+                <span className="text-muted">{`de ${netQuantity}`}</span>
+              </div>
             </div>
+          )}
+          <SelectReason reason={reason} other={other} onChoose={setReason} onType={setOther} />
+          <div className="flex flex-col gap-2">
+            <span className="font-semibold">¿Ya lo hizo la cocina?</span>
+            <Group label="Ya lo hizo la cocina" className="flex flex-wrap gap-2">
+              <Option selected={!alreadyPrepared} onChoose={() => setAlreadyPrepared(false)}>
+                No, todavía no
+              </Option>
+              <Option selected={alreadyPrepared} onChoose={() => setAlreadyPrepared(true)}>
+                Sí, ya se hizo
+              </Option>
+            </Group>
+            <span className="text-sm text-muted">Lo que ya se hizo cuenta como pérdida.</span>
           </div>
-        )}
-        <SelectReason reason={reason} other={other} onChoose={setReason} onType={setOther} />
-        <div className="flex flex-col gap-2">
-          <span className="font-semibold">¿Ya lo hizo la cocina?</span>
-          <Group label="Ya lo hizo la cocina" className="flex flex-wrap gap-2">
-            <Option selected={!alreadyPrepared} onChoose={() => setAlreadyPrepared(false)}>
-              No, todavía no
-            </Option>
-            <Option selected={alreadyPrepared} onChoose={() => setAlreadyPrepared(true)}>
-              Sí, ya se hizo
-            </Option>
-          </Group>
-          <span className="text-sm text-muted">Lo que ya se hizo cuenta como pérdida.</span>
-        </div>
+        </fieldset>
         {!withPermission && (
           <AuthorizeWithPin
             ready={!!m}
@@ -260,6 +271,7 @@ export function VoidPanel({
             taken={taken}
             onPin={(key) => voidItem(key)}
             remote={m && remote ? remote({ quantity, reason: m, alreadyPrepared }) : undefined}
+            onWaitingRemote={setFrozen}
           />
         )}
         <p className="text-sm text-muted">
@@ -592,6 +604,7 @@ export function CancelPanel({
   const [other, setOther] = useState('')
   const [pin, setPin] = useState(noError)
   const [taken, setTaken] = useState(false)
+  const [frozen, setFrozen] = useState(false)
   const m = finalReason(reason, other)
   const cancel = async (key: string | null) => {
     if (!m) return
@@ -647,7 +660,9 @@ export function CancelPanel({
           </p>
         )}
         {!withPayments && (
-          <SelectReason reason={reason} other={other} onChoose={setReason} onType={setOther} />
+          <fieldset disabled={frozen} className="m-0 min-w-0 border-0 p-0">
+            <SelectReason reason={reason} other={other} onChoose={setReason} onType={setOther} />
+          </fieldset>
         )}
         {!withPermission && !withPayments && (
           <AuthorizeWithPin
@@ -658,6 +673,7 @@ export function CancelPanel({
             taken={taken}
             onPin={(key) => cancel(key)}
             remote={m && remote ? remote({ reason: m }) : undefined}
+            onWaitingRemote={setFrozen}
           />
         )}
       </div>

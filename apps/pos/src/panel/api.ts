@@ -202,6 +202,8 @@ export interface PanelRequest {
     quantity: number | null
     amount: number | null
     reason: string | null
+    /** «Pasa a Luis» when passing a table. */
+    detail?: string | null
   }
   requested_by: { user_id: string; name: string }
   device_name: string

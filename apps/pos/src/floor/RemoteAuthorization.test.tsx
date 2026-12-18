@@ -53,8 +53,11 @@ describe('RemoteView', () => {
     const html = view({ kind: 'waiting', r: request() })
     expect(html).toContain('Esperando la autorización desde el panel')
     expect(html).toContain('Vence en 4:32')
-    expect(html).toContain('Cancelar')
-    expect(html).toContain('role="status"')
+    expect(html).toContain('Cancelar la solicitud')
+    // Only the state is announced: the countdown, which changes every second, is outside it.
+    const status = html.match(/<p role="status"[^>]*>([^<]*)<\/p>/)
+    expect(status?.[1]).toContain('Esperando')
+    expect(status?.[1]).not.toContain('Vence')
     expect(html).not.toContain('Pedir autorización')
   })
 
