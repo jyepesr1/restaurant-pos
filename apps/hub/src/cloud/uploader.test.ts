@@ -77,6 +77,7 @@ describe('order and no duplicates', () => {
       state: 'up_to_date',
       pending: 0,
       last_upload_at: expect.any(String),
+      reachable: true,
     })
     expect(m.counter.state.value).toBe(1234)
   })
@@ -304,7 +305,12 @@ function fakeOk(url: string): Response {
 describe('without internet', () => {
   it('starts pending: with a credential and unsent events it shows offline with the count', () => {
     const m = setup({ events: 7, confirmed: 3 })
-    expect(m.uploader.current()).toEqual({ state: 'offline', pending: 4, last_upload_at: null })
+    expect(m.uploader.current()).toEqual({
+      state: 'offline',
+      pending: 4,
+      last_upload_at: null,
+      reachable: false,
+    })
   })
 
   it('without a credential nothing is asked and the pending count is the whole history', async () => {
@@ -315,11 +321,42 @@ describe('without internet', () => {
       state: 'not_connected',
       pending: 5,
       last_upload_at: null,
+      reachable: false,
     })
     m.events.add(2)
     await m.settle()
     expect(m.uploader.current().pending).toBe(7)
     expect(m.cloud.calls).toHaveLength(0)
+  })
+
+  it('«uploading» is said before a retry, but only a good answer from the cloud is internet', async () => {
+    const m = setup({ events: 2 })
+    // The confirmed sequence comes back, then the batch finds no internet.
+    m.cloud.plan.push(jsonResponse({ last_sequence: 0 }), new TypeError('fetch failed'))
+    await m.settle()
+    expect(m.uploader.current()).toMatchObject({ state: 'offline', reachable: false })
+    const since = m.statuses.length
+    // The retry announces «uploading» and, while its request is in flight, nothing has answered.
+    let during: CloudStatus | null = null
+    m.cloud.plan.push(() => {
+      during = m.uploader.current()
+      return new TypeError('fetch failed')
+    })
+    await m.retry()
+    expect(during).toMatchObject({ state: 'uploading', reachable: false })
+    expect(m.statuses.slice(since).every((s) => s.reachable === false)).toBe(true)
+    // A captive portal's page is no answer either.
+    m.cloud.plan.push(new Response('<html>Wi-Fi</html>', { status: 200 }))
+    await m.retry()
+    expect(m.uploader.current()).toMatchObject({ state: 'offline', reachable: false })
+    // The cloud answers: now it is.
+    await m.retry()
+    expect(m.uploader.current()).toMatchObject({ state: 'up_to_date', reachable: true })
+    // Another request (the accounts) that gets no answer says so too, and a good one again.
+    m.uploader.noteAnswer(false)
+    expect(m.uploader.current()).toMatchObject({ state: 'up_to_date', reachable: false })
+    m.uploader.noteAnswer(true)
+    expect(m.statuses.at(-1)).toMatchObject({ reachable: true })
   })
 
   it('the pending count keeps growing while it waits, without asking the cloud again', async () => {
@@ -656,7 +693,12 @@ describe('restarting the hub', () => {
       fetch: first.cloud.fetch,
       timers: first.t.timers,
     })
-    expect(restarted.current()).toEqual({ state: 'offline', pending: 4, last_upload_at: null })
+    expect(restarted.current()).toEqual({
+      state: 'offline',
+      pending: 4,
+      last_upload_at: null,
+      reachable: false,
+    })
     expect(first.cloud.calls).toHaveLength(0)
   })
 

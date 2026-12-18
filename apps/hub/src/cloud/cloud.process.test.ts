@@ -283,6 +283,7 @@ describe('the hub process with the cloud', () => {
     expect(Object.keys((await r.json()) as object).sort()).toEqual([
       'last_upload_at',
       'pending',
+      'reachable',
       'state',
     ])
     // The registration carries the restaurant of this hub, so the cloud can refuse another's code.

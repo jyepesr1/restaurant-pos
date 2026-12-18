@@ -62,6 +62,8 @@ export interface MembersSyncOptions {
   credential: () => string | null
   fetch?: typeof fetch
   onFailure?: (error: unknown) => void
+  /** Each request to the cloud: whether it got a good answer (the register's connectivity). */
+  onAnswer?: (good: boolean) => void
   requestTimeoutMs?: number
   /** Cost of the verifiers this PC computes (tests use less). */
   passwordCost?: number
@@ -491,9 +493,16 @@ export class MembersSync implements MembersCloud {
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(this.o.requestTimeoutMs ?? REQUEST_TIMEOUT_MS),
       })
-      if (r.status >= 500) return null
-      return { status: r.status, data: await r.json().catch(() => null) }
+      if (r.status >= 500) {
+        this.o.onAnswer?.(false)
+        return null
+      }
+      const data = await r.json().catch(() => null)
+      // Only the cloud answers JSON: a captive portal's page is no answer.
+      this.o.onAnswer?.(data !== null)
+      return { status: r.status, data }
     } catch {
+      this.o.onAnswer?.(false)
       return null
     }
   }

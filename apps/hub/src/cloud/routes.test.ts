@@ -251,7 +251,7 @@ describe('how each outcome answers', () => {
     return w.post('/api/cloud/register', withCode(admin.body), admin.token)
   }
 
-  it('status: the four fields and nothing else', async () => {
+  it('status: the five fields and nothing else', async () => {
     const w = world()
     const admin = w.device('admin')
     const r = await w.post('/api/cloud/status', admin.body, admin.token)
@@ -260,6 +260,7 @@ describe('how each outcome answers', () => {
       state: 'not_connected',
       pending: 0,
       last_upload_at: null,
+      reachable: false,
       copy_uploaded: null,
     })
   })
@@ -269,7 +270,7 @@ describe('how each outcome answers', () => {
     const r = await register(w, w.created('credencial-ultra-secreta'))
     expect(r.statusCode).toBe(200)
     const body = r.json()
-    expect(Object.keys(body).sort()).toEqual(['last_upload_at', 'pending', 'state'])
+    expect(Object.keys(body).sort()).toEqual(['last_upload_at', 'pending', 'reachable', 'state'])
     const link = readLink(w.dir)
     expect(r.body).not.toContain('credencial-ultra-secreta')
     expect(r.body).not.toContain(link?.hubId as string)

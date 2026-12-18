@@ -398,7 +398,12 @@ describe('restarting the hub', () => {
     h.net.state.up = false
     await h.settle()
     const restarted = h.restart()
-    expect(restarted.status()).toEqual({ state: 'offline', pending: 4, last_upload_at: null })
+    expect(restarted.status()).toEqual({
+      state: 'offline',
+      pending: 4,
+      last_upload_at: null,
+      reachable: false,
+    })
     await h.settle()
     expect(restarted.status()).toMatchObject({ state: 'offline', pending: 4 })
     expect(h.confirmedCounter()).toBe(10)

@@ -50,6 +50,7 @@ export {
   BATCH_SIZE,
   type CloudState,
   type CloudStatus,
+  cloudReachable,
   DeviceMessage,
   type DeviceType,
   type ErrorCode,

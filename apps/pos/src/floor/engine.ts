@@ -17,6 +17,7 @@ import {
   type CloudStatus,
   ConnectionManager,
   type ConnectionState,
+  cloudReachable,
   type DeviceType,
   type ErrorCode,
   type Handlers,
@@ -64,9 +65,6 @@ export interface Session {
    */
   passwordPostponed?: boolean
 }
-
-/** The cloud states in which the register PC has internet (the hub then requires the change). */
-const CLOUD_ONLINE: ReadonlySet<string> = new Set(['up_to_date', 'uploading'])
 
 /** How to sign in: the PIN, the email of the Faro account, or a username from before ADR-019. */
 export type SignInData =
@@ -822,7 +820,8 @@ export class Floor {
   private cloudChanged(cloud: CloudStatus | null) {
     const session = this.status.session
     if (!cloud || !session?.passwordPostponed || session.needsConfirmation) return
-    if (CLOUD_ONLINE.has(cloud.state)) this.passwordRequired().catch(notifyFailure)
+    // Internet by the cloud's last answer, as the hub judges it (it then requires the change).
+    if (cloudReachable(cloud)) this.passwordRequired().catch(notifyFailure)
   }
 
   // ── Cloud (task 1.11) ────────────────────────────────────────────────

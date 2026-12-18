@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { CloudStatus } from '@pos/sync'
 import { afterEach, describe, expect, it } from 'vitest'
+import { passwordHash } from '../access/secrets'
 import { setupAccess } from '../access/setup'
 import { CloudConnection, DEFAULT_CLOUD_URL } from './connection'
 import { LINK_FILE, readLink, saveLink } from './link'
@@ -430,7 +431,12 @@ describe('the link file', () => {
 
   it('the pending count at startup counts every event when it was never connected', () => {
     const h = setup()
-    expect(h.make().status()).toEqual({ state: 'not_connected', pending: 0, last_upload_at: null })
+    expect(h.make().status()).toEqual({
+      state: 'not_connected',
+      pending: 0,
+      last_upload_at: null,
+      reachable: false,
+    })
   })
 
   it('a folder where the link cannot be written reports a failure instead of connecting silently', async () => {
@@ -441,5 +447,60 @@ describe('the link file', () => {
     const r = await h.connection.register('AAAA-BBBB-CCCC')
     expect(r.ok).toBe(false)
     expect(h.registrations()).toHaveLength(0)
+  })
+})
+
+describe("review of 1.15, third pass (Codex): internet by the cloud's last answer", () => {
+  it('the upload says «up to date» but the cloud stopped answering: whoever has a temporary password is not held', async () => {
+    const m = setupAccess()
+    const dir = mkdtempSync(join(tmpdir(), 'hub-conn-'))
+    folders.push(dir)
+    saveLink(dir, {
+      hubId: '01JC0000000000000000000000',
+      credential: 'credencial',
+      registeredAt: '2026-10-29T15:00:00.000Z',
+    })
+    const t = manualTimers()
+    const net = { up: true }
+    const { userId } = m.people.cashier as { userId: string }
+    m.access.applyCloudPassword(userId, {
+      verifier: passwordHash('temporal-de-faro', 1),
+      changedAt: '2026-10-24T10:00:00.000Z',
+      mustChange: true,
+    })
+    const connection = new CloudConnection({
+      db: m.db,
+      restaurantId: m.restaurantId,
+      dataDir: dir,
+      instance: 'i',
+      url: 'https://cloud.faro.test',
+      access: m.access,
+      passwordCost: 1,
+      uploader: { timers: t.timers },
+      fetch: async (input) => {
+        if (!net.up) throw new TypeError('fetch failed')
+        const route = new URL(String(input)).pathname
+        if (route === '/v1/events/last') return jsonResponse({ last_sequence: 0 })
+        if (route === '/v1/hubs/members') return jsonResponse({ members: [], stamp: '1' })
+        return jsonResponse({ error: 'not_found' }, 404)
+      },
+    })
+    connection.uploader.wake()
+    await connection.idle()
+    expect(connection.status()).toMatchObject({ state: 'up_to_date', reachable: true })
+    expect(m.access.passwordChangeRequired(userId)).toBe(true)
+    // The internet goes. The upload has not tried since (still «up to date»), but the accounts'
+    // request found no cloud: that is what counts.
+    net.up = false
+    connection.checkSnapshots()
+    await connection.idle()
+    expect(connection.status()).toMatchObject({ state: 'up_to_date', reachable: false })
+    expect(m.access.passwordChangeRequired(userId)).toBe(false)
+    // The cloud answers again: they must change it.
+    net.up = true
+    connection.checkSnapshots()
+    await connection.idle()
+    expect(m.access.passwordChangeRequired(userId)).toBe(true)
+    connection.stop()
   })
 })

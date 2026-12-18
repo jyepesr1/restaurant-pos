@@ -78,6 +78,23 @@ export interface CloudStatus {
   pending: number
   /** When the cloud last confirmed an upload (or said it was up to date). */
   last_upload_at: string | null
+  /**
+   * Confirmed connectivity: the last request this hub made to the cloud got a good answer. Kept
+   * apart from `state`, which says how the upload goes (`uploading` is shown before an attempt
+   * that may fail). Missing in a hub from before task 1.15: taken as no.
+   */
+  reachable?: boolean
+}
+
+/**
+ * Whether the register PC has internet now, by the cloud's last answer (not by the upload's
+ * state). The hub and the app judge it the same way: with it, whoever has a temporary password of
+ * their Faro account can only change it; without it they keep working (ADR-019).
+ */
+export function cloudReachable(status: CloudStatus | null | undefined): boolean {
+  return (
+    status?.reachable === true && status.state !== 'revoked' && status.state !== 'not_connected'
+  )
 }
 
 /** A ticket printer as seen from the devices. */

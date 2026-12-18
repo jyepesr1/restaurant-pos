@@ -252,7 +252,8 @@ describe('the new password must be another one', () => {
 })
 
 describe('review of 1.15: a temporary password with and without internet', () => {
-  const cloud = (state: string) => json({ state, pending: 0, last_upload_at: null }, 200)
+  const cloud = (state: string, reachable = state === 'up_to_date') =>
+    json({ state, pending: 0, last_upload_at: null, reachable }, 200)
 
   it('the hub refuses an action while the password is temporary: back to «Pon tu contraseña nueva»', async () => {
     fakeHub((url) =>
@@ -294,6 +295,36 @@ describe('review of 1.15: a temporary password with and without internet', () =>
     await floor.cloudStatus()
     await vi.waitFor(() => expect(floor.snapshot().session?.mustChangePassword).toBe(true))
     expect(floor.snapshot().session?.passwordPostponed).toBe(false)
+  })
+
+  it('an upload announced without an answer from the cloud is not internet: only its last answer counts', async () => {
+    let status: { state: string; reachable?: boolean } = { state: 'offline', reachable: false }
+    fakeHub((url) =>
+      url === '/api/account/password'
+        ? json({ error: 'offline', message: 'Cambiar la contraseña necesita internet.' }, 503)
+        : url === '/api/cloud/status'
+          ? json({ pending: 0, last_upload_at: null, ...status }, 200)
+          : json(answer({ must_change_password: true })),
+    )
+    const { floor } = await open()
+    await floor.signIn({ email: 'carla@spritz.co', password: 'kfx7-m2pq-9trw' })
+    await expect(floor.changePassword('mi-clave-nueva')).rejects.toMatchObject({ code: 'offline' })
+    await floor.postponePasswordChange()
+    // The hub retries and says «uploading» before knowing whether the cloud answers.
+    status = { state: 'uploading', reachable: false }
+    await floor.cloudStatus()
+    expect(floor.snapshot().session).toMatchObject({
+      mustChangePassword: false,
+      passwordPostponed: true,
+    })
+    // A hub from before 1.15 does not say it: taken as no.
+    status = { state: 'up_to_date' }
+    await floor.cloudStatus()
+    expect(floor.snapshot().session?.passwordPostponed).toBe(true)
+    // The cloud answered: now it is asked again, uploading or not.
+    status = { state: 'uploading', reachable: true }
+    await floor.cloudStatus()
+    await vi.waitFor(() => expect(floor.snapshot().session?.mustChangePassword).toBe(true))
   })
 
   it('an account still to confirm: «Ligar mi cuenta» sends their Faro password and the app opens', async () => {

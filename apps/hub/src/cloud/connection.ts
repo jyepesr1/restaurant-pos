@@ -1,6 +1,6 @@
 import { newId } from '@pos/core'
 import type { SqliteDatabase } from '@pos/db'
-import { type CloudStatus, fingerprint } from '@pos/sync'
+import { type CloudStatus, cloudReachable, fingerprint } from '@pos/sync'
 import { SqliteStore } from '@pos/sync/sqlite'
 import type { AccessService } from '../access/service'
 import { type CloudLink, readLink, saveLink } from './link'
@@ -154,14 +154,14 @@ export class CloudConnection {
             this.uploader.current().state === 'revoked' ? null : (this.link?.credential ?? null),
           fetch: this.fetch,
           onFailure: options.onFailure,
+          onAnswer: (good) => this.uploader.noteAnswer(good),
           passwordCost: options.passwordCost,
         })
       : null
-    // Whoever has a temporary password can only change it while the cloud answers (18-dic-2026).
-    options.access?.setCloudOnline(() => {
-      const state = this.uploader.current().state
-      return state === 'up_to_date' || state === 'uploading'
-    })
+    // Whoever has a temporary password can only change it while the cloud answers (18-dic-2026):
+    // by its last answer, not by the upload's state (`uploading` is said before an attempt that
+    // may fail without internet).
+    options.access?.setCloudOnline(() => cloudReachable(this.uploader.current()))
     // On startup the whole list is read once, and whatever is pending goes up.
     this.members?.check()
   }

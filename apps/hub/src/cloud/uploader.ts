@@ -93,6 +93,8 @@ export class CloudUploader {
   private asked = false
   private revoked = false
   private batchLimit = EVENTS_PER_BATCH
+  /** Whether the last request to the cloud (this one's or another's, `noteAnswer`) got a good answer. */
+  private reachable = false
 
   constructor(options: UploaderOptions) {
     this.o = options
@@ -111,12 +113,23 @@ export class CloudUploader {
       state: options.credential() ? 'offline' : 'not_connected',
       pending: 0,
       last_upload_at: null,
+      reachable: false,
     }
     this.status.pending = this.pending()
   }
 
   current(): CloudStatus {
     return this.status
+  }
+
+  /**
+   * Another request to the cloud (the accounts) got a good answer or none: the connectivity the
+   * register sees follows the last one, whoever made it.
+   */
+  noteAnswer(good: boolean) {
+    if (this.reachable === good) return
+    this.reachable = good
+    this.publish(this.status.state)
   }
 
   /** There is something new to upload (or it is starting): uploads it unless it is waiting. */
@@ -179,11 +192,13 @@ export class CloudUploader {
       state,
       pending: this.pending(),
       last_upload_at: uploadedNow ? this.clock().toISOString() : this.status.last_upload_at,
+      reachable: this.reachable,
     }
     const same =
       next.state === this.status.state &&
       next.pending === this.status.pending &&
-      next.last_upload_at === this.status.last_upload_at
+      next.last_upload_at === this.status.last_upload_at &&
+      next.reachable === this.status.reachable
     this.status = next
     if (!same) this.o.onStatus?.(next)
   }
@@ -357,6 +372,7 @@ export class CloudUploader {
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(this.requestTimeoutMs)]),
         })
       } catch {
+        this.reachable = false
         throw new NoAnswer('network')
       }
       if (r.status < 400) this.o.onHeaders?.(r.headers)
@@ -365,7 +381,12 @@ export class CloudUploader {
       if (r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429)
         throw new Refused(String(r.status))
       const data = await r.json().catch(() => null)
-      if (!r.ok || !data || typeof data !== 'object') throw new NoAnswer(String(r.status))
+      if (!r.ok || !data || typeof data !== 'object') {
+        // A server error, or something that is not the cloud (a captive portal).
+        this.reachable = false
+        throw new NoAnswer(String(r.status))
+      }
+      this.reachable = true
       return data as Record<string, unknown>
     } finally {
       if (this.inFlight === controller) this.inFlight = null
