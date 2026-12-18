@@ -128,9 +128,17 @@ Decisiones del dueño del 18-dic-2026 en el [ADR-021](DECISIONES.md#adr-021--la-
   5. recargar cada equipo.
 - **El panel todavía no edita** el personal y los roles (altas, PIN nuevos, contraseñas temporales), las impresoras ni los datáfonos. La nube ya tiene las operaciones (`staff.*`, `settings.*`); falta la pantalla del panel. En la caja se editan, a través de la nube.
 - **Medir en Cloudflare real** el CPU de scrypt al crear un PIN (costo 15) y el tiempo de una bajada grande.
-- **Un guardado sin recargar no se revisa** contra lo que otro cambió (para no chocar con el guardado propio). La cocina e impresoras no recarga siempre después de guardar.
-- **Plano sin internet:** el lienzo deja arrastrar aunque no se pueda guardar.
+- **Un guardado sin recargar no se revisa** contra lo que otro cambió (para no chocar con el guardado propio). Las pantallas de cocina y de caja ahora recargan al chocar.
 - **En el panel, salir del plano con cambios sin guardar** no pregunta.
+- **Lo que no se corrigió de la revisión del 18-dic-2026** (Codex, QA y dinero quedaron corregidos salvo esto):
+  - dinero: la carta unida de dos sedes no se valida con las reglas después de unirla (variantes de las dos sedes, `products.price` distinto de la variante más barata, un impuesto con la tarifa de una sola sede); revisarla a mano antes de abrir la segunda sede;
+  - dinero: la copia que sube un hub viejo no pasa por las reglas de la carta; lo inválido lo rechaza el hub al bajarlo, y se baja de nuevo hasta corregirlo en el panel;
+  - dinero: en un PC nuevo la revisión del precio copiado usa la numeración de la nube, no la del PC viejo; un equipo que traiga en su cola un pedido con la versión del PC viejo puede marcarse `price_mismatch` sin motivo (los equipos no viajan al PC nuevo: riesgo bajo, anotado en [DINERO.md](DINERO.md));
+  - dinero (bajo): el tope de la propina y los montos del umbral están escritos en varios lugares; el porcentaje se escribe con punto («7.5 %») si algún día hay una opción con decimal;
+  - dinero (bajo): el hub pide `edit_catalog` para el precio de un producto que todavía no bajó (la nube no); es más estricto, no inseguro;
+  - UX: cambiar un precio desde el celular son 4 toques (Más → Editar → producto → Guardar) y agregar una mesa, 5; subir «Editar» a la barra inferior queda para la 1.11c;
+  - UX: archivar una zona entera no pide confirmación; el icono de «Más» es un «+»; los filtros de la carta en el celular no muestran que hay más a la derecha; el plano en un celular de 320 px es estrecho; las pestañas usan `aria-pressed` en vez de un `tablist`; el contraste de `text-muted` en modo oscuro está sin medir;
+  - un registro que el hub no puede aplicar porque su id ya lo tiene otro tipo de registro se informa y se aparta; si tenía hijos, la bajada entera falla hasta corregirlo en la nube (no pasa con ids ULID generados por Faro).
 - **Para validar con el dueño:**
   - dos sedes con cartas distintas quedan con la unión de las dos (gana el último cambio);
   - ver una foto pide sesión;

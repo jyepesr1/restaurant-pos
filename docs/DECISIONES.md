@@ -1098,8 +1098,22 @@ Lo que cambió tras la segunda revisión:
 - **Medir en Cloudflare real** el CPU de scrypt por edición y el tiempo de una bajada grande (una carta de cientos de productos y días de cambios).
 - **Que dos sedes con cartas distintas se unan** está probado con datos de prueba. Con datos reales, revisar la carta unida antes de abrir la segunda sede.
 - **El panel todavía no edita** el personal y los roles, las impresoras ni los datáfonos (en la caja sí, a través de la nube). Están en el ROADMAP.
-- **Un guardado sin recargar no se revisa**: si una pantalla de la caja se queda abierta mucho tiempo después de guardar, su siguiente guardado pisa lo que otro cambió en otro registro de esa pantalla. Las pantallas de carta, plano, personal y caja recargan después de cada guardado; la de cocina no siempre.
-- **Plano sin internet:** los campos y botones quedan apagados, pero el lienzo todavía deja arrastrar mesas (no se puede guardar).
+- **Un guardado sin recargar no se revisa**: si una pantalla de la caja se queda abierta mucho tiempo después de guardar, su siguiente guardado pisa lo que otro cambió en otro registro de esa pantalla. Las pantallas de carta, plano, personal y caja recargan después de cada guardado; la de cocina no siempre. Un guardado que **falla** (sin internet, rechazado o con conflicto) sí conserva la versión: el siguiente intento se revisa.
+- **La unión de dos cartas** se decide registro por registro: puede quedar un producto con variantes de las dos sedes, o un impuesto con la tarifa de una sola. No se valida la carta unida con las reglas después de unirla; revisarla a mano antes de abrir la segunda sede.
+- **Lo que trae la copia de un hub viejo** no pasa por las reglas de la carta (precios enteros, exento con tarifa 0): los CHECK del hub lo rechazan al bajarlo, y ese registro se baja de nuevo hasta que se corrija en el panel.
+
+### Revisión del 18-dic-2026 (Codex, QA, dinero y UX)
+
+Lo que cambió del diseño:
+- **Unir copias:** la copia del mismo PC reemplaza lo que ese PC mandó antes. Frente a una edición (panel o caja) o a la copia de otro PC, gana el cambio más reciente por `updated_at`; entre copias sin hora (o con la misma), la que llegó de último. Ninguna hora cuenta como posterior a la de la nube (un PC con el reloj adelantado no gana para siempre).
+- **Un registro que el hub no puede aplicar** no queda como bajado: se intenta otra vez al final de la misma bajada (puede depender de otro, como reactivar a alguien cuyo PIN tomó otra persona: la credencial va antes que la persona) y, si sigue sin poder, el cursor queda antes de él y se baja otra vez.
+- **Una mesa que el panel archivó mientras tiene un pedido abierto en el hub** (la nube no lo vio, el hub estaba sin internet) espera en el hub hasta que se cierre el pedido. La nube decide si una mesa está ocupada con la misma regla del hub (`occupiesTable`).
+- **Credenciales:** el hub baja el verificador de la cuenta de Faro solo de quien sigue activo en el restaurante (la misma regla de los miembros, ADR-019), con «debe cambiar la contraseña» en la misma escritura. Un correo sin cuenta del restaurante (archivado, o el correo pasó a otra persona) baja con un verificador que no coincide con ninguna contraseña. Si a alguien le cambian el correo, el PC borra lo que tenía del anterior (contraseña temporal de este PC). Un PC nuevo conserva quién estaba bloqueado en su sede.
+- **Conflictos en las credenciales:** cambiar el PIN o la contraseña de alguien le da versión a la persona, así que otra pantalla que la tenía abierta ve el conflicto.
+- **Guardar de nuevo antes de que termine la bajada** no choca con el guardado propio: el hub le dice a la nube qué versiones ya tiene (`known`).
+- **Configuración de una nube más nueva:** el hub deja fuera, con aviso, las llaves que no conoce y los valores que no puede leer (`lenientConfig`), y sigue cobrando con su valor por defecto. En la nube, una configuración guardada inválida tampoco tumba una edición.
+- **Quien edita la carta también cambia precios** en la nube, como en la caja.
+- **Pantallas:** al chocar, el borrador abierto (producto, grupo o zona del plano) conserva lo que la persona cambió y toma lo demás de lo guardado. Sin internet el lienzo del plano no deja mover, y «Nuevo producto», «Nuevo grupo», «Nueva zona» y «Agregar impresora» quedan apagados; el aviso sale encima del botón Guardar. «Descartar» sigue funcionando sin internet, y en Personal también bloquear, desbloquear y la contraseña temporal de este PC (son locales).
 
 ### Consecuencias
 
