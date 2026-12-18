@@ -25,6 +25,7 @@ import {
   productIssues,
   productsWithGroup,
   readPesos,
+  rebase,
 } from './drafts'
 import { Editable, LockNotice } from './EditLock'
 import { useEditing } from './editing'
@@ -206,6 +207,8 @@ function ProductList({
   onCreate: (categoryId: string) => void
 }) {
   const categories = c.categories.filter((x) => x.active)
+  // Offline, a new one would open a sheet that cannot be saved (task 1.11b).
+  const { lock } = useEditing()
   const [category, setCategory] = useState(categories[0]?.id ?? ARCHIVED)
   const [searchQuery, setSearchQuery] = useState('')
   const variantsOf = (id: string) => c.variants.filter((v) => v.product_id === id && v.active)
@@ -233,7 +236,7 @@ function ProductList({
           <Button
             variant="main"
             icon="more"
-            disabled={categories.length === 0}
+            disabled={categories.length === 0 || lock !== null}
             onClick={() => onCreate(category === ARCHIVED ? (categories[0]?.id ?? '') : category)}
           >
             Nuevo producto
@@ -295,6 +298,7 @@ function GroupList({
   onCreate: () => void
 }) {
   const groups = [...c.groups].sort((a, b) => Number(b.active) - Number(a.active))
+  const { lock } = useEditing()
   return (
     <section aria-label="Grupos de opciones">
       <p className="mb-3 text-muted">
@@ -302,7 +306,13 @@ function GroupList({
         adicionales con precio. Un mismo grupo sirve para varios productos.
       </p>
       {canDoAll && (
-        <Button variant="main" icon="more" className="mb-3" onClick={onCreate}>
+        <Button
+          variant="main"
+          icon="more"
+          className="mb-3"
+          disabled={lock !== null}
+          onClick={onCreate}
+        >
           Nuevo grupo de opciones
         </Button>
       )}
@@ -407,6 +417,7 @@ function PesosField({
 /** Panel footer: save (says what is missing or the hub's error) or, when trying to close with
  * changes, confirm they are discarded. */
 function SaveFooter({
+  locked = false,
   issues,
   noChanges,
   error,
@@ -415,6 +426,8 @@ function SaveFooter({
   onContinue,
   onDiscard,
 }: {
+  /** No internet: it does not save (the reason is shown above). */
+  locked?: boolean
   issues: string[]
   noChanges: boolean
   error: string | null
@@ -456,7 +469,7 @@ function SaveFooter({
         variant="main"
         large
         className="w-full"
-        disabled={saving || issues.length > 0 || noChanges}
+        disabled={locked || saving || issues.length > 0 || noChanges}
         onClick={async () => {
           setSaving(true)
           await onSave()
@@ -491,6 +504,34 @@ function usePanel(noChanges: boolean, onClose: () => void) {
 
 // ── Product ────────────────────────────────────────────────────────────
 
+/**
+ * When the menu comes again (someone saved first, task 1.11b), the open draft keeps what this
+ * person changed and takes the rest from what is saved now: saving again does not undo theirs.
+ */
+function useRebase<T extends { id: string; fresh: boolean }>(
+  c: EditableCatalog,
+  initial: T,
+  set: (update: (draft: T) => T) => void,
+  draftOf: (c: EditableCatalog, id: string) => T,
+) {
+  const base = useRef(initial)
+  const seen = useRef(c)
+  useEffect(() => {
+    if (seen.current === c) return
+    seen.current = c
+    if (initial.fresh) return
+    let theirs: T
+    try {
+      theirs = draftOf(c, initial.id)
+    } catch {
+      return
+    }
+    const before = base.current
+    base.current = theirs
+    set((mine) => rebase(before, mine, theirs))
+  }, [c, initial, set, draftOf])
+}
+
 function ProductPanel({
   c,
   initial,
@@ -509,6 +550,7 @@ function ProductPanel({
 }) {
   const [b, setB] = useState(initial)
   const [error, setError] = useState<string | null>(null)
+  useRebase(c, initial, setB, productDraft)
   const patch = (partial: Partial<ProductDraft>) => setB((x) => ({ ...x, ...partial }))
   const variants = b.variants.filter((v) => v.active)
   const changeVariant = (id: string, partial: Partial<ProductDraft['variants'][number]>) =>
@@ -524,8 +566,11 @@ function ProductPanel({
       title={initial.fresh ? 'Nuevo producto' : initial.name}
       onClose={panel.close}
       locked={lock && <LockNotice lock={lock} />}
+      // «Descartar» and «Seguir editando» still work offline; only saving waits.
+      lockFooter={false}
       footer={
         <SaveFooter
+          locked={lock !== null}
           issues={[...panel.badPrice, ...productIssues(b)]}
           noChanges={noChanges}
           error={error}
@@ -792,6 +837,7 @@ function GroupPanel({
 }) {
   const [g, setG] = useState(initial)
   const [error, setError] = useState<string | null>(null)
+  useRebase(c, initial, setG, groupDraft)
   const patch = (partial: Partial<GroupDraft>) => setG((x) => ({ ...x, ...partial }))
   const options = g.options.filter((o) => o.active)
   const changeOption = (id: string, partial: Partial<GroupDraft['options'][number]>) =>
@@ -807,8 +853,11 @@ function GroupPanel({
       title={initial.fresh ? 'Nuevo grupo de opciones' : initial.name}
       onClose={panel.close}
       locked={lock && <LockNotice lock={lock} />}
+      // «Descartar» and «Seguir editando» still work offline; only saving waits.
+      lockFooter={false}
       footer={
         <SaveFooter
+          locked={lock !== null}
           issues={[...panel.badPrice, ...groupIssues(g)]}
           noChanges={noChanges}
           error={error}

@@ -112,7 +112,14 @@ export function panelSource(
       return editableCatalogOf(r.version, r.records)
     },
     async editCatalog(changes: CatalogChange[]) {
-      return (await edit('catalog.changes', { changes }, take())).version
+      const after = take()
+      try {
+        return (await edit('catalog.changes', { changes }, after)).version
+      } catch (e) {
+        // A save that failed keeps the version it loaded: the next attempt is still checked.
+        if (base === null && after !== undefined) base = after
+        throw e
+      }
     },
     async uploadPhoto(productId, image) {
       const photo = image === null ? null : (await api.uploadPhoto(image)).photo

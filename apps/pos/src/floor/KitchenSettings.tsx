@@ -63,6 +63,8 @@ export function KitchenSettings() {
       .catch((e) => setError(message(e)))
   }, [])
   useEffect(load, [load])
+  // Someone saved first: what they saved comes in, to look at before saving again (task 1.11b).
+  useEffect(() => floor.onConflict(load), [load])
 
   if (error && !config)
     return (
@@ -98,7 +100,12 @@ export function KitchenSettings() {
     <FloorFrame
       title="Cocina e impresoras"
       actions={
-        <Button variant="main" icon="more" onClick={() => setEditing({ ...NEW_PRINTER })}>
+        <Button
+          variant="main"
+          icon="more"
+          disabled={lock !== null}
+          onClick={() => setEditing({ ...NEW_PRINTER })}
+        >
           Agregar impresora
         </Button>
       }
@@ -165,6 +172,7 @@ export function KitchenSettings() {
                 variant="main"
                 icon="more"
                 className="mt-3"
+                disabled={lock !== null}
                 onClick={() => setEditing({ ...NEW_PRINTER })}
               >
                 Agregar impresora

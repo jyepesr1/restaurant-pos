@@ -1,4 +1,4 @@
-import { fullConfig } from '@pos/core'
+import { lenientConfig } from '@pos/core'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Brand } from '../floor/Brand'
 import { type Editing, EditingProvider, type FrameProps } from '../floor/editing'
@@ -9,6 +9,7 @@ import { pesos } from '../ui/format'
 import { Group, Option } from '../ui/Options'
 import { useNotify } from '../ui/toasts'
 import type { Me, PanelApi } from './api'
+import { PanelError } from './api'
 import { configOf, panelSource } from './editing'
 
 // «Editar» in the owner's panel (task 1.11b, ADR-021): the menu and its prices, the floor plan of
@@ -20,7 +21,7 @@ type Tab = 'menu' | 'floor_plan' | 'register' | 'brand'
 const TABS: { tab: Tab; name: string; needs: readonly string[] }[] = [
   { tab: 'menu', name: 'Carta y precios', needs: ['edit_catalog', 'edit_prices'] },
   { tab: 'floor_plan', name: 'Plano', needs: ['edit_catalog'] },
-  { tab: 'register', name: 'Caja', needs: ['manage_devices'] },
+  { tab: 'register', name: 'Propina y cierre', needs: ['manage_devices'] },
   { tab: 'brand', name: 'Marca', needs: ['manage_users'] },
 ]
 
@@ -51,15 +52,36 @@ export function PanelEdit({
   const permissions = me.user.permissions
   const tabs = editTabsFor(permissions)
   const [tab, setTab] = useState<Tab | null>(tabs[0]?.tab ?? null)
+  // The brand saved, not the one of the session: the cloud's record is what the PCs take.
+  const [brand, setBrand] = useState(me.restaurant.brand ?? 'faro')
+  useEffect(() => {
+    let live = true
+    api
+      .records()
+      .then((r) => {
+        const saved = configOf(r.records).brand
+        if (live && typeof saved === 'string') setBrand(saved)
+      })
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [api])
   const editing = useMemo<Editing>(
     () => ({
-      source: panelSource(api, { restaurantId: me.restaurant.id, onBrand: onBrandChanged }),
+      source: panelSource(api, {
+        restaurantId: me.restaurant.id,
+        onBrand: (b) => {
+          setBrand(b)
+          onBrandChanged?.()
+        },
+      }),
       permissions,
       lock: null,
-      brand: me.restaurant.brand ?? 'faro',
+      brand,
       Frame: EditorFrame,
     }),
-    [api, me.restaurant.id, me.restaurant.brand, permissions, onBrandChanged],
+    [api, me.restaurant.id, brand, permissions, onBrandChanged],
   )
   if (tabs.length === 0 || !tab)
     return <p className="p-6 text-muted">Tu rol no puede editar los datos del restaurante.</p>
@@ -98,6 +120,7 @@ export function PanelEdit({
 function RegisterRules({ api }: { api: Pick<PanelApi, 'records' | 'edit'> }) {
   const notify = useNotify()
   const [config, setConfig] = useState<Record<string, unknown> | null>(null)
+  const [version, setVersion] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const load = useCallback(
@@ -106,7 +129,7 @@ function RegisterRules({ api }: { api: Pick<PanelApi, 'records' | 'edit'> }) {
         .records()
         .then((r) => {
           setConfig(configOf(r.records))
-          setError(null)
+          setVersion(r.version)
         })
         .catch((e) => setError(e instanceof Error ? e.message : 'No se pudo traer la caja')),
     [api],
@@ -118,11 +141,14 @@ function RegisterRules({ api }: { api: Pick<PanelApi, 'records' | 'edit'> }) {
     setSaving(true)
     setError(null)
     try {
-      await api.edit(operation, data)
+      // With the version it loaded: if someone saved first, it is a conflict (task 1.11b).
+      await (version === null ? api.edit(operation, data) : api.edit(operation, data, version))
       notify(done)
       await load()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'No se pudo guardar')
+      // What the other person saved comes in, to look at before choosing again.
+      if (e instanceof PanelError && e.kind === 'conflict') await load()
     }
     setSaving(false)
   }
@@ -136,7 +162,9 @@ function RegisterRules({ api }: { api: Pick<PanelApi, 'records' | 'edit'> }) {
       </div>
     )
   // The defaults are the register's (`fullConfig`): what the register PC uses without a value.
-  const { suggested_tip: tip, register_variance_threshold: threshold } = fullConfig(config)
+  // Read without failing: a key this version does not know does not take the screen down.
+  const { suggested_tip: tip, register_variance_threshold: threshold } =
+    lenientConfig(config).config
   return (
     <div className="flex max-w-3xl flex-col gap-8 p-3 md:p-5">
       {error && (

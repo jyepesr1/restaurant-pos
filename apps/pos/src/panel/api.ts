@@ -351,6 +351,9 @@ function errorOf(
           status,
         )
   if (status === 400) return new PanelError('invalid', text ?? 'Revisa los datos.', status)
+  // A photo too big, or the photos not available (task 1.11b): the cloud's words say which.
+  if (kind === 'action' && (status === 413 || status === 503) && text)
+    return new PanelError(status === 413 ? 'invalid' : 'server', text, status)
   return new PanelError(
     'server',
     `El servidor de Faro respondió con un error (${status}). Intenta de nuevo en un momento.`,

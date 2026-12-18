@@ -4,6 +4,7 @@ import { Button } from '../ui/Button'
 import { Group, Option } from '../ui/Options'
 import { useNotify } from '../ui/toasts'
 import { ApiError } from './api'
+import { rebase } from './drafts'
 import { Editable, LockNotice } from './EditLock'
 import { useEditing } from './editing'
 import type { EditableCatalog, ElementType, TableShape } from './engine'
@@ -47,7 +48,7 @@ type Drag = {
 }
 
 const field =
-  'min-h-12 w-full rounded-xl border border-border bg-surface px-3 text-lg focus-visible:outline-3 focus-visible:outline-focus'
+  'min-h-12 w-full rounded-xl border border-border bg-surface px-3 text-lg focus-visible:outline-3 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-60'
 
 export function FloorPlanEditor() {
   const notify = useNotify()
@@ -66,9 +67,13 @@ export function FloorPlanEditor() {
 
   // A new zone that has not been touched does not count as a change: its initial name stays here.
   const [initialName, setInitialName] = useState('')
+  // The zone as it was opened: on a conflict, what changed from it is what this person did.
+  const base = useRef<ZoneDraft | null>(null)
   const openZone = useCallback((x: EditableCatalog, id?: string) => {
     const zone = x.zones.find((z) => z.id === id && z.active) ?? x.zones.find((z) => z.active)
-    setB(zone ? zoneDraft(x, zone.id) : { ...newZone(x), name: 'Salón' })
+    const draft = zone ? zoneDraft(x, zone.id) : { ...newZone(x), name: 'Salón' }
+    base.current = draft
+    setB(draft)
     setInitialName(zone ? '' : 'Salón')
     setSelection(null)
     setHistory([])
@@ -133,13 +138,27 @@ export function FloorPlanEditor() {
       if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z' || e.shiftKey) return
       if ((e.target as HTMLElement | null)?.closest('input, textarea')) return
       e.preventDefault()
-      undoRef.current()
+      if (!lockRef.current) undoRef.current()
     }
     window.addEventListener('keydown', onKeystroke)
     return () => window.removeEventListener('keydown', onKeystroke)
   }, [])
   const undoRef = useRef(undo)
   undoRef.current = undo
+  const lockRef = useRef(lock)
+  lockRef.current = lock
+
+  /** The catalog again, with this draft's changes kept on top of what was saved meanwhile. */
+  const rebaseOnto = async (mine: ZoneDraft) => {
+    const x = await source.catalogForEditing().catch(() => null)
+    if (!x) return
+    setC(x)
+    const before = base.current
+    if (mine.fresh || !before || !x.zones.some((z) => z.id === mine.id)) return
+    const theirs = zoneDraft(x, mine.id)
+    base.current = theirs
+    setB(rebase(before, mine, theirs))
+  }
 
   /** Before leaving the zone with changes, it asks. */
   const ifPossible = (action: () => void) => (dirty ? setExit(() => action) : action())
@@ -153,9 +172,16 @@ export function FloorPlanEditor() {
       await load(b.active ? b.id : undefined)
       return true
     } catch (e) {
-      // Someone saved first (task 1.11b): what they saved comes in, to look at before saving.
-      if (e instanceof ApiError && e.code === 'conflict') await load(b.id)
-      setError(e instanceof Error ? e.message : 'No se pudo guardar')
+      // Someone saved first (task 1.11b): what they saved comes in under the changes made here,
+      // which stay (with their undo), to look at before saving again.
+      if (e instanceof ApiError && e.code === 'conflict') await rebaseOnto(b)
+      setError(
+        e instanceof ApiError && e.code === 'conflict'
+          ? `${e.message}. Tus cambios siguen aquí, sobre lo que guardó la otra persona.`
+          : e instanceof Error
+            ? e.message
+            : 'No se pudo guardar',
+      )
       return false
     } finally {
       setSaving(false)
@@ -217,6 +243,7 @@ export function FloorPlanEditor() {
           )}
           <Button
             icon="more"
+            disabled={lock !== null}
             onClick={() =>
               ifPossible(() => {
                 setB(newZone(c))
@@ -227,7 +254,7 @@ export function FloorPlanEditor() {
           >
             Nueva zona
           </Button>
-          <Button icon="undo" disabled={history.length === 0} onClick={undo}>
+          <Button icon="undo" disabled={history.length === 0 || lock !== null} onClick={undo}>
             Deshacer
           </Button>
         </Group>
@@ -425,6 +452,8 @@ function EditableCanvas({
   const tables = b.tables.filter((m) => m.active)
   const elements = b.elements.filter((e) => e.active)
   const drag = useRef<Drag | null>(null)
+  // Without internet nothing moves: what is there can be looked at, not changed (task 1.11b).
+  const { lock } = useEditing()
   // While dragging, the canvas does not change size or scale (otherwise, everything "jumps").
   const [fixed, setFixed] = useState<Box | null>(null)
   const box = fixed ?? bounds([...tables, ...elements], 120)
@@ -448,7 +477,7 @@ function EditableCanvas({
     mode: Drag['mode'],
   ) => {
     e.stopPropagation()
-    if (drag.current) return
+    if (drag.current || lock) return
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
     onChoose({ type, id: g.id })
     drag.current = {
@@ -487,6 +516,7 @@ function EditableCanvas({
     type: 'table' | 'element',
     g: FloorPlanTable | FloorPlanElement,
   ) => {
+    if (lock) return
     const step = e.shiftKey ? 50 : GRID
     const arrows: Record<string, [number, number]> = {
       ArrowLeft: [-step, 0],

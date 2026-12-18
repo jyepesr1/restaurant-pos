@@ -358,3 +358,51 @@ export function groupOptionNames(c: EditableCatalog, groupId: string) {
 
 export const productsWithGroup = (c: EditableCatalog, groupId: string) =>
   groupProducts(c, groupId).length
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+const withIds = (v: unknown): v is { id: string }[] =>
+  Array.isArray(v) &&
+  v.every(
+    (x) => typeof x === 'object' && x !== null && typeof (x as { id?: unknown }).id === 'string',
+  )
+
+/**
+ * A draft brought up to what someone else saved meanwhile (task 1.11b): what this person changed
+ * from `base` (what they opened) stays, the rest takes `theirs`. Lists with ids (variants,
+ * options) go one by one, so another person's price on another variant is not undone.
+ */
+export function rebase<T>(base: T, mine: T, theirs: T): T {
+  if (same(mine, base)) return theirs
+  if (same(theirs, base)) return mine
+  if (withIds(base) && withIds(mine) && withIds(theirs)) {
+    const before = new Map(base.map((x) => [x.id, x]))
+    const after = new Map(theirs.map((x) => [x.id, x]))
+    const out = mine.map((x) => {
+      const b = before.get(x.id)
+      const t = after.get(x.id)
+      return b && t ? rebase(b, x, t) : x
+    })
+    // What the other person added stays too.
+    for (const t of theirs) if (!before.has(t.id) && !mine.some((x) => x.id === t.id)) out.push(t)
+    return out as T
+  }
+  if (
+    typeof base === 'object' &&
+    base !== null &&
+    !Array.isArray(base) &&
+    typeof mine === 'object' &&
+    mine !== null &&
+    typeof theirs === 'object' &&
+    theirs !== null
+  ) {
+    const out: Record<string, unknown> = { ...(theirs as Record<string, unknown>) }
+    for (const k of Object.keys(mine as Record<string, unknown>)) {
+      const b = (base as Record<string, unknown>)[k]
+      const m = (mine as Record<string, unknown>)[k]
+      const t = (theirs as Record<string, unknown>)[k]
+      out[k] = t === undefined && b === undefined ? m : rebase(b, m, t)
+    }
+    return out as T
+  }
+  return mine
+}

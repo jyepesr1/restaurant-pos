@@ -12,6 +12,7 @@ import {
   productIssues,
   productsWithGroup,
   readPesos,
+  rebase,
 } from './drafts'
 import type { EditableCatalog } from './engine'
 
@@ -358,3 +359,30 @@ describe('the options of a group, to tell apart two with the same name', () => {
 })
 
 const pair = ({ c, group }: { c: EditableCatalog; group: string }) => [c, group] as const
+
+describe('rebase (someone saved first, task 1.11b)', () => {
+  const v = (id: string, price: number) => ({ id, fresh: false, name: id, price, active: true })
+  const base = { id: 'p', name: 'Pizza', description: '', variants: [v('a', 10), v('b', 20)] }
+
+  it('keeps what this person changed and takes the rest from what was saved', () => {
+    const mine = { ...base, description: 'Con albahaca' }
+    const theirs = { ...base, variants: [v('a', 12), v('b', 20)] }
+    expect(rebase(base, mine, theirs)).toEqual({
+      ...base,
+      description: 'Con albahaca',
+      variants: [v('a', 12), v('b', 20)],
+    })
+  })
+
+  it('goes variant by variant, and keeps what the other one added', () => {
+    const mine = { ...base, variants: [v('a', 10), v('b', 25)] }
+    const theirs = { ...base, variants: [v('a', 12), v('b', 20), v('c', 30)] }
+    expect(rebase(base, mine, theirs).variants).toEqual([v('a', 12), v('b', 25), v('c', 30)])
+  })
+
+  it('the same field changed by both: this person’s stays (they see it before saving)', () => {
+    const mine = { ...base, name: 'Pizza grande' }
+    const theirs = { ...base, name: 'Pizza familiar' }
+    expect(rebase(base, mine, theirs).name).toBe('Pizza grande')
+  })
+})

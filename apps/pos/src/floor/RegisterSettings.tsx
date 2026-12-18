@@ -62,6 +62,8 @@ export function RegisterSettings() {
       .catch((e) => setError(message(e)))
   }, [])
   useEffect(load, [load])
+  // Someone saved first: what they saved comes in, to look at before saving again (task 1.11b).
+  useEffect(() => floor.onConflict(load), [load])
 
   if (error && !register)
     return (

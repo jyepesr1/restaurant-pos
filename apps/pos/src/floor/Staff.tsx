@@ -8,7 +8,7 @@ import { SidePanel } from '../ui/SidePanel'
 import { useNotify } from '../ui/toasts'
 import { ApiError } from './api'
 import { floor, useFloor } from './context'
-import { LockNotice, useEditLock } from './EditLock'
+import { Editable, LockNotice, useEditLock } from './EditLock'
 import type { Staff as StaffData } from './engine'
 import { FloorFrame } from './FloorFrame'
 import {
@@ -882,6 +882,10 @@ function StaffMemberPanel({
       title={person ? person.name : 'Persona nueva'}
       onClose={close}
       locked={lock && <LockNotice lock={lock} />}
+      // Offline, what this PC does by itself still works (block, a temporary password for this PC,
+      // ADR-019 and ADR-020) and leaving without saving too; what is saved in the cloud waits.
+      lockFields={false}
+      lockFooter={false}
       footer={
         <div className="flex flex-col gap-2">
           <p key={attempt} className="min-h-6 text-alert-text" role="alert">
@@ -960,11 +964,11 @@ function StaffMemberPanel({
             />
           ) : (
             <>
-              <Button variant="main" large disabled={taken} onClick={save}>
+              <Button variant="main" large disabled={taken || lock !== null} onClick={save}>
                 {person && !person.active ? 'Volver a activar' : 'Guardar'}
               </Button>
               {person?.active && signsInWithPin && b.signInMethod === 'pin' && (
-                <Button disabled={taken} onClick={() => setConfirming('pin')}>
+                <Button disabled={taken || lock !== null} onClick={() => setConfirming('pin')}>
                   Nuevo PIN
                 </Button>
               )}
@@ -979,128 +983,129 @@ function StaffMemberPanel({
       }
     >
       <div className="flex flex-col gap-4">
-        <label className="flex flex-col gap-1">
-          <span className="font-semibold">Nombre</span>
-          <input
-            className={fieldClass}
-            value={b.name}
-            maxLength={60}
-            onChange={(e) => patch({ name: e.target.value })}
-          />
-        </label>
+        <Editable lock={lock} className="flex flex-col gap-4">
+          <label className="flex flex-col gap-1">
+            <span className="font-semibold">Nombre</span>
+            <input
+              className={fieldClass}
+              value={b.name}
+              maxLength={60}
+              onChange={(e) => patch({ name: e.target.value })}
+            />
+          </label>
 
-        <p className="-mb-2 font-semibold" aria-hidden="true">
-          Rol
-        </p>
-        <Group label="Rol" single className="flex flex-wrap items-center gap-2">
-          {roleOptions.map((r) => (
-            <Option key={r.id} radio selected={b.roleId === r.id} onChoose={() => selectRole(r)}>
-              {r.active ? roleName(r.name) : `${roleName(r.name)} (archivado)`}
-            </Option>
-          ))}
-        </Group>
-
-        <p className="-mb-2 font-semibold" aria-hidden="true">
-          Cómo entra
-        </p>
-        <Group label="Cómo entra" single className="flex flex-col gap-2">
-          {!requiresEmail && (
-            <Option
-              shape="card"
-              radio
-              selected={b.signInMethod === 'pin'}
-              detail="Meseros y supervisores: desde su celular"
-              onChoose={() => patch({ signInMethod: 'pin' })}
-            >
-              Con su PIN
-            </Option>
-          )}
-          <Option
-            shape="card"
-            radio
-            selected={b.signInMethod === 'email'}
-            detail="Caja, administración del sistema y reportes: su cuenta de Faro, la misma en la caja y en el panel"
-            onChoose={() => patch(withEmail())}
-          >
-            Con su correo
-          </Option>
-          {usernameOption(initial) && (
-            <Option
-              shape="card"
-              radio
-              selected={b.signInMethod === 'username'}
-              detail={USERNAME_DETAIL}
-              onChoose={() => patch({ signInMethod: 'username' })}
-            >
-              {usernameOption(initial)}
-            </Option>
-          )}
-          {requiresEmail && (
-            <p className="text-sm text-muted">
-              {`El rol ${roleName(selectedRole?.name ?? '')} cobra, maneja la caja, configura o ve los reportes: se entra con correo y no tiene PIN.`}
-            </p>
-          )}
-          {person?.email && b.signInMethod === 'pin' && (
-            <p className="rounded-xl bg-alert-soft p-3 text-alert-text">
-              Al guardar se quita su correo de esta caja: desde entonces entra solo con su PIN.
-            </p>
-          )}
-        </Group>
-
-        {b.signInMethod === 'email' && (
-          <>
-            <label className="flex flex-col gap-1">
-              <span className="font-semibold">Correo</span>
-              <input
-                className={fieldClass}
-                type="email"
-                inputMode="email"
-                value={b.email}
-                maxLength={254}
-                autoCapitalize="off"
-                autoCorrect="off"
-                spellCheck={false}
-                autoComplete="off"
-                onChange={(e) => patch({ email: e.target.value })}
-                onBlur={() => patch({ email: b.email.trim().toLowerCase() })}
-              />
-              <span className="text-sm text-muted">
-                El de su cuenta de Faro. La caja puede usar uno compartido, como
-                caja@turestaurante.co.
-              </span>
-            </label>
-            {givesEmail ? (
-              <TemporaryPasswordField
-                value={b.password}
-                helpId={helpId}
-                onChange={(password) => patch({ password })}
-                onAnother={() => patch({ password: temporaryPassword() })}
-              />
-            ) : (
-              account && (
-                <div className="flex flex-col items-start gap-1">
-                  <AccountStatus account={account} />
-                  {isYou && (
-                    <p className="text-sm text-muted">
-                      Tu contraseña la cambias en Mi cuenta → Cambiar contraseña.
-                    </p>
-                  )}
-                </div>
-              )
-            )}
-          </>
-        )}
-        {b.signInMethod === 'username' && account && (
-          <p className="rounded-xl bg-progress-soft p-3 text-progress-text">{account.detail}</p>
-        )}
-        {changesSignInMethod && (
-          <p className="text-sm text-muted">
-            {isYou
-              ? 'Al guardar tendrás que volver a entrar.'
-              : 'Si está trabajando, al guardar tendrá que volver a entrar.'}
+          <p className="-mb-2 font-semibold" aria-hidden="true">
+            Rol
           </p>
-        )}
+          <Group label="Rol" single className="flex flex-wrap items-center gap-2">
+            {roleOptions.map((r) => (
+              <Option key={r.id} radio selected={b.roleId === r.id} onChoose={() => selectRole(r)}>
+                {r.active ? roleName(r.name) : `${roleName(r.name)} (archivado)`}
+              </Option>
+            ))}
+          </Group>
 
+          <p className="-mb-2 font-semibold" aria-hidden="true">
+            Cómo entra
+          </p>
+          <Group label="Cómo entra" single className="flex flex-col gap-2">
+            {!requiresEmail && (
+              <Option
+                shape="card"
+                radio
+                selected={b.signInMethod === 'pin'}
+                detail="Meseros y supervisores: desde su celular"
+                onChoose={() => patch({ signInMethod: 'pin' })}
+              >
+                Con su PIN
+              </Option>
+            )}
+            <Option
+              shape="card"
+              radio
+              selected={b.signInMethod === 'email'}
+              detail="Caja, administración del sistema y reportes: su cuenta de Faro, la misma en la caja y en el panel"
+              onChoose={() => patch(withEmail())}
+            >
+              Con su correo
+            </Option>
+            {usernameOption(initial) && (
+              <Option
+                shape="card"
+                radio
+                selected={b.signInMethod === 'username'}
+                detail={USERNAME_DETAIL}
+                onChoose={() => patch({ signInMethod: 'username' })}
+              >
+                {usernameOption(initial)}
+              </Option>
+            )}
+            {requiresEmail && (
+              <p className="text-sm text-muted">
+                {`El rol ${roleName(selectedRole?.name ?? '')} cobra, maneja la caja, configura o ve los reportes: se entra con correo y no tiene PIN.`}
+              </p>
+            )}
+            {person?.email && b.signInMethod === 'pin' && (
+              <p className="rounded-xl bg-alert-soft p-3 text-alert-text">
+                Al guardar se quita su correo de esta caja: desde entonces entra solo con su PIN.
+              </p>
+            )}
+          </Group>
+
+          {b.signInMethod === 'email' && (
+            <>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold">Correo</span>
+                <input
+                  className={fieldClass}
+                  type="email"
+                  inputMode="email"
+                  value={b.email}
+                  maxLength={254}
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  autoComplete="off"
+                  onChange={(e) => patch({ email: e.target.value })}
+                  onBlur={() => patch({ email: b.email.trim().toLowerCase() })}
+                />
+                <span className="text-sm text-muted">
+                  El de su cuenta de Faro. La caja puede usar uno compartido, como
+                  caja@turestaurante.co.
+                </span>
+              </label>
+              {givesEmail ? (
+                <TemporaryPasswordField
+                  value={b.password}
+                  helpId={helpId}
+                  onChange={(password) => patch({ password })}
+                  onAnother={() => patch({ password: temporaryPassword() })}
+                />
+              ) : (
+                account && (
+                  <div className="flex flex-col items-start gap-1">
+                    <AccountStatus account={account} />
+                    {isYou && (
+                      <p className="text-sm text-muted">
+                        Tu contraseña la cambias en Mi cuenta → Cambiar contraseña.
+                      </p>
+                    )}
+                  </div>
+                )
+              )}
+            </>
+          )}
+          {b.signInMethod === 'username' && account && (
+            <p className="rounded-xl bg-progress-soft p-3 text-progress-text">{account.detail}</p>
+          )}
+          {changesSignInMethod && (
+            <p className="text-sm text-muted">
+              {isYou
+                ? 'Al guardar tendrás que volver a entrar.'
+                : 'Si está trabajando, al guardar tendrá que volver a entrar.'}
+            </p>
+          )}
+        </Editable>
         {person?.active && person.blocked && (
           <div className="flex flex-col items-start gap-2 rounded-xl bg-alert-soft p-3 text-alert-text">
             <p className="font-semibold">{`Bloqueada: «${person.blocked.reason}»`}</p>
@@ -1128,7 +1133,11 @@ function StaffMemberPanel({
                 Bloquear
               </Button>
             )}
-            <Button variant="secondary" onClick={() => setConfirming('archive')}>
+            <Button
+              variant="secondary"
+              disabled={lock !== null}
+              onClick={() => setConfirming('archive')}
+            >
               Archivar
             </Button>
           </div>

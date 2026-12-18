@@ -169,7 +169,7 @@ describe('the version an editor loaded', () => {
     expect(hub.forRoute('/api/register/tip')[0]?.body?.base_version).toBe(12)
   })
 
-  it('a conflict comes back with the hub’s words and spends the version', async () => {
+  it('a conflict comes back with the hub’s words and keeps the version until a reload', async () => {
     const hub = fakeHub((l) => {
       if (l.route === '/api/catalog/editing') return json(editing(7))
       if (l.route === '/api/catalog/changes')
@@ -188,8 +188,15 @@ describe('the version an editor loaded', () => {
       code: 'conflict',
       message: 'Esto cambió, revisa antes de guardar',
     })
+    // Retrying without reading again is still checked against what the screen saw…
     await floor.editCatalog([change]).catch(() => {})
-    expect(hub.forRoute('/api/catalog/changes')[1]?.body).not.toHaveProperty('base_version')
+    expect(hub.forRoute('/api/catalog/changes')[1]?.body).toMatchObject({ base_version: 7 })
+    // …and a screen listening reads again (the settings screens do).
+    let reloads = 0
+    const stop = floor.onConflict(() => reloads++)
+    await floor.editCatalog([change]).catch(() => {})
+    stop()
+    expect(reloads).toBe(1)
   })
 
   it('without internet the hub’s refusal reaches the screen as it is', async () => {

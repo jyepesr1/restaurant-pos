@@ -694,6 +694,7 @@ export class Floor {
       body: { session_id: session.sessionId, secret: session.secret, changes, ...base },
       token: this.currentDevice().token,
     }).catch(async (e) => {
+      this.giveBack(base, e)
       if (e instanceof ApiError && e.code === 'must_change_password') await this.passwordRequired()
       throw e
     })
@@ -1124,8 +1125,9 @@ export class Floor {
   /**
    * The catalog version the editor on screen loaded (task 1.11b): the next save sends it, and a
    * record someone else saved after it is a conflict («Esto cambió, revisa antes de guardar»).
-   * Used once: after a save (or a conflict), the screen reloads and arms it again; a save
-   * without one is not checked, so a screen never conflicts with its own previous save.
+   * Used once: after a save the screen reloads and arms it again; a save without one is not
+   * checked, so a screen never conflicts with its own previous save. A save that fails (no
+   * internet, a refusal, a conflict) gives it back: the next attempt is still checked.
    */
   private editBase: number | null = null
 
@@ -1139,9 +1141,33 @@ export class Floor {
     return base === null ? {} : { base_version: base }
   }
 
+  /** Gives back a version taken by a save that failed, unless the screen loaded again since. */
+  private giveBack(base: { base_version?: number }, error: unknown) {
+    if (base.base_version !== undefined && this.editBase === null) this.editBase = base.base_version
+    if (error instanceof ApiError && error.code === 'conflict')
+      for (const listener of this.conflictListeners) listener()
+  }
+
+  private readonly conflictListeners = new Set<() => void>()
+
+  /**
+   * Someone else saved first (task 1.11b): the settings screen on view reads again, so what is
+   * shown and the version it saves with are the new ones. Returns how to stop listening.
+   */
+  onConflict(listener: () => void): () => void {
+    this.conflictListeners.add(listener)
+    return () => this.conflictListeners.delete(listener)
+  }
+
   /** A save from an editor: with the version it loaded (see `editBase`). */
-  private edit<T>(route: string, body: object): Promise<T> {
-    return this.withSession<T>(route, { ...body, ...this.takeBase() })
+  private async edit<T>(route: string, body: object): Promise<T> {
+    const base = this.takeBase()
+    try {
+      return await this.withSession<T>(route, { ...body, ...base })
+    } catch (e) {
+      this.giveBack(base, e)
+      throw e
+    }
   }
 
   private async withSession<T>(

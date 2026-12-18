@@ -38,6 +38,8 @@ export function SidePanel({
   onlyWithButton = false,
   descriptionId,
   locked,
+  lockFields = true,
+  lockFooter = true,
   children,
 }: {
   opened: boolean
@@ -53,10 +55,17 @@ export function SidePanel({
   /** What the screen reader reads on open, besides the title. */
   descriptionId?: string
   /**
-   * Why this editor cannot save now (e.g. no internet, task 1.11b): shown on top, and every field
-   * and footer button is disabled; the X still closes it.
+   * Why this editor cannot save now (e.g. no internet, task 1.11b): shown just above the footer
+   * (in view next to the button that does not save), and every field and footer button is
+   * disabled; the X still closes it.
    */
   locked?: ReactNode
+  /**
+   * Whether `locked` disables the fields and the footer. An editor with its own confirmations
+   * (discard changes) or actions that work offline turns one off and disables what saves itself.
+   */
+  lockFields?: boolean
+  lockFooter?: boolean
   children: ReactNode
 }) {
   const id = useId()
@@ -121,13 +130,16 @@ export function SidePanel({
           )}
         </div>
         <div className="flex-1 overflow-y-auto p-5">
-          {locked}
-          <fieldset disabled={Boolean(locked)} className="m-0 min-w-0 border-0 p-0">
+          <fieldset disabled={Boolean(locked) && lockFields} className="m-0 min-w-0 border-0 p-0">
             {children}
           </fieldset>
         </div>
+        {locked && <div className="border-t border-border px-4 pt-3 [&>p]:mb-0">{locked}</div>}
         {footer && (
-          <fieldset disabled={Boolean(locked)} className="m-0 min-w-0 border-t border-border p-4">
+          <fieldset
+            disabled={Boolean(locked) && lockFooter}
+            className={`m-0 min-w-0 border-border p-4 ${locked ? '' : 'border-t'}`}
+          >
             {footer}
           </fieldset>
         )}
