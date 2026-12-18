@@ -11,11 +11,22 @@ interface HibernatableWebSocket {
   deserializeAttachment(): unknown
 }
 
-/** `ctx` of a Durable Object: only the WebSocket Hibernation API. */
+/** `ctx` of a Durable Object: the WebSocket Hibernation API and its key-value storage. */
 interface DurableObjectState {
   acceptWebSocket(ws: HibernatableWebSocket, tags?: string[]): void
   getWebSockets(tag?: string): HibernatableWebSocket[]
   setWebSocketAutoResponse(pair?: WebSocketRequestResponsePair): void
+  /** When the auto-response last answered that socket (null if never). It does not wake it. */
+  getWebSocketAutoResponseTimestamp(ws: HibernatableWebSocket): Date | null
+  storage: DurableObjectStorage
+}
+
+/** The object's own storage (SQLite-backed): the hub channel keeps its pending commands there. */
+interface DurableObjectStorage {
+  get<T = unknown>(key: string): Promise<T | undefined>
+  put<T>(key: string, value: T): Promise<void>
+  delete(key: string): Promise<boolean>
+  list<T = unknown>(options?: { prefix?: string }): Promise<Map<string, T>>
 }
 
 /** A Durable Object stub: `fetch` (to hand over the WebSocket) and its public methods by RPC. */

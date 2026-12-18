@@ -365,6 +365,15 @@ export class Cloud {
     return hub ? { id: hub.id, restaurantId: hub.restaurant_id, locationId: hub.location_id } : null
   }
 
+  /** The restaurant and location of a hub (also a revoked one), to reach its channel. */
+  async placeOf(hubId: string): Promise<{ restaurantId: string; locationId: string } | null> {
+    const [hub] = await this.sql.query<{ restaurant_id: string; location_id: string }>(
+      'SELECT restaurant_id, location_id FROM hubs WHERE id = $1',
+      [hubId],
+    )
+    return hub ? { restaurantId: hub.restaurant_id, locationId: hub.location_id } : null
+  }
+
   /**
    * Revokes a hub: its credential stops working. If its location is left without any active hub,
    * nobody can sign in to the panel with that location's users any more: they are removed (and

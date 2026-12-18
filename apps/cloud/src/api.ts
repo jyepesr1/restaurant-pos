@@ -12,6 +12,7 @@ import {
   sha256,
 } from './cloud'
 import { MAX_COPY_BYTES, readCopy, saveCopy } from './copies'
+import { HUB_HEADER, type HubChannels } from './hub-channel-protocol'
 import {
   EXPIRES_HEADER,
   type LiveReason,
@@ -29,6 +30,7 @@ import {
 } from './members'
 import {
   COOKIE_NAME,
+  MANAGE_USERS,
   Panel,
   type PanelSession,
   REMOTE_ACCESS,
@@ -36,6 +38,7 @@ import {
   VIEW_REPORTS,
 } from './panel'
 import { normalizeUsername } from './password'
+import { RemoteActions, RequestsBody, ResultsBody } from './remote'
 import { isSnapshotKind, MAX_SNAPSHOT_BYTES, saveSnapshot } from './snapshots'
 import type { Sql } from './sql'
 
@@ -67,6 +70,11 @@ export interface ApiEnv {
    * and nobody is told; the panels still poll.
    */
   live?: LiveRooms
+  /**
+   * The cloud → hub channel's Durable Objects (worker.ts, task 1.11d). Without them no hub is ever
+   * connected: the panel's actions say the location has no connection.
+   */
+  channels?: HubChannels
   /** Keeps a promise going after the response (the Worker's `ctx.waitUntil`). */
   waitUntil?: (promise: Promise<unknown>) => void
 }
@@ -98,6 +106,23 @@ const notify = (environment: ApiEnv, hub: AuthenticatedHub, reason: LiveReason) 
   tellLive(environment, reason, (live) =>
     live.notify(roomOf(hub.restaurantId, hub.locationId), reason),
   )
+
+/** Something for the hub channel after the response, like `tellLive` (a failure is only logged). */
+function tellChannel(
+  environment: ApiEnv,
+  what: string,
+  call: (channels: HubChannels) => Promise<unknown>,
+): void {
+  const channels = environment.channels
+  if (!channels) return
+  const sent = Promise.resolve()
+    .then(() => call(channels))
+    .catch((e) => {
+      const { message } = (e ?? {}) as Record<string, unknown>
+      console.error('Could not reach the hub channel:', { what, message })
+    })
+  environment.waitUntil?.(sent)
+}
 
 /**
  * On every response of the Worker: Static Assets' `_headers` does not apply to what the Worker
@@ -252,9 +277,14 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
       if (route === 'POST /v1/admin/hubs/revoke') {
         const data = z.strictObject({ hub_id: z.string().length(26) }).safeParse(body)
         if (!data.success) return error(400, 'invalid_data', 'Falta el hub')
-        return (await cloud.revokeHub(data.data.hub_id))
-          ? noContent()
-          : error(404, 'no_hub', 'Ese hub no existe o ya estaba revocado')
+        const place = await cloud.placeOf(data.data.hub_id)
+        if (!(await cloud.revokeHub(data.data.hub_id)) || !place)
+          return error(404, 'no_hub', 'Ese hub no existe o ya estaba revocado')
+        // Its open channel closes now: a revoked PC receives no more actions (ADR-020).
+        tellChannel(environment, 'revoke', (channels) =>
+          channels.closeHub(roomOf(place.restaurantId, place.locationId), data.data.hub_id),
+        )
+        return noContent()
       }
       return error(404, 'not_found', 'Esa ruta no existe')
     }
@@ -295,6 +325,11 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
       const r = await new Accounts(environment.sql, environment.clock).claim(data.data)
       if (r.ok) {
         const { ok: _ok, ...answer } = r
+        // The PC it replaced (if any) is revoked: its channel closes (ADR-020).
+        const newHub = data.data.hub_id
+        tellChannel(environment, 'replace', (channels) =>
+          channels.closeOthers(roomOf(r.restaurant.id, data.data.location_id), newHub),
+        )
         return json(201, answer)
       }
       switch (r.reason) {
@@ -333,14 +368,52 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
       route === 'GET /v1/hubs/events' ||
       route.startsWith('GET /v1/hubs/members') ||
       route.startsWith('POST /v1/hubs/members') ||
+      route === 'GET /v1/hubs/channel' ||
+      route === 'POST /v1/hubs/commands/results' ||
+      route === 'POST /v1/hubs/authorization-requests' ||
       snapshotKind
     ) {
+      // The channel's upgrade says what is wrong before the credential (as the panel's live).
+      if (
+        route === 'GET /v1/hubs/channel' &&
+        req.headers.get('upgrade')?.toLowerCase() !== 'websocket'
+      )
+        return error(
+          426,
+          'websocket_expected',
+          'Esta dirección es solo para el canal del PC de caja',
+          {
+            upgrade: 'websocket',
+          },
+        )
       const credential = bearer(req)
       const hub = credential ? await cloud.authenticate(credential) : null
       if (!hub)
         return error(401, 'invalid_credential', 'Este PC de caja no está registrado o fue revocado')
       if (pathname.startsWith('/v1/hubs/members'))
         return await membersRoute(req, route, hub, environment)
+      if (route === 'GET /v1/hubs/channel') return await channelRoute(req, hub, environment)
+      if (
+        route === 'POST /v1/hubs/commands/results' ||
+        route === 'POST /v1/hubs/authorization-requests'
+      ) {
+        const body = await jsonBody(req, 256 * 1024)
+        if (body === TOO_LARGE) return tooLarge()
+        const remote = new RemoteActions(environment.sql, environment.clock)
+        let changed: number
+        if (route === 'POST /v1/hubs/commands/results') {
+          const data = ResultsBody.safeParse(body)
+          if (!data.success) return error(400, 'invalid_data', 'Resultados con formato inesperado')
+          changed = await remote.saveResults(hub, data.data.results)
+        } else {
+          const data = RequestsBody.safeParse(body)
+          if (!data.success) return error(400, 'invalid_data', 'Solicitudes con formato inesperado')
+          changed = await remote.saveRequests(hub, data.data.requests)
+        }
+        // The panels of the location read the actions again (only if something changed).
+        if (changed > 0) notify(environment, hub, 'actions')
+        return noContent()
+      }
       if (snapshotKind === 'copy') {
         const body = await jsonBody(req, MAX_COPY_BYTES)
         if (body === TOO_LARGE) return error(413, 'too_large', 'La copia pasa de 4 MB')
@@ -606,12 +679,18 @@ const PANEL_ROUTES = {
   'GET /v1/panel/register': VIEW_REPORTS,
   'GET /v1/panel/alerts': VIEW_REPORTS,
   'GET /v1/panel/live': REMOTE_ACCESS,
+  // Remote actions (task 1.11d): each command also asks for its own permission (`remote.ts`).
+  'GET /v1/panel/actions': REMOTE_ACCESS,
+  'POST /v1/panel/commands': REMOTE_ACCESS,
+  'GET /v1/panel/menu': REMOTE_ACCESS,
+  'GET /v1/panel/staff': MANAGE_USERS,
 } as const satisfies Record<string, string | null>
 type PanelRoute = keyof typeof PANEL_ROUTES
 
 const NO_PERMISSION: Record<NonNullable<(typeof PANEL_ROUTES)[PanelRoute]>, string> = {
   [VIEW_REPORTS]: 'No tienes permiso para ver los reportes',
   [REMOTE_ACCESS]: 'No tienes permiso para entrar desde fuera del local',
+  [MANAGE_USERS]: 'Tu rol no puede administrar el personal',
 }
 
 async function panelRoute(req: Request, route: string, environment: ApiEnv): Promise<Response> {
@@ -780,6 +859,13 @@ async function panelRoute(req: Request, route: string, environment: ApiEnv): Pro
     return json(200, await panel.floor(session, plan && plan.length <= 128 ? plan : null))
   }
   if (route === 'GET /v1/panel/register') return json(200, await panel.register(session))
+  if (
+    route === 'GET /v1/panel/actions' ||
+    route === 'POST /v1/panel/commands' ||
+    route === 'GET /v1/panel/menu' ||
+    route === 'GET /v1/panel/staff'
+  )
+    return await actionsRoute(req, route, session, environment)
   if (route === 'GET /v1/panel/alerts') {
     const r = await panel.alerts(session, param('day'))
     if ('error' in r) return error(400, 'invalid_data', r.error)
@@ -789,6 +875,86 @@ async function panelRoute(req: Request, route: string, environment: ApiEnv): Pro
   const r = await panel.report(session, param('from'), param('until'))
   if ('error' in r) return error(400, 'invalid_data', r.error)
   return json(200, r)
+}
+
+// ── Remote actions (task 1.11d, ADR-020) ──────────────────────────────
+
+const roomOfSession = (s: PanelSession) => roomOf(s.restaurant.id, s.locationId)
+
+/** Whether the location's PC is on the channel; without channels (tests of the hub), never. */
+async function hubConnected(environment: ApiEnv, s: PanelSession): Promise<boolean> {
+  if (!environment.channels) return false
+  try {
+    return (await environment.channels.status(roomOfSession(s))).connected
+  } catch (e) {
+    const { message } = (e ?? {}) as Record<string, unknown>
+    console.error('Could not ask the hub channel:', { message })
+    return false
+  }
+}
+
+const HUB_OFFLINE = 'El local no tiene conexión: no se puede aplicar ahora'
+
+async function actionsRoute(
+  req: Request,
+  route: string,
+  session: PanelSession,
+  environment: ApiEnv,
+): Promise<Response> {
+  const remote = new RemoteActions(environment.sql, environment.clock)
+  if (route === 'GET /v1/panel/menu') return json(200, await remote.menu(session))
+  if (route === 'GET /v1/panel/staff') return json(200, await remote.staff(session))
+  if (route === 'GET /v1/panel/actions')
+    return json(200, await remote.list(session, await hubConnected(environment, session)))
+
+  const body = await jsonBody(req, 8 * 1024)
+  if (body === TOO_LARGE) return tooLarge()
+  // Said before trying: without the location on the channel nothing is recorded or sent.
+  if (!(await hubConnected(environment, session))) return error(409, 'hub_offline', HUB_OFFLINE)
+  const r = await remote.createCommand(session, body)
+  if (!r.ok) return error(r.status, r.code, r.message)
+  let delivered = false
+  try {
+    delivered = (
+      await (environment.channels as HubChannels).send(roomOfSession(session), r.command)
+    ).delivered
+  } catch (e) {
+    const { message } = (e ?? {}) as Record<string, unknown>
+    console.error('Could not send the command to the hub channel:', { message })
+  }
+  if (!delivered) {
+    await remote.notDelivered(session, r.command.id)
+    return error(409, 'hub_offline', HUB_OFFLINE)
+  }
+  // The other panels of the location see it «on its way».
+  tellLive(environment, 'actions', (live) => live.notify(roomOfSession(session), 'actions'))
+  return json(201, { id: r.command.id, expires_at: r.command.expires_at })
+}
+
+/**
+ * `GET /v1/hubs/channel`: the register PC's WebSocket to the cloud (ADR-020). The credential was
+ * already checked; the room is the hub's own location, never something it says.
+ */
+async function channelRoute(
+  req: Request,
+  hub: AuthenticatedHub,
+  environment: ApiEnv,
+): Promise<Response> {
+  if (!environment.channels)
+    return error(503, 'no_channel', 'El canal no está disponible; se vuelve a intentar.')
+  const url = new URL(req.url)
+  // What the Durable Object receives: the handshake without the credential and without any
+  // `x-faro-*` the PC made up, plus the hub the Worker checked.
+  const headers = new Headers()
+  req.headers.forEach((value, name) => {
+    if (!name.startsWith('x-faro-') && name !== 'authorization' && name !== 'cookie')
+      headers.set(name, value)
+  })
+  headers.set(HUB_HEADER, hub.id)
+  return environment.channels.connect(
+    roomOf(hub.restaurantId, hub.locationId),
+    new Request(`${url.origin}/v1/hubs/channel`, { method: 'GET', headers }),
+  )
 }
 
 /**

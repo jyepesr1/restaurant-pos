@@ -51,6 +51,20 @@ export const SNAPSHOT_CONTENT = {
         name: z.string().max(120),
         role_id: z.string().max(40).nullable(),
         active: z.boolean(),
+        /** A kitchen screen's technical user (task 1.11d: the panel's staff leaves it out). */
+        screen: z.boolean().optional(),
+        /**
+         * Blocked in the restaurant (task 1.11d): who, when and why. A hub from before does not
+         * send it.
+         */
+        blocked: z
+          .object({
+            at: z.string().max(40),
+            by: z.string().max(40).nullable(),
+            reason: z.string().max(200),
+          })
+          .nullable()
+          .optional(),
       }),
     )
     .max(10_000),

@@ -71,6 +71,7 @@ export const delayAfter = (failures: number, cap: number) =>
 
 export const REMOTE_ACCESS = 'remote_access'
 export const VIEW_REPORTS = 'view_reports'
+export const MANAGE_USERS = 'manage_users'
 
 const DEFAULT_TIME_ZONE = 'America/Bogota'
 const DAY_MS = 24 * 60 * 60 * 1000

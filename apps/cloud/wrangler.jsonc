@@ -30,9 +30,16 @@
   // classes must use SQLite storage (docs/integraciones/panel-cloudflare.md, section 1); the
   // `migrations` array is used, not `exports` (the two cannot be mixed).
   "durable_objects": {
-    "bindings": [{ "name": "PANEL_LIVE", "class_name": "PanelLive" }]
+    "bindings": [
+      { "name": "PANEL_LIVE", "class_name": "PanelLive" },
+      // The cloud → hub channel, one per location (task 1.11d, ADR-020).
+      { "name": "HUB_CHANNEL", "class_name": "HubChannel" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PanelLive"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["PanelLive"] },
+    { "tag": "v2", "new_sqlite_classes": ["HubChannel"] }
+  ],
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",

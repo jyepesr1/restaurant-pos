@@ -3,8 +3,9 @@
 // import, never imports the Workers runtime (`cloudflare:workers`).
 
 /** Why the panels should read again. */
-export type LiveReason = 'events' | 'snapshot' | 'back_online'
-export const LIVE_REASONS: readonly LiveReason[] = ['events', 'snapshot', 'back_online']
+/** `actions`: a remote action or authorization request changed (task 1.11d). */
+export type LiveReason = 'events' | 'snapshot' | 'back_online' | 'actions'
+export const LIVE_REASONS: readonly LiveReason[] = ['events', 'snapshot', 'back_online', 'actions']
 
 /** The close code for a session that ended (expired or signed out): the panel then checks `me`. */
 export const SESSION_ENDED = 4401

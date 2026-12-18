@@ -1,10 +1,13 @@
 import { Client } from 'pg'
 import { handle, type RateLimiter } from './api'
+import type { HubChannel } from './hub-channel'
+import type { HubChannels } from './hub-channel-protocol'
 import type { PanelLive } from './live-object'
 import type { LiveRooms } from './live-protocol'
 import { lazySql, sqlFromPg } from './pg'
 
-// The live panel's Durable Object class must be exported by the Worker's main module.
+// The Durable Object classes must be exported by the Worker's main module.
+export { HubChannel } from './hub-channel'
 export { PanelLive } from './live-object'
 
 // The Cloudflare Worker (ADR-016): the cloud API connected to Neon through Hyperdrive. One `pg`
@@ -22,6 +25,8 @@ export interface Env {
   PANEL_ORIGIN?: string
   /** One Durable Object per location for the live panel (`durable_objects` in wrangler.jsonc). */
   PANEL_LIVE?: DurableObjectNamespace<PanelLive>
+  /** One Durable Object per location for the cloud → hub channel (task 1.11d, ADR-020). */
+  HUB_CHANNEL?: DurableObjectNamespace<HubChannel>
 }
 
 /**
@@ -33,6 +38,17 @@ function liveRooms(namespace: DurableObjectNamespace<PanelLive>): LiveRooms {
     connect: (room, request) => namespace.getByName(room).fetch(request),
     notify: (room, reason) => namespace.getByName(room).notify(reason),
     closeSession: (room, sessionId) => namespace.getByName(room).closeSession(sessionId),
+  }
+}
+
+/** The hub channels over the binding: the hub's WebSocket by `fetch`, the rest by RPC. */
+function hubChannels(namespace: DurableObjectNamespace<HubChannel>): HubChannels {
+  return {
+    connect: (room, request) => namespace.getByName(room).fetch(request),
+    send: (room, command) => namespace.getByName(room).send(command),
+    status: (room) => namespace.getByName(room).status(),
+    closeHub: (room, hubId) => namespace.getByName(room).closeHub(hubId),
+    closeOthers: (room, hubId) => namespace.getByName(room).closeOthers(hubId),
   }
 }
 
@@ -57,6 +73,7 @@ export default {
         limiter: environment.PANEL_LIMITER,
         panelOrigin: environment.PANEL_ORIGIN,
         live: environment.PANEL_LIVE ? liveRooms(environment.PANEL_LIVE) : undefined,
+        channels: environment.HUB_CHANNEL ? hubChannels(environment.HUB_CHANNEL) : undefined,
         waitUntil: (promise) => context.waitUntil(promise),
       })
     } finally {

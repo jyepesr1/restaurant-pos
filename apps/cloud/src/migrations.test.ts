@@ -29,7 +29,7 @@ const sqlTables = async (db: ReturnType<typeof emptyDatabase>['db']) =>
 describe('apply', () => {
   it('on an empty database applies them all and leaves the registry with their fingerprints', async () => {
     const { sql, db } = emptyDatabase()
-    expect(await migrate(sql)).toEqual([1, 2, 3, 4])
+    expect(await migrate(sql)).toEqual([1, 2, 3, 4, 5])
     const rows = (
       await db.query<{ version: number; name: string; fingerprint: string }>(
         'SELECT version, name, fingerprint FROM migrations',
@@ -40,6 +40,11 @@ describe('apply', () => {
       { version: 2, name: 'panel', fingerprint: sqlFingerprint(panel.sql) },
       { version: 3, name: 'accounts', fingerprint: sqlFingerprint(CLOUD_MIGRATIONS[2]?.sql ?? '') },
       { version: 4, name: 'members', fingerprint: sqlFingerprint(CLOUD_MIGRATIONS[3]?.sql ?? '') },
+      {
+        version: 5,
+        name: 'remote_actions',
+        fingerprint: sqlFingerprint(CLOUD_MIGRATIONS[4]?.sql ?? ''),
+      },
     ])
     expect(await sqlTables(db)).toEqual(
       expect.arrayContaining([
@@ -54,6 +59,8 @@ describe('apply', () => {
         'panel_sessions',
         'panel_attempts',
         'restaurant_members',
+        'remote_commands',
+        'authorization_requests',
       ]),
     )
   })
@@ -103,7 +110,7 @@ describe('apply', () => {
   it('if the faro_data role already exists on the server (another database), the migration neither fails nor duplicates it', async () => {
     const { sql, db } = emptyDatabase()
     await db.exec('CREATE ROLE faro_data NOLOGIN NOBYPASSRLS')
-    await expect(migrate(sql)).resolves.toEqual([1, 2, 3, 4])
+    await expect(migrate(sql)).resolves.toEqual([1, 2, 3, 4, 5])
     expect(
       (await db.query("SELECT count(*)::int AS n FROM pg_roles WHERE rolname = 'faro_data'")).rows,
     ).toEqual([{ n: 1 }])
@@ -119,11 +126,13 @@ describe('apply', () => {
   it('the migrations leave row-level security on and the role without extra privileges', async () => {
     const { db } = await testDatabase()
     const withRls = [
+      'authorization_requests',
       'divergent_events',
       'event_aggregates',
       'events',
       'panel_attempts',
       'panel_sessions',
+      'remote_commands',
       'remote_users',
       'restaurant_members',
       'snapshots',
@@ -156,6 +165,9 @@ describe('apply', () => {
     expect(src('account_restaurants')).toEqual(['INSERT', 'SELECT'])
     expect(src('account_tickets')).toEqual(['INSERT', 'SELECT'])
     expect(src('location_copies')).toEqual(['INSERT', 'SELECT'])
+    // The panel's actions (task 1.11d): never deleted.
+    expect(src('remote_commands')).toEqual(['INSERT', 'SELECT'])
+    expect(src('authorization_requests')).toEqual(['INSERT', 'SELECT'])
     // The hubs are read by column: never the credential fingerprint.
     expect(src('hubs')).toEqual(['INSERT'])
     expect(src('migrations')).toEqual([])
@@ -185,6 +197,12 @@ describe('apply', () => {
       'accounts.name',
       'accounts.password_changed_at',
       'accounts.password_hash',
+      'authorization_requests.decided_at',
+      'authorization_requests.decided_by',
+      'authorization_requests.decided_by_name',
+      'authorization_requests.reason',
+      'authorization_requests.status',
+      'authorization_requests.updated_at',
       'hubs.contiguous_sequence',
       'hubs.credential_hash',
       'hubs.hub_max_sequence',
@@ -201,6 +219,11 @@ describe('apply', () => {
       'panel_sessions.revoked_at',
       'registration_codes.hub_id',
       'registration_codes.used_at',
+      'remote_commands.finished_at',
+      'remote_commands.hub_id',
+      'remote_commands.message',
+      'remote_commands.reason',
+      'remote_commands.status',
       'snapshots.content',
       'snapshots.fingerprint',
       'snapshots.hub_id',

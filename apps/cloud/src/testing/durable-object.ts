@@ -26,9 +26,36 @@ export class FakeSocket implements HibernatableWebSocket {
   }
 }
 
+/** The object's storage in memory, with copies as the runtime's structured clone does. */
+export class FakeStorage implements DurableObjectStorage {
+  data = new Map<string, unknown>()
+  async get<T>(key: string) {
+    const v = this.data.get(key)
+    return v === undefined ? undefined : (structuredClone(v) as T)
+  }
+  async put<T>(key: string, value: T) {
+    this.data.set(key, structuredClone(value))
+  }
+  async delete(key: string) {
+    return this.data.delete(key)
+  }
+  async list<T>(options: { prefix?: string } = {}) {
+    const out = new Map<string, T>()
+    for (const [k, v] of [...this.data.entries()].sort(([a], [b]) => a.localeCompare(b)))
+      if (!options.prefix || k.startsWith(options.prefix)) out.set(k, structuredClone(v) as T)
+    return out
+  }
+}
+
 export class FakeState implements DurableObjectState {
   sockets: FakeSocket[] = []
+  storage = new FakeStorage()
+  /** When the auto-response last answered each socket (the tests set it). */
+  autoResponded = new Map<FakeSocket, Date>()
   autoResponse: { request: string; response: string } | undefined
+  getWebSocketAutoResponseTimestamp(ws: HibernatableWebSocket) {
+    return this.autoResponded.get(ws as FakeSocket) ?? null
+  }
   acceptWebSocket(ws: HibernatableWebSocket, tags: string[] = []) {
     const socket = ws as FakeSocket
     socket.tags = tags

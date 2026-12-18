@@ -419,11 +419,80 @@ ALTER TABLE snapshots ADD CONSTRAINT snapshots_kind_check
   CHECK (kind IN ('catalog', 'config', 'people', 'roles', 'remote_users', 'members'));
 `
 
+const remoteActions = `
+-- The panel's actions on the location (task 1.11d, ADR-020): each command the cloud sent to the
+-- register PC through its channel, who asked, until when it is valid and how it ended. The hub is
+-- the one that decides (status applied or rejected, with its reason); not_delivered: the location
+-- had no connection and nothing was sent. A command still «sent» after expires_at was not applied
+-- in time: the panel shows it as expired (computed when read, no timer).
+CREATE TABLE remote_commands (
+  restaurant_id text NOT NULL REFERENCES restaurants (id),
+  id text NOT NULL CHECK (length(id) = 26),
+  location_id text NOT NULL CHECK (length(location_id) = 26),
+  kind text NOT NULL CHECK (kind IN ('product_availability', 'close_sessions', 'block_user',
+                                     'unblock_user', 'authorization_decision')),
+  data jsonb NOT NULL,
+  requested_by text NOT NULL CHECK (length(requested_by) = 26),
+  requested_by_name text NOT NULL CHECK (length(requested_by_name) <= 120),
+  session_id text NOT NULL CHECK (length(session_id) = 26),
+  created_at timestamptz NOT NULL,
+  expires_at timestamptz NOT NULL,
+  status text NOT NULL CHECK (status IN ('sent', 'not_delivered', 'applied', 'rejected')),
+  reason text CHECK (reason IS NULL OR length(reason) <= 60),
+  message text CHECK (message IS NULL OR length(message) <= 300),
+  hub_id text REFERENCES hubs (id),
+  finished_at timestamptz,
+  PRIMARY KEY (restaurant_id, id)
+);
+CREATE INDEX remote_commands_recent ON remote_commands (restaurant_id, location_id, created_at DESC);
+GRANT SELECT, INSERT, UPDATE (status, reason, message, hub_id, finished_at) ON remote_commands TO faro_data;
+ALTER TABLE remote_commands ENABLE ROW LEVEL SECURITY;
+CREATE POLICY remote_commands_of_restaurant ON remote_commands TO faro_data
+  USING (restaurant_id = current_setting('faro.restaurant_id', true))
+  WITH CHECK (restaurant_id = current_setting('faro.restaurant_id', true));
+
+-- A waiter's request for a remote authorization (void what was sent, cancel, discount, comp, pass
+-- the table), as the hub uploads it: created and each time its status changes. The hub is the
+-- authority: it issues the approval, and decides when the request expired or was canceled. A final
+-- status is never changed back.
+CREATE TABLE authorization_requests (
+  restaurant_id text NOT NULL REFERENCES restaurants (id),
+  id text NOT NULL CHECK (length(id) = 26),
+  location_id text NOT NULL CHECK (length(location_id) = 26),
+  hub_id text NOT NULL REFERENCES hubs (id),
+  action text NOT NULL CHECK (action IN ('void_sent_item', 'cancel_order', 'apply_discount',
+                                         'comp', 'reassign_table')),
+  aggregate_id text NOT NULL CHECK (length(aggregate_id) = 26),
+  summary jsonb NOT NULL,
+  requested_by text NOT NULL CHECK (length(requested_by) = 26),
+  requested_by_name text NOT NULL CHECK (length(requested_by_name) <= 120),
+  device_name text NOT NULL CHECK (length(device_name) <= 80),
+  created_at timestamptz NOT NULL,
+  expires_at timestamptz NOT NULL,
+  status text NOT NULL CHECK (status IN ('pending', 'approved', 'rejected', 'canceled', 'expired')),
+  decided_by text CHECK (decided_by IS NULL OR length(decided_by) = 26),
+  decided_by_name text CHECK (decided_by_name IS NULL OR length(decided_by_name) <= 120),
+  decided_at timestamptz,
+  reason text CHECK (reason IS NULL OR length(reason) <= 200),
+  updated_at timestamptz NOT NULL,
+  PRIMARY KEY (restaurant_id, id)
+);
+CREATE INDEX authorization_requests_recent
+  ON authorization_requests (restaurant_id, location_id, created_at DESC);
+GRANT SELECT, INSERT, UPDATE (status, decided_by, decided_by_name, decided_at, reason, updated_at)
+  ON authorization_requests TO faro_data;
+ALTER TABLE authorization_requests ENABLE ROW LEVEL SECURITY;
+CREATE POLICY authorization_requests_of_restaurant ON authorization_requests TO faro_data
+  USING (restaurant_id = current_setting('faro.restaurant_id', true))
+  WITH CHECK (restaurant_id = current_setting('faro.restaurant_id', true));
+`
+
 export const CLOUD_MIGRATIONS: readonly CloudMigration[] = [
   { version: 1, name: 'initial', sql: initial },
   { version: 2, name: 'panel', sql: panel },
   { version: 3, name: 'accounts', sql: accounts },
   { version: 4, name: 'members', sql: members },
+  { version: 5, name: 'remote_actions', sql: remoteActions },
 ]
 
 /** 64-bit FNV-1a fingerprint of the SQL (the same idea as in `@pos/db`). */
