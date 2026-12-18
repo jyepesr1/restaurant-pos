@@ -48,7 +48,7 @@ const credential = (db: ReturnType<typeof openDatabase>, id: string) =>
 describe('migration 0004: one way to sign in', () => {
   it('keeps everyone; whoever signs in with a password loses the PIN, the waiter keeps it', () => {
     const { db, people } = beforeEmail()
-    expect(applyMigrations(db)).toEqual([4])
+    expect(applyMigrations(db, MIGRATIONS.slice(0, 4))).toEqual([4])
     expect(credential(db, people.admin)).toMatchObject({
       username: 'admin',
       password_hash: 'scrypt$admin',

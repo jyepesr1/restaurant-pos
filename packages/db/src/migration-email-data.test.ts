@@ -69,7 +69,7 @@ describe('migration 0004 over data from 0003', () => {
       password_changed_at: NOW,
     })
     const before = counts(db)
-    expect(applyMigrations(db)).toEqual([4])
+    expect(applyMigrations(db, MIGRATIONS.slice(0, 4))).toEqual([4])
     expect(counts(db)).toEqual(before)
     for (const [i, id] of waiters.entries())
       expect(row(db, id)).toMatchObject({
@@ -92,11 +92,11 @@ describe('migration 0004 over data from 0003', () => {
 
   it('applying it twice is a no-op, and an empty 0003 database migrates', () => {
     const { db } = version3()
-    expect(applyMigrations(db)).toEqual([4])
-    expect(applyMigrations(db)).toEqual([])
+    expect(applyMigrations(db, MIGRATIONS.slice(0, 4))).toEqual([4])
+    expect(applyMigrations(db, MIGRATIONS.slice(0, 4))).toEqual([])
     const empty = openDatabase(':memory:')
     applyMigrations(empty, MIGRATIONS.slice(0, 3))
-    expect(applyMigrations(empty)).toEqual([4])
+    expect(applyMigrations(empty, MIGRATIONS.slice(0, 4))).toEqual([4])
   })
 
   it('accepts many people without PIN, but two with the same PIN still collide', () => {

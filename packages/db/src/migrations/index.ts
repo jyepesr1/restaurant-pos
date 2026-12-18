@@ -2,6 +2,7 @@ import { sql as initial } from './0001_initial'
 import { sql as eventVerdict } from './0002_event_verdict'
 import { sql as cloudSetup } from './0003_cloud_setup'
 import { sql as emailSignIn } from './0004_email_sign_in'
+import { sql as localRecovery } from './0005_local_recovery'
 
 export interface Migration {
   version: number
@@ -19,4 +20,5 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 2, name: 'event_verdict', sql: eventVerdict },
   { version: 3, name: 'cloud_setup', sql: cloudSetup },
   { version: 4, name: 'email_sign_in', sql: emailSignIn, withoutForeignKeys: true },
+  { version: 5, name: 'local_recovery', sql: localRecovery },
 ]

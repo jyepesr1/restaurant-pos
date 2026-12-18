@@ -40,6 +40,15 @@ export interface MembersCloud {
     sessionId: string
   }): Promise<ChangeResult>
   resetPassword(userId: string, temporaryPassword: string): Promise<ResetResult>
+  /** Links the account of someone who must confirm it, with their Faro password. */
+  confirmAccount(data: {
+    userId: string
+    password: string
+    sessionId: string
+  }): Promise<
+    | { ok: true; mustChange: boolean }
+    | { ok: false; status: number; code: string; message: string; waitMs?: number }
+  >
   /** Something changed in the staff: whatever is pending goes up soon. */
   check(): void
 }
@@ -232,16 +241,94 @@ export class MembersSync implements MembersCloud {
   }
 
   /** Their first sign-in with their Faro password: the cloud checks it and links the account. */
-  private async confirm(credential: string, userId: string, email: string, password: string) {
+  private async confirm(
+    credential: string,
+    userId: string,
+    email: string,
+    password: string,
+    keepSession?: string,
+  ): Promise<boolean> {
+    const r = await this.confirmCall(credential, userId, email, password, keepSession)
+    return r !== null && r.status === 200
+  }
+
+  private async confirmCall(
+    credential: string,
+    userId: string,
+    email: string,
+    password: string,
+    keepSession?: string,
+  ): Promise<{ status: number; data: unknown; mustChange: boolean } | null> {
     const r = await this.call(credential, 'POST', '/v1/hubs/members/confirm', {
       user_id: userId,
       email: this.o.access.emailOf(userId) ?? email,
       password,
     })
-    const data = r?.data as { member?: unknown } | null
-    if (r?.status !== 200 || !isMember(data?.member) || data.member.user_id !== userId) return false
-    this.o.access.applyCloudPassword(userId, fromCloud(data.member))
-    return true
+    if (r === null) return null
+    const data = r.data as { member?: unknown } | null
+    if (r.status === 200 && isMember(data?.member) && data.member.user_id === userId) {
+      this.o.access.applyCloudPassword(userId, fromCloud(data.member), { keepSession })
+      return { ...r, mustChange: data.member.must_change_password }
+    }
+    // A 200 without a member it can use is not a confirmation.
+    return { ...r, status: r.status === 200 ? 502 : r.status, mustChange: false }
+  }
+
+  /**
+   * «Liga tu cuenta de Faro» (ADR-019): someone who must confirm their account and came in with the
+   * temporary password of this PC types their Faro password. Their session stays open; from then on
+   * the Faro password is the one that works here.
+   */
+  async confirmAccount(data: {
+    userId: string
+    password: string
+    sessionId: string
+  }): Promise<
+    | { ok: true; mustChange: boolean }
+    | { ok: false; status: number; code: string; message: string; waitMs?: number }
+  > {
+    const credential = this.o.credential()
+    const email = this.o.access.emailOf(data.userId)
+    if (!email)
+      return {
+        ok: false,
+        status: 400,
+        code: 'invalid_data',
+        message: 'Esa persona no entra con correo',
+      }
+    const offline = {
+      ok: false as const,
+      status: 503,
+      code: 'offline',
+      message:
+        'Ligar tu cuenta necesita internet. Sigue con la contraseña temporal y vuelve a intentar cuando haya conexión.',
+    }
+    if (!credential) return offline
+    const r = await this.confirmCall(credential, data.userId, email, data.password, data.sessionId)
+    if (r === null) return offline
+    if (r.status === 200) return { ok: true, mustChange: r.mustChange }
+    const answer = r.data as { wait_ms?: unknown } | null
+    if (r.status === 429)
+      return {
+        ok: false,
+        status: 429,
+        code: 'wait',
+        message: 'Demasiados intentos. Espera un momento y vuelve a intentar.',
+        ...(typeof answer?.wait_ms === 'number' ? { waitMs: answer.wait_ms } : {}),
+      }
+    if (r.status === 401)
+      return {
+        ok: false,
+        status: 401,
+        code: 'invalid_credentials',
+        message: 'Esa no es tu contraseña de Faro',
+      }
+    return {
+      ok: false,
+      status: 502,
+      code: 'cloud_error',
+      message: 'La nube no pudo ligar tu cuenta. Vuelve a intentar.',
+    }
   }
 
   async changePassword(data: {
@@ -266,11 +353,12 @@ export class MembersSync implements MembersCloud {
     if (link === 'pending') return OFFLINE
     if (link === 'needs_confirmation') {
       // Their current password is their Faro one: with it the account is linked first.
-      if (!(await this.confirm(credential, data.userId, email, data.current)))
+      // The temporary password of this PC is not it: the app asks for the Faro one.
+      if (!(await this.confirm(credential, data.userId, email, data.current, data.sessionId)))
         return {
           ok: false,
           status: 401,
-          code: 'invalid_credentials',
+          code: 'needs_confirmation',
           message: 'Escribe la contraseña que usas en Faro',
         }
       link = 'linked'
@@ -367,13 +455,16 @@ export class MembersSync implements MembersCloud {
       }))
   }
 
-  /** Temporary passwords of this PC; `all`: also of accounts still to be confirmed. */
+  /**
+   * Temporary passwords of this PC. To upload: only the staff's, of linked accounts (a recovery
+   * of `reset-admin` never leaves this PC). `all`: every one, to forget them.
+   */
   private overrides(all = false) {
     return this.o.db
       .prepare(
         `SELECT user_id, email, local_override FROM user_credentials
          WHERE restaurant_id = ? AND current = 1 AND local_override IS NOT NULL
-           AND (account_link = 'linked' OR ?)`,
+           AND (? OR (account_link = 'linked' AND local_override_kind = 'staff'))`,
       )
       .all(this.o.restaurantId, all ? 1 : 0)
       .map((f) => ({

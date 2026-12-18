@@ -1019,3 +1019,92 @@ describe('one person in two restaurants', () => {
     ).toBe(true)
   })
 })
+
+describe('review of 1.15, second pass (Codex)', () => {
+  it('a recovery of reset-admin never goes up: after a restart with internet the Faro password stays', async () => {
+    const cloud = new PretendCloud()
+    const first = hubWith(cloud)
+    const { m } = first
+    const id = addPerson(m, 'duena@spritz.test')
+    await first.sync.sync()
+    expect(link(m, id)).toBe('linked')
+    const faro = cloud.accounts.get('duena@spritz.test')?.verifier
+    // `pnpm reset-admin`, with the hub closed: a password for this PC alone.
+    m.access.setLocalOverride(id, 'recuperacion-local-1', 'recovery')
+    // The hub starts again, connected: whatever is pending goes up and the list is read.
+    const restarted = hubWith(cloud, 'cred-a', m)
+    await restarted.sync.sync()
+    expect(cloud.calls.filter((c) => c.route === '/v1/hubs/members/reset')).toEqual([])
+    expect(cloud.accounts.get('duena@spritz.test')?.verifier).toBe(faro)
+    // The cloud is reachable: the recovery is forgotten and the Faro password counts.
+    expect(m.access.accountOf(id).onlyThisPc).toBe(false)
+    expect(
+      m.access.signIn(
+        { email: 'duena@spritz.test', password: 'recuperacion-local-1' },
+        null,
+        '10.2.9.1',
+      ),
+    ).toMatchObject({ ok: false })
+    // A temporary password given from the staff screen without internet still goes up.
+    m.access.setLocalOverride(id, 'temporal-de-staff-1', 'staff')
+    await hubWith(cloud, 'cred-a', m).sync.sync()
+    expect(cloud.calls.filter((c) => c.route === '/v1/hubs/members/reset')).toHaveLength(1)
+  })
+
+  it('«Liga tu cuenta»: the Faro password links it and keeps this session; a wrong one changes nothing', async () => {
+    const cloud = new PretendCloud()
+    cloud.existing('ana@otro.co', 'su-clave-de-faro')
+    const { m, sync } = hubWith(cloud)
+    const id = addPerson(m, 'ana@otro.co')
+    await sync.sync()
+    expect(link(m, id)).toBe('needs_confirmation')
+    const signedIn = m.access.signIn(
+      { email: 'ana@otro.co', password: 'temporal-12345' },
+      null,
+      '10.2.9.2',
+    )
+    if (!signedIn.ok) throw new Error(signedIn.message)
+    expect(signedIn.needsConfirmation).toBe(true)
+    // With the temporary one as «current», changing the password asks for the Faro one.
+    expect(
+      await sync.changePassword({
+        userId: id,
+        current: 'temporal-12345',
+        password: 'mi-clave-nueva-1',
+        sessionId: signedIn.sessionId,
+      }),
+    ).toMatchObject({ ok: false, status: 401, code: 'needs_confirmation' })
+    expect(
+      await sync.confirmAccount({
+        userId: id,
+        password: 'no-es-esta-1',
+        sessionId: signedIn.sessionId,
+      }),
+    ).toMatchObject({ ok: false, status: 401, code: 'invalid_credentials' })
+    expect(link(m, id)).toBe('needs_confirmation')
+    expect(
+      await sync.confirmAccount({
+        userId: id,
+        password: 'su-clave-de-faro',
+        sessionId: signedIn.sessionId,
+      }),
+    ).toEqual({ ok: true, mustChange: false })
+    expect(link(m, id)).toBe('linked')
+    // The session where it was linked stays open.
+    const connection = m.access.authenticate(signedIn.device?.token as string)
+    expect(
+      connection &&
+        m.access.sessionUser(connection, {
+          sessionId: signedIn.sessionId,
+          secret: signedIn.secret,
+        }),
+    ).toEqual({ ok: true, userId: id })
+    // Without internet it says so.
+    cloud.down = true
+    const other = addPerson(m, 'beto@otro.co')
+    m.access.markNeedsConfirmation(other)
+    expect(
+      await sync.confirmAccount({ userId: other, password: 'x', sessionId: signedIn.sessionId }),
+    ).toMatchObject({ ok: false, status: 503, code: 'offline' })
+  })
+})

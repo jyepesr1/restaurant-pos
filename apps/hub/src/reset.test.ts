@@ -72,12 +72,16 @@ describe('pnpm reset-admin (real process)', { timeout: 60_000 }, () => {
     const temporary = passwordOf(folder, /^reset-/)
     const after = openDatabase(join(folder, 'pos.sqlite'))
     const row = after
-      .prepare('SELECT password_hash, local_override FROM user_credentials WHERE user_id = ?')
+      .prepare(
+        'SELECT password_hash, local_override, local_override_kind FROM user_credentials WHERE user_id = ?',
+      )
       .get(String(before?.user_id))
     ;(after as unknown as { close(): void }).close()
     // The Faro password stays as it was; the temporary one is apart, only for this PC.
     expect(row?.password_hash).toBe(before?.password_hash)
     expect(passwordMatches(temporary, String(row?.local_override))).toBe(true)
+    // A recovery: it never goes up to the cloud as the Faro password (second review of 1.15).
+    expect(row?.local_override_kind).toBe('recovery')
     const file = readdirSync(folder).find((f) => /^reset-/.test(f)) as string
     expect(readFileSync(join(folder, file), 'utf8')).toMatch(/only on this register PC/)
   })

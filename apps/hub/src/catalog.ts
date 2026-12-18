@@ -4,7 +4,7 @@ import type { Catalog } from '@pos/sync'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { updateVersioned } from './access/records'
-import type { AccessService } from './access/service'
+import { type AccessService, forbidden } from './access/service'
 import {
   applyChanges,
   catalogForEditing,
@@ -261,7 +261,7 @@ export async function catalogRoutes(
     if (!who.ok && who.code === 'no_permission' && permission === 'edit_prices')
       who = access.userWithPermission(connection, { sessionId: session_id, secret }, 'edit_catalog')
     if (!who.ok) {
-      const status = who.code === 'no_permission' ? 403 : 401
+      const status = forbidden(who.code) ? 403 : 401
       return reply.code(status).send({ error: who.code, message: who.message })
     }
     try {
@@ -297,9 +297,7 @@ export async function catalogRoutes(
       permission,
     )
     if (!who.ok) {
-      reply
-        .code(who.code === 'no_permission' ? 403 : 401)
-        .send({ error: who.code, message: who.message })
+      reply.code(forbidden(who.code) ? 403 : 401).send({ error: who.code, message: who.message })
       return null
     }
     return { userId: who.userId, deviceId: connection.deviceId }

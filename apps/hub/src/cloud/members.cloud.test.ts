@@ -270,6 +270,7 @@ describe('review of 1.15 (Codex): a failed sign-in never waits for the cloud', (
       },
       changePassword: async () => ({ ok: true }),
       resetPassword: async () => ({ ok: true, scope: 'faro' }),
+      confirmAccount: async () => ({ ok: true, mustChange: false }),
       check: () => {},
     }
     const app = createAppServer({

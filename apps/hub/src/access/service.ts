@@ -69,6 +69,12 @@ export type AccessCode =
   | 'already_authorized'
   | 'revoked_device'
   | 'invalid_data'
+  /** A temporary password and the cloud answers: they can only change it. */
+  | 'must_change_password'
+
+/** The errors that are «not allowed» (403) and not «sign in again» (401). */
+export const forbidden = (code: AccessCode) =>
+  code === 'no_permission' || code === 'must_change_password'
 
 export interface AccessError {
   ok: false
@@ -116,6 +122,12 @@ export type InputData =
   /** Only while someone active from before ADR-019 still has a username and no email. */
   | { user: string; password: string }
 
+/**
+ * Who set a temporary password of this PC alone (`local_override_kind`): the staff screen without
+ * internet (it goes up as the Faro one when there is), or `pnpm reset-admin` (it never goes up).
+ */
+export type LocalOverrideKind = 'staff' | 'recovery'
+
 /** How a person's Faro account stands (`user_credentials.account_link`). */
 export type AccountLink = 'local' | 'pending' | 'linked' | 'needs_confirmation'
 
@@ -131,6 +143,12 @@ export type SignInResult = {
   permissions: Permission[]
   /** A temporary password (or one set only for this PC): the app asks for a new one. */
   mustChangePassword: boolean
+  /**
+   * The email already had a Faro account and the person came in with the temporary password of
+   * this PC: only their Faro password links it (`/api/account/confirm`). Until then they are not
+   * held to change it here.
+   */
+  needsConfirmation: boolean
 }
 
 const error = (code: AccessCode, message: string, waitMs?: number): AccessError => ({
@@ -141,6 +159,7 @@ const error = (code: AccessCode, message: string, waitMs?: number): AccessError 
 })
 
 const WRONG_PIN = 'PIN incorrecto'
+const MUST_CHANGE = 'Cambia tu contraseña temporal para seguir'
 const INVALID_CREDENTIALS = 'Correo o contraseña incorrectos'
 /** Cap on the per-username wait: guessing someone's password locks nobody out longer than this. */
 const MAX_USERNAME_WAIT_MS = 10_000
@@ -207,6 +226,32 @@ export class AccessService implements AccessControl {
   private dummyHash: string | null = null
   /** Current pairing codes. In memory: they live 5 minutes. */
   private readonly pairings = new Map<string, Pairing>()
+
+  /** Whether the cloud answers now (set by the cloud connection; without it, never). */
+  private cloudOnline: () => boolean = () => false
+
+  /**
+   * How to know whether the cloud answers now: with it, whoever has a temporary password of their
+   * Faro account can only change it (owner's decision of 18-dic-2026).
+   */
+  setCloudOnline(online: () => boolean) {
+    this.cloudOnline = online
+  }
+
+  /**
+   * Whether that person must put a new password before doing anything else: their Faro account
+   * (linked) has a temporary one and the cloud answers, so they can change it now. Without internet
+   * they keep working with it (ADR-019), and whoever must still confirm their account is not held.
+   */
+  passwordChangeRequired(userId: string): boolean {
+    const f = this.db
+      .prepare(
+        `SELECT must_change_password, account_link FROM user_credentials
+         WHERE restaurant_id = ? AND user_id = ? AND current = 1`,
+      )
+      .get(this.restaurantId, userId)
+    return f?.must_change_password === 1 && f.account_link === 'linked' && this.cloudOnline()
+  }
 
   constructor(o: AccessOptions) {
     this.db = o.db
@@ -576,6 +621,8 @@ export class AccessService implements AccessControl {
           : this.withPassword(who, data.user, data.password)
     if (!r.ok) return r
     const mustChangePassword = 'mustChange' in r && r.mustChange === true
+    const needsConfirmation =
+      'email' in data && this.accountOf(r.user.id).link === 'needs_confirmation'
 
     // Only someone who can charge makes the device a register: payments and closes come from there.
     const permissions = this.permissionsOf(r.user.id)
@@ -616,6 +663,7 @@ export class AccessService implements AccessControl {
         user: r.user,
         permissions,
         mustChangePassword,
+        needsConfirmation,
       }
     })
   }
@@ -676,7 +724,9 @@ export class AccessService implements AccessControl {
     connection: Connection,
     data: { sessionId: string; secret: string },
   ): { ok: true } | AccessError {
-    const session = this.activeSession(connection, data.sessionId, data.secret)
+    const session = this.activeSession(connection, data.sessionId, data.secret, {
+      allowMustChange: true,
+    })
     if (!session.ok) return session
     this.closeSessions('id = ?', data.sessionId, this.clock())
     return { ok: true }
@@ -788,6 +838,10 @@ export class AccessService implements AccessControl {
     const change = this.lastChangeOf(event.user_id)
     if (!this.isUserActive(event.user_id))
       return time < change ? review('user_archived') : deny('user_inactive')
+
+    // A temporary password and the cloud answers: they can only change it. What they did is kept
+    // for review, not lost (it may have been done before the internet came back).
+    if (this.passwordChangeRequired(event.user_id)) return review('must_change_password')
 
     const permission = permissionFor(event, order)
     if (!permission) return deny('hub_only')
@@ -947,7 +1001,8 @@ export class AccessService implements AccessControl {
       .prepare(
         `UPDATE user_credentials SET email = ?, account_link = 'pending', username = NULL,
            pin_hash = NULL, pin_generated_at = NULL, password_hash = ?, password_changed_at = ?,
-           must_change_password = 1, local_override = NULL, cloud_password_at = NULL
+           must_change_password = 1, local_override = NULL, local_override_kind = NULL,
+           cloud_password_at = NULL
          WHERE restaurant_id = ? AND user_id = ?`,
       )
       .run(
@@ -1003,7 +1058,8 @@ export class AccessService implements AccessControl {
         .prepare(
           `UPDATE user_credentials SET pin_hash = ?, pin_generated_at = ?, username = NULL,
              email = NULL, account_link = 'local', password_hash = NULL, password_changed_at = ?,
-             must_change_password = 0, local_override = NULL, cloud_password_at = NULL
+             must_change_password = 0, local_override = NULL, local_override_kind = NULL,
+             cloud_password_at = NULL
            WHERE restaurant_id = ? AND user_id = ?`,
         )
         .run(this.pinOf(pin), now, now, this.restaurantId, userId)
@@ -1072,16 +1128,17 @@ export class AccessService implements AccessControl {
    * is reachable again, and the person is asked to change it. Their other password keeps working.
    * Closes their sessions.
    */
-  setLocalOverride(userId: string, temporaryPassword: string) {
+  setLocalOverride(userId: string, temporaryPassword: string, kind: LocalOverrideKind = 'staff') {
     this.requirePassword(temporaryPassword)
     if (this.emailOf(userId) === null) throw new DataError('Esta persona no entra con correo')
     const now = this.clock()
     inTransaction(this.db, () => {
       this.db
         .prepare(
-          'UPDATE user_credentials SET local_override = ? WHERE restaurant_id = ? AND user_id = ?',
+          `UPDATE user_credentials SET local_override = ?, local_override_kind = ?
+           WHERE restaurant_id = ? AND user_id = ?`,
         )
-        .run(passwordHash(temporaryPassword, this.passwordCost), this.restaurantId, userId)
+        .run(passwordHash(temporaryPassword, this.passwordCost), kind, this.restaurantId, userId)
       this.closeSessions('user_id = ?', userId, now)
     })
   }
@@ -1116,7 +1173,7 @@ export class AccessService implements AccessControl {
         .prepare(
           `UPDATE user_credentials SET account_link = 'linked', password_hash = ?,
              password_changed_at = ?, cloud_password_at = ?, must_change_password = ?,
-             local_override = NULL
+             local_override = NULL, local_override_kind = NULL
            WHERE restaurant_id = ? AND user_id = ?`,
         )
         .run(
@@ -1138,12 +1195,15 @@ export class AccessService implements AccessControl {
     })
   }
 
-  /** Who has that open session on this device (for their own account's actions). */
+  /**
+   * Who has that open session on this device, for their own account's actions (changing or
+   * confirming their password): also while they must change a temporary one.
+   */
   sessionUser(
     connection: Connection,
     data: { sessionId: string; secret: string },
   ): { ok: true; userId: string } | AccessError {
-    return this.activeSession(connection, data.sessionId, data.secret)
+    return this.activeSession(connection, data.sessionId, data.secret, { allowMustChange: true })
   }
 
   /**
@@ -1181,7 +1241,7 @@ export class AccessService implements AccessControl {
       this.db
         .prepare(
           `UPDATE user_credentials SET password_hash = ?, password_changed_at = ?,
-             must_change_password = 0, local_override = NULL
+             must_change_password = 0, local_override = NULL, local_override_kind = NULL
            WHERE restaurant_id = ? AND user_id = ?`,
         )
         .run(passwordHash(password, this.passwordCost), now, this.restaurantId, userId)
@@ -1209,7 +1269,8 @@ export class AccessService implements AccessControl {
   clearLocalOverride(userId: string) {
     this.db
       .prepare(
-        'UPDATE user_credentials SET local_override = NULL WHERE restaurant_id = ? AND user_id = ?',
+        `UPDATE user_credentials SET local_override = NULL, local_override_kind = NULL
+         WHERE restaurant_id = ? AND user_id = ?`,
       )
       .run(this.restaurantId, userId)
   }
@@ -1412,6 +1473,7 @@ export class AccessService implements AccessControl {
     connection: Connection,
     sessionId: string,
     secret: string,
+    options: { allowMustChange?: boolean } = {},
   ): { ok: true; userId: string } | AccessError {
     if (connection.revokedAt) return error('revoked_device', 'Este equipo fue retirado')
     const s = this.db
@@ -1424,7 +1486,10 @@ export class AccessService implements AccessControl {
       sameHash(String(s.secret_hash), secretHash(secret)) &&
       this.isUserActive(String(s.user_id))
     if (!isValid) return error('invalid_session', 'La sesión se cerró: vuelve a entrar')
-    return { ok: true, userId: String(s.user_id) }
+    const userId = String(s.user_id)
+    if (!options.allowMustChange && this.passwordChangeRequired(userId))
+      return error('must_change_password', MUST_CHANGE)
+    return { ok: true, userId }
   }
 
   private closeSessions(filter: string, value: SqlValue, now: string) {

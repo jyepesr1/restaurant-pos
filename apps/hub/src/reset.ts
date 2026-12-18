@@ -48,8 +48,8 @@ function run(): number {
       if (email) {
         // ADR-019: the admin's password is their Faro account's. Here only a temporary one for this
         // PC, until it reaches the cloud again (then the Faro one counts; it is restored with
-        // `admin reset-password`).
-        access.setLocalOverride(id, password)
+        // `admin reset-password`). A recovery: it never goes up to the cloud.
+        access.setLocalOverride(id, password, 'recovery')
         lines = [
           `  Email:            ${email}`,
           `  Password:         ${password}`,

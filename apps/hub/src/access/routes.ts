@@ -24,6 +24,7 @@ const STATUS: Record<AccessCode, number> = {
   no_permission: 403,
   self_authorization: 403,
   revoked_device: 403,
+  must_change_password: 403,
   already_authorized: 409,
 }
 
@@ -32,6 +33,7 @@ const Pin = z.string().max(20)
 const Secret = z.string().min(1).max(100)
 
 const Bodies = {
+  confirm: z.strictObject({ session_id: Id, secret: Secret, password: z.string().max(200) }),
   pairing: z.strictObject({
     session_id: Id,
     secret: Secret,
@@ -157,6 +159,7 @@ export async function accessRoutes(app: FastifyInstance, { access, members }: Ac
       user: r.user,
       permissions: r.permissions,
       must_change_password: r.mustChangePassword,
+      needs_confirmation: r.needsConfirmation,
     })
   })
 
@@ -241,6 +244,39 @@ export async function accessRoutes(app: FastifyInstance, { access, members }: Ac
     })
     if (!r.ok) return reply.code(r.status).send({ error: r.code, message: r.message })
     return reply.code(204).send()
+  })
+
+  // Whoever must still confirm their Faro account (ADR-019: the email already had one) and came in
+  // with the temporary password of this PC links it here with their Faro password. Needs internet.
+  app.post('/api/account/confirm', async (req, reply) => {
+    const connection = device(req, reply)
+    if (!connection) return reply
+    const body = read(Bodies.confirm, req, reply)
+    if (!body) return reply
+    const who = access.sessionUser(connection, {
+      sessionId: body.session_id,
+      secret: body.secret,
+    })
+    if (!who.ok) return sendError(reply, who)
+    if (access.accountOf(who.userId).link !== 'needs_confirmation')
+      return reply
+        .code(400)
+        .send({ error: 'invalid_data', message: 'Tu cuenta de Faro ya está ligada' })
+    if (!members)
+      return reply.code(503).send({
+        error: 'offline',
+        message: 'Este PC de caja no está conectado a la nube: sigue con la contraseña temporal.',
+      })
+    const r = await members.confirmAccount({
+      userId: who.userId,
+      password: body.password,
+      sessionId: body.session_id,
+    })
+    if (!r.ok) {
+      if (r.waitMs) reply.header('retry-after', Math.ceil(r.waitMs / 1000))
+      return reply.code(r.status).send({ error: r.code, message: r.message })
+    }
+    return reply.code(200).send({ must_change_password: r.mustChange })
   })
 
   app.post<{ Params: { id: string } }>('/api/devices/:id/revoke', async (req, reply) => {

@@ -157,6 +157,11 @@ export class CloudConnection {
           passwordCost: options.passwordCost,
         })
       : null
+    // Whoever has a temporary password can only change it while the cloud answers (18-dic-2026).
+    options.access?.setCloudOnline(() => {
+      const state = this.uploader.current().state
+      return state === 'up_to_date' || state === 'uploading'
+    })
     // On startup the whole list is read once, and whatever is pending goes up.
     this.members?.check()
   }

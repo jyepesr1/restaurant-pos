@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import type { CatalogOptions } from '../catalog'
 import type { ResetResult } from '../cloud/members'
+import { forbidden } from './service'
 import { readStaff, StaffError, saveRole, saveStaffMember } from './staff'
 
 // Staff and roles API (task 1.3b, ADR-019): only with an open session whose role has
@@ -92,9 +93,7 @@ export async function staffRoutes(
       'manage_users',
     )
     if (!who.ok) {
-      reply
-        .code(who.code === 'no_permission' ? 403 : 401)
-        .send({ error: who.code, message: who.message })
+      reply.code(forbidden(who.code) ? 403 : 401).send({ error: who.code, message: who.message })
       return null
     }
     return {

@@ -13,7 +13,7 @@ import type { Connection } from '@pos/sync'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { insertVersioned, updateVersioned } from '../access/records'
-import type { AccessService } from '../access/service'
+import { type AccessService, forbidden } from '../access/service'
 import { CashDrawer } from './cash-drawer'
 import type { PrintQueue, PrintTest } from './queue'
 import { PrinterError } from './transport'
@@ -156,7 +156,7 @@ export function deviceGuards(access: AccessService) {
       )
     }
     if (!r.ok) {
-      reply.code(r.code === 'no_permission' ? 403 : 401).send({ error: r.code, message: r.message })
+      reply.code(forbidden(r.code) ? 403 : 401).send({ error: r.code, message: r.message })
       return null
     }
     return { userId: r.userId, deviceId: connection.deviceId }
@@ -455,7 +455,7 @@ export async function printingRoutes(
     })
     if (!r.ok)
       return reply
-        .code(r.code === 'no_permission' ? 403 : r.code === 'invalid_data' ? 400 : 401)
+        .code(forbidden(r.code) ? 403 : r.code === 'invalid_data' ? 400 : 401)
         .send({ error: r.code, message: r.message })
     notify()
     return reply.code(201).send({
