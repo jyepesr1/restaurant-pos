@@ -71,11 +71,17 @@ function AuthorizeWithPin({
   onWaitingRemote?: (waiting: boolean) => void
 }) {
   const [waitingRemote, setWaitingRemote] = useState(false)
-  if (!online)
+  const layout = authorizeLayout(online, ready, waitingRemote)
+  if (layout === 'offline')
     return <p className="rounded-xl bg-alert-soft p-3 text-alert-text">{NO_CONNECTION}</p>
-  if (!ready) return <p className="text-muted">{missing}</p>
+  if (layout === 'missing') return <p className="text-muted">{missing}</p>
   return (
     <div className="flex flex-col gap-3">
+      {layout === 'waiting_offline' && (
+        <p role="alert" className="rounded-xl bg-alert-soft p-3 text-alert-text">
+          Se perdió la conexión con la caja: la solicitud sigue en pie y se revisa al volver.
+        </p>
+      )}
       {!waitingRemote && (
         <div className="flex flex-col gap-2 rounded-2xl border border-divider bg-surface-2/60 p-3">
           <p className="font-semibold">Pásale el celular al cajero o al administrador</p>
@@ -103,6 +109,22 @@ function AuthorizeWithPin({
       )}
     </div>
   )
+}
+
+/**
+ * What the authorization part shows. A remote request already waiting stays on screen through a
+ * lost connection (its id and countdown with it): unmounting it would cancel it at the hub. Only
+ * closing the panel or «Cancelar la solicitud» cancels it.
+ */
+export function authorizeLayout(
+  online: boolean,
+  ready: boolean,
+  waitingRemote: boolean,
+): 'offline' | 'missing' | 'waiting_offline' | 'ask' {
+  if (waitingRemote) return online ? 'ask' : 'waiting_offline'
+  if (!online) return 'offline'
+  if (!ready) return 'missing'
+  return 'ask'
 }
 
 /** The reason for a void: one from the list or a typed one. */

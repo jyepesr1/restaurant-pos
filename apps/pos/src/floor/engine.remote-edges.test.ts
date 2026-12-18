@@ -4,7 +4,7 @@ import type { Channel, Handlers, HubMessage } from '@pos/sync'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type Device, Floor, type Session } from './engine'
 import { DeviceDatabase } from './store'
-import { testCatalog } from './testing'
+import { answeringChannel, testCatalog, type Verdict } from './testing'
 
 // Edge cases of the device side of remote authorization (task 1.11d, ADR-020): the event is fixed
 // when it is asked (its time too), a device clock that is off does not move the countdown, an
@@ -60,17 +60,26 @@ async function open(s: Session = session()) {
   await db.saveSetting('session', s)
   await db.saveSetting('catalog', testCatalog())
   let handlers: Handlers | null = null
+  let verdict: Verdict = { status: 'confirmed' }
   const floor = new Floor({
     db,
     open: (m): Channel => {
       handlers = m
-      return { send: () => {}, close: () => {} }
+      // The hub answers each event pushed once the test connects (`connect`).
+      return answeringChannel(
+        () => handlers,
+        () => verdict,
+      )
     },
   })
   floors.push(floor)
   await floor.load()
   const say = (m: HubMessage) => (handlers as Handlers | null)?.onMessage(m)
-  return { floor, session: s, say }
+  const connect = () => (handlers as Handlers | null)?.onOpen()
+  const setVerdict = (v: Verdict) => {
+    verdict = v
+  }
+  return { floor, session: s, say, connect, setVerdict }
 }
 
 const VOID_ITEM = { item_id: newId(), quantity: 1, already_prepared: false, ticket_id: newId() }
@@ -94,7 +103,8 @@ describe('Floor: the event of a remote request', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-12-18T20:00:00.000Z'))
     const calls = fakeHub((c) => (asks(c) ? state('pending') : json({}, 404)))
-    const { floor } = await open()
+    const { floor, connect } = await open()
+    connect()
     const order = newId()
     await floor.requestRemoteAuthorization('ItemVoided', order, VOID_ITEM, ASK)
     const fingerprint = authorizableFingerprint(calls.find(asks)?.body.event)
@@ -119,7 +129,8 @@ describe('Floor: the event of a remote request', () => {
 
   it('an approval can only be recorded once, and a made-up request id never records anything', async () => {
     fakeHub((c) => (asks(c) ? state('pending') : json({}, 404)))
-    const { floor } = await open()
+    const { floor, connect } = await open()
+    connect()
     await floor.requestRemoteAuthorization('ItemVoided', newId(), VOID_ITEM, ASK)
     await expect(floor.recordRemotelyAuthorized(newId(), APPROVAL)).rejects.toThrow(
       'pídela de nuevo',
@@ -170,6 +181,43 @@ describe('Floor: the countdown with a device clock that is off', () => {
   })
 })
 
+describe('Floor: the hub’s verdict on the approved event', () => {
+  it('done only once the hub accepts it; rejected (the order changed), it says to ask again', async () => {
+    fakeHub((c) => (asks(c) ? state('pending') : json({}, 404)))
+    const { floor, connect, setVerdict } = await open()
+    connect()
+    await floor.requestRemoteAuthorization('ItemVoided', newId(), VOID_ITEM, ASK)
+    setVerdict({ status: 'rejected', reason: 'invalid_authorization' })
+    await expect(floor.recordRemotelyAuthorized(REQUEST, APPROVAL)).rejects.toThrow(
+      'La caja no lo aceptó: el pedido cambió mientras esperabas. Pide la autorización de nuevo.',
+    )
+    const [saved] = (await floor.sync?.locals()) ?? []
+    expect(saved?.status).toBe('rejected')
+  })
+
+  it('another rejection says why, and to ask again', async () => {
+    fakeHub((c) => (asks(c) ? state('pending') : json({}, 404)))
+    const { floor, connect, setVerdict } = await open()
+    connect()
+    await floor.requestRemoteAuthorization('OrderCanceled', newId(), {}, ASK)
+    setVerdict({ status: 'rejected', reason: 'order_closed' })
+    await expect(floor.recordRemotelyAuthorized(REQUEST, APPROVAL)).rejects.toThrow(
+      'El pedido ya estaba cerrado. Pide la autorización de nuevo si todavía hace falta.',
+    )
+  })
+
+  it('without an answer in time it says it stayed pending, not that it was done', async () => {
+    fakeHub((c) => (asks(c) ? state('pending') : json({}, 404)))
+    // Never connected: the event waits in this device.
+    const { floor } = await open()
+    await floor.requestRemoteAuthorization('ItemVoided', newId(), VOID_ITEM, ASK)
+    await expect(floor.recordRemotelyAuthorized(REQUEST, APPROVAL, 300)).rejects.toThrow(
+      'quedó pendiente',
+    )
+    expect((await floor.sync?.locals())?.map((l) => l.status)).toEqual(['pending'])
+  })
+})
+
 describe('Floor: answer and cancel that cross', () => {
   it('the hub already approved when the waiter canceled: the event is still there to be saved', async () => {
     fakeHub((c) => {
@@ -177,7 +225,8 @@ describe('Floor: answer and cancel that cross', () => {
       if (c.url.endsWith('/cancel')) return state('approved', { authorization_id: APPROVAL })
       return json({}, 404)
     })
-    const { floor } = await open()
+    const { floor, connect } = await open()
+    connect()
     await floor.requestRemoteAuthorization('ItemVoided', newId(), VOID_ITEM, ASK)
     const r = await floor.cancelRemoteAuthorization(REQUEST)
     expect(r).toMatchObject({ status: 'approved', authorizationId: APPROVAL })
@@ -205,7 +254,8 @@ describe('Floor: answer and cancel that cross', () => {
         return json({ error: 'invalid_data', message: 'Esa solicitud no existe' }, 400)
       return json({}, 404)
     })
-    const { floor } = await open()
+    const { floor, connect } = await open()
+    connect()
     await floor.requestRemoteAuthorization('ItemVoided', newId(), VOID_ITEM, ASK)
     await expect(floor.remoteAuthorization(REQUEST)).rejects.toThrow('Esa solicitud no existe')
     // The pending event is still there: a hiccup of the hub does not lose it.
@@ -226,7 +276,8 @@ describe('Floor: the session ends while waiting', () => {
 
   it('closed in another device (not this one’s id) or an empty list: nothing changes', async () => {
     fakeHub((c) => (asks(c) ? state('pending') : json({}, 404)))
-    const { floor, session: s, say } = await open()
+    const { floor, session: s, say, connect } = await open()
+    connect()
     await floor.requestRemoteAuthorization('ItemVoided', newId(), VOID_ITEM, ASK)
     say({ type: 'sessions_closed', session_ids: [] })
     say({ type: 'sessions_closed', session_ids: [newId(), newId()] })
@@ -298,7 +349,8 @@ describe('Floor: the hub cannot be reached', () => {
       }
       return json({}, 404)
     })
-    const { floor } = await open()
+    const { floor, connect } = await open()
+    connect()
     await floor.requestRemoteAuthorization('ItemVoided', newId(), VOID_ITEM, ASK)
     await expect(floor.remoteAuthorization(REQUEST)).rejects.toThrow()
     up = true

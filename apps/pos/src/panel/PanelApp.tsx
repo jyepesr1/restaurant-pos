@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
 import { applyBrand, isBrand } from '../ui/brand'
 import { navigate, useRoute } from '../ui/route'
@@ -102,6 +102,17 @@ export function PanelApp({
     [api, tabs, revalidate, checks],
   )
 
+  /** A screen got a 403: who the session is (and what it may do) is read again. */
+  const refreshMe = useCallback(() => {
+    checkMe(checks, () => api.me(), {
+      me: revalidate,
+      failed: (e) => {
+        if (e instanceof PanelError && e.kind === 'unauthorized')
+          setSession((s) => (s.state === 'signed-in' ? signedOut(SESSION_CLOSED) : s))
+      },
+    }).catch(() => {})
+  }, [api, checks, revalidate])
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: `check` is the retry
   useEffect(() => {
     let current = true
@@ -141,6 +152,7 @@ export function PanelApp({
     <SignedIn
       api={api}
       me={session.me}
+      onRefreshMe={refreshMe}
       onSignOut={() => {
         // The session is forgotten here even if the cloud does not answer: the cookie expires.
         void api
@@ -260,9 +272,12 @@ function SignedIn({
   onSignOut,
   onSwitchRestaurant,
   onChangePassword,
+  onRefreshMe,
 }: {
   api: PanelApi
   me: Me
+  /** A screen got a 403: the session's permissions are read again. */
+  onRefreshMe?: () => void
   onSignOut: () => void
   onSwitchRestaurant: (restaurant: PanelRestaurant) => Promise<void>
   onChangePassword: (current: string, password: string) => Promise<void>
@@ -305,12 +320,12 @@ function SignedIn({
       case '/kitchen':
         return frame('Cocina', <PanelKitchen api={api} timeZone={timeZone} />)
       case '/menu':
-        return frame('Carta', <PanelMenu api={api} />)
+        return frame('Carta', <PanelMenu api={api} onForbidden={onRefreshMe} />)
       case '/staff':
         return frame(
           'Personal',
           me.user.permissions.includes('manage_users') ? (
-            <PanelStaff api={api} />
+            <PanelStaff api={api} onForbidden={onRefreshMe} />
           ) : (
             <NoPermission />
           ),

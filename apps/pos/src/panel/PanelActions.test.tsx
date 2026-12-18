@@ -440,3 +440,102 @@ describe('the client for the actions', () => {
     expect(e.message).toBe('Tu rol no puede autorizar a distancia')
   })
 })
+
+describe('Codex review of 1.11d: the panel screens', () => {
+  const menu: MenuAnswer = {
+    server_now: iso(NOW),
+    categories: [
+      {
+        id: 'C',
+        name: 'Spritz',
+        products: [{ id: 'P1', name: 'Aperol', price: 32_000, variants: [] }],
+      },
+    ],
+    sold_out: [],
+  }
+  const applied = (finishedAt: number) =>
+    command({ status: 'applied', message: 'Agotado', finished_at: iso(finishedAt) })
+
+  it('sold out applied before the menu shows it: the result shows and the button waits for the menu', () => {
+    const html = renderToStaticMarkup(
+      <MenuView
+        polled={polledOf(menu)}
+        remote={remoteOf(actions({ commands: [applied(NOW - 2000)] }), ['mark_product_sold_out'])}
+        deviceNow={NOW}
+      />,
+    )
+    const t = text(html)
+    expect(t).toContain('Aplicado: Agotado. Esperando que la carta se actualice…')
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Actualizando…/)
+    expect(t).not.toMatch(/Agotar\b/)
+  })
+
+  it('once the menu shows it, the usual state; long after, a later change at the register is not hidden', () => {
+    const caughtUp = text(
+      renderToStaticMarkup(
+        <MenuView
+          polled={polledOf({ ...menu, sold_out: ['P1:'] })}
+          remote={remoteOf(actions({ commands: [applied(NOW - 2000)] }), ['mark_product_sold_out'])}
+          deviceNow={NOW}
+        />,
+      ),
+    )
+    expect(caughtUp).toContain('Ya hay')
+    expect(caughtUp).not.toContain('Esperando que la carta')
+    const later = renderToStaticMarkup(
+      <MenuView
+        polled={polledOf(menu)}
+        remote={remoteOf(actions({ commands: [applied(NOW - 5 * 60_000)] }), [
+          'mark_product_sold_out',
+        ])}
+        deviceNow={NOW}
+      />,
+    )
+    expect(text(later)).toContain('Agotar')
+    expect(later).not.toMatch(/disabled=""[^>]*>Agotar/)
+  })
+
+  const forbidden = <T,>(data: T): Polled<T> => ({
+    ...polledOf(data),
+    failed: true,
+    error: 'Tu rol no puede administrar el personal',
+    errorKind: 'forbidden',
+  })
+
+  it('a 403 on «Personal» hides the names, reasons and controls read before', () => {
+    const staff: StaffAnswer = {
+      server_now: iso(NOW),
+      people: [
+        {
+          id: 'U-LUIS',
+          name: 'Luis',
+          role: 'Mesero',
+          blocked: { at: iso(NOW), by: ME, by_name: 'Gloria', reason: 'Llegó tarde' },
+        },
+      ],
+    }
+    const t = text(
+      renderToStaticMarkup(
+        <StaffView polled={forbidden(staff)} remote={remoteOf(actions())} deviceNow={NOW} />,
+      ),
+    )
+    expect(t).toContain('Tu rol no puede administrar el personal')
+    expect(t).not.toContain('Luis')
+    expect(t).not.toContain('Llegó tarde')
+    expect(t).not.toContain('Desbloquear')
+  })
+
+  it('a 403 on «Carta» hides it too', () => {
+    const t = text(
+      renderToStaticMarkup(
+        <MenuView
+          polled={forbidden(menu)}
+          remote={remoteOf(actions(), ['mark_product_sold_out'])}
+          deviceNow={NOW}
+        />,
+      ),
+    )
+    expect(t).not.toContain('Aperol')
+    expect(t).not.toContain('Agotar')
+  })
+})

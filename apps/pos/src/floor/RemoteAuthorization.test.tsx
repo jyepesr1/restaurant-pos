@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { RemoteAuthorization } from './engine'
+import { authorizeLayout } from './OrderActions'
 import { AskRemotely, countdown, type Phase, RemoteView } from './RemoteAuthorization'
 
 // «Pedir autorización a distancia» on the device (task 1.11d), rendered on the server: the button,
@@ -86,5 +87,16 @@ describe('RemoteView', () => {
     expect(
       view({ kind: 'idle' }, 'La caja no tiene conexión con la nube: pide el PIN de un supervisor'),
     ).toContain('pide el PIN de un supervisor')
+  })
+})
+
+describe('the request through a lost connection (Codex review of 1.11d)', () => {
+  it('a waiting request stays on screen when the connection drops: unmounting it would cancel it', () => {
+    expect(authorizeLayout(false, true, true)).toBe('waiting_offline')
+    expect(authorizeLayout(true, true, true)).toBe('ask')
+    // Not waiting: without a connection nothing can be asked, as before.
+    expect(authorizeLayout(false, true, false)).toBe('offline')
+    expect(authorizeLayout(true, false, false)).toBe('missing')
+    expect(authorizeLayout(true, true, false)).toBe('ask')
   })
 })

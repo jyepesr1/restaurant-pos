@@ -101,3 +101,60 @@ export function inOrder(locals: readonly LocalEvent[]): LocalEvent[] {
     l.status === 'confirmed' ? { ...l, event: { ...l.event, sequence: ++n } } : l,
   )
 }
+
+/** What the scripted hub says of each event a device pushes. */
+export type Verdict =
+  | { status: 'confirmed' }
+  | { status: 'rejected'; reason: string }
+  | { status: 'quarantine' }
+
+/**
+ * A channel whose hub answers: «welcome» to the hello and a verdict (`verdict()`, confirmed by
+ * default) to every event pushed. For the engine tests that wait for the hub's answer.
+ */
+export function answeringChannel(
+  handlers: () => {
+    onMessage(m: import('@pos/sync').HubMessage): void
+  } | null,
+  verdict: () => Verdict = () => ({ status: 'confirmed' }),
+) {
+  let next = 0
+  return {
+    send: (m: import('@pos/sync').DeviceMessage) => {
+      const say = (msg: import('@pos/sync').HubMessage) =>
+        setTimeout(() => handlers()?.onMessage(msg))
+      if (m.type === 'hello')
+        say({
+          type: 'welcome',
+          hub_instance: 'hub-de-prueba',
+          max_sequence: 0,
+          hub_time: new Date().toISOString(),
+        })
+      if (m.type === 'push')
+        say({
+          type: 'result',
+          batch_id: m.batch_id,
+          results: m.events.map((raw) => {
+            const id = String((raw as { id: string }).id)
+            const v = verdict()
+            if (v.status !== 'confirmed') return { id, ...v }
+            next += 1
+            return {
+              id,
+              status: 'confirmed' as const,
+              conflict: null,
+              acceptance: {
+                sequence: next,
+                received_at: new Date().toISOString(),
+                business_day: new Date().toISOString().slice(0, 10),
+                assignments: {},
+                affects: [],
+                authorized_by_id: null,
+              },
+            }
+          }),
+        })
+    },
+    close: () => {},
+  }
+}

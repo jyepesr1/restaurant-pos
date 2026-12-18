@@ -1424,13 +1424,39 @@ export class Floor {
     return this.remoteOf(state)
   }
 
-  /** Approved: the event goes with the approval, signed and saved like any other. */
-  async recordRemotelyAuthorized(id: string, authorizationId: string): Promise<NewEvent> {
+  /**
+   * Approved: the event goes with the approval, signed and saved like any other, and this waits
+   * for the hub's verdict (it is online: it just brought the answer). Only an accepted event is
+   * «done»: one the hub rejects (the order changed meanwhile, so the approval no longer counts)
+   * fails saying to ask again, instead of showing as voided or canceled.
+   */
+  async recordRemotelyAuthorized(
+    id: string,
+    authorizationId: string,
+    waitMs = 10_000,
+  ): Promise<NewEvent> {
     const event = this.remoteEvents.get(id)
     if (!event) throw new Error('Esa autorización ya no está en este equipo: pídela de nuevo')
     const saved = await this.signAndSave({ ...event, authorization_id: authorizationId })
     this.remoteEvents.delete(id)
-    return saved
+    const limit = Date.now() + waitMs
+    for (;;) {
+      const local = (await this.client?.locals())?.find((l) => l.event.id === saved.id)
+      if (local?.status === 'confirmed') {
+        if (local.event.unapplied && needsNotice(local.event)) {
+          await this.noticeUnapplied(local)
+          throw new UnappliedError(await this.unappliedTextOf(local))
+        }
+        return saved
+      }
+      if (local?.status === 'rejected' || local?.status === 'quarantine')
+        throw new RemoteRejectedError(local.status === 'rejected' ? local.reason : 'quarantine')
+      if (Date.now() > limit)
+        throw new Error(
+          'La caja no confirmó a tiempo: quedó pendiente. Revisa el pedido en un momento antes de pedirla otra vez.',
+        )
+      await new Promise((r) => setTimeout(r, 150))
+    }
   }
 
   /** Hears the hub's notice that a request changed. */
@@ -1528,6 +1554,20 @@ export class Floor {
 
 /** Why the hub rejected a money event, phrased for the register. */
 /** `recordConfirmed` fails with this when the hub rejected the event: `reason` is its code. */
+/** The hub did not take an event approved from the panel: a new authorization is needed. */
+export class RemoteRejectedError extends Error {
+  override readonly name = 'RemoteRejectedError'
+  readonly reason: string | undefined
+  constructor(reason: string | undefined) {
+    super(
+      reason === 'invalid_authorization' || reason === 'quarantine'
+        ? 'La caja no lo aceptó: el pedido cambió mientras esperabas. Pide la autorización de nuevo.'
+        : `${reasonInWords(reason)} Pide la autorización de nuevo si todavía hace falta.`,
+    )
+    this.reason = reason
+  }
+}
+
 export class RejectedError extends Error {
   override readonly name = 'RejectedError'
   readonly reason: string | undefined

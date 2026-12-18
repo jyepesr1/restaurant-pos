@@ -1,5 +1,13 @@
 import { AUTHORIZABLE_ACTION_NAMES } from '@pos/core'
-import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from 'react'
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react'
 import { Button } from '../ui/Button'
 import { fieldClass } from '../ui/field'
 import { pesos } from '../ui/format'
@@ -33,6 +41,8 @@ export const LOCATION_OFFLINE = 'El local no tiene conexión: no se puede aplica
 const EVERY_MS = 15_000
 /** How long an action's result stays next to what it changed. */
 const RESULT_SHOWN_MS = 10 * 60_000
+/** How long a sold out applied at the location waits for the menu here to show it. */
+const MENU_CATCH_UP_MS = 2 * 60_000
 
 export interface Remote {
   polled: Polled<ActionsAnswer>
@@ -311,9 +321,39 @@ function PendingRequest({ r, remote, now }: { r: PanelRequest; remote: Remote; n
 
 // ── «Carta»: sold out from the panel ──
 
-export function PanelMenu({ api }: { api: Pick<PanelApi, 'menu'> }) {
+/**
+ * The cloud said 403 (the role changed, or the person was blocked): what was read before is not
+ * shown anymore, and the panel asks again who is signed in (its sections follow the new rights).
+ */
+export function Forbidden({ polled }: { polled: Polled<unknown> }) {
+  return (
+    <p role="alert" className="rounded-xl bg-alert-soft p-3 text-alert-text">
+      {polled.error ?? 'Ya no tienes permiso para ver esto.'}
+    </p>
+  )
+}
+
+const isForbidden = (polled: Polled<unknown>) => polled.failed && polled.errorKind === 'forbidden'
+
+/** Tells once per 403 (not on every render) that the session's rights must be read again. */
+function useOnForbidden(polled: Polled<unknown>, onForbidden?: () => void) {
+  const forbidden = isForbidden(polled)
+  useEffect(() => {
+    if (forbidden) onForbidden?.()
+  }, [forbidden, onForbidden])
+}
+
+export function PanelMenu({
+  api,
+  onForbidden,
+}: {
+  api: Pick<PanelApi, 'menu'>
+  /** A 403: the panel reads the session's permissions again. */
+  onForbidden?: () => void
+}) {
   const fetch = useCallback(() => api.menu(), [api])
   const polled = usePolling(fetch, EVERY_MS, { minGapMs: FAST_GAP_MS })
+  useOnForbidden(polled, onForbidden)
   const remote = useRemote()
   const deviceNow = useNow(5000)
   if (!remote) return null
@@ -339,6 +379,7 @@ export function MenuView({
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [taken, setTaken] = useState<string | null>(null)
   const data = polled.data
+  if (isForbidden(polled)) return <Forbidden polled={polled} />
   if (!data)
     return (
       <FirstAnswer
@@ -383,7 +424,15 @@ export function MenuView({
         (c.data.variant_id ?? null) === variantId,
       now,
     )
-    const busy = taken === key || last?.status === 'sent'
+    // Applied at the location, but the menu here does not show it yet (the sold-out event goes up
+    // after the result): the button waits for the menu instead of offering the old state again.
+    // Only for a short while: a later change made at the register is not hidden behind it.
+    const catchingUp =
+      last?.status === 'applied' &&
+      last.kind === 'product_availability' &&
+      Boolean(last.data.sold_out) !== isSoldOut &&
+      now - Date.parse(last.finished_at ?? last.created_at) < MENU_CATCH_UP_MS
+    const busy = taken === key || last?.status === 'sent' || catchingUp
     return (
       <li key={key} className="flex flex-col gap-2 border-b border-divider py-2 last:border-b-0">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -403,7 +452,13 @@ export function MenuView({
                 disabled={busy || offline}
                 onClick={() => void toggle(productId, variantId, isSoldOut)}
               >
-                {busy ? 'Enviando…' : isSoldOut ? 'Ya hay' : 'Agotar'}
+                {catchingUp
+                  ? 'Actualizando…'
+                  : busy
+                    ? 'Enviando…'
+                    : isSoldOut
+                      ? 'Ya hay'
+                      : 'Agotar'}
               </Button>
             )}
           </span>
@@ -413,7 +468,17 @@ export function MenuView({
             {errors[key]}
           </p>
         )}
-        {last && last.status !== 'applied' && <OutcomeLine command={last} />}
+        {catchingUp ? (
+          <p
+            role="status"
+            className={`flex items-start gap-2 rounded-xl px-3 py-2 text-sm ${SOFT_TONES.progress}`}
+          >
+            <Icon name="clock" className="mt-0.5 shrink-0" />
+            <span>{`${outcomeOf(last).text}. Esperando que la carta se actualice…`}</span>
+          </p>
+        ) : (
+          last && last.status !== 'applied' && <OutcomeLine command={last} />
+        )}
       </li>
     )
   }
@@ -470,9 +535,17 @@ export function MenuView({
 
 // ── «Personal»: close sessions, block and unblock ──
 
-export function PanelStaff({ api }: { api: Pick<PanelApi, 'staff'> }) {
+export function PanelStaff({
+  api,
+  onForbidden,
+}: {
+  api: Pick<PanelApi, 'staff'>
+  /** A 403: the panel reads the session's permissions again. */
+  onForbidden?: () => void
+}) {
   const fetch = useCallback(() => api.staff(), [api])
   const polled = usePolling(fetch, EVERY_MS, { minGapMs: FAST_GAP_MS })
+  useOnForbidden(polled, onForbidden)
   const remote = useRemote()
   const deviceNow = useNow(5000)
   if (!remote) return null
@@ -498,6 +571,8 @@ export function StaffView({
   const [error, setError] = useState<{ personId: string; text: string } | null>(null)
   const [taken, setTaken] = useState(false)
   const data = polled.data
+  // Names, reasons and controls are not left on screen for someone who can no longer see them.
+  if (isForbidden(polled)) return <Forbidden polled={polled} />
   if (!data)
     return (
       <FirstAnswer

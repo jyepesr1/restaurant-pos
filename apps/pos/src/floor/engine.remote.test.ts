@@ -4,7 +4,7 @@ import type { Channel, Handlers, HubMessage } from '@pos/sync'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type Device, Floor, type Session } from './engine'
 import { DeviceDatabase } from './store'
-import { testCatalog } from './testing'
+import { answeringChannel, testCatalog, type Verdict } from './testing'
 
 // The engine asking for a remote authorization (task 1.11d, ADR-020): the event is built once
 // and fixed, the hub gets its fingerprint and a summary, and once approved that same event goes out
@@ -59,18 +59,26 @@ async function open(s: Session = session()) {
   await db.saveSetting('session', s)
   await db.saveSetting('catalog', testCatalog())
   let handlers: Handlers | null = null
+  let verdict: Verdict = { status: 'confirmed' }
   const floor = new Floor({
     db,
     open: (m): Channel => {
       handlers = m
-      return { send: () => {}, close: () => {} }
+      // The hub answers each event pushed once the test connects (`connect`).
+      return answeringChannel(
+        () => handlers,
+        () => verdict,
+      )
     },
   })
   floors.push(floor)
   await floor.load()
   const say = (m: HubMessage) => (handlers as Handlers | null)?.onMessage(m)
   const connect = () => (handlers as Handlers | null)?.onOpen()
-  return { floor, session: s, say, connect }
+  const setVerdict = (v: Verdict) => {
+    verdict = v
+  }
+  return { floor, session: s, say, connect, setVerdict }
 }
 
 const VOID_ITEM = { item_id: newId(), quantity: 1, already_prepared: false, ticket_id: newId() }
@@ -92,7 +100,8 @@ describe('Floor: remote authorization', () => {
     const calls = fakeHub((c) =>
       c.url === '/api/authorizations/remote' ? state('pending') : json({}, 404),
     )
-    const { floor, session: s } = await open()
+    const { floor, session: s, connect } = await open()
+    connect()
     const order = newId()
     const r = await floor.requestRemoteAuthorization('ItemVoided', order, VOID_ITEM, {
       reason: 'Error del mesero',
