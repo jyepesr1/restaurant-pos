@@ -64,6 +64,7 @@ const EVENT_DOC: Record<string, Permission | null> = {
   OrderMovedTable: 'take_order',
   OrdersMerged: 'take_order',
   PreBillPrinted: 'take_order',
+  ItemSplit: 'take_order',
   ItemRemoved: 'remove_unsent_item',
   ItemVoided: 'void_sent_item',
   OrderCanceled: 'cancel_order',
@@ -85,6 +86,11 @@ const EVENT_DOC: Record<string, Permission | null> = {
   // Sold out (86): product events, not order events (task 1.3).
   ProductSoldOut: 'mark_product_sold_out',
   ProductAvailable: 'mark_product_sold_out',
+  // Dirty and reserved tables: table events (closing of phase 1).
+  TableMarkedDirty: 'take_order',
+  TableCleaned: 'take_order',
+  TableReserved: 'take_order',
+  TableReservationCanceled: 'take_order',
   // Opening the register with the float (task 1.6): a shift event, not an order event.
   ShiftOpened: 'open_register_shift',
   ShiftRegisterChanged: 'close_register_shift',

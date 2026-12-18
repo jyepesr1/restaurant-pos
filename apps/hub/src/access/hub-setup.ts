@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { authorizableFingerprint, type NewEvent, newId } from '@pos/core'
 import { applyMigrations } from '@pos/db'
 import { openDatabase } from '@pos/db/node'
-import { type AccessControl, type Connection, HubSync } from '@pos/sync'
+import { type AccessControl, type ConfigHub, type Connection, HubSync } from '@pos/sync'
 import { SqliteStore } from '@pos/sync/sqlite'
 import { expect } from 'vitest'
 import { Attempts } from './attempts'
@@ -37,7 +37,10 @@ export const item = (
 export const OPEN_ORDER = { channel: 'dine_in', table_id: null, guests: 2 }
 
 /** The access setup with a `HubSync` on the same database. */
-export function setupHub(wrap: (a: AccessControl) => AccessControl = (a) => a) {
+export function setupHub(
+  wrap: (a: AccessControl) => AccessControl = (a) => a,
+  extra: (m: AccessSetup) => Partial<ConfigHub> = () => ({}),
+) {
   const m = setupAccess()
   const hub = new HubSync(new SqliteStore(m.db, m.restaurantId), {
     restaurantId: m.restaurantId,
@@ -46,6 +49,7 @@ export function setupHub(wrap: (a: AccessControl) => AccessControl = (a) => a) {
     instance: 'hub-1',
     clock: m.clock,
     access: wrap(m.access),
+    ...extra(m),
   })
   return { ...m, hub }
 }

@@ -57,6 +57,7 @@ export {
   type OrderEventType,
   PRODUCT_EVENT_TYPES,
   SHIFT_EVENT_TYPES,
+  TABLE_EVENT_TYPES,
   TYPES_WITH_REASON,
   type ValidationResult,
   validateNewEvent,

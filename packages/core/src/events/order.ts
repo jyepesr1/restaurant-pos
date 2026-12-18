@@ -134,6 +134,14 @@ const dataByType = {
       'Debe cambiar al menos un campo',
     ),
   ItemRemoved: z.strictObject({ item_id: Ulid }),
+  /**
+   * Splits units off a line into a new one of the same order (to move one unit of three to another
+   * table): the new line copies everything, with its own id, and keeps the kitchen status. The
+   * original keeps at least one live unit. Its tickets are still the original's (`split_from`).
+   */
+  ItemSplit: z
+    .strictObject({ item_id: Ulid, new_item_id: Ulid, quantity: Quantity })
+    .refine((d) => d.item_id !== d.new_item_id, 'La línea nueva lleva otro id'),
   ItemsSent: z.strictObject({
     tickets: z
       .array(z.strictObject({ ticket_id: Ulid, station_id: Ulid, item_ids: ItemIds }))
@@ -352,6 +360,13 @@ const dataByType = {
   // (docs/MODELO_DATOS.md#eventos-de-mesa-producto-y-caja). No variant: the whole product.
   ProductSoldOut: z.strictObject({ product_id: Ulid, variant_id: Ulid.nullable() }),
   ProductAvailable: z.strictObject({ product_id: Ulid, variant_id: Ulid.nullable() }),
+  // The table's own state while it has no order (brief §4.1): dirty until someone cleans it, and
+  // reserved for someone. Aggregate `table`; opening an order on it clears both.
+  TableMarkedDirty: z.strictObject({ table_id: Ulid }),
+  TableCleaned: z.strictObject({ table_id: Ulid }),
+  /** Who it is for and when, as the waiter writes it («Ana, 8 p. m.»). */
+  TableReserved: z.strictObject({ table_id: Ulid, note: z.string().trim().max(100).nullable() }),
+  TableReservationCanceled: z.strictObject({ table_id: Ulid }),
   // Open the register with the cash float (task 1.6). The aggregate is the shift; `register_id` is,
   // for now, the register device where it is opened.
   ShiftOpened: z.strictObject({ register_id: Ulid, base: Pesos }),
@@ -472,14 +487,23 @@ export const SHIFT_EVENT_TYPES: readonly OrderEventType[] = [
   'CashCountRecorded',
   'ShiftClosed',
 ]
-export type AggregateType = 'order' | 'product' | 'register_shift'
+/** The events whose aggregate is a dining table (dirty, reserved). */
+export const TABLE_EVENT_TYPES: readonly OrderEventType[] = [
+  'TableMarkedDirty',
+  'TableCleaned',
+  'TableReserved',
+  'TableReservationCanceled',
+]
+export type AggregateType = 'order' | 'product' | 'register_shift' | 'table'
 /** Which aggregate each event type belongs to. */
 export const aggregateOf = (type: OrderEventType): AggregateType =>
   PRODUCT_EVENT_TYPES.includes(type)
     ? 'product'
     : SHIFT_EVENT_TYPES.includes(type)
       ? 'register_shift'
-      : 'order'
+      : TABLE_EVENT_TYPES.includes(type)
+        ? 'table'
+        : 'order'
 
 /** Events that require a reason in the envelope. */
 export const TYPES_WITH_REASON: readonly OrderEventType[] = [
@@ -496,7 +520,7 @@ export const TYPES_WITH_REASON: readonly OrderEventType[] = [
 const envelope = {
   id: Ulid,
   schema_version: z.literal(1),
-  aggregate_type: z.enum(['order', 'product', 'register_shift']),
+  aggregate_type: z.enum(['order', 'product', 'register_shift', 'table']),
   aggregate_id: Ulid,
   related: z.array(Ulid).max(20),
   session_id: Ulid.nullable(),
@@ -577,6 +601,23 @@ export const NewOrderEvent = z.discriminatedUnion('type', variants).superRefine(
         code: 'custom',
         path: ['related'],
         message: 'Un evento de producto no toca pedidos',
+      })
+    }
+  }
+  // A table event is about that table and touches no order.
+  if (TABLE_EVENT_TYPES.includes(event.type)) {
+    if (event.aggregate_id !== (event.data as { table_id: string }).table_id) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['aggregate_id'],
+        message: 'El agregado es la mesa',
+      })
+    }
+    if (event.related.length > 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['related'],
+        message: 'Un evento de mesa no toca pedidos',
       })
     }
   }

@@ -444,6 +444,37 @@ function apply(status: OrderState | null, event: ApplicableEvent): Result {
       return ready(fresh)
     }
 
+    case 'ItemSplit': {
+      const { item_id, new_item_id, quantity } = event.data
+      const item = status.items[item_id]
+      if (!item) return unchanged(status, 'item_not_found', 'El ítem no existe')
+      if (item.status === 'voided')
+        return unchanged(status, 'item_already_voided', `${item.name} ya está anulado`)
+      if (status.items[new_item_id])
+        return unchanged(status, 'item_already_exists', 'La línea nueva ya existe')
+      // The original keeps at least one live unit: splitting everything is moving the line.
+      if (quantity >= item.quantity - item.voidedQuantity)
+        return unchanged(status, 'invalid_quantity', 'Se separan más unidades de las que quedan')
+      // A discount is computed on the whole line, and a split check on its units.
+      if (hasDiscount(status, item.id))
+        return unchanged(status, 'has_discounts', 'Primero retira el descuento')
+      if (status.checks) return unchanged(status, 'order_split', 'Primero deshaz la división')
+      // A change waiting for «Enviar» belongs to the whole line: it goes out first.
+      if (status.unsentChanges.includes(item.id))
+        return unchanged(status, 'unsent_changes', 'Primero envía el cambio de esa línea')
+      const fresh = clone(status)
+      itemOf(fresh, item.id).quantity -= quantity
+      fresh.items[new_item_id] = {
+        ...structuredClone(item),
+        id: new_item_id,
+        quantity,
+        voidedQuantity: 0,
+        position: fresh.nextPosition,
+      }
+      fresh.nextPosition += 1
+      return ready(fresh)
+    }
+
     case 'ItemsSent': {
       const sent = transition(
         status,
@@ -937,6 +968,10 @@ function apply(status: OrderState | null, event: ApplicableEvent): Result {
     // Filtered above; here only so the switch covers every type.
     case 'ProductSoldOut':
     case 'ProductAvailable':
+    case 'TableMarkedDirty':
+    case 'TableCleaned':
+    case 'TableReserved':
+    case 'TableReservationCanceled':
     case 'ShiftOpened':
     case 'ShiftRegisterChanged':
     case 'CashMovementRecorded':

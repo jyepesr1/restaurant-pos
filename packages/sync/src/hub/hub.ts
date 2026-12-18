@@ -9,6 +9,7 @@ import {
   type OrderEvent,
   type OrderState,
   otherMethodsReconciliation,
+  permissionFor,
   rebuild,
   type ShiftReconciliation,
   shiftReconciliation,
@@ -73,6 +74,17 @@ export interface ConfigHub {
    * goes on with its open shift (`ShiftRegisterChanged`) only if it is not. Without it, none can.
    */
   registerInUse?: (deviceId: string) => boolean
+  /**
+   * Whether a table is on the floor plan (`active`), was archived or never existed (`null`). Opening
+   * on a table that does not exist is rejected; moving or merging also needs it active. Without
+   * it, nothing is checked.
+   */
+  tableState?: (tableId: string) => 'active' | 'archived' | null
+  /**
+   * The table lock by waiter (`table_lock_by_waiter`, ADR-011): when it is on, only the order's
+   * waiter changes it; whoever may reassign tables (`exempt`) too. Without it, there is no lock.
+   */
+  tableLock?: { enabled(): boolean; exempt(userId: string): boolean }
 }
 
 /** An open register shift (tasks 1.6 and 1.7): closed with `ShiftClosed`. */
@@ -169,6 +181,29 @@ const ENTRY_ONLINE = new Set(['OrderMovedTable', 'TablesMerged'])
 
 /** The close justification threshold if the restaurant's does not arrive (the default one). */
 const REGISTER_VARIANCE_THRESHOLD = fullConfig().register_variance_threshold
+
+/** Events of a waiter on someone else's order that the table lock stops (ADR-011). */
+const LOCKED_PERMISSIONS = new Set(['take_order', 'remove_unsent_item'])
+
+/** The tables an event names, for the hub to check they exist. */
+function tablesNamed(event: NewEvent): { ids: string[]; mustBeActive: boolean } {
+  switch (event.type) {
+    case 'OrderOpened':
+      // An offline waiter may have opened on a table archived meanwhile: the floor shows it apart.
+      return { ids: event.data.table_id ? [event.data.table_id] : [], mustBeActive: false }
+    case 'OrderMovedTable':
+      return { ids: [event.data.target_table_id], mustBeActive: true }
+    case 'TablesMerged':
+      return { ids: event.data.table_ids, mustBeActive: true }
+    case 'TableMarkedDirty':
+    case 'TableCleaned':
+    case 'TableReserved':
+    case 'TableReservationCanceled':
+      return { ids: [event.data.table_id], mustBeActive: false }
+    default:
+      return { ids: [], mustBeActive: false }
+  }
+}
 
 /** Moving and merging require a connection with the hub: they are never a conflict. */
 const ALWAYS_ONLINE = new Set(['ItemsMoved', 'OrdersMerged'])
@@ -647,6 +682,17 @@ export class HubSync {
         : this.reject(connection, data, access.reason, receivedAt)
     }
 
+    // 3c. The tables it names exist (and are on the plan, to move or merge onto them).
+    const named = tablesNamed(event)
+    if (this.config.tableState) {
+      for (const tableId of named.ids) {
+        const state = this.config.tableState(tableId)
+        if (state === null) return this.reject(connection, data, 'unknown_table', receivedAt)
+        if (state === 'archived' && named.mustBeActive)
+          return this.reject(connection, data, 'table_archived', receivedAt)
+      }
+    }
+
     // 4. Dependencies within the batch and base sequence.
     const aggregates = ordersOf(event)
     if (aggregates.some((a) => rejectedInBatch.has(a))) {
@@ -687,6 +733,16 @@ export class HubSync {
       this.store.lastSequenceOf(aggregates, connection.deviceId) <= event.base_sequence
 
     let conflict: { type: ConflictType; description: string; aggregateId: string } | null = null
+    // 6a. The table lock (ADR-011): someone else's order is not changed by another waiter. If they
+    // knew it was someone else's, it is rejected; if not (offline), it is accepted and flagged.
+    if (!issue && isOrder && this.lockedFor(event, before)) {
+      if (upToDate) return this.reject(connection, data, 'table_locked', receivedAt)
+      conflict = {
+        type: 'table_locked',
+        description: 'Un mesero cambió la mesa de otro sin estar al día',
+        aggregateId: event.aggregate_id,
+      }
+    }
     if (issue) {
       const type = CONFLICTS[issue.type]
       if (!type || upToDate || ALWAYS_ONLINE.has(event.type)) {
@@ -710,11 +766,11 @@ export class HubSync {
     // event stores a single conflict: if there are also two orders on the table, it goes in the
     // same description.
     const variance = !issue && event.type === 'ItemAdded' ? this.config.prices?.review(event) : null
-    if (table)
+    if (table && conflict?.type !== 'table_locked')
       conflict = variance
         ? { ...table, description: `${table.description}. Revisa también el precio: ${variance}` }
         : table
-    else if (variance)
+    else if (variance && !conflict)
       conflict = {
         type: 'price_mismatch',
         description: variance,
@@ -743,6 +799,22 @@ export class HubSync {
       }
     }
     return { result: this.confirmed(candidate), accepted: candidate }
+  }
+
+  /**
+   * Whether the table lock stops this event: it is on, the person may not reassign tables and an
+   * order it changes (the one it is on, or the other one when moving or joining) belongs to another
+   * waiter. Opening an order is never stopped: the table is free.
+   */
+  private lockedFor(event: NewEvent, orders: readonly (OrderState | null)[]): boolean {
+    const lock = this.config.tableLock
+    if (!lock?.enabled() || event.type === 'OrderOpened') return false
+    const permission = permissionFor(event)
+    if (!permission || !LOCKED_PERMISSIONS.has(permission)) return false
+    if (lock.exempt(event.user_id)) return false
+    return orders.some(
+      (o) => o !== null && o.status === 'open' && o.assignedWaiterId !== event.user_id,
+    )
   }
 
   /**

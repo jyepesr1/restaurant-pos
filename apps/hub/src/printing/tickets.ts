@@ -134,7 +134,7 @@ export function jobsForEvent(
         sentTickets(o, after.id).find((e) => e.ticketId === event.data.ticket_id) ??
         globalSentTicket(o, event.data.ticket_id)
       if (!sent) break
-      build('reprint', sent, currentItems(after, sent.itemIds))
+      build('reprint', sent, currentItems(after, [...sent.itemIds, ...splitOff(o, sent.itemIds)]))
       break
     }
     case 'ItemVoided': {
@@ -354,20 +354,67 @@ export function printersOf(o: TicketOptions, stationId: string): string[] {
 /**
  * The ticket an item went to the kitchen with. If the item was moved from another order
  * (`ItemsMoved` keeps its id), the send is in the source order: it searches the whole restaurant.
+ * A line split off another (`ItemSplit`, to move one unit of several) went out as that one.
  */
 function sentTicketOf(o: TicketOptions, orderId: string, itemId: string): SentTicket | undefined {
-  const fromOrder = sentTickets(o, orderId).find((e) => e.itemIds.includes(itemId))
-  if (fromOrder) return fromOrder
-  const rows = o.db
-    .prepare(
-      `SELECT e.data, e.assignments FROM events e
-       WHERE e.restaurant_id = ? AND e.type = 'ItemsSent'
-         AND EXISTS (SELECT 1 FROM json_each(e.data, '$.tickets') c, json_each(c.value, '$.item_ids') i
-                     WHERE i.value = ?)
-       ORDER BY e.sequence DESC LIMIT 1`,
-    )
-    .all(o.restaurantId, itemId)
-  return fromRows(rows).find((e) => e.itemIds.includes(itemId))
+  for (const id of lineage(o, itemId)) {
+    const fromOrder = sentTickets(o, orderId).find((e) => e.itemIds.includes(id))
+    if (fromOrder) return fromOrder
+    const rows = o.db
+      .prepare(
+        `SELECT e.data, e.assignments FROM events e
+         WHERE e.restaurant_id = ? AND e.type = 'ItemsSent'
+           AND EXISTS (SELECT 1 FROM json_each(e.data, '$.tickets') c, json_each(c.value, '$.item_ids') i
+                       WHERE i.value = ?)
+         ORDER BY e.sequence DESC LIMIT 1`,
+      )
+      .all(o.restaurantId, id)
+    const found = fromRows(rows).find((e) => e.itemIds.includes(id))
+    if (found) return found
+  }
+  return undefined
+}
+
+/** The line and the ones it was split off, newest first (`ItemSplit`). */
+function lineage(o: TicketOptions, itemId: string): string[] {
+  const ids = [itemId]
+  // A split of a split is rare; the bound only guards against a malformed history.
+  for (let i = 0; i < 20; i++) {
+    const row = o.db
+      .prepare(
+        `SELECT json_extract(data, '$.item_id') AS id FROM events
+         WHERE restaurant_id = ? AND type = 'ItemSplit' AND json_extract(data, '$.new_item_id') = ?
+         LIMIT 1`,
+      )
+      .get(o.restaurantId, ids[ids.length - 1] as string)
+    if (!row?.id || ids.includes(String(row.id))) break
+    ids.push(String(row.id))
+  }
+  return ids
+}
+
+/** The lines split off those (`ItemSplit`), at any depth: they went out on the same ticket. */
+function splitOff(o: TicketOptions, itemIds: readonly string[]): string[] {
+  const found: string[] = []
+  let frontier = [...itemIds]
+  for (let i = 0; i < 20 && frontier.length > 0; i++) {
+    const next: string[] = []
+    for (const id of frontier) {
+      const rows = o.db
+        .prepare(
+          `SELECT json_extract(data, '$.new_item_id') AS id FROM events
+           WHERE restaurant_id = ? AND type = 'ItemSplit' AND json_extract(data, '$.item_id') = ?`,
+        )
+        .all(o.restaurantId, id)
+      for (const r of rows) {
+        const child = String(r.id)
+        if (!found.includes(child) && !itemIds.includes(child)) next.push(child)
+      }
+    }
+    found.push(...next)
+    frontier = next
+  }
+  return found
 }
 
 /** A ticket by its id, in any order of the restaurant. */
@@ -399,15 +446,19 @@ function stationsWithoutNote(o: TicketOptions, order: OrderState): Map<string, S
       )
       .get(o.restaurantId, order.id)?.sequence ?? 0,
   )
-  const sent = sentTickets(o, order.id)
+  // Each dish still in the kitchen with the ticket it went out with: also those brought from
+  // another table, whose ticket is in the source order (a station may have only those).
   const last = new Map<string, SentTicket>()
-  for (const e of sent) last.set(e.stationId, e)
+  for (const e of sentTickets(o, order.id)) last.set(e.stationId, e)
   const stations = new Map<string, SentTicket>()
-  for (const e of sent)
-    if (e.itemIds.some((id) => IN_KITCHEN.has(order.items[id]?.status ?? ''))) {
-      const latest = last.get(e.stationId) ?? e
-      if ((latest.sequence ?? 0) < noteChanged) stations.set(e.stationId, latest)
-    }
+  for (const item of Object.values(order.items)) {
+    if (!IN_KITCHEN.has(item.status)) continue
+    const sent = sentTicketOf(o, order.id, item.id)
+    if (!sent) continue
+    // A ticket of another order never carried this order's note.
+    const latest = last.get(sent.stationId) ?? { ...sent, sequence: 0 }
+    if ((latest.sequence ?? 0) < noteChanged) stations.set(sent.stationId, latest)
+  }
   return stations
 }
 
