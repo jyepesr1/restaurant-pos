@@ -94,7 +94,8 @@ async function started(s: Floor, base: number): Promise<string> {
   })
   for (let i = 0; i < 200; i++) {
     const now = await locals(s)
-    if (now.length > before) return (now.at(-1)?.event as NewEvent).aggregate_id
+    const last = now.at(-1)
+    if (now.length > before && last) return last.event.aggregate_id
     if (failure) throw failure
     await new Promise((r) => setTimeout(r, 5))
   }
