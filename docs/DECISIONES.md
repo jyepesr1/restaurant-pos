@@ -853,3 +853,21 @@ Decisión del dueño del 17-dic-2026. Una persona tiene **una sola forma de entr
 - **Roles de fábrica:** «Administrador» pasa a llamarse **«Administrador del sistema»**; aparece **«Supervisor»**; siguen «Caja», «Reportes» y «Mesero». El hub reconoce los roles de fábrica por una clave y no por el nombre.
 - Migraciones nuevas: la 0004 del hub (correo, PIN opcional, clave del rol) y la 4 de la nube (membresías por restaurante, permisos de cada persona para el panel).
 - **Orden de publicación:** primero la nube, después el hub y al final recargar cada equipo. Mientras tanto la nube acepta lo viejo.
+
+### Cómo quedó (tarea 1.15, 17-dic-2026)
+
+Decisiones tomadas al implementar, por la opción más segura, **(validar con el dueño)**:
+- **El rol se sigue llamando «Cajero»** (el ADR dice «Caja», que en el piloto es el nombre de la persona con el correo compartido). Cambiarle el nombre es un cambio de texto.
+- **El Cajero de fábrica trae cortesías y cancelar un pedido**, para que sin supervisor los haga desde la caja con su sesión. Solo en restaurantes nuevos: en un hub existente los permisos de sus roles no cambian.
+- **La contraseña temporal la escribe quien administra el personal** (10 caracteres o más), como «le pone correo y una contraseña temporal»; el sistema no la inventa.
+- **Una temporal puesta sin internet**, al volver la red, pasa a ser la de Faro si la cuenta es solo de ese restaurante (y pide cambiarla); si la cuenta está en otro restaurante, se olvida y vale la de Faro.
+- **Quien está por confirmar** sigue entrando en esa caja con su temporal; solo su contraseña de Faro liga la cuenta.
+- **Al fallar la entrada en la caja**, el hub le pregunta a la nube en segundo plano y responde el fallo sin esperar: así ningún fallo delata qué correos existen. Quien cambió su contraseña en el panel y la usa en la caja antes de que baje entra al segundo intento.
+- **El dueño creado por Faro** entra al panel cuando su cuenta queda ligada a una persona del restaurante: se le pone su correo en Personal y roles y entra una vez en la caja con su contraseña de Faro. Hasta entonces sigue el usuario de antes.
+- **Autoriza con PIN quien entra con PIN y tiene el permiso, como el Supervisor:** un rol propio del restaurante con alguno de esos permisos también autoriza. Está bien así porque quien entra con PIN no puede tener permisos de configurar ni de caja, y un PIN solo autoriza las cinco acciones de la lista.
+- **Emparejar la pantalla de cocina** se aprueba con la sesión abierta de quien administra equipos, ya no con PIN.
+- **Una sesión del panel abierta con la cuenta queda en la sede donde se abrió.**
+- **Un hub creado sin la nube** (desarrollo) nace con el usuario `admin` y su contraseña, sin PIN; se migra poniéndole correo.
+- El hub no bloquea acciones mientras la contraseña sea temporal: la app pide cambiarla.
+
+**Migraciones:** la 0004 del hub (`user_credentials` con correo, PIN opcional, `account_link`, `must_change_password`, `local_override`, `cloud_password_at`; `roles.system_key`) y la 4 de la nube (membresías, `restaurant_members`, `panel_sessions.account_id` y `location_id`, instantánea `members`).

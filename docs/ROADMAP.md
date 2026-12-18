@@ -98,6 +98,31 @@ En cada terminal nueva, desde la carpeta del proyecto:
 1. Escribe `nvm use 24`. Debes ver `Now using node v24…`.
 2. Solo la primera vez: escribe `corepack enable pnpm`. No muestra nada; es normal.
 
+### 1.15 — Una sola forma de entrar 🚧
+
+Decisiones del dueño del 17-dic-2026 en [ADR-019](DECISIONES.md#adr-019--una-sola-forma-de-entrar-correo-para-todos-menos-los-meseros). Hecho: core, base del hub (migración 0004), hub, nube (migración 4) y docs. La parte de la app (`apps/pos`: entrar con correo, «Pon tu contraseña nueva», Personal y roles, «Mi cuenta» y el panel) la hace otro agente en paralelo.
+
+**Qué trae:**
+- **Correo para todos menos meseros y supervisor**, en la caja (también sin internet), el panel y la instalación. Mínimo 10 caracteres. Quien tiene correo no tiene PIN.
+- **Roles de fábrica:** «Administrador del sistema» (antes Administrador, sin PIN), **Supervisor** (PIN; único que autoriza con PIN: anular lo enviado, cancelar, descuentos, cortesías, pasar mesa), Cajero (en restaurantes nuevos también cortesías y cancelar, para hacerlo desde la caja sin supervisor), Reportes (con «Entrar desde fuera del local») y Mesero. El hub los reconoce por `roles.system_key`.
+- **Cuentas en la nube:** el PC de caja sube a quien se crea con correo, baja las huellas cuando cambian (`x-faro-members`), confirma con la contraseña de Faro a quien ya tenía cuenta, y cambia o restablece contraseñas. Sin internet, una contraseña temporal sirve solo en ese PC.
+- **Panel con la cuenta:** entrar con correo, elegir y cambiar de restaurante, cambiar la contraseña. El usuario de antes sigue mientras dure la transición.
+- **Instalar un PC** solo con la cuenta que Faro creó o con alguien que pueda administrar equipos; el primer administrador de un restaurante nuevo nace con el correo de la cuenta.
+- **Seed:** Caja y Reportes con correos de ejemplo (`@laspritzzeria.example`) y contraseña temporal, y un Supervisor con PIN.
+
+**Por publicar (en orden):** la migración 4 de la nube (Neon) y el Worker; después el hub (migración 0004 al arrancar); al final recargar cada equipo.
+
+**Cómo probarlo a mano** (con `pnpm dev`, un hub vacío):
+1. Abre la caja: el hub muestra el usuario `admin` y su contraseña (sin PIN). Entra con ellos.
+2. En **Personal y roles**, crea a «Carla» con el rol Cajero, «Con su correo» `carla@ejemplo.test` y la contraseña temporal `temporal-123`. Debes ver «Cuenta por subir a Faro» (este hub no está conectado a la nube).
+3. Sal y entra con `carla@ejemplo.test` y `temporal-123`. Debes ver «Pon tu contraseña nueva».
+4. Crea a «Sofía» con el rol Supervisor: sale su PIN. En un celular, entra con el PIN de un mesero, pide anular un producto enviado y escribe el PIN de Sofía: se anula. Con el PIN de un mesero no.
+5. Dale a Sofía el rol Cajero sin correo: la caja dice «Sofía entra con PIN y su rol permite «Cobrar»: ponle su correo, o quita ese permiso».
+6. Con el hub conectado a la nube (paso 1.10 de [PUESTA_EN_MARCHA.md](PUESTA_EN_MARCHA.md)): crea a alguien con correo y, en unos segundos, su estado pasa a «Cuenta de Faro lista». Restablece su contraseña sin internet: dice «Solo en este PC»; al volver el internet pasa a ser la de Faro.
+7. En el panel, entra con ese correo y su contraseña: si es temporal, pide una nueva. Cámbiala desde el panel: en la caja la vieja deja de servir en unos segundos y su sesión abierta se cierra.
+
+**Pendiente:** las pantallas (otro agente) y las pruebas Playwright (1.14).
+
 ### Juntar dos mesas con pedido en una cuenta (10-nov-2026) ✅
 
 Al probar «Unir mesas», el dueño preguntó si se pueden juntar dos mesas que ya tienen pedido. Antes solo se podían unir mesas libres al pedido de la mesa, o mover productos de una mesa a otra. Decisiones del dueño (10-nov-2026), en la [fila «Juntar dos cuentas» de las reglas de operación](DECISIONES.md):

@@ -100,51 +100,55 @@ El estado de una mesa (libre, ocupada, con pedido enviado, precuenta, por pagar,
 | Entidad | Fase | Cat. | Campos principales |
 |---|---|---|---|
 | `users` | 0 | V | `name`, `role_id`, `screen` (1 en el usuario técnico de una pantalla de cocina: no es una persona, no sale en Personal ni entra con PIN o contraseña, ADR-015) |
-| `user_credentials` | 0 | L (hub) | `user_id`, `pin_hash` (desde la tarea 1.12, verificador scrypt determinista del PIN con la sal del restaurante, `restaurants.pin_salt`: no depende del PC y viaja en la copia de la nube; el HMAC con la clave del hub de antes se convierte al arrancar; único entre usuarios activos), `pin_generated_at`. Desde la tarea 1.3b (hoy parte del esquema de la migración 1): `username` (en minúsculas, único entre los activos **de cada restaurante**) y `password_hash` (scrypt con sal), que van juntos, y `password_changed_at`. Sin usuario, la persona entra con su PIN; con usuario, entra con usuario y contraseña y su PIN solo autoriza ([ADR-013](DECISIONES.md#adr-013--acceso-por-rol-meseros-con-pin-desde-la-ip-caja-con-usuario-y-contraseña)). Ni el PIN ni la contraseña escritos se guardan o se registran. |
-| `roles` | 0 | V | `name`, `system` (los de fábrica no se renombran ni se archivan; sus permisos sí cambian), `hidden` (el rol «Pantalla de cocina», con `SCREEN_PERMISSIONS`: no se ve, no se edita ni se asigna a personas) |
+| `user_credentials` | 0 | L (hub) | `user_id`, `pin_hash` (desde la tarea 1.12, verificador scrypt determinista del PIN con la sal del restaurante, `restaurants.pin_salt`: no depende del PC y viaja en la copia de la nube; el HMAC con la clave del hub de antes se convierte al arrancar; único entre usuarios activos), `pin_generated_at`. Desde la tarea 1.3b (hoy parte del esquema de la migración 1): `username` (en minúsculas, único entre los activos **de cada restaurante**) y `password_hash` (scrypt con sal), que van juntos, y `password_changed_at`. Desde la tarea 1.15 ([ADR-019](DECISIONES.md#adr-019--una-sola-forma-de-entrar-correo-para-todos-menos-los-meseros), migración 0004): `email` (la cuenta de Faro, en minúsculas, único entre los activos de cada restaurante); `pin_hash` y `pin_generated_at` son opcionales: **quien tiene correo no tiene PIN ni usuario**, y quien entra con contraseña tampoco tiene PIN; `account_link` (`local` sin correo, `pending` creada aquí y por subir, `linked` con la huella de la nube, `needs_confirmation` el correo ya tenía cuenta y la persona debe entrar una vez con su contraseña de Faro); `must_change_password`; `local_override` (contraseña temporal puesta sin internet, sirve solo en ese PC y nunca viaja); `cloud_password_at` (desde cuándo vale la contraseña de la nube). El usuario de antes sigue mientras alguien activo no tenga correo. Ni el PIN ni la contraseña escritos se guardan o se registran. |
+| `roles` | 0 | V | `name`, `system` (los de fábrica no se renombran ni se archivan; sus permisos sí cambian), `system_key` (desde la 1.15: `admin`, `supervisor`, `cashier`, `reports`, `waiter`; el hub reconoce los de fábrica por esta clave y no por el nombre), `hidden` (el rol «Pantalla de cocina», con `SCREEN_PERMISSIONS`: no se ve, no se edita ni se asigna a personas) |
 | `role_permissions` | 0 | V | `role_id`, `permission` |
 | `sessions` | 0 | L (hub) | `user_id`, `device_id`, `secret_hash`, `start`, `last_used` (avanza también con los eventos recibidos), `closed_at` |
 | `authorizations` | 0 | L (hub) | Comprobante de un solo uso emitido cuando un supervisor escribe su PIN: `supervisor_id`, `action`, `aggregate_id`, `event_id` que autoriza, `content_hash` (huella SHA-256 del evento exacto que se autorizó), `session_id` que lo pidió, `issued_at`, `used_at`. Al aceptar el evento, el hub copia el supervisor en `authorized_by_id` del evento. |
 | `Marcacion` | 1 | E | Evento `MarcacionRegistrada`: `user_id`, `type` (`entrada`, `salida`) |
 
-Las tablas de credenciales **solo existen en el hub** y nunca se sincronizan (ADR-008).
+Las tablas de credenciales **solo existen en el hub** y no se sincronizan entre equipos (ADR-008). Desde la 1.12 viajan a la nube solo como verificadores en la copia de la sede, y desde la 1.15 la nube es la fuente de la contraseña de cada cuenta: el hub baja su huella ([SYNC.md](SYNC.md#cuentas-de-faro-tarea-115)).
+
+En la nube (migración 4): `account_restaurants` es la **membresía** de una cuenta en un restaurante (`user_id` de la persona allí, `source` `faro` o `hub`, `confirmed_at`), y `restaurant_members` dice quién tiene cuenta en cada sede y con qué permisos (instantánea `members`, sin huella).
 
 ### Permisos
 
-Las claves de permiso son fijas y están definidas en `packages/core`, con su nombre para la pantalla (`PERMISSION_DESCRIPTIONS`). **Qué roles las tienen lo decide cada restaurante** en la pantalla **Personal y roles** (`role_permissions`, tarea 1.3b): el administrador crea los roles que quiera y marca sus permisos. Siempre debe quedar al menos una persona activa, con usuario y contraseña, que pueda `manage_users`.
+Las claves de permiso son fijas y están definidas en `packages/core`, con su nombre para la pantalla (`PERMISSION_DESCRIPTIONS`). **Qué roles las tienen lo decide cada restaurante** en la pantalla **Personal y roles** (`role_permissions`, tarea 1.3b): el administrador crea los roles que quiera y marca sus permisos. Siempre debe quedar al menos una persona activa, con correo (o un usuario de antes), que pueda `manage_users`.
 
-Quien entra con PIN no puede tener ningún permiso de `PASSWORD_PERMISSIONS` (cobrar, anular pagos, cerrar mesas, reabrir cuentas, turnos y movimientos de caja, abrir el cajón, editar la carta o los precios, ver reportes, administrar personal o equipos, entrar desde fuera del local): el hub no lo deja entrar con PIN y no deja guardar una persona o un rol que quede así.
+Quien entra con PIN no puede tener ningún permiso de `EMAIL_PERMISSIONS` (cobrar, anular pagos, cerrar mesas, reabrir cuentas, turnos y movimientos de caja, abrir el cajón, editar la carta o los precios, ver reportes, administrar personal o equipos, entrar desde fuera del local): el hub no lo deja entrar con PIN y no deja guardar una persona o un rol que quede así. Un PIN solo autoriza `AUTHORIZABLE_PERMISSIONS` (anular lo enviado, cancelar un pedido, descuentos, cortesías y pasar una mesa a otro mesero), y solo el de alguien que entra con PIN (ADR-019).
 
-Los cuatro roles de fábrica ([ADR-013](DECISIONES.md#adr-013--acceso-por-rol-meseros-con-pin-desde-la-ip-caja-con-usuario-y-contraseña)) son solo el punto de partida de un restaurante nuevo:
+Los cinco roles de fábrica ([ADR-013](DECISIONES.md#adr-013--acceso-por-rol-meseros-con-pin-desde-la-ip-caja-con-usuario-y-contraseña), [ADR-019](DECISIONES.md#adr-019--una-sola-forma-de-entrar-correo-para-todos-menos-los-meseros)) son solo el punto de partida de un restaurante nuevo:
 
-| Permiso | Administrador | Cajero | Reportes | Mesero |
-|---|:-:|:-:|:-:|:-:|
-| `take_order` (abrir, agregar, enviar, mover, unir) | ✓ | ✓ | | ✓ |
-| `remove_unsent_item` | ✓ | ✓ | | ✓ |
-| `void_sent_item` | ✓ | ✓ | | |
-| `cancel_order` | ✓ | | | |
-| `apply_discount` | ✓ | ✓ | | |
-| `comp` | ✓ | | | |
-| `reassign_table` | ✓ | ✓ | | |
-| `split_check` | ✓ | ✓ | | |
-| `record_payment` | ✓ | ✓ | | |
-| `void_payment` | ✓ | | | |
-| `close_table` | ✓ | ✓ | | |
-| `reopen_check` | ✓ | | | |
-| `open_register_shift`, `close_register_shift` | ✓ | ✓ | | |
-| `cash_movement` | ✓ | ✓ | | |
-| `open_drawer_no_sale` | ✓ | | | |
-| `mark_preparation` (en preparación, listo, entregado) | ✓ | | | ✓ |
-| `mark_product_sold_out` | ✓ | ✓ | | |
-| `edit_catalog`, `edit_prices` | ✓ | | | |
-| `manage_users`, `manage_devices` | ✓ | | | |
-| `view_reports` | ✓ | | ✓ | |
-| `view_own_reports` | | ✓ | | ✓ |
-| `remote_access` (entrar al panel de la nube, [ADR-017](DECISIONES.md#adr-017--panel-del-dueño-en-la-nube-en-vivo-y-con-acciones-a-distancia)) | ✓ | | | |
+| Permiso | Administrador del sistema | Supervisor | Cajero | Reportes | Mesero |
+|---|:-:|:-:|:-:|:-:|:-:|
+| `take_order` (abrir, agregar, enviar, mover, unir) | ✓ | ✓ | ✓ | | ✓ |
+| `remove_unsent_item` | ✓ | ✓ | ✓ | | ✓ |
+| `void_sent_item` | ✓ | ✓ | ✓ | | |
+| `cancel_order` | ✓ | ✓ | ✓ | | |
+| `apply_discount` | ✓ | ✓ | ✓ | | |
+| `comp` | ✓ | ✓ | ✓ | | |
+| `reassign_table` | ✓ | ✓ | ✓ | | |
+| `split_check` | ✓ | | ✓ | | |
+| `record_payment` | ✓ | | ✓ | | |
+| `void_payment` | ✓ | | | | |
+| `close_table` | ✓ | | ✓ | | |
+| `reopen_check` | ✓ | | | | |
+| `open_register_shift`, `close_register_shift` | ✓ | | ✓ | | |
+| `cash_movement` | ✓ | | ✓ | | |
+| `open_drawer_no_sale` | ✓ | | | | |
+| `mark_preparation` (en preparación, listo, entregado) | ✓ | ✓ | | | ✓ |
+| `mark_product_sold_out` | ✓ | | ✓ | | |
+| `edit_catalog`, `edit_prices` | ✓ | | | | |
+| `manage_users`, `manage_devices` | ✓ | | | | |
+| `view_reports` | ✓ | | | ✓ | |
+| `view_own_reports` | | ✓ | ✓ | | ✓ |
+| `remote_access` (entrar al panel de la nube, [ADR-017](DECISIONES.md#adr-017--panel-del-dueño-en-la-nube-en-vivo-y-con-acciones-a-distancia)) | ✓ | | | ✓ | |
 
-Un hub de antes de la 1.3b conserva lo suyo: Contador pasa a llamarse Reportes, y Gerente y Cocina quedan como roles propios del restaurante, con sus permisos y su gente. Los permisos de los roles que ya existían no se tocan, con una excepción: un hub de antes de la 1.11c le da `remote_access` al rol Administrador **una sola vez** al arrancar (contador local `remote_access_granted`); si el administrador se lo quita después, no vuelve.
+El administrador del sistema, el cajero y Reportes entran con correo; el supervisor y el mesero, con PIN. El cajero tiene las acciones que autoriza el supervisor para hacerlas desde la caja con su propia sesión cuando no hay supervisor.
 
-Una acción está permitida si el usuario tiene el permiso **o** si el evento trae un comprobante válido de un supervisor que lo tiene. Reglas adicionales: pagos, cierres y movimientos de caja **solo desde un dispositivo `register`** (un equipo pasa a ser de caja cuando alguien entra en él con usuario y contraseña); el supervisor no puede autorizarse a sí mismo.
+Un hub de antes de la 1.15 reconoce sus roles de fábrica por su nombre de antes, renombra «Administrador» a «Administrador del sistema» y recibe el rol Supervisor; los permisos de sus roles no cambian (su Cajero no recibe cortesías ni cancelar). Un hub de antes de la 1.3b conserva lo suyo: Contador pasa a llamarse Reportes, y Gerente y Cocina quedan como roles propios del restaurante, con sus permisos y su gente. Los permisos de los roles que ya existían no se tocan, con una excepción: un hub de antes de la 1.11c le da `remote_access` al rol Administrador **una sola vez** al arrancar (contador local `remote_access_granted`); si el administrador se lo quita después, no vuelve.
+
+Una acción está permitida si el usuario tiene el permiso **o** si el evento trae un comprobante válido de un supervisor que lo tiene. Reglas adicionales: pagos, cierres y movimientos de caja **solo desde un dispositivo `register`** (un equipo pasa a ser de caja cuando alguien que cobra entra en él con correo y contraseña); el supervisor no puede autorizarse a sí mismo.
 
 ## Catálogo
 

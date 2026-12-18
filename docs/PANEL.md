@@ -12,7 +12,8 @@ La tarea se hace en tres partes:
 
 ## Quién entra
 
-- **Usuarios:** los mismos del local, con su usuario y contraseña de la caja. Entra quien tenga el permiso nuevo `remote_access`, «Entrar desde fuera del local», que solo se da a quien entra con contraseña:
+- **Desde la tarea 1.15 ([ADR-019](DECISIONES.md#adr-019--una-sola-forma-de-entrar-correo-para-todos-menos-los-meseros)):** se entra con el **correo y la contraseña de la cuenta de Faro**, la misma de la caja y de la instalación. La cuenta abre el panel en cada restaurante donde es miembro confirmado y su persona allí tiene `remote_access` en la sede donde se abre la sesión (instantánea `members` → `restaurant_members`). Con varios restaurantes se elige (`restaurant_id`) y se cambia después. Reportes trae `remote_access` por defecto. Una contraseña temporal se cambia antes de entrar. Lo de abajo (usuario y contraseña de la caja, `remote_users`) sigue mientras dure la transición: el hub ya solo sube ahí a quien todavía tiene un usuario de antes.
+- **Usuarios (antes de la 1.15):** los mismos del local, con su usuario y contraseña de la caja. Entra quien tenga el permiso nuevo `remote_access`, «Entrar desde fuera del local», que solo se da a quien entra con contraseña:
   - en restaurantes nuevos, el rol Administrador lo trae por defecto;
   - en un hub existente se agrega una sola vez a los roles que hoy son el Administrador;
   - si después el administrador lo quita, no vuelve a aparecer.
@@ -107,7 +108,10 @@ En `apps/cloud/src/migrations.ts`, con el mismo estilo de la 1: seguridad por fi
 
 | Ruta | Pide | Devuelve |
 |---|---|---|
-| `POST /v1/panel/sign-in` `{ restaurant, username, password }` | — | 200 `Me` y la cookie; 401 `invalid_credentials` («Usuario o contraseña incorrectos», igual para todo); 429 con espera |
+| `POST /v1/panel/sign-in` `{ email, password, restaurant_id?, new_password? }` | — | 200 `Me` y la cookie; 403 `must_change_password` (temporal: repetir con `new_password`, 10 caracteres o más y distinta); 400 `invalid_password`; 401 `invalid_credentials` (igual para todo, también sin `remote_access`); 429 con espera |
+| `POST /v1/panel/sign-in` `{ restaurant, username, password }` | — | Lo de antes, durante la transición |
+| `POST /v1/panel/restaurant` `{ restaurant_id }` | sesión de cuenta | 200 `Me` y cookie nueva en ese restaurante (la de antes termina); 403 |
+| `POST /v1/panel/password` `{ current, password }` | sesión de cuenta | 200 `Me` y cookie nueva; las demás sesiones de la cuenta mueren; 401 actual errada; 400 `invalid_password`; 429 |
 | `POST /v1/panel/sign-out` | sesión | 204 y borra la cookie |
 | `GET /v1/panel/me` | sesión | 200 `Me` o 401 |
 | `GET /v1/panel/summary` | `view_reports` | El tablero (abajo) |
@@ -119,7 +123,8 @@ En `apps/cloud/src/migrations.ts`, con el mismo estilo de la 1: seguridad por fi
 
 Qué permiso pide cada ruta está en una tabla de `apps/cloud/src/api.ts` (`PANEL_ROUTES`); una ruta que no está ahí es 404.
 
-- **`Me`:** `{ user: { id, name, permissions: string[] }, restaurant: { id, name, slug } }`.
+- **`Me`:** `{ user: { id, name, permissions: string[] }, restaurant: { id, name, slug, time_zone, brand, payment_methods }, account: { email, restaurants: [{ id, name, slug }] } | null }` (`account` es null si se entró con un usuario de antes).
+- **Sesión de cuenta:** queda en la sede donde se abrió (`panel_sessions.location_id`) y muere si cambia la contraseña de la cuenta, si su membresía se revoca o si su persona pierde `remote_access` allí.
 - **Tablero:**
 
 ```

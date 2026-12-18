@@ -43,14 +43,23 @@ function run(): number {
       // Startup leaves the admin with a username: it is the first in the list.
       const id = admins(db, restaurantId)[0]
       if (!id) throw new Error('There is no active admin')
-      const user = access.userOf(id) ?? ADMIN_USERNAME
       const password = generatePassword()
-      access.assignPassword(id, user, password)
-      lines = [
-        `  Username:         ${user}`,
-        `  Password:         ${password}`,
-        ...lines.filter((l) => l.includes('PIN')),
-      ]
+      const email = access.emailOf(id)
+      if (email) {
+        // ADR-019: the admin's password is their Faro account's. Here only a temporary one for this
+        // PC, until it reaches the cloud again (then the Faro one counts; it is restored with
+        // `admin reset-password`).
+        access.setLocalOverride(id, password)
+        lines = [
+          `  Email:            ${email}`,
+          `  Password:         ${password}`,
+          '  It works only on this register PC until it reaches the cloud again.',
+        ]
+      } else {
+        const user = access.userOf(id) ?? ADMIN_USERNAME
+        access.assignPassword(id, user, password)
+        lines = [`  Username:         ${user}`, `  Password:         ${password}`]
+      }
     }
     showPins(dataDir, {
       consoleLines: [

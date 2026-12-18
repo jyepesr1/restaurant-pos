@@ -954,3 +954,116 @@ describe('a role with configure or register permissions needs an email', () => {
     expect(m.access.emailOf(m.people.admin.userId)).toBe('admin@spritz.test')
   })
 })
+
+describe('edges found while testing ADR-019', () => {
+  const author = SYSTEM_AUTHOR
+
+  it('reactivating an archived person whose email someone else took meanwhile gives a message for the screen, not a raw database error', () => {
+    const m = setupAccess()
+    const first = m.access.createUser({
+      name: 'Primera',
+      roleId: m.roles.cashier,
+      email: 'caja@spritz.test',
+      password: 'temporal-12345',
+    })
+    saveStaffMember(
+      m.db,
+      m.restaurantId,
+      m.access,
+      { id: first.userId, name: 'Primera', roleId: m.roles.cashier, active: false },
+      author,
+      m.clock(),
+    )
+    m.access.createUser({
+      name: 'Segunda',
+      roleId: m.roles.cashier,
+      email: 'caja@spritz.test',
+      password: 'temporal-12345',
+    })
+    let error: unknown
+    try {
+      saveStaffMember(
+        m.db,
+        m.restaurantId,
+        m.access,
+        { id: first.userId, name: 'Primera', roleId: m.roles.cashier, active: true },
+        author,
+        m.clock(),
+      )
+    } catch (e) {
+      error = e
+    }
+    expect(error).toBeDefined()
+    // A StaffError carries a message the screen can show; a SQLite error would be a 500.
+    expect((error as Error).message).not.toMatch(/UNIQUE|constraint/i)
+  })
+
+  it('a custom role with PIN people and one of the five permissions can authorize (the role, not the name «Supervisor», decides)', () => {
+    const m = setupAccess()
+    const role = saveRole(
+      m.db,
+      m.restaurantId,
+      m.access,
+      { name: 'Jefe de turno', permissions: ['take_order', 'comp'] },
+      author,
+      m.clock(),
+    )
+    const { userId, pin } = saveStaffMember(
+      m.db,
+      m.restaurantId,
+      m.access,
+      { name: 'Jefe', roleId: role },
+      author,
+      m.clock(),
+    )
+    const { connection } = m.pair('waiter')
+    const s = m.signIn(connection, 'waiter')
+    const ask = (action: string) =>
+      m.access.authorize(connection, {
+        sessionId: s.sessionId,
+        secret: s.secret,
+        pin: pin as string,
+        action,
+        aggregateId: newId(),
+        eventId: newId(),
+        fingerprint: FP,
+      })
+    expect(ask('comp')).toMatchObject({ ok: true, supervisor: { id: userId } })
+    // But not what the role lacks.
+    expect(ask('cancel_order')).toMatchObject({ ok: false })
+  })
+
+  it('a hub clock that jumps back does not make an older cloud password win', () => {
+    const m = setupAccess()
+    const { userId } = m.access.createUser({
+      name: 'N',
+      roleId: m.roles.cashier,
+      email: 'n@spritz.test',
+      password: 'temporal-12345',
+    })
+    const newer = cloud('clave-de-faro-2', '2026-10-24T11:00:00.000Z')
+    const older = cloud('clave-de-faro-1', '2026-10-24T10:00:00.000Z')
+    expect(m.access.applyCloudPassword(userId, newer)).toBe(true)
+    // The PC's own time is far in the past or the future: only the cloud's times are compared.
+    m.advance(-7 * 24 * 3_600_000)
+    expect(m.access.applyCloudPassword(userId, older)).toBe(false)
+    m.advance(30 * 24 * 3_600_000)
+    expect(m.access.applyCloudPassword(userId, older)).toBe(false)
+    expect(
+      m.access.signIn({ email: 'n@spritz.test', password: 'clave-de-faro-2' }, null, '10.9.0.1'),
+    ).toMatchObject({ ok: true })
+  })
+
+  it('an unlinked person (local) is untouched by a cloud answer for their id', () => {
+    const m = setupAccess()
+    expect(
+      m.access.applyCloudPassword(
+        m.people.waiter.userId,
+        cloud('x'.repeat(12), '2026-10-24T10:00:00.000Z'),
+      ),
+    ).toBe(false)
+    expect(m.access.startSession(m.pair('waiter').connection, m.people.waiter.pin)).toMatchObject({
+      ok: true,
+    })
+  })
+})

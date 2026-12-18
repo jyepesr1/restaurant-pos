@@ -296,3 +296,31 @@ describe('review of 1.15 (Codex): a failed sign-in never waits for the cloud', (
     expect(asked.sort()).toEqual(['carlos@spritz.test', 'nadie@spritz.test'])
   })
 })
+
+describe('a captive portal (a 200 that is not JSON)', () => {
+  it('is no answer: neither the upload nor the list breaks the sync, and the people stay pending', async () => {
+    const m = setupAccess()
+    const failures: unknown[] = []
+    const portal = new MembersSync({
+      url: 'https://cloud.faro.test',
+      db: m.db,
+      restaurantId: m.restaurantId,
+      access: m.access,
+      credential: () => 'credencial',
+      fetch: async () => new Response('<html>Inicia sesión en el Wi-Fi</html>', { status: 200 }),
+      onFailure: (e) => failures.push(e),
+      passwordCost: 4,
+    })
+    await expect(portal.sync()).resolves.toBeUndefined()
+    portal.check()
+    await portal.idle()
+    expect(failures).toEqual([])
+    expect(
+      m.db
+        .prepare('SELECT account_link FROM user_credentials WHERE user_id = ?')
+        .get(m.people.cashier.userId),
+    ).toEqual({ account_link: 'pending' })
+    // The list was not read: the next chance reads it again.
+    expect(await portal.refresh('carlos@spritz.test', 'x')).toBe(false)
+  })
+})

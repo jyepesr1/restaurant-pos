@@ -117,6 +117,15 @@ Reglas generales:
 | Permiso | `Permission` | |
 | Gerente | manager | |
 | Administrador | admin | |
+| Administrador del sistema | admin (rol de fábrica `admin`) | entra con correo, sin PIN (ADR-019) |
+| Supervisor (administrador en sitio) | supervisor | entra con PIN y es el único que autoriza con PIN |
+| Correo | email | |
+| Cuenta de Faro | account | tabla `accounts` de la nube |
+| Membresía (de una cuenta en un restaurante) | membership | `account_restaurants` |
+| Contraseña temporal | temporary password | `must_change_password` |
+| Contraseña temporal solo de este PC | local override | `local_override` |
+| Por confirmar (cuenta) | needs confirmation | `account_link = 'needs_confirmation'` |
+| Ligar (una cuenta) | link | `account_link = 'linked'` |
 | Entrar (iniciar sesión) | sign in | |
 | Sesión | `Session` | |
 | Contraseña | password | |

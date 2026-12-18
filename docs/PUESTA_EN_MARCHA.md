@@ -50,7 +50,7 @@ pnpm --filter @pos/app build && pnpm --filter @pos/hub start
 
 ### 1.2 Crear tu cuenta de Faro (una vez por persona)
 
-La cuenta es tu correo, único en todo Faro. Sirve para instalar los PC de caja de tus restaurantes. En la caja cada uno sigue entrando con su usuario y contraseña, o con su PIN.
+La cuenta es tu correo, único en todo Faro. Desde la tarea 1.15 es **la única forma de entrar** para todos menos los meseros y el supervisor: la misma contraseña abre la caja (también sin internet), el panel del dueño y la instalación de un PC de caja. Mínimo 10 caracteres.
 
 1. **Solo para un restaurante nuevo** (no para La Spritzzería, que ya está en la nube), créalo en la nube:
 
@@ -122,7 +122,7 @@ Faro arranca solo con Windows, aunque nadie inicie sesión: los celulares se con
 
 ## 5. Configurar Faro en la caja
 
-En el PC de caja abre Faro (el ícono **Faro** del escritorio) y entra con el usuario y la contraseña del administrador. Debes ver el salón y el menú a la izquierda.
+En el PC de caja abre Faro (el ícono **Faro** del escritorio) y entra con tu **correo y la contraseña de tu cuenta de Faro**. Debes ver el salón y el menú a la izquierda.
 
 Con los datos bajados de la nube (paso 1.3), todo lo de este paso ya está hecho: solo revísalo. Lo nuevo es la impresora USB de la caja y el cajón monedero (pasos 9 y 10).
 
@@ -130,9 +130,22 @@ Con los datos bajados de la nube (paso 1.3), todo lo de este paso ya está hecho
 
 1. **Personal y roles → Personas → Persona nueva**, una por cada persona real:
    - los **meseros**, con el rol Mesero y «Con su PIN». Al guardar sale su PIN en grande: dáselo a esa persona y toca **Ya lo anoté**;
-   - quien **cobra**, con el rol Cajero y «Con usuario y contraseña», con una contraseña de al menos 8 caracteres.
-2. Archiva las cuentas de ejemplo (**Caja**, **Reportes**, **Mesero 1, 2 y 3**): ábrela y toca **Archivar**.
-3. En **Roles → Administrador**, revisa que esté marcado **«Entrar desde fuera del local»**. Es lo que deja entrar al panel del dueño (paso 8). Se lo puedes dar también a otro rol, por ejemplo a un gerente o al contador.
+   - el **supervisor** (el jefe de salón que autoriza anulaciones, descuentos, cortesías, cancelar un pedido y pasar una mesa), con el rol Supervisor y «Con su PIN». Es el único que autoriza con PIN; si no hay supervisor en el turno, el cajero lo hace desde la caja;
+   - quien **cobra**, con el rol Cajero y «Con su correo», con una **contraseña temporal** de al menos 10 caracteres. Puede ser un correo compartido de caja (por ejemplo `caja@turestaurante.co`). Al entrar la primera vez le pide una contraseña nueva;
+   - el **contador**, con el rol Reportes y su correo: entra también al panel.
+2. Archiva las cuentas de ejemplo (**Caja**, **Reportes**, **Supervisor**, **Mesero 1, 2 y 3**): ábrela y toca **Archivar**.
+3. En **Roles → Administrador del sistema**, revisa que esté marcado **«Entrar desde fuera del local»**. Es lo que deja entrar al panel del dueño (paso 8). Reportes lo trae también.
+4. **Quien olvide su contraseña:** ábrela y toca **Restablecer contraseña**. Con internet queda como su contraseña de Faro (debe cambiarla al entrar); sin internet sirve solo en esta caja hasta que vuelva la red. Si esa persona trabaja también en otro restaurante, solo Faro se la restablece (paso 1.2.3).
+
+#### Solo el piloto: pasar a entrar con correo (tarea 1.15)
+
+El administrador, «Caja» y «Reportes» del piloto entraban con usuario. Siguen entrando así mientras alguno no tenga correo. Para pasarlos:
+
+1. Entra a la caja con tu usuario y contraseña de siempre.
+2. En **Personal y roles**, abre tu persona (el administrador), elige **«Con su correo»**, escribe **el correo de tu cuenta de Faro** y una contraseña temporal cualquiera de 10 caracteres, y guarda. Debes ver «Debe entrar una vez con su contraseña de Faro».
+3. Sal y entra con tu correo y **tu contraseña de Faro** (no la temporal). La primera vez dice «Correo o contraseña incorrectos»: espera dos segundos y vuelve a intentar. Debes entrar. Desde ahí tu persona dice «Cuenta de Faro lista» y la contraseña vieja de la caja ya no sirve.
+4. Haz lo mismo con «Caja» y «Reportes», con sus correos. Si su correo no tenía cuenta, se crea con la temporal y al entrar les pide una nueva.
+5. Crea al **Supervisor** con su PIN (paso 1). El administrador ya no tiene PIN para autorizar.
 
 ### El salón y la carta
 
@@ -192,7 +205,7 @@ https://faro-api.johanyepes.workers.dev/r/la-spritzzeria
 ```
 
    Debes ver **«Tu restaurante desde cualquier lugar»**, con el restaurante ya escrito.
-2. Escribe el usuario y la contraseña del administrador (los mismos de la caja) y toca **Entrar**. Debes ver **Hoy**, con las ventas del día comparadas con el mismo día de la semana pasada a esta hora.
+2. Escribe tu **correo y la contraseña de tu cuenta de Faro** (los mismos de la caja) y toca **Entrar**. Si administras varios restaurantes, eliges cuál y lo cambias arriba cuando quieras. Debes ver **Hoy**, con las ventas del día comparadas con el mismo día de la semana pasada a esta hora.
 3. En **Reportes** están los mismos informes de la caja, de hasta 14 días.
 
 El panel se actualiza solo, en segundos, cuando algo cambia en el local (Salón, Cocina, Caja y Alertas). Si el local lleva más de 2 minutos sin enviar datos, dice «Sin noticias del restaurante desde las…».
