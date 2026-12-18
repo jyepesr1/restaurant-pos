@@ -53,7 +53,20 @@ export interface Session {
   withPassword?: boolean
   /** They signed in with a temporary password: the app asks for a new one first. */
   mustChangePassword?: boolean
+  /**
+   * Their email already had a Faro account and they came in with the temporary password of this PC:
+   * only their Faro password links it (ADR-019). The hub does not block them meanwhile.
+   */
+  needsConfirmation?: boolean
+  /**
+   * They went on with the temporary password because the register PC had no internet: when the
+   * internet comes back the app asks for the new one again, as the hub then requires it.
+   */
+  passwordPostponed?: boolean
 }
+
+/** The cloud states in which the register PC has internet (the hub then requires the change). */
+const CLOUD_ONLINE: ReadonlySet<string> = new Set(['up_to_date', 'uploading'])
 
 /** How to sign in: the PIN, the email of the Faro account, or a username from before ADR-019. */
 export type SignInData =
@@ -531,6 +544,7 @@ export class Floor {
       user: Session['user']
       permissions: string[]
       must_change_password?: boolean
+      needs_confirmation?: boolean
     }>('POST', '/api/sign-in', {
       body: typeof data === 'string' ? { pin: data } : data,
       token: device?.token,
@@ -555,6 +569,7 @@ export class Floor {
       lastUsed: Date.now(),
       withPassword: typeof data !== 'string',
       mustChangePassword: r.must_change_password === true,
+      needsConfirmation: r.needs_confirmation === true,
     }
     await this.db.saveSetting(KEYS.session, session)
     // The temporary password stays in memory only, so «Pon tu contraseña nueva» does not ask for it.
@@ -636,6 +651,9 @@ export class Floor {
     const { version } = await this.api<{ version: number }>('POST', '/api/catalog/changes', {
       body: { session_id: session.sessionId, secret: session.secret, changes },
       token: this.currentDevice().token,
+    }).catch(async (e) => {
+      if (e instanceof ApiError && e.code === 'must_change_password') await this.passwordRequired()
+      throw e
     })
     await this.updateCatalog().catch(notifyFailure)
     return version
@@ -738,19 +756,73 @@ export class Floor {
 
   /**
    * «Pon tu contraseña nueva» without internet: the temporary one keeps working on this PC and it is
-   * asked again on the next sign-in (ADR-019).
+   * asked again when the internet comes back, or on the next sign-in (ADR-019). Someone whose
+   * account is still to be confirmed goes on with the temporary one of this PC.
    */
   async postponePasswordChange(): Promise<void> {
     this.temporary = null
-    await this.passwordChanged()
+    const session = this.status.session
+    await this.updateSession({
+      mustChangePassword: false,
+      passwordPostponed: session?.mustChangePassword === true && !session.needsConfirmation,
+    })
+  }
+
+  /**
+   * «Ligar mi cuenta»: the person whose email already had a Faro account writes its password; the
+   * hub asks the cloud and, from then on, that password is the one that works here. If the Faro
+   * password itself is temporary, it must be changed next (it is the one at hand).
+   */
+  async confirmAccount(password: string): Promise<void> {
+    const r = await this.withSession<{ must_change_password?: boolean }>('/api/account/confirm', {
+      password,
+    })
+    if (r?.must_change_password === true) {
+      this.temporary = password
+      await this.updateSession({ needsConfirmation: false, mustChangePassword: true })
+      return
+    }
+    this.temporary = null
+    await this.updateSession({
+      needsConfirmation: false,
+      mustChangePassword: false,
+      passwordPostponed: false,
+    })
   }
 
   private async passwordChanged() {
+    await this.updateSession({
+      mustChangePassword: false,
+      needsConfirmation: false,
+      passwordPostponed: false,
+    })
+  }
+
+  /** Changes the open session's flags, saved first and then shown. */
+  private async updateSession(changes: Partial<Session>) {
     const session = this.status.session
-    if (!session?.mustChangePassword) return
-    const updated = { ...session, mustChangePassword: false }
+    if (!session) return
+    const updated = { ...session, ...changes }
+    if ((Object.keys(changes) as (keyof Session)[]).every((k) => session[k] === updated[k])) return
     await this.db.saveSetting(KEYS.session, updated)
     if (this.status.session?.sessionId === session.sessionId) this.patch({ session: updated })
+  }
+
+  /**
+   * The hub refuses everything but changing the temporary password while the register PC has
+   * internet (owner decision of 18-dic-2026): the app goes back to «Pon tu contraseña nueva».
+   */
+  private async passwordRequired() {
+    const session = this.status.session
+    if (!session || session.needsConfirmation) return
+    await this.updateSession({ mustChangePassword: true, passwordPostponed: false })
+  }
+
+  /** The cloud state changed: a postponed temporary password is asked again once there is internet. */
+  private cloudChanged(cloud: CloudStatus | null) {
+    const session = this.status.session
+    if (!cloud || !session?.passwordPostponed || session.needsConfirmation) return
+    if (CLOUD_ONLINE.has(cloud.state)) this.passwordRequired().catch(notifyFailure)
   }
 
   // ── Cloud (task 1.11) ────────────────────────────────────────────────
@@ -766,7 +838,10 @@ export class Floor {
       {},
     )
     const { copy_uploaded, ...cloud } = raw
-    if (this.cloudNotices === before) this.patch({ cloud })
+    if (this.cloudNotices === before) {
+      this.patch({ cloud })
+      this.cloudChanged(cloud)
+    }
     return { ...(this.status.cloud ?? cloud), copy_uploaded }
   }
 
@@ -782,7 +857,10 @@ export class Floor {
   private async askCloud(route: string, body: object): Promise<CloudStatus> {
     const before = this.cloudNotices
     const cloud = await this.withSession<CloudStatus>(route, body)
-    if (this.cloudNotices === before) this.patch({ cloud })
+    if (this.cloudNotices === before) {
+      this.patch({ cloud })
+      this.cloudChanged(cloud)
+    }
     return this.status.cloud ?? cloud
   }
 
@@ -966,6 +1044,7 @@ export class Floor {
       })
     } catch (e) {
       if (e instanceof ApiError && e.code === 'invalid_session') await this.exit()
+      if (e instanceof ApiError && e.code === 'must_change_password') await this.passwordRequired()
       throw e
     }
   }
@@ -1035,6 +1114,7 @@ export class Floor {
         if (m.type === 'cloud') {
           this.cloudNotices += 1
           this.patch({ cloud: m.cloud })
+          this.cloudChanged(m.cloud)
         }
         void client.receive(m)
       },

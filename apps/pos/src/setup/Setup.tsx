@@ -3,7 +3,7 @@ import { Button } from '../ui/Button'
 import { fieldClass } from '../ui/field'
 import { Logo } from '../ui/Logo'
 import { Group, Option } from '../ui/Options'
-import { newPasswordProblem, PASSWORD_HINT } from '../ui/password'
+import { FORGOT_PASSWORD, newPasswordProblem, PASSWORD_HINT, REPEAT_LABEL } from '../ui/password'
 
 // Installing a register PC from the cloud (task 1.12, ADR-018). A hub without a restaurant serves
 // only this: the person signs in with their Faro account, chooses the restaurant and the location,
@@ -249,7 +249,7 @@ export function Setup({ initial }: { initial: SetupState }) {
   )
 }
 
-function SignInForm({
+export function SignInForm({
   busy,
   error,
   onSend,
@@ -314,10 +314,7 @@ function SignInForm({
           Entrar
         </Button>
       </form>
-      <p className="text-muted">
-        ¿No tienes cuenta u olvidaste la contraseña? Pídesela a quien te vendió Faro: te da una
-        contraseña temporal.
-      </p>
+      <p className="text-muted">{FORGOT_PASSWORD}</p>
     </Card>
   )
 }
@@ -368,7 +365,7 @@ export function NewPassword({
           />
         </label>
         <label className="flex flex-col gap-1">
-          <span className="font-semibold">Repítela</span>
+          <span className="font-semibold">{REPEAT_LABEL}</span>
           <input
             className={fieldClass}
             type="password"

@@ -250,3 +250,114 @@ describe('the new password must be another one', () => {
     expect(calls.some((c) => c.url === '/api/account/password')).toBe(false)
   })
 })
+
+describe('review of 1.15: a temporary password with and without internet', () => {
+  const cloud = (state: string) => json({ state, pending: 0, last_upload_at: null }, 200)
+
+  it('the hub refuses an action while the password is temporary: back to «Pon tu contraseña nueva»', async () => {
+    fakeHub((url) =>
+      url === '/api/cloud/status'
+        ? json(
+            { error: 'must_change_password', message: 'Cambia tu contraseña temporal para seguir' },
+            403,
+          )
+        : json(answer()),
+    )
+    const { floor, db } = await open()
+    await floor.signIn({ email: 'carla@spritz.co', password: 'una-clave-larga' })
+    expect(floor.snapshot().session?.mustChangePassword).toBe(false)
+    await expect(floor.cloudStatus()).rejects.toMatchObject({ code: 'must_change_password' })
+    expect(floor.snapshot().session?.mustChangePassword).toBe(true)
+    expect(await db.readSetting<Session>('session')).toMatchObject({ mustChangePassword: true })
+  })
+
+  it('went on without internet: when the register PC has internet again, it is asked again', async () => {
+    let state = 'offline'
+    fakeHub((url) =>
+      url === '/api/account/password'
+        ? json({ error: 'offline', message: 'Cambiar la contraseña necesita internet.' }, 503)
+        : url === '/api/cloud/status'
+          ? cloud(state)
+          : json(answer({ must_change_password: true })),
+    )
+    const { floor } = await open()
+    await floor.signIn({ email: 'carla@spritz.co', password: 'kfx7-m2pq-9trw' })
+    await expect(floor.changePassword('mi-clave-nueva')).rejects.toMatchObject({ code: 'offline' })
+    await floor.postponePasswordChange()
+    expect(floor.snapshot().session).toMatchObject({
+      mustChangePassword: false,
+      passwordPostponed: true,
+    })
+    await floor.cloudStatus()
+    expect(floor.snapshot().session?.mustChangePassword).toBe(false)
+    state = 'up_to_date'
+    await floor.cloudStatus()
+    await vi.waitFor(() => expect(floor.snapshot().session?.mustChangePassword).toBe(true))
+    expect(floor.snapshot().session?.passwordPostponed).toBe(false)
+  })
+
+  it('an account still to confirm: «Ligar mi cuenta» sends their Faro password and the app opens', async () => {
+    const calls = fakeHub((url) =>
+      url === '/api/account/confirm'
+        ? json({ must_change_password: false }, 200)
+        : json(answer({ must_change_password: true, needs_confirmation: true })),
+    )
+    const { floor, db } = await open()
+    await floor.signIn({ email: 'carla@spritz.co', password: 'temporal-de-caja' })
+    expect(floor.snapshot().session).toMatchObject({
+      mustChangePassword: true,
+      needsConfirmation: true,
+    })
+    const session = floor.snapshot().session as Session
+    await floor.confirmAccount('mi-clave-de-faro')
+    expect(calls.find((c) => c.url === '/api/account/confirm')).toEqual({
+      url: '/api/account/confirm',
+      body: { session_id: session.sessionId, secret: session.secret, password: 'mi-clave-de-faro' },
+      token: 'token-caja',
+    })
+    expect(floor.snapshot().session).toMatchObject({
+      mustChangePassword: false,
+      needsConfirmation: false,
+    })
+    expect(await db.readSetting<Session>('session')).toMatchObject({ needsConfirmation: false })
+  })
+
+  it('a Faro password that is itself temporary: linked, then the new one with it at hand', async () => {
+    fakeHub((url) =>
+      url === '/api/account/confirm'
+        ? json({ must_change_password: true }, 200)
+        : json(answer({ must_change_password: true, needs_confirmation: true })),
+    )
+    const { floor } = await open()
+    await floor.signIn({ email: 'carla@spritz.co', password: 'temporal-de-caja' })
+    await floor.confirmAccount('temporal-de-faro')
+    expect(floor.snapshot().session).toMatchObject({
+      mustChangePassword: true,
+      needsConfirmation: false,
+    })
+    expect(floor.temporaryAtHand).toBe(true)
+  })
+
+  it('a wrong Faro password keeps it to confirm; going on with the temporary one is not asked again', async () => {
+    fakeHub((url) =>
+      url === '/api/account/confirm'
+        ? json({ error: 'invalid_credentials', message: 'Esa no es tu contraseña de Faro' }, 401)
+        : url === '/api/cloud/status'
+          ? cloud('up_to_date')
+          : json(answer({ must_change_password: true, needs_confirmation: true })),
+    )
+    const { floor } = await open()
+    await floor.signIn({ email: 'carla@spritz.co', password: 'temporal-de-caja' })
+    await expect(floor.confirmAccount('no-es-esta-1')).rejects.toMatchObject({
+      code: 'invalid_credentials',
+    })
+    expect(floor.snapshot().session?.needsConfirmation).toBe(true)
+    await floor.postponePasswordChange()
+    await floor.cloudStatus()
+    expect(floor.snapshot().session).toMatchObject({
+      mustChangePassword: false,
+      passwordPostponed: false,
+      needsConfirmation: true,
+    })
+  })
+})

@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
 import { fieldClass } from '../ui/field'
 import { PinPad } from '../ui/PinPad'
+import { FORGOT_PASSWORD } from '../ui/password'
 import { ApiError } from './api'
 import { floor, useFloor } from './context'
 import type { SignInData } from './engine'
@@ -117,9 +118,8 @@ export function SignIn() {
   )
 }
 
-/** What to do when the password is forgotten (ADR-019). */
-export const FORGOT =
-  '¿Olvidaste tu contraseña? Pídele a quien administra el personal una contraseña temporal. Si usas Faro en otro restaurante, te la restablece Faro.'
+/** What to do when the password is forgotten (ADR-019): the same text everywhere. */
+export const FORGOT = FORGOT_PASSWORD
 
 /**
  * After a wrong email or password: the hub asks the cloud in the background whether the password
@@ -127,6 +127,10 @@ export const FORGOT =
  */
 export const RECENT_CHANGE =
   '¿Cambiaste tu contraseña hace poco, por ejemplo en el panel? Vuelve a intentar en unos segundos: la caja la trae de Faro.'
+
+/** «Demasiados intentos. Espera 8 s.»: said once, at the failure, with the wait it asks for. */
+export const tooManyAttempts = (waitMs: number) =>
+  `Demasiados intentos. Espera ${Math.max(1, Math.ceil(waitMs / 1000))} s.`
 
 /** With «@» it is the email of the Faro account; without it, a username from before ADR-019. */
 export function signInData(who: string, password: string): SignInData {
@@ -235,9 +239,13 @@ function WithPassword({
           maxLength={200}
         />
       </label>
-      {/* Only the message change is announced, not every second of the countdown. */}
+      {/* Announced once, with the wait, when it fails; the countdown below is only visual. */}
       <p key={attempt} className="min-h-6 text-center text-alert-text" role="alert">
-        {remaining > 0 ? 'Demasiados intentos.' : taken ? 'Comprobando…' : (missing ?? error ?? '')}
+        {remaining > 0
+          ? tooManyAttempts(waitMs)
+          : taken
+            ? 'Comprobando…'
+            : (missing ?? error ?? '')}
       </p>
       {remaining > 0 && (
         <p className="figures text-center text-muted" aria-hidden="true">

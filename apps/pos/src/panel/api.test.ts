@@ -7,6 +7,8 @@ import {
   rulesOf,
   SESSION_CLOSED,
   WRONG_CREDENTIALS,
+  WRONG_CURRENT,
+  WRONG_LEGACY_CREDENTIALS,
   WRONG_ORIGIN,
   waitInWords,
   waitOf,
@@ -192,6 +194,63 @@ describe('the panel client', () => {
 
     const dead = withAnswer(json(401, { error: 'no_session' }))
     expect((await failure(dead.api.switchRestaurant('x'))).message).toBe(SESSION_CLOSED)
+    expect(dead.onUnauthorized).toHaveBeenCalledOnce()
+  })
+
+  it('the username of before still signs in during the transition (review 1.15, Codex #6)', async () => {
+    const ok = withAnswer(json(200, { ...me(), account: null }))
+    await ok.api.signInWithUsername({
+      restaurant: 'la-spritzzeria',
+      username: 'reportes',
+      password: 'una-clave-larga',
+    })
+    const [url, init] = ok.fetch.mock.calls[0] ?? []
+    expect(url).toBe('/v1/panel/sign-in')
+    expect(JSON.parse(String(init?.body))).toEqual({
+      restaurant: 'la-spritzzeria',
+      username: 'reportes',
+      password: 'una-clave-larga',
+    })
+    const wrong = withAnswer(json(401, { error: 'invalid_credentials', wait_ms: 2000 }))
+    const e = await failure(
+      wrong.api.signInWithUsername({ restaurant: 'x', username: 'y', password: 'z' }),
+    )
+    expect(e).toMatchObject({
+      kind: 'unauthorized',
+      message: WRONG_LEGACY_CREDENTIALS,
+      waitMs: 2000,
+    })
+    expect(wrong.onUnauthorized).not.toHaveBeenCalled()
+  })
+
+  it('«Cambiar contraseña»: POST with the current and the new one; a wrong current one keeps the session (Codex #11)', async () => {
+    const ok = withAnswer(json(200, me()))
+    await ok.api.changePassword('la-de-ahora-1', 'la-nueva-clave-1')
+    const [url, init] = ok.fetch.mock.calls[0] ?? []
+    expect(url).toBe('/v1/panel/password')
+    expect(init?.method).toBe('POST')
+    expect(init?.credentials).toBe('same-origin')
+    expect(JSON.parse(String(init?.body))).toEqual({
+      current: 'la-de-ahora-1',
+      password: 'la-nueva-clave-1',
+    })
+
+    const wrong = withAnswer(json(401, { error: 'invalid_credentials', message: 'x' }))
+    expect(await failure(wrong.api.changePassword('a', 'b'))).toMatchObject({
+      kind: 'invalid',
+      message: WRONG_CURRENT,
+    })
+    expect(wrong.onUnauthorized).not.toHaveBeenCalled()
+
+    const short = withAnswer(
+      json(400, { error: 'invalid_password', message: 'La contraseña nueva debe tener…' }),
+    )
+    expect((await failure(short.api.changePassword('a', 'b'))).message).toBe(
+      'La contraseña nueva debe tener…',
+    )
+
+    const dead = withAnswer(json(401, { error: 'no_session' }))
+    expect((await failure(dead.api.changePassword('a', 'b'))).message).toBe(SESSION_CLOSED)
     expect(dead.onUnauthorized).toHaveBeenCalledOnce()
   })
 

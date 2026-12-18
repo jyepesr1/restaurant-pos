@@ -227,14 +227,52 @@ describe('the state of the account', () => {
   it('says it clearly for each case; nothing for whoever signs in with a PIN', () => {
     expect(accountState(ana)).toBeNull()
     expect(accountState(gloria)?.label).toBe('Falta su correo')
-    expect(accountState(carla)).toMatchObject({ label: 'Cuenta ligada', tone: 'free' })
-    expect(accountState({ ...carla, account: 'pending' })?.label).toBe('Cuenta por crear')
-    expect(accountState({ ...carla, account: 'needs_confirmation' })?.label).toBe('Por confirmar')
-    expect(accountState({ ...carla, account: 'local' })?.label).toBe('Solo en esta caja')
-    expect(accountState({ ...carla, mustChangePassword: true })?.label).toBe(
-      'Con contraseña temporal',
+    // Three visible labels (review 1.15, UX 4); the why goes in the detail.
+    expect(accountState(carla)).toMatchObject({ label: 'Lista', tone: 'free', icon: 'check' })
+    expect(accountState({ ...carla, account: 'pending' })).toMatchObject({
+      label: 'Sin internet: vale solo en esta caja',
+      tone: 'neutral',
+    })
+    expect(accountState({ ...carla, account: 'pending' })?.detail).toMatch(
+      /Su cuenta de Faro se crea/,
     )
-    expect(accountState({ ...carla, onlyThisPc: true })?.label).toBe('Temporal solo en este PC')
+    expect(accountState({ ...carla, account: 'needs_confirmation' })).toMatchObject({
+      label: 'Debe cambiar su contraseña',
+      tone: 'progress',
+    })
+    expect(accountState({ ...carla, account: 'needs_confirmation' })?.detail).toMatch(
+      /ya tiene cuenta en Faro.*contraseña de Faro/,
+    )
+    expect(accountState({ ...carla, account: 'local' })?.label).toBe(
+      'Sin internet: vale solo en esta caja',
+    )
+    expect(accountState({ ...carla, mustChangePassword: true })?.label).toBe(
+      'Debe cambiar su contraseña',
+    )
+    expect(accountState({ ...carla, onlyThisPc: true })).toMatchObject({
+      label: 'Sin internet: vale solo en esta caja',
+      tone: 'neutral',
+    })
+  })
+
+  it('only three labels for an account with email, never the jargon of before', () => {
+    const labels = new Set(
+      (['pending', 'needs_confirmation', 'linked', 'local'] as const).flatMap((account) =>
+        [false, true].flatMap((mustChangePassword) =>
+          [false, true].map(
+            (onlyThisPc) =>
+              accountState({ ...carla, account, mustChangePassword, onlyThisPc })?.label,
+          ),
+        ),
+      ),
+    )
+    expect([...labels].sort()).toEqual(
+      ['Debe cambiar su contraseña', 'Lista', 'Sin internet: vale solo en esta caja'].sort(),
+    )
+    for (const account of ['pending', 'needs_confirmation', 'linked', 'local'] as const) {
+      const detail = accountState({ ...carla, account })?.detail ?? ''
+      expect(detail).not.toMatch(/ligad|Por confirmar|PC de caja/)
+    }
   })
 })
 

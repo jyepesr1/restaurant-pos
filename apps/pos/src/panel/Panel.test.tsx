@@ -14,10 +14,21 @@ vi.mock('../ui/theme', () => ({
 
 const { DashboardView } = await import('./Dashboard')
 const { NoPermission, Offline, canViewReports } = await import('./PanelApp')
-const { NewPassword, PanelSignIn, PERMISSION_HINT, RestaurantChoice } = await import(
-  './PanelSignIn'
-)
+const {
+  failureMessage,
+  failureOf,
+  LEGACY_LINK,
+  LegacyCredentials,
+  NewPassword,
+  PanelSignIn,
+  PasswordInput,
+  PERMISSION_HINT,
+  RestaurantChoice,
+} = await import('./PanelSignIn')
+const { FORGOT_PASSWORD } = await import('../ui/password')
+const { OFFLINE, PanelError, WRONG_CREDENTIALS } = await import('./api')
 const { PanelFrame } = await import('./PanelFrame')
+const { PanelPasswordForm } = await import('./PanelAccount')
 const { ReportContent, shortcutsFor, tooLongMessage } = await import('../floor/ReportsView')
 const { daysIn } = await import('../floor/periods')
 const { PANEL_MAX_DAYS, PanelReports } = await import('./PanelReports')
@@ -221,7 +232,11 @@ describe('«Entrar»', () => {
   const signIn = (notice: string | null = null) =>
     renderToStaticMarkup(
       <PanelSignIn
-        api={{ signIn: async () => me(), switchRestaurant: async () => me() }}
+        api={{
+          signIn: async () => me(),
+          switchRestaurant: async () => me(),
+          signInWithUsername: async () => me(),
+        }}
         notice={notice}
         onSignedIn={() => {}}
       />,
@@ -247,12 +262,60 @@ describe('«Entrar»', () => {
 
   it('the password can be shown, and the hint waits for a failed attempt', () => {
     const page = signIn()
-    expect(page).toMatch(/aria-pressed="false"[^>]*>Mostrar<\/button>/)
+    // A fixed name; `aria-pressed` says whether it shows (review 1.15, UX 7).
+    expect(page).toMatch(/aria-pressed="false"[^>]*>Mostrar contraseña<\/button>/)
+    expect(page).not.toContain('Ocultar')
     expect(text(page)).not.toContain(PERMISSION_HINT)
     expect(PERMISSION_HINT).toBe(
-      '¿Olvidaste tu contraseña? Pídele a quien administra el personal una contraseña temporal. Para entrar aquí, tu rol necesita el permiso «Entrar desde fuera del local».',
+      `${FORGOT_PASSWORD} Para entrar aquí, tu rol necesita el permiso «Entrar desde fuera del local».`,
     )
     expect(PERMISSION_HINT).not.toMatch(/de la caja/)
+  })
+
+  it('the hint follows only a refusal: not without internet nor during a wait (UX 2)', () => {
+    expect(failureOf(new PanelError('unauthorized', WRONG_CREDENTIALS, 401)).refused).toBe(true)
+    expect(failureOf(new PanelError('offline', OFFLINE)).refused).toBe(false)
+    expect(
+      failureOf(new PanelError('rate_limited', 'Demasiados intentos.', 429, 8000)).refused,
+    ).toBe(false)
+    expect(failureOf(new Error('x')).refused).toBe(false)
+  })
+
+  it('a failure with a wait is announced once, with the wait (UX 8)', () => {
+    expect(
+      failureMessage(failureOf(new PanelError('unauthorized', WRONG_CREDENTIALS, 401, 4000))),
+    ).toBe('Revisa el correo y la contraseña. Espera 4 s y vuelve a intentar.')
+    expect(
+      failureMessage(
+        failureOf(
+          new PanelError(
+            'rate_limited',
+            'Demasiados intentos. Espera 8 s y vuelve a intentar.',
+            429,
+            8000,
+          ),
+        ),
+      ),
+    ).toBe('Demasiados intentos. Espera 8 s y vuelve a intentar.')
+    expect(failureMessage(failureOf(new PanelError('offline', OFFLINE)))).toBe(OFFLINE)
+  })
+
+  it('the username of before stays as a secondary option during the transition (Codex #6)', () => {
+    expect(text(signIn())).toContain(LEGACY_LINK)
+    const page = renderToStaticMarkup(
+      <LegacyCredentials notice={null} onAccount={() => {}} onSend={async () => {}} />,
+    )
+    const t = text(page)
+    expect(t).toContain('Restaurante')
+    expect(t).toContain('Usuario')
+    expect(page).toContain('autoComplete="organization"')
+    expect(page).toContain('autoComplete="current-password"')
+    expect(t).toContain('Entrar con mi correo de Faro')
+  })
+
+  it('«Mostrar contraseña» controls its field (UX 7)', () => {
+    const page = renderToStaticMarkup(<PasswordInput id="p" value="" onChange={() => {}} />)
+    expect(page).toMatch(/aria-pressed="false" aria-controls="p"[^>]*>Mostrar contraseña/)
   })
 
   it('the notice of a closed session is a status, and the title can take the focus', () => {
@@ -274,7 +337,7 @@ describe('«Entrar»', () => {
     const t = text(page)
     expect(t).toContain('Pon tu contraseña nueva')
     expect(t).toContain('Mínimo 10 caracteres.')
-    expect(t).toContain('Repítela')
+    expect(t).toContain('Repite la contraseña nueva')
     expect(t).toContain('Guardar y entrar')
     expect(t).toContain('Volver')
     expect(page.match(/autoComplete="new-password"/g)).toHaveLength(2)
@@ -341,6 +404,51 @@ describe('changing restaurant', () => {
 
   it('an account with several restaurants can change in the panel', () => {
     expect(frame({ ...me(), account: account(2) })).toContain('Cambiar de restaurante')
+  })
+
+  it('on the phone it says «Restaurante» with its icon, never «Cambiar» alone (UX 13)', () => {
+    const page = renderToStaticMarkup(
+      <PanelFrame
+        me={{ ...me(), account: account(2) }}
+        route="/"
+        title="Hoy"
+        onSignOut={() => {}}
+        onSwitchRestaurant={async () => {}}
+      >
+        x
+      </PanelFrame>,
+    )
+    expect(page).toMatch(/aria-label="Cambiar de restaurante"/)
+    expect(page).toMatch(/class="sm:hidden">Restaurante</)
+    expect(page).not.toMatch(/>Cambiar</)
+  })
+
+  it('«Mi cuenta → Cambiar contraseña» with a Faro account, not with a username from before (Codex #11)', () => {
+    const withAccount = (who: ReturnType<typeof me>) =>
+      text(
+        renderToStaticMarkup(
+          <PanelFrame
+            me={who}
+            route="/"
+            title="Hoy"
+            onSignOut={() => {}}
+            onChangePassword={async () => {}}
+          >
+            x
+          </PanelFrame>,
+        ),
+      )
+    expect(withAccount({ ...me(), account: account(1) })).toContain('Mi cuenta')
+    expect(withAccount({ ...me(), account: null })).not.toContain('Mi cuenta')
+    const form = text(
+      renderToStaticMarkup(<PanelPasswordForm email="ana@spritz.co" onSend={async () => {}} />),
+    )
+    expect(form).toContain('ana@spritz.co')
+    expect(form).toContain('Contraseña actual')
+    expect(form).toContain('Contraseña nueva')
+    expect(form).toContain('Repite la contraseña nueva')
+    expect(form).toContain('Cambiar contraseña')
+    expect(form).toContain('avísales')
   })
 
   it('with one restaurant, or a username from before, there is nothing to change', () => {

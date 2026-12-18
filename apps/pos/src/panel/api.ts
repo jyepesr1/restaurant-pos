@@ -187,7 +187,11 @@ export class PanelError extends Error {
 export const OFFLINE = 'Sin conexión a internet. Revisa el internet de tu celular o computador.'
 /** The same for any failure at sign-in: it does not tell which of the two was wrong. */
 export const WRONG_CREDENTIALS = 'Revisa el correo y la contraseña'
+/** The same with a username from before (restaurant, username and password). */
+export const WRONG_LEGACY_CREDENTIALS = 'Revisa el restaurante, el usuario y la contraseña'
 export const MUST_CHANGE = 'Tu contraseña es temporal: pon una nueva para entrar.'
+/** «Cambiar contraseña» with a wrong current one: the session stays open. */
+export const WRONG_CURRENT = 'La contraseña actual no es esa.'
 export const WRONG_ORIGIN = 'No se pudo entrar desde esta dirección. Avisa a Faro.'
 export const SESSION_CLOSED = 'Tu sesión se cerró. Entra de nuevo.'
 
@@ -204,13 +208,27 @@ export function waitOf(body: unknown, retryAfter: string | null): number {
 /** «Espera 8 s» (rounded up: it never says 0 while there is still waiting). */
 export const waitInWords = (ms: number) => `Espera ${Math.max(1, Math.ceil(ms / 1000))} s`
 
-function errorOf(status: number, body: unknown, retryAfter: string | null, signingIn: boolean) {
+function errorOf(
+  status: number,
+  body: unknown,
+  retryAfter: string | null,
+  kind: 'sign-in' | 'legacy-sign-in' | 'check' | 'session' | 'password',
+) {
   const said = (body as { message?: unknown } | null)?.message
   const text = typeof said === 'string' && said ? said : null
+  const code = (body as { error?: unknown } | null)?.error
+  // «Cambiar contraseña»: a wrong current password is not a closed session.
+  if (status === 401 && kind === 'password' && code === 'invalid_credentials')
+    return new PanelError('invalid', WRONG_CURRENT, status)
   if (status === 401)
     // A failed sign-in may come with the wait before the next one (it grows with each failure).
-    return signingIn
-      ? new PanelError('unauthorized', WRONG_CREDENTIALS, status, waitOf(body, retryAfter))
+    return kind === 'sign-in' || kind === 'legacy-sign-in'
+      ? new PanelError(
+          'unauthorized',
+          kind === 'sign-in' ? WRONG_CREDENTIALS : WRONG_LEGACY_CREDENTIALS,
+          status,
+          waitOf(body, retryAfter),
+        )
       : new PanelError('unauthorized', SESSION_CLOSED, status)
   if (status === 429) {
     const wait = waitOf(body, retryAfter)
@@ -223,7 +241,6 @@ function errorOf(status: number, body: unknown, retryAfter: string | null, signi
       wait,
     )
   }
-  const code = (body as { error?: unknown } | null)?.error
   if (status === 403 && code === 'must_change_password')
     return new PanelError('must_change', MUST_CHANGE, status)
   if (status === 403)
@@ -253,8 +270,23 @@ export interface SignInData {
   new_password?: string
 }
 
+/** Signing in with a username from before ADR-019, while the restaurant still has them. */
+export interface LegacySignInData {
+  /** The restaurant's slug. */
+  restaurant: string
+  username: string
+  password: string
+}
+
 export interface PanelApi {
   signIn(data: SignInData): Promise<Me>
+  /** With the restaurant, username and password of before (the transition, docs/PANEL.md). */
+  signInWithUsername(data: LegacySignInData): Promise<Me>
+  /**
+   * «Mi cuenta → Cambiar contraseña» (only with a Faro account): the session is replaced by a new
+   * one, and every other session of the account ends.
+   */
+  changePassword(current: string, password: string): Promise<Me>
   /** Opens another restaurant of the same account (a new session). */
   switchRestaurant(restaurantId: string): Promise<Me>
   signOut(): Promise<void>
@@ -290,7 +322,7 @@ export function panelApi({
       empty = false,
     }: {
       body?: object
-      kind?: 'sign-in' | 'check' | 'session'
+      kind?: 'sign-in' | 'legacy-sign-in' | 'check' | 'session' | 'password'
       /** The answer is a 204 with no body (signing out). */
       empty?: boolean
     } = {},
@@ -310,8 +342,9 @@ export function panelApi({
     if (r.status === 204 && empty) return undefined as T
     const data: unknown = await r.json().catch(() => null)
     if (!r.ok) {
-      const error = errorOf(r.status, data, r.headers.get('retry-after'), kind === 'sign-in')
-      if (error.kind === 'unauthorized' && kind === 'session') onUnauthorized()
+      const error = errorOf(r.status, data, r.headers.get('retry-after'), kind)
+      if (error.kind === 'unauthorized' && (kind === 'session' || kind === 'password'))
+        onUnauthorized()
       throw error
     }
     // A «good» answer that is not our JSON did not come from the cloud: a Wi-Fi captive portal
@@ -322,6 +355,10 @@ export function panelApi({
 
   return {
     signIn: (data) => call<Me>('POST', '/v1/panel/sign-in', { body: data, kind: 'sign-in' }),
+    signInWithUsername: (data) =>
+      call<Me>('POST', '/v1/panel/sign-in', { body: data, kind: 'legacy-sign-in' }),
+    changePassword: (current, password) =>
+      call<Me>('POST', '/v1/panel/password', { body: { current, password }, kind: 'password' }),
     signOut: () => call<void>('POST', '/v1/panel/sign-out', { kind: 'check', empty: true }),
     switchRestaurant: (restaurantId) =>
       call<Me>('POST', '/v1/panel/restaurant', { body: { restaurant_id: restaurantId } }),

@@ -1,6 +1,6 @@
 import { isValidPassword, PASSWORD_MIN_LENGTH } from '@pos/core'
 import { describe, expect, it } from 'vitest'
-import { newPasswordProblem, PASSWORD_HINT } from './password'
+import { FORGOT_PASSWORD, newPasswordProblem, PASSWORD_HINT } from './password'
 
 // A new password follows the shared rule of @pos/core (ADR-019: at least 10 characters), the same
 // one the cloud applies: a form that let 8 or 9 through failed halfway through the installation.
@@ -27,5 +27,14 @@ describe('a new password', () => {
     expect(newPasswordProblem('una-clave-larga', 'una-clave-larg')).toBe(
       'Las dos contraseñas no son iguales.',
     )
+  })
+})
+
+describe('a forgotten password', () => {
+  it('one answer for everyone, with a way out for the administrator and no invented contact', () => {
+    expect(FORGOT_PASSWORD).toBe(
+      '¿Olvidaste tu contraseña? Pídele a quien administra el personal una contraseña temporal; si eres el administrador, pídesela a Faro.',
+    )
+    expect(FORGOT_PASSWORD).not.toMatch(/@|\d{3}|quien te vendió|crea otra persona/)
   })
 })

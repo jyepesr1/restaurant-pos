@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 // «@» goes as a username from before, and the hub decides. «Mi cuenta» says when there is no
 // internet to change the password. Rendered on the server: no browser.
 
-const status = {
+const status: Record<string, unknown> = {
   device: { type: 'register' },
   sessionClosedBy: null,
   catalog: null,
@@ -20,8 +20,11 @@ vi.mock('./context', () => ({
 }))
 vi.mock('./FloorFrame', () => ({ FloorFrame: ({ children }: { children: unknown }) => children }))
 
-const { FORGOT, RECENT_CHANGE, SignIn, signInData } = await import('./SignIn')
-const { Account, PasswordForm, whyNotNow } = await import('./Account')
+const { FORGOT, RECENT_CHANGE, SignIn, signInData, tooManyAttempts } = await import('./SignIn')
+const { FORGOT_PASSWORD } = await import('../ui/password')
+const { Account, CONFIRM_TEXT, NewPassword, PasswordForm, SHARED_EMAIL, whyNotNow } = await import(
+  './Account'
+)
 
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
 
@@ -45,7 +48,14 @@ describe('signing in at the register', () => {
 
   it('what to do with a forgotten password', () => {
     expect(FORGOT).toContain('Pídele a quien administra el personal una contraseña temporal')
-    expect(FORGOT).toContain('Si usas Faro en otro restaurante, te la restablece Faro')
+    // The administrator, who has nobody above in the restaurant, asks Faro (review 1.15, UX 3).
+    expect(FORGOT).toContain('si eres el administrador, pídesela a Faro')
+    expect(FORGOT).toBe(FORGOT_PASSWORD)
+  })
+
+  it('«Demasiados intentos» is announced once with the wait, not left in a hidden countdown', () => {
+    expect(tooManyAttempts(7_200)).toBe('Demasiados intentos. Espera 8 s.')
+    expect(tooManyAttempts(10)).toBe('Demasiados intentos. Espera 1 s.')
   })
 
   it('with «@» it is the email; without it, a username from before (the hub decides)', () => {
@@ -77,8 +87,42 @@ describe('«Mi cuenta → Cambiar contraseña»', () => {
     expect(t).toContain('Cambiar contraseña')
     expect(t).toContain('Contraseña actual')
     expect(t).toContain('Mínimo 10 caracteres.')
-    expect(t).toContain('Repítela')
+    expect(t).toContain('Repite la contraseña nueva')
     expect(t).toContain('en la caja, en el panel')
+  })
+
+  it('warns that a shared email changes for everyone who uses it (review 1.15, UX 12)', () => {
+    expect(text(renderToStaticMarkup(<Account />))).toContain(SHARED_EMAIL)
+    expect(SHARED_EMAIL).toMatch(/correo de la caja.*cambia para todas/)
+  })
+
+  it('without the cloud the button stays off too, not only without the register PC (UX 14)', () => {
+    const before = status.cloud
+    status.cloud = { state: 'offline', pending: 0, last_upload_at: null } as never
+    try {
+      expect(renderToStaticMarkup(<Account />)).toMatch(/<button type="submit"[^>]* disabled=""/)
+    } finally {
+      status.cloud = before
+    }
+    expect(renderToStaticMarkup(<Account />)).not.toMatch(/<button type="submit"[^>]* disabled=""/)
+  })
+
+  it('a person still to confirm: their Faro password links it, or they go on with the temporary one (Codex #5)', () => {
+    const before = status.session
+    status.session = { user: { name: 'Carla' }, needsConfirmation: true } as never
+    try {
+      const t = text(renderToStaticMarkup(<NewPassword />))
+      expect(t).toContain('Liga tu cuenta de Faro')
+      expect(t).toContain('Tu contraseña de Faro')
+      expect(t).toContain('Ligar mi cuenta')
+      expect(t).toContain('Seguir con la temporal en este PC')
+      expect(t).not.toContain('Contraseña nueva')
+      expect(CONFIRM_TEXT).toContain('Tu correo ya tiene cuenta de Faro')
+    } finally {
+      status.session = before
+    }
+    // Anyone else with a temporary one chooses a new one.
+    expect(text(renderToStaticMarkup(<NewPassword />))).toContain('Pon tu contraseña nueva')
   })
 
   it('with the temporary one at hand, the current one is not asked', () => {

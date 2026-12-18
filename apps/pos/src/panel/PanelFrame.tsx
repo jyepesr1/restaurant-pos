@@ -7,6 +7,7 @@ import { SidePanel } from '../ui/SidePanel'
 import { useTheme } from '../ui/theme'
 import type { Me, PanelRestaurant } from './api'
 import { type LiveState, useLiveState } from './live'
+import { PanelPasswordForm } from './PanelAccount'
 import { RestaurantChoice } from './PanelSignIn'
 
 // The frame of the owner's panel: the restaurant and who entered at the top, with dark mode and
@@ -43,6 +44,7 @@ export function PanelFrame({
   actions,
   onSignOut,
   onSwitchRestaurant,
+  onChangePassword,
   children,
 }: {
   me: Me
@@ -53,6 +55,8 @@ export function PanelFrame({
   onSignOut: () => void
   /** Opens another restaurant of the same Faro account (ADR-019). */
   onSwitchRestaurant?: (restaurant: PanelRestaurant) => Promise<void>
+  /** «Mi cuenta → Cambiar contraseña» (only signed in with a Faro account). */
+  onChangePassword?: (current: string, password: string) => Promise<void>
   children: ReactNode
 }) {
   const { dark, select } = useTheme()
@@ -69,6 +73,9 @@ export function PanelFrame({
 
   const [moreOpen, setMoreOpen] = useState(false)
   const [switching, setSwitching] = useState(false)
+  const [accountOpen, setAccountOpen] = useState(false)
+  // Whoever signed in with a username from before has no Faro account to change here.
+  const account = onChangePassword && me.account ? me.account : null
   const restaurants = me.account?.restaurants ?? []
   const canSwitch = onSwitchRestaurant !== undefined && restaurants.length > 1
   const sections = sectionsFor(me)
@@ -111,14 +118,29 @@ export function PanelFrame({
             </span>
           </span>
           {canSwitch && (
+            // On the phone «Restaurante» with its icon: «Cambiar» alone clashed with «Cambiar
+            // contraseña» (review 1.15, UX 13).
             <Button
               variant="ghost"
+              icon="dish"
               aria-haspopup="dialog"
+              aria-label="Cambiar de restaurante"
               onClick={() => setSwitching(true)}
               className="max-sm:px-2"
             >
-              <span className="max-sm:sr-only">Cambiar de restaurante</span>
-              <span className="sm:hidden">Cambiar</span>
+              <span className="max-sm:hidden">Cambiar de restaurante</span>
+              <span className="sm:hidden">Restaurante</span>
+            </Button>
+          )}
+          {account && (
+            <Button
+              variant="ghost"
+              icon="person"
+              aria-haspopup="dialog"
+              onClick={() => setAccountOpen(true)}
+              className="max-sm:px-2"
+            >
+              <span className="max-sm:sr-only">Mi cuenta</span>
             </Button>
           )}
           <nav aria-label="Secciones" className="hidden gap-1 md:flex">
@@ -191,6 +213,12 @@ export function PanelFrame({
               setSwitching(false)
             }}
           />
+        </SidePanel>
+      )}
+      {account && onChangePassword && (
+        <SidePanel opened={accountOpen} title="Mi cuenta" onClose={() => setAccountOpen(false)}>
+          <h2 className="mb-3 text-lg font-semibold">Cambiar contraseña</h2>
+          <PanelPasswordForm email={account.email} onSend={onChangePassword} />
         </SidePanel>
       )}
       <SidePanel opened={moreOpen} title="Más" onClose={() => setMoreOpen(false)}>

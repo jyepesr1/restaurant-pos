@@ -3,39 +3,80 @@ import { Button } from '../ui/Button'
 import { fieldClass } from '../ui/field'
 import { Icon } from '../ui/icons'
 import { Logo } from '../ui/Logo'
-import { newPasswordProblem, PASSWORD_HINT } from '../ui/password'
+import {
+  FORGOT_PASSWORD,
+  newPasswordProblem,
+  PASSWORD_HINT,
+  REPEAT_LABEL,
+  SHOW_PASSWORD,
+} from '../ui/password'
 import { useTheme } from '../ui/theme'
 import { type Me, type PanelApi, PanelError, type PanelRestaurant, waitInWords } from './api'
 import {
+  cleanSlug,
   preferredRestaurant,
   rememberChosen,
   rememberedRestaurant,
   rememberedRestaurantId,
+  rememberRestaurant,
 } from './restaurant'
 
 // «Entrar» to the owner's panel (docs/PANEL.md, ADR-019): the email and password of the Faro
 // account, the same at the register. No restaurant is typed: an account with several chooses one
 // after signing in (the last one is remembered on this phone). A temporary password is changed
 // right here. Only whoever has «Entrar desde fuera del local» gets in; the cloud says the same for
-// any failure, so nobody can find out which accounts exist.
+// any failure, so nobody can find out which accounts exist. During the transition, whoever still
+// has a username from before signs in with the restaurant and that username (a secondary option).
 
-/** Said after any failed attempt, the same for all: it reveals nothing. */
-export const PERMISSION_HINT =
-  '¿Olvidaste tu contraseña? Pídele a quien administra el personal una contraseña temporal. Para entrar aquí, tu rol necesita el permiso «Entrar desde fuera del local».'
+/**
+ * Said after a refused attempt (wrong email or password, or no permission), the same for all: it
+ * reveals nothing. Not after a failure of the connection: that one has its own message.
+ */
+export const PERMISSION_HINT = `${FORGOT_PASSWORD} Para entrar aquí, tu rol necesita el permiso «Entrar desde fuera del local».`
+
+/** The secondary option of the transition (review 1.15, Codex #6). */
+export const LEGACY_LINK = 'Entrar con restaurante y usuario (de antes)'
+export const ACCOUNT_LINK = 'Entrar con mi correo de Faro'
 
 type Step =
   | { step: 'credentials' }
+  | { step: 'legacy' }
   | { step: 'new-password' }
   | { step: 'choose'; me: Me; restaurants: PanelRestaurant[] }
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : 'Algo falló. Intenta de nuevo.')
+
+/** A failed attempt, as it is announced once (review 1.15, UX 8): with the wait, if there is one. */
+export interface Failure {
+  text: string
+  /** The cloud refused the email or the password (not the connection, not a wait). */
+  refused: boolean
+  rateLimited: boolean
+  waitMs: number
+}
+
+export function failureOf(e: unknown): Failure {
+  const panel = e instanceof PanelError ? e : null
+  return {
+    text: messageOf(e),
+    refused: panel?.kind === 'unauthorized',
+    rateLimited: panel?.kind === 'rate_limited',
+    waitMs: panel?.waitMs ?? 0,
+  }
+}
+
+/** What the alert says: the 429 already names the wait; a refusal with a wait adds it. */
+export function failureMessage(f: Failure): string {
+  if (f.rateLimited || f.waitMs <= 0) return f.text
+  return `${f.text}. ${waitInWords(f.waitMs)} y vuelve a intentar.`
+}
 
 export function PanelSignIn({
   api,
   notice,
   onSignedIn,
 }: {
-  api: Pick<PanelApi, 'signIn' | 'switchRestaurant'>
+  api: Pick<PanelApi, 'signIn' | 'switchRestaurant' | 'signInWithUsername'>
   /** Why the panel is here again (the session closed), if that was the case. */
   notice: string | null
   onSignedIn: (me: Me) => void
@@ -83,6 +124,7 @@ export function PanelSignIn({
           password={password}
           onEmail={setEmail}
           onPassword={setPassword}
+          onLegacy={() => setStep({ step: 'legacy' })}
           onSend={async () => {
             try {
               await signedIn(
@@ -99,6 +141,23 @@ export function PanelSignIn({
               }
               throw e
             }
+          }}
+        />
+      )}
+      {step.step === 'legacy' && (
+        <LegacyCredentials
+          notice={notice}
+          onAccount={() => setStep({ step: 'credentials' })}
+          onSend={async (restaurant, username, typed) => {
+            const slug = cleanSlug(restaurant)
+            const me = await api.signInWithUsername({ restaurant: slug, username, password: typed })
+            // What was typed is remembered if it still leads to this restaurant (its name, usually).
+            rememberRestaurant(
+              cleanSlug(restaurant.trim()) === me.restaurant.slug
+                ? restaurant.trim()
+                : me.restaurant.slug,
+            )
+            onSignedIn(me)
           }}
         />
       )}
@@ -203,12 +262,120 @@ function useCountdown(waitMs: number, attempt: number) {
   return remaining
 }
 
+/**
+ * The password with «Mostrar contraseña»: a fixed name, and `aria-pressed` says whether it shows
+ * (review 1.15, UX 7).
+ */
+export function PasswordInput({
+  id,
+  value,
+  onChange,
+  inputRef,
+}: {
+  id: string
+  value: string
+  onChange: (v: string) => void
+  inputRef?: Ref<HTMLInputElement>
+}) {
+  const [visible, setVisible] = useState(false)
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} className="font-semibold">
+        Contraseña
+      </label>
+      <div className="flex gap-2">
+        <input
+          id={id}
+          ref={inputRef}
+          className={fieldClass}
+          type={visible ? 'text' : 'password'}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          autoComplete="current-password"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="go"
+          maxLength={200}
+        />
+        <Button aria-pressed={visible} aria-controls={id} onClick={() => setVisible(!visible)}>
+          {SHOW_PASSWORD}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/** One attempt at a time, its failure announced once, and the wait the cloud asks. */
+function useAttempt(send: () => Promise<void>, onFailed: () => void) {
+  const [failure, setFailure] = useState<Failure | null>(null)
+  const [taken, setTaken] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const remaining = useCountdown(failure?.waitMs ?? 0, attempt)
+  const blocked = taken || remaining > 0
+  const run = async () => {
+    if (blocked) return
+    setTaken(true)
+    setFailure(null)
+    try {
+      await send()
+    } catch (e) {
+      setFailure(failureOf(e))
+      setAttempt((i) => i + 1)
+      setTaken(false)
+      onFailed()
+    }
+  }
+  return { failure, taken, attempt, remaining, blocked, run }
+}
+
+/** The alert (said once), the visual countdown and, after a refusal only, the hint. */
+function Outcome({
+  attempt,
+  message,
+  remaining,
+  hint,
+}: {
+  attempt: number
+  message: string
+  remaining: number
+  hint: boolean
+}) {
+  return (
+    <div className="flex flex-col gap-1 text-center">
+      <p key={attempt} className="min-h-6 text-alert-text" role="alert">
+        {message}
+      </p>
+      {remaining > 0 && (
+        <p className="figures text-muted" aria-hidden="true">
+          {waitInWords(remaining)}
+        </p>
+      )}
+      {hint && <p className="text-sm text-muted">{PERMISSION_HINT}</p>}
+    </div>
+  )
+}
+
+function Notice({ notice }: { notice: string | null }) {
+  if (!notice) return null
+  return (
+    <p
+      role="status"
+      className="flex items-center gap-2 rounded-xl bg-progress-soft p-3 text-progress-text"
+    >
+      <Icon name="clock" className="shrink-0" />
+      {notice}
+    </p>
+  )
+}
+
 function Credentials({
   notice,
   email,
   password,
   onEmail,
   onPassword,
+  onLegacy,
   onSend,
 }: {
   notice: string | null
@@ -216,64 +383,37 @@ function Credentials({
   password: string
   onEmail: (v: string) => void
   onPassword: (v: string) => void
+  onLegacy: () => void
   onSend: () => Promise<void>
 }) {
-  const [visible, setVisible] = useState(false)
-  const [error, setError] = useState<{ text: string; rateLimited: boolean } | null>(null)
   const [missing, setMissing] = useState<string | null>(null)
-  const [taken, setTaken] = useState(false)
-  const [attempt, setAttempt] = useState(0)
-  const [waitMs, setWaitMs] = useState(0)
-  const remaining = useCountdown(waitMs, attempt)
   const passwordField = useRef<HTMLInputElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
+  // The password stays (it can be shown to check it); the field is ready to fix it.
+  const a = useAttempt(onSend, () => passwordField.current?.focus())
 
   // Back here because the session closed: focus goes to the title, and the notice is read next.
   useEffect(() => {
     if (notice) title.current?.focus()
   }, [notice])
 
-  const blocked = taken || remaining > 0
-  const send = async (e: FormEvent) => {
+  const send = (e: FormEvent) => {
     e.preventDefault()
-    if (blocked) return
+    if (a.blocked) return
     const lacking = !email.trim() ? 'Escribe tu correo' : !password ? 'Escribe tu contraseña' : null
     setMissing(lacking)
     if (lacking) return
-    setTaken(true)
-    setError(null)
-    try {
-      await onSend()
-    } catch (e) {
-      setError({
-        text: messageOf(e),
-        rateLimited: e instanceof PanelError && e.kind === 'rate_limited',
-      })
-      setWaitMs(e instanceof PanelError ? e.waitMs : 0)
-      setAttempt((i) => i + 1)
-      setTaken(false)
-      // The password stays (it can be shown to check it); the field is ready to fix it.
-      passwordField.current?.focus()
-    }
+    void a.run()
   }
 
-  const message = taken
+  const message = a.taken
     ? 'Comprobando…'
-    : (missing ??
-      (error ? (remaining > 0 && error.rateLimited ? 'Demasiados intentos.' : error.text) : ''))
+    : (missing ?? (a.failure ? failureMessage(a.failure) : ''))
 
   return (
     <Card title="Tu restaurante desde cualquier lugar" titleRef={title}>
       <p className="-mt-3 text-muted">Entra con el correo y la contraseña de tu cuenta de Faro.</p>
-      {notice && (
-        <p
-          role="status"
-          className="flex items-center gap-2 rounded-xl bg-progress-soft p-3 text-progress-text"
-        >
-          <Icon name="clock" className="shrink-0" />
-          {notice}
-        </p>
-      )}
+      <Notice notice={notice} />
       <form onSubmit={send} noValidate className="flex flex-col gap-4">
         <label className="flex flex-col gap-1">
           <span className="font-semibold">Correo</span>
@@ -290,50 +430,133 @@ function Credentials({
             maxLength={254}
           />
         </label>
-        <div className="flex flex-col gap-1">
-          <label htmlFor="panel-password" className="font-semibold">
-            Contraseña
-          </label>
-          <div className="flex gap-2">
-            <input
-              id="panel-password"
-              ref={passwordField}
-              className={fieldClass}
-              type={visible ? 'text' : 'password'}
-              value={password}
-              onChange={(e) => onPassword(e.target.value)}
-              autoComplete="current-password"
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              enterKeyHint="go"
-              maxLength={200}
-            />
-            <Button
-              aria-pressed={visible}
-              aria-controls="panel-password"
-              onClick={() => setVisible(!visible)}
-            >
-              {visible ? 'Ocultar' : 'Mostrar'}
-            </Button>
-          </div>
-        </div>
-        {/* Only the message change is announced, not every second of the countdown. */}
-        <div className="flex flex-col gap-1 text-center">
-          <p key={attempt} className="min-h-6 text-alert-text" role="alert">
-            {message}
-          </p>
-          {remaining > 0 && (
-            <p className="figures text-muted" aria-hidden="true">
-              {waitInWords(remaining)}
-            </p>
-          )}
-          {error && !taken && <p className="text-sm text-muted">{PERMISSION_HINT}</p>}
-        </div>
-        <Button type="submit" variant="main" large disabled={blocked}>
-          {taken ? 'Entrando…' : 'Entrar'}
+        <PasswordInput
+          id="panel-password"
+          value={password}
+          onChange={onPassword}
+          inputRef={passwordField}
+        />
+        <Outcome
+          attempt={a.attempt}
+          message={message}
+          remaining={a.remaining}
+          hint={!a.taken && a.failure?.refused === true}
+        />
+        <Button type="submit" variant="main" large disabled={a.blocked}>
+          {a.taken ? 'Entrando…' : 'Entrar'}
         </Button>
       </form>
+      <Button variant="ghost" onClick={onLegacy}>
+        {LEGACY_LINK}
+      </Button>
+    </Card>
+  )
+}
+
+/**
+ * The sign-in of before (docs/PANEL.md): restaurant, username and password, while someone of the
+ * restaurant still has no Faro account. The restaurant is typed by its name: it becomes the slug.
+ */
+export function LegacyCredentials({
+  notice,
+  onAccount,
+  onSend,
+}: {
+  notice: string | null
+  onAccount: () => void
+  onSend: (restaurant: string, username: string, password: string) => Promise<void>
+}) {
+  const [restaurant, setRestaurant] = useState(rememberedRestaurant)
+  const [user, setUser] = useState('')
+  const [password, setPassword] = useState('')
+  const [missing, setMissing] = useState<string | null>(null)
+  const passwordField = useRef<HTMLInputElement>(null)
+  const title = useRef<HTMLHeadingElement>(null)
+  const a = useAttempt(
+    () => onSend(restaurant, user.trim(), password),
+    () => passwordField.current?.focus(),
+  )
+  useEffect(() => {
+    title.current?.focus()
+  }, [])
+
+  const send = (e: FormEvent) => {
+    e.preventDefault()
+    if (a.blocked) return
+    const lacking = !cleanSlug(restaurant)
+      ? 'Escribe el nombre del restaurante'
+      : !user.trim()
+        ? 'Escribe tu usuario'
+        : !password
+          ? 'Escribe tu contraseña'
+          : null
+    setMissing(lacking)
+    if (lacking) return
+    void a.run()
+  }
+  const message = a.taken
+    ? 'Comprobando…'
+    : (missing ?? (a.failure ? failureMessage(a.failure) : ''))
+
+  return (
+    <Card title="Entrar con tu usuario de antes" titleRef={title}>
+      <p className="-mt-3 text-muted">
+        Mientras alguien de tu restaurante no tenga correo, puedes entrar con el restaurante, el
+        usuario y la contraseña de antes.
+      </p>
+      <Notice notice={notice} />
+      <form onSubmit={send} noValidate className="flex flex-col gap-4">
+        <div className="flex flex-col gap-1">
+          <label className="flex flex-col gap-1">
+            <span className="font-semibold">Restaurante</span>
+            <input
+              className={fieldClass}
+              value={restaurant}
+              onChange={(e) => setRestaurant(e.target.value)}
+              placeholder="Ej.: La Spritzzería"
+              autoComplete="organization"
+              autoCorrect="off"
+              spellCheck={false}
+              maxLength={60}
+              aria-describedby="panel-restaurant-help"
+            />
+          </label>
+          <p id="panel-restaurant-help" className="text-sm text-muted">
+            El nombre de tu restaurante, como lo ves en la caja.
+          </p>
+        </div>
+        <label className="flex flex-col gap-1">
+          <span className="font-semibold">Usuario</span>
+          <input
+            className={fieldClass}
+            value={user}
+            onChange={(e) => setUser(e.target.value)}
+            autoComplete="username"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            maxLength={40}
+          />
+        </label>
+        <PasswordInput
+          id="panel-legacy-password"
+          value={password}
+          onChange={setPassword}
+          inputRef={passwordField}
+        />
+        <Outcome
+          attempt={a.attempt}
+          message={message}
+          remaining={a.remaining}
+          hint={!a.taken && a.failure?.refused === true}
+        />
+        <Button type="submit" variant="main" large disabled={a.blocked}>
+          {a.taken ? 'Entrando…' : 'Entrar'}
+        </Button>
+      </form>
+      <Button variant="ghost" onClick={onAccount}>
+        {ACCOUNT_LINK}
+      </Button>
     </Card>
   )
 }
@@ -400,7 +623,7 @@ export function NewPassword({
           />
         </label>
         <label className="flex flex-col gap-1">
-          <span className="font-semibold">Repítela</span>
+          <span className="font-semibold">{REPEAT_LABEL}</span>
           <input
             className={fieldClass}
             type="password"

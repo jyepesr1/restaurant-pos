@@ -21,6 +21,7 @@ import { PanelRegister } from './PanelRegister'
 import { CsvButton, PanelReports, useCloudReports } from './PanelReports'
 import { PanelSignIn } from './PanelSignIn'
 import { rememberChosen } from './restaurant'
+import { createTabs, sameIdentity } from './tabs'
 
 // The owner's panel in the cloud (task 1.11c-1, ADR-017). It opens by asking who is signed in
 // (the cookie may still be valid); without a session, «Entrar». A 401 later takes it back there
@@ -32,21 +33,56 @@ type Session =
   | { state: 'signed-out'; notice: string | null }
   | { state: 'signed-in'; me: Me }
 
+/** The other tabs of this browser (they share the cookie): one per page. */
+let defaultTabs: ReturnType<typeof createTabs> | null = null
+const browserTabs = () => {
+  defaultTabs ??= createTabs()
+  return defaultTabs
+}
+
 /** Whether the person can see the dashboard and the reports. */
 export const canViewReports = (me: Me) => me.user.permissions.includes('view_reports')
 
 export function PanelApp({
   api: given,
   live = given === undefined,
+  tabs = browserTabs(),
 }: {
   api?: PanelApi
   /** Opens the live WebSocket (task 1.11c-2); off by default with a given (test) client. */
   live?: boolean
+  /** The other open tabs of the panel (review 1.15, Codex #10). */
+  tabs?: Pick<ReturnType<typeof createTabs>, 'announce' | 'listen'>
 }) {
   const [session, setSession] = useState<Session>({ state: 'checking' })
   const api = useMemo(
     () => given ?? panelApi({ onUnauthorized: () => setSession(signedOut(SESSION_CLOSED)) }),
     [given],
+  )
+  const shown = useRef<Session>(session)
+  shown.current = session
+
+  /**
+   * Another tab changed the shared session (another restaurant, signing in or out, a new
+   * password), or the live check answered: who this tab is now, before showing anything else.
+   */
+  const revalidate = useMemo(
+    () => (fresh: Me) => {
+      const now = shown.current
+      if (now.state === 'signed-in' && sameIdentity(now.me, fresh)) return
+      setSession({ state: 'signed-in', me: fresh })
+    },
+    [],
+  )
+  useEffect(
+    () =>
+      tabs.listen(() => {
+        api.me().then(revalidate, (e) => {
+          if (e instanceof PanelError && e.kind === 'unauthorized')
+            setSession((s) => (s.state === 'signed-in' ? signedOut(SESSION_CLOSED) : s))
+        })
+      }),
+    [api, tabs, revalidate],
   )
 
   // Bumped by «Reintentar»: asks again who is signed in.
@@ -82,6 +118,7 @@ export function PanelApp({
         notice={session.notice}
         onSignedIn={(me) => {
           setSession({ state: 'signed-in', me })
+          tabs.announce()
           navigate('/')
         }}
       />
@@ -92,14 +129,24 @@ export function PanelApp({
       me={session.me}
       onSignOut={() => {
         // The session is forgotten here even if the cloud does not answer: the cookie expires.
-        void api.signOut().catch(() => {})
+        void api
+          .signOut()
+          .catch(() => {})
+          .finally(() => tabs.announce())
         setSession(signedOut(null))
       }}
       onSwitchRestaurant={async (r) => {
         const me = await api.switchRestaurant(r.id)
         rememberChosen(r)
         setSession({ state: 'signed-in', me })
+        tabs.announce()
         navigate('/')
+      }}
+      onChangePassword={async (current, password) => {
+        // The cloud ends every other session of the account and gives this one a new one.
+        const me = await api.changePassword(current, password)
+        setSession({ state: 'signed-in', me })
+        tabs.announce()
       }}
     />
   )
@@ -108,6 +155,7 @@ export function PanelApp({
     <Live
       key={session.me.restaurant.id}
       api={api}
+      onMe={revalidate}
       onSignedOut={() => setSession(signedOut(SESSION_CLOSED))}
     >
       {signedIn}
@@ -123,19 +171,26 @@ export function PanelApp({
  */
 function Live({
   api,
+  onMe,
   onSignedOut,
   children,
 }: {
   api: PanelApi
+  /** Who the session is now, as the live check found it: another restaurant replaces this one. */
+  onMe: (me: Me) => void
   onSignedOut: () => void
   children: ReactNode
 }) {
-  const current = useRef({ api, onSignedOut })
-  current.current = { api, onSignedOut }
+  const current = useRef({ api, onMe, onSignedOut })
+  current.current = { api, onMe, onSignedOut }
   const [connection] = useState(() =>
     createLive({
       url: liveUrl(),
-      checkSession: () => current.current.api.me(),
+      checkSession: () =>
+        current.current.api.me().then((me) => {
+          current.current.onMe(me)
+          return me
+        }),
       onSignedOut: () => current.current.onSignedOut(),
     }),
   )
@@ -178,11 +233,13 @@ function SignedIn({
   me,
   onSignOut,
   onSwitchRestaurant,
+  onChangePassword,
 }: {
   api: PanelApi
   me: Me
   onSignOut: () => void
   onSwitchRestaurant: (restaurant: PanelRestaurant) => Promise<void>
+  onChangePassword: (current: string, password: string) => Promise<void>
 }) {
   const { route } = useRoute()
   // The restaurant's brand, as the register shows it: an unknown one is Faro's. It is remembered
@@ -204,6 +261,7 @@ function SignedIn({
       title={title}
       onSignOut={onSignOut}
       onSwitchRestaurant={onSwitchRestaurant}
+      onChangePassword={onChangePassword}
     >
       {children}
     </PanelFrame>
@@ -239,6 +297,7 @@ function SignedIn({
           me={me}
           onSignOut={onSignOut}
           onSwitchRestaurant={onSwitchRestaurant}
+          onChangePassword={onChangePassword}
         />
       ) : (
         frame('Reportes', <NoPermission />)
@@ -260,11 +319,13 @@ function ReportsSection({
   me,
   onSignOut,
   onSwitchRestaurant,
+  onChangePassword,
 }: {
   api: PanelApi
   me: Me
   onSignOut: () => void
   onSwitchRestaurant: (restaurant: PanelRestaurant) => Promise<void>
+  onChangePassword: (current: string, password: string) => Promise<void>
 }) {
   const state = useCloudReports(api)
   const rules = rulesOf(me)
@@ -275,6 +336,7 @@ function ReportsSection({
       title="Reportes"
       onSignOut={onSignOut}
       onSwitchRestaurant={onSwitchRestaurant}
+      onChangePassword={onChangePassword}
       actions={<CsvButton state={state} rules={rules} restaurant={me.restaurant.name} />}
     >
       <PanelReports state={state} rules={rules} />

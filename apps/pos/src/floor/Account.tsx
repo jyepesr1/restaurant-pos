@@ -2,7 +2,7 @@ import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
 import { fieldClass } from '../ui/field'
 import { Logo } from '../ui/Logo'
-import { newPasswordProblem, PASSWORD_HINT } from '../ui/password'
+import { newPasswordProblem, PASSWORD_HINT, REPEAT_LABEL } from '../ui/password'
 import { ApiError } from './api'
 import { floor, useFloor } from './context'
 import type { Snapshot } from './engine'
@@ -11,7 +11,9 @@ import { FloorFrame } from './FloorFrame'
 // My account (ADR-019): one's own password is the Faro account's, the same at the register, in the
 // panel and when installing a register PC. The cloud is its source, so changing it needs internet;
 // the hub says why not when there is none. Whoever signs in with a temporary password puts their
-// own first («Pon tu contraseña nueva»); without internet they can go on and change it later.
+// own first («Pon tu contraseña nueva»): with internet the hub allows nothing else until then;
+// without it they can go on and are asked again when it comes back. Whoever's email already had a
+// Faro account links it with that password («Ligar mi cuenta») or goes on with the temporary one.
 
 const messageOf = (e: unknown) =>
   e instanceof Error ? e.message : 'No se pudo cambiar la contraseña. Intenta de nuevo.'
@@ -78,7 +80,10 @@ export function PasswordForm({
       }
       setProblem(messageOf(x))
       // A wrong current password is typed again; the new one stays.
-      if (x instanceof ApiError && x.code === 'invalid_credentials') {
+      if (
+        x instanceof ApiError &&
+        (x.code === 'invalid_credentials' || x.code === 'needs_confirmation')
+      ) {
         setCurrent('')
         first.current?.focus()
       }
@@ -118,7 +123,7 @@ export function PasswordForm({
         />
       </label>
       <label className="flex flex-col gap-1">
-        <span className="font-semibold">Repítela</span>
+        <span className="font-semibold">{REPEAT_LABEL}</span>
         <input
           className={fieldClass}
           type="password"
@@ -144,6 +149,12 @@ export function PasswordForm({
  * else. Without internet the temporary one keeps working and it is asked again later (ADR-019).
  */
 export function NewPassword() {
+  const { session } = useFloor()
+  if (session?.needsConfirmation) return <ConfirmAccount />
+  return <ChooseNewPassword />
+}
+
+function ChooseNewPassword() {
   const { session, catalog } = useFloor()
   const [offline, setOffline] = useState<string | null>(null)
   const [taken, setTaken] = useState(false)
@@ -211,6 +222,7 @@ export function Account() {
   const [offline, setOffline] = useState<string | null>(null)
   const why = whyNotNow(status)
   const notice = offline ?? why
+  // Without the register PC or its internet there is nothing to try (review 1.15, UX 14).
   return (
     <FloorFrame title="Mi cuenta" back="/">
       <div className="mx-auto flex w-full max-w-md flex-col gap-4 p-4">
@@ -222,6 +234,7 @@ export function Account() {
           </p>
         </section>
         <h2 className="text-xl font-semibold">Cambiar contraseña</h2>
+        <p className="text-sm text-muted">{SHARED_EMAIL}</p>
         {notice && (
           <p role="status" className="rounded-xl bg-progress-soft p-3 text-progress-text">
             {notice}
@@ -238,7 +251,7 @@ export function Account() {
           <PasswordForm
             askCurrent
             action="Cambiar contraseña"
-            blocked={status.simulatingOffline || status.connection !== 'connected'}
+            blocked={why !== null}
             onSend={async (password, current) => {
               await floor.changePassword(password, current)
               setOffline(null)
@@ -249,5 +262,102 @@ export function Account() {
         )}
       </div>
     </FloorFrame>
+  )
+}
+
+/** With a shared register email, changing it changes it for everyone (review 1.15, UX 12). */
+export const SHARED_EMAIL =
+  'Si este correo lo usan varias personas, como el correo de la caja, la contraseña nueva cambia para todas: avísales.'
+
+/** «Tu correo ya tiene cuenta de Faro»: link it with its password, or go on with the temporary one. */
+export const CONFIRM_TEXT =
+  'Tu correo ya tiene cuenta de Faro. Escribe la contraseña que usas en Faro para ligarla: desde entonces es la que sirve aquí. Si no la tienes a mano, sigue con la contraseña temporal en este PC.'
+
+/**
+ * Whoever's email already had a Faro account came in with the temporary password of this PC
+ * (ADR-019): only their Faro password links it. Meanwhile they can go on with the temporary one.
+ */
+export function ConfirmAccount() {
+  const { session, catalog } = useFloor()
+  const [password, setPassword] = useState('')
+  const [problem, setProblem] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const [taken, setTaken] = useState(false)
+  const title = useRef<HTMLHeadingElement>(null)
+  const field = useRef<HTMLInputElement>(null)
+  const message = useId()
+  useEffect(() => {
+    document.title = `Liga tu cuenta de Faro · ${catalog?.restaurant.name ?? 'Faro'}`
+    title.current?.focus()
+  }, [catalog?.restaurant.name])
+  const send = async (e: FormEvent) => {
+    e.preventDefault()
+    if (taken) return
+    setAttempt((n) => n + 1)
+    if (!password) return setProblem('Escribe la contraseña que usas en Faro.')
+    setProblem(null)
+    setTaken(true)
+    try {
+      await floor.confirmAccount(password)
+    } catch (x) {
+      setTaken(false)
+      setProblem(messageOf(x))
+      setPassword('')
+      field.current?.focus()
+    }
+  }
+  const later = async () => {
+    setTaken(true)
+    await floor.postponePasswordChange().catch(() => setTaken(false))
+  }
+  return (
+    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-6 p-4">
+      <Logo name={catalog?.restaurant.name} brand={catalog?.restaurant.brand} />
+      <section
+        aria-labelledby="title-confirm-account"
+        className="flex flex-col gap-4 rounded-3xl border border-divider bg-surface p-5 shadow-float sm:p-8"
+      >
+        <h1
+          id="title-confirm-account"
+          ref={title}
+          tabIndex={-1}
+          className="font-heading text-2xl font-bold tracking-tight outline-none"
+        >
+          Liga tu cuenta de Faro
+        </h1>
+        <p className="text-muted">
+          {session?.user.name ? `${session.user.name}: ${CONFIRM_TEXT}` : CONFIRM_TEXT}
+        </p>
+        <form className="flex flex-col gap-4" onSubmit={send} noValidate>
+          <label className="flex flex-col gap-1">
+            <span className="font-semibold">Tu contraseña de Faro</span>
+            <input
+              ref={field}
+              className={fieldClass}
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+              aria-describedby={message}
+              aria-invalid={problem !== null || undefined}
+              enterKeyHint="go"
+              maxLength={200}
+            />
+          </label>
+          <p id={message} key={attempt} className="min-h-6 text-alert-text" role="alert">
+            {taken ? '' : (problem ?? '')}
+          </p>
+          <Button type="submit" variant="main" large disabled={taken}>
+            {taken ? 'Ligando…' : 'Ligar mi cuenta'}
+          </Button>
+        </form>
+        <Button disabled={taken} onClick={() => void later()}>
+          Seguir con la temporal en este PC
+        </Button>
+        <Button variant="ghost" icon="exit" onClick={() => void floor.exit()}>
+          Salir
+        </Button>
+      </section>
+    </main>
   )
 }

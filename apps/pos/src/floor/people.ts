@@ -181,13 +181,34 @@ export function staffMemberData(
   }
 }
 
-/** How a person's Faro account stands, in words (ADR-019); null for whoever signs in with a PIN. */
+/**
+ * How a person's Faro account stands (ADR-019), in one of three visible labels (review 1.15, UX
+ * 4): «Lista», «Debe cambiar su contraseña» and «Sin internet: vale solo en esta caja»; the why
+ * goes in `detail`, behind «Ver por qué». Null for whoever signs in with a PIN.
+ */
 export interface AccountState {
   label: string
   detail: string
   tone: Tone
   icon: IconName
 }
+
+export const ACCOUNT_READY = 'Lista'
+export const ACCOUNT_MUST_CHANGE = 'Debe cambiar su contraseña'
+export const ACCOUNT_ONLY_HERE = 'Sin internet: vale solo en esta caja'
+
+const mustChange = (detail: string): AccountState => ({
+  label: ACCOUNT_MUST_CHANGE,
+  detail,
+  tone: 'progress',
+  icon: 'key',
+})
+const onlyHere = (detail: string): AccountState => ({
+  label: ACCOUNT_ONLY_HERE,
+  detail,
+  tone: 'neutral',
+  icon: 'cloudOff',
+})
 
 export function accountState(p: StaffMember): AccountState | null {
   if (p.email === null)
@@ -200,54 +221,34 @@ export function accountState(p: StaffMember): AccountState | null {
           icon: 'warning',
         }
   if (p.onlyThisPc)
-    return {
-      label: 'Temporal solo en este PC',
-      detail:
-        'Le diste una contraseña temporal sin internet: sirve solo en este PC de caja. Cuando vuelva la conexión vale su contraseña de Faro.',
-      tone: 'progress',
-      icon: 'key',
-    }
+    return onlyHere(
+      'Le diste una contraseña temporal sin internet: sirve solo en esta caja. Cuando vuelva la conexión vale su contraseña de Faro.',
+    )
   switch (p.account) {
     case 'pending':
-      return {
-        label: 'Cuenta por crear',
-        detail:
-          'Su cuenta de Faro se crea cuando la caja tenga internet. Mientras tanto entra en esta caja con la contraseña temporal.',
-        tone: 'progress',
-        icon: 'cloudOff',
-      }
+      return onlyHere(
+        'Su cuenta de Faro se crea cuando la caja tenga internet. Mientras tanto entra en esta caja con la contraseña temporal.',
+      )
     case 'needs_confirmation':
-      return {
-        label: 'Por confirmar',
-        detail:
-          'Ese correo ya tiene cuenta en Faro. Queda ligada cuando entre una vez en esta caja con su contraseña de Faro de siempre.',
-        tone: 'progress',
-        icon: 'clock',
-      }
+      return mustChange(
+        'Ese correo ya tiene cuenta en Faro. Mientras tanto entra en esta caja con la contraseña temporal; para usar su cuenta en todas partes debe entrar una vez aquí con su contraseña de Faro.',
+      )
     case 'linked':
       return p.mustChangePassword
-        ? {
-            label: 'Con contraseña temporal',
-            detail:
-              'Su cuenta de Faro está lista. Al entrar con la contraseña temporal pone una suya.',
-            tone: 'progress',
-            icon: 'key',
-          }
+        ? mustChange(
+            'Tiene una contraseña temporal. Al entrar con ella escoge una suya, que sirve en la caja y en el panel.',
+          )
         : {
-            label: 'Cuenta ligada',
+            label: ACCOUNT_READY,
             detail:
               'Entra con su cuenta de Faro: el mismo correo y la misma contraseña en la caja y en el panel.',
             tone: 'free',
             icon: 'check',
           }
     default:
-      return {
-        label: 'Solo en esta caja',
-        detail:
-          'Este PC de caja no está conectado a la nube: su contraseña vale solo aquí hasta que se conecte.',
-        tone: 'neutral',
-        icon: 'local',
-      }
+      return onlyHere(
+        'Esta caja no está conectada a la nube: su contraseña vale solo aquí hasta que se conecte.',
+      )
   }
 }
 
