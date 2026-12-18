@@ -216,6 +216,12 @@ describe('connecting the register PC to the cloud', () => {
       message: expect.stringContaining('el código que escribiste antes'),
     })
     expect(readLink(h.dir)?.hubId).toBe(id)
+    // Another code with no answer at all: the first id stays too.
+    const another = await h.newCode()
+    h.net.state.up = false
+    expect(await h.connection.register(another)).toMatchObject({ ok: false, code: 'offline' })
+    h.net.state.up = true
+    expect(readLink(h.dir)?.hubId).toBe(id)
     expect(await h.connection.register(first)).toEqual({ ok: true })
     expect(readLink(h.dir)?.hubId).toBe(id)
   })

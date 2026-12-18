@@ -519,17 +519,18 @@ export function panelApi({
         : '/v1/panel/reports'
       const started = Date.now()
       for (let round = 0; round < MAX_PREPARING_ROUNDS; round++) {
+        const left = MAX_PREPARING_MS - (Date.now() - started)
+        if (left <= 0) break
         const answer = await call<PeriodReport | { preparing: { ready: number; total: number } }>(
           'GET',
           path,
-          { waitMs: REPORT_WAIT_MS },
+          { waitMs: Math.min(REPORT_WAIT_MS, left) },
         )
         if (!('preparing' in answer)) return answer
         onProgress?.(answer.preparing)
         await new Promise((done) => setTimeout(done, PREPARING_GAP_MS))
         // The person asked for another period: this one stops here (its days stay saved).
         if (stale?.()) throw new PanelError('server', TAKING_LONG)
-        if (Date.now() - started > MAX_PREPARING_MS) break
       }
       throw new PanelError('server', TAKING_LONG)
     },

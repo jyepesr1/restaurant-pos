@@ -103,7 +103,9 @@ export async function reportRoutes(app: FastifyInstance, o: PrintingOptions) {
       // PC has just pieces (the history of the orders it downloaded open), not those days.
       const start = earlier !== null && since !== null ? since : from
       const data = reportData(store, start, until)
-      result = report({ ...data, from, until, config })
+      // Computed from `start` (the payments before it are only there to resolve their voids);
+      // the dates asked for go on the finished report.
+      result = { ...report({ ...data, config }), from, until }
       closings = data.registerClosings.map(closingJson)
     }
     const users = userNames(options, [

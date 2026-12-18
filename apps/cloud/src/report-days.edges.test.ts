@@ -245,8 +245,10 @@ describe('late, repeated and rejected events', () => {
   })
 })
 
-describe('two hubs of the location uploading at once', () => {
-  it('overlapping days in opposite order: no deadlock, every event counts', async () => {
+// PGlite has one connection: these batches go one after the other, so this checks the versions of
+// overlapping days, not the order of the locks (that needs two real Postgres connections).
+describe('two hubs of the location uploading overlapping days', () => {
+  it('overlapping days in opposite order: every event counts and each batch raises each day', async () => {
     const second = await secondActiveHub(m, hub)
     const shift = newId()
     const a: OrderEvent[] = []

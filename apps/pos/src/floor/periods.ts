@@ -227,12 +227,7 @@ function detailSections(
         ['Anulaciones y descuentos', 'Cuántos', 'Unidades', 'Pesos'],
         ['Anulaciones', totals.voids.count, totals.voids.units, totals.voids.value],
         ['Pedidos cancelados', totals.cancellations.count, '', totals.cancellations.value],
-        [
-          'Descuentos y cortesías',
-          Math.max(0, totals.discounts.count),
-          '',
-          totals.discounts.amount,
-        ],
+        ['Descuentos y cortesías', totals.discounts.count, '', totals.discounts.amount],
         [DETAIL_NOTE],
       ],
     ]

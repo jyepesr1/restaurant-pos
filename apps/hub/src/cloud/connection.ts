@@ -393,18 +393,23 @@ export class CloudConnection {
       if (r.status === 409 && conflict(r) !== 'location_has_hub') {
         const earlier = (this.link as CloudLink).hubId
         this.setLink(newId())
-        r = await this.ask(rawCode, location)
-        // The location's register PC is that earlier attempt (its answer was lost): this PC keeps
-        // that id, so typing the earlier code again connects it (the cloud gives it a credential).
-        if (r.status === 409 && conflict(r) === 'location_has_hub') {
+        try {
+          r = await this.ask(rawCode, location)
+        } catch (e) {
+          // No answer: the earlier attempt may still be the one that counts.
           this.setLink(earlier)
+          throw e
+        }
+        // Unless this code connected it, this PC keeps the earlier id: if that attempt is the
+        // location's register PC (its answer was lost), typing the earlier code again connects it.
+        if (r.status !== 201) this.setLink(earlier)
+        if (r.status === 409 && conflict(r) === 'location_has_hub')
           return {
             ok: false,
             code: 'location_has_hub',
             message:
-              'Este PC ya quedó conectado con el código que escribiste antes. Escribe ese mismo código otra vez.',
+              'Puede que este PC ya haya quedado conectado con el código que escribiste antes: escribe ese mismo código otra vez. Si no sirve, la sede tiene otro PC de caja conectado: para cambiar de PC, instala este con la cuenta de Faro.',
           }
-        }
       }
       if (r.status === 201) {
         const data = r.data as { credential?: unknown; restaurant_id?: unknown } | null

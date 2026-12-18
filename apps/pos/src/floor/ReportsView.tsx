@@ -537,14 +537,14 @@ export function ReportContent({
         </Card>
 
         <Card title="Descuentos y cortesías">
-          {totals && totals.discounts.count <= 0 && totals.discounts.amount === 0 ? (
+          {totals && totals.discounts.count === 0 ? (
             <EmptyState>Sin descuentos en este período.</EmptyState>
           ) : totals ? (
             <>
               <Rows>
                 <Row
                   name={plural(
-                    Math.max(0, totals.discounts.count),
+                    totals.discounts.count,
                     'descuento o cortesía',
                     'descuentos y cortesías',
                   )}

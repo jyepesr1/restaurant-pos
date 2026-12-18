@@ -134,7 +134,7 @@ El panel calcula al pedir un reporte los días que falten (como mucho 62 días o
 
 ### El detalle, hasta 31 días
 
-En un período de **más de 31 días** el panel no lista una por una las anulaciones, cancelaciones y descuentos: muestra **cuántos y cuánto** (`detail_totals`: anulaciones con sus unidades y su valor, pedidos cancelados y su valor, descuentos y cortesías que quedaron (uno quitado al reabrir resta) y su monto), con la nota «Para ver cada anulación y cada descuento, elige un período de hasta 31 días». Los totales son la suma de las mismas listas, así que cuadran con las de cualquier mes que se abra. Todo lo demás (ventas, medios, meseros, productos, cierres de caja) sale completo en cualquier período.
+En un período de **más de 31 días** el panel no lista una por una las anulaciones, cancelaciones y descuentos: muestra **cuántos y cuánto** (`detail_totals`: anulaciones con sus unidades y su valor, pedidos cancelados y su valor, descuentos y cortesías y su monto, contados como en la lista: uno quitado al reabrir es un renglón más, con el monto negativo), con la nota «Para ver cada anulación y cada descuento, elige un período de hasta 31 días». Los totales son la suma de las mismas listas, así que cuadran con las de cualquier mes que se abra. Todo lo demás (ventas, medios, meseros, productos, cierres de caja) sale completo en cualquier período.
 
 ### En un PC de caja instalado desde la nube
 

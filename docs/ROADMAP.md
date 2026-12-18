@@ -128,8 +128,8 @@ Revisado por Codex, `auditor-dinero`, `qa-pruebas` (unas 110 pruebas nuevas de b
 - la consulta a la nube podía pasar los 8 s que la caja espera al hub;
 - tras perder la respuesta del registro, escribir otro código dejaba el PC sin poder conectarse;
 - se ofrecía reimprimir cierres que el PC no tiene;
+- tras perder la respuesta del registro, un segundo intento fallido ya no borra el primer id;
 - el panel seguía preguntando al salir de Reportes;
-- descuentos quitados al reabrir contaban como uno más;
 - textos, colores y anuncios de lector de pantalla.
 
 **Queda pendiente:**
@@ -144,7 +144,7 @@ Revisado por Codex, `auditor-dinero`, `qa-pruebas` (unas 110 pruebas nuevas de b
 - **Las fotos de los productos** van con la 1.11b.
 - **Para validar con el dueño:**
   - un solo PC de caja activo por sede: para cambiar de PC se instala el nuevo con la cuenta de Faro;
-  - con más de 31 días, el detalle sale en totales;
+  - con más de 31 días, el detalle sale en totales; un descuento quitado al reabrir cuenta como un renglón más (con monto negativo), igual que en la lista;
   - si la caja no alcanza la nube, muestra solo lo suyo con un aviso.
 
 **Cómo probarlo** (después de publicar):
