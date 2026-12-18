@@ -21,6 +21,7 @@ import { PanelRegister } from './PanelRegister'
 import { CsvButton, PanelReports, useCloudReports } from './PanelReports'
 import { PanelSignIn } from './PanelSignIn'
 import { rememberChosen } from './restaurant'
+import { checkMe, type SessionChecks, sessionChecks } from './session-checks'
 import { createTabs, sameIdentity } from './tabs'
 
 // The owner's panel in the cloud (task 1.11c-1, ADR-017). It opens by asking who is signed in
@@ -61,6 +62,16 @@ export function PanelApp({
   )
   const shown = useRef<Session>(session)
   shown.current = session
+  // Bumped by «Reintentar»: asks again who is signed in.
+  const [check, setCheck] = useState(0)
+  // Every `api.me()` and every change made here share it: only the newest one decides who the tab
+  // is (an older answer that arrives last is ignored).
+  const checks = useMemo(() => sessionChecks(), [])
+  /** A change of the session made in this tab: whatever was being checked is old. */
+  const change = (next: Session) => {
+    checks.changed()
+    setSession(next)
+  }
 
   /**
    * Another tab changed the shared session (another restaurant, signing in or out, a new
@@ -77,36 +88,38 @@ export function PanelApp({
   useEffect(
     () =>
       tabs.listen(() => {
-        api.me().then(revalidate, (e) => {
-          if (e instanceof PanelError && e.kind === 'unauthorized')
-            setSession((s) => (s.state === 'signed-in' ? signedOut(SESSION_CLOSED) : s))
-        })
+        // Still opening: the first check is asked again, so the newest one opens the panel.
+        if (shown.current.state === 'checking') return setCheck((n) => n + 1)
+        checkMe(checks, () => api.me(), {
+          me: revalidate,
+          failed: (e) => {
+            if (e instanceof PanelError && e.kind === 'unauthorized')
+              setSession((s) => (s.state === 'signed-in' ? signedOut(SESSION_CLOSED) : s))
+          },
+        }).catch(() => {})
       }),
-    [api, tabs, revalidate],
+    [api, tabs, revalidate, checks],
   )
 
-  // Bumped by «Reintentar»: asks again who is signed in.
-  const [check, setCheck] = useState(0)
   // biome-ignore lint/correctness/useExhaustiveDependencies: `check` is the retry
   useEffect(() => {
     let current = true
     setSession({ state: 'checking' })
-    api
-      .me()
-      .then((me) => current && setSession({ state: 'signed-in', me }))
-      .catch((e) => {
-        if (!current) return
-        // Without internet it is not known whether there is a session: it says so and retries.
+    checkMe(checks, () => api.me(), {
+      wanted: () => current,
+      me: (me) => setSession({ state: 'signed-in', me }),
+      // Without internet it is not known whether there is a session: it says so and retries.
+      failed: (e) =>
         setSession(
           e instanceof PanelError && e.kind === 'offline'
             ? { state: 'offline', message: e.message }
             : signedOut(null),
-        )
-      })
+        ),
+    }).catch(() => {})
     return () => {
       current = false
     }
-  }, [api, check])
+  }, [api, check, checks])
 
   if (session.state === 'checking') return <p className="p-6 text-muted">Abriendo el panel…</p>
   if (session.state === 'offline')
@@ -117,7 +130,7 @@ export function PanelApp({
         api={api}
         notice={session.notice}
         onSignedIn={(me) => {
-          setSession({ state: 'signed-in', me })
+          change({ state: 'signed-in', me })
           tabs.announce()
           navigate('/')
         }}
@@ -133,19 +146,19 @@ export function PanelApp({
           .signOut()
           .catch(() => {})
           .finally(() => tabs.announce())
-        setSession(signedOut(null))
+        change(signedOut(null))
       }}
       onSwitchRestaurant={async (r) => {
         const me = await api.switchRestaurant(r.id)
         rememberChosen(r)
-        setSession({ state: 'signed-in', me })
+        change({ state: 'signed-in', me })
         tabs.announce()
         navigate('/')
       }}
       onChangePassword={async (current, password) => {
         // The cloud ends every other session of the account and gives this one a new one.
         const me = await api.changePassword(current, password)
-        setSession({ state: 'signed-in', me })
+        change({ state: 'signed-in', me })
         tabs.announce()
       }}
     />
@@ -155,8 +168,9 @@ export function PanelApp({
     <Live
       key={session.me.restaurant.id}
       api={api}
+      checks={checks}
       onMe={revalidate}
-      onSignedOut={() => setSession(signedOut(SESSION_CLOSED))}
+      onSignedOut={() => change(signedOut(SESSION_CLOSED))}
     >
       {signedIn}
     </Live>
@@ -171,32 +185,43 @@ export function PanelApp({
  */
 function Live({
   api,
+  checks,
   onMe,
   onSignedOut,
   children,
 }: {
   api: PanelApi
+  /** Shared with the tab: an older answer than another check or change is ignored. */
+  checks: SessionChecks
   /** Who the session is now, as the live check found it: another restaurant replaces this one. */
   onMe: (me: Me) => void
   onSignedOut: () => void
   children: ReactNode
 }) {
-  const current = useRef({ api, onMe, onSignedOut })
-  current.current = { api, onMe, onSignedOut }
+  const current = useRef({ api, checks, onMe, onSignedOut })
+  current.current = { api, checks, onMe, onSignedOut }
+  // A stopped connection (another restaurant, signed out) no longer says who the tab is.
+  const stopped = useRef(false)
   const [connection] = useState(() =>
     createLive({
       url: liveUrl(),
       checkSession: () =>
-        current.current.api.me().then((me) => {
-          current.current.onMe(me)
-          return me
+        checkMe(current.current.checks, () => current.current.api.me(), {
+          wanted: () => !stopped.current,
+          me: (me) => current.current.onMe(me),
         }),
-      onSignedOut: () => current.current.onSignedOut(),
+      onSignedOut: () => {
+        if (!stopped.current) current.current.onSignedOut()
+      },
     }),
   )
   useEffect(() => {
+    stopped.current = false
     connection.start()
-    return () => connection.stop()
+    return () => {
+      stopped.current = true
+      connection.stop()
+    }
   }, [connection])
   const feed: LiveFeed = connection
   return <LiveContext.Provider value={feed}>{children}</LiveContext.Provider>
