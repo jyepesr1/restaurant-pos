@@ -98,6 +98,109 @@ En cada terminal nueva, desde la carpeta del proyecto:
 1. Escribe `nvm use 24`. Debes ver `Now using node v24…`.
 2. Solo la primera vez: escribe `corepack enable pnpm`. No muestra nada; es normal.
 
+### Salón y cocina: cierre de pendientes de la Fase 1 ✅
+
+Cierra los pendientes de salón, pedido, cocina y pantallas que quedaban en las tareas 1.2 a 1.5 y en los ajustes posteriores. Las decisiones del dueño quedaron en [ADR-011](DECISIONES.md#adr-011--reglas-de-operación-acordadas-para-el-piloto) y [ADR-015](DECISIONES.md#adr-015--comandas-impresas-por-estación-pantalla-de-cocina-opcional-y-entrega-por-el-mesero).
+
+**Qué se hizo**
+
+*Salón*
+- **Mesa sucia y reservada**: desde una mesa libre, «Marcar sucia» / «Ya está limpia» y «Reservar» (con nota) / «Quitar reserva». Son eventos nuevos de la mesa (`TableMarkedDirty`, `TableCleaned`, `TableReserved`, `TableReservationCanceled`, ver el [glosario](GLOSARIO.md)). Sentar a alguien quita la marca.
+- **Demora en el plano**: la mesa con platos esperando lleva un anillo ámbar desde `kitchen_yellow_min` y rojo desde `kitchen_red_min`, con el texto «Demora» (el color no va solo).
+- **Comensales** en la tarjeta de la mesa («3 personas»), **esqueleto** al cargar y **aviso de zona vacía**.
+- **«Listos para llevar»** en el salón del celular: un botón con cuántas comandas de mis mesas están listas, que abre la primera. El aviso de listo trae «Abrir».
+- **Juntar con la mesa de otro mesero** sin pedir nada; al otro le llega «Tu mesa 5 se juntó con la 7 de Ana». La lista va por zona y la opción no sale sin otra mesa ocupada. Si la caja no confirma en 10 s, el celular explica qué pasa.
+- **Franja entre mesas unidas de zonas distintas.**
+- **Mover una sola unidad** de una línea de varias (evento `ItemSplit`); si se pasa todo, la pantalla dice que la mesa quedó libre.
+- El hub **revisa que la mesa exista** al abrir, cambiar, unir o marcar (`unknown_table`) y no deja cambiar ni unir a una archivada (`table_archived`).
+- **Mesas por mesero** (`table_lock_by_waiter`) se cumple en el hub y en la app: el pedido de otro mesero se ve solo para ver, con el aviso; quien tiene «Pasar una mesa a otro mesero» pasa.
+- **Editor del plano**: aviso (sin bloquear) si dos mesas se tapan, «Zonas archivadas» con «Volver a mostrar», el borrador queda en el equipo, y el gesto «atrás» pregunta por los cambios sin guardar. Las sillas ya no se encuentran en planos grandes.
+
+*Pedido*
+- **Notas rápidas** en botones al escribir la nota de una línea («Sin hielo»…), configurables en «Cocina e impresoras».
+- Con cursos y solo platos retenidos, la barra del celular dice **«Marchar …»**.
+- En el celular, el panel de la línea ya no queda encima del panel del pedido; al cerrarlo, vuelve al pedido.
+- La línea con «Entregar» deja el nombre a lo ancho (el botón baja si no cabe).
+- La pantalla de cocina muestra la nota **como se envió**; la «NOTA NUEVA» llega también a la estación que solo tiene platos traídos de otra mesa.
+- **«Más de 6»** personas (7 a 20).
+- Al enviar, el celular **vibra corto** y no suena (decisión del dueño).
+
+*Cocina*
+- En la pantalla de cocina: **«Agotados»**, **«Ajustes de la pantalla»** con el modo claro u oscuro y **«Dejar de ser pantalla»** (correo y contraseña de quien administra equipos).
+- **Volver a cocina** algo entregado, pasado el Deshacer, desde el panel de la línea.
+- **Indicador permanente** de impresoras («Impresoras listas») junto al de conexión.
+- «Pedidos en cocina» y el aviso de listo comparten una sola lectura de los eventos del equipo.
+- **Timbre** por impresora al llegar una comanda (`printer_beep_ids`); la impresora de prueba hace sonar la terminal.
+
+*Pantallas*
+- **Foto del producto** con texto alternativo («Foto de …») y confirmación antes de quitarla; los productos sin foto llevan un **ícono por categoría** (postre, vino, café, hamburguesa, pizza, botella, copa).
+- **Tablet**: la barra lateral muestra los nombres bajo los íconos.
+- **Atajos**: en la cuenta, F6 precuenta y F9 cobrar todo; en Reportes, 1 a 9 eligen el período. «Saltar al contenido» con Tab al entrar.
+- **Editor de la carta**: «Deshacer» después de guardar un producto o un grupo, y Enter guarda.
+- La marca anterior ya no vuelve un momento si llega tarde una carta vieja.
+- **Logos SVG** en la precuenta: se limpian antes de convertirlos (sin scripts, sin enlaces fuera del archivo).
+- **Modo oscuro**: sigue el equipo y se puede fijar a mano («Modo de pantalla» en el menú y en la pantalla de cocina). Los colores oscuros de Faro y de La Spritzzería pasan la prueba de contraste AA; el papel no cambia.
+
+**Migraciones:** ninguna. Lo nuevo de la configuración (`quick_notes`, `printer_beep_ids`) va en el objeto de configuración del restaurante y solo sube a la nube cuando no es el de fábrica.
+
+**Al publicar:** la nube guarda los eventos nuevos (`ItemSplit` y los de mesa) aunque su Worker sea anterior, pero el panel en vivo solo los entiende con el Worker nuevo: publicar el Worker con esta versión. Actualizar todos los celulares a la vez: una app vieja no conoce `ItemSplit`.
+
+**Decisiones para validar con el dueño**
+- La mesa no se marca sucia sola al cerrar la cuenta.
+- Con «Mesas por mesero» prendido, juntar con la mesa de otro mesero queda bloqueado (gana el bloqueo sobre «juntar sin pedir nada»).
+- Al pasar todo a otra mesa, el pedido de origen no se cierra: queda vacío y su mesa libre, con el aviso.
+- «Dejar de ser pantalla» pide el correo y la contraseña de alguien con «Administrar equipos», no un PIN.
+- Las notas rápidas de fábrica: «Sin hielo», «Sin sal», «Sin cebolla», «Sin picante», «Término medio», «Bien asado», «Para llevar».
+- Los atajos (F6, F9 y 1 a 9) y el ícono por categoría, que se elige por palabras del nombre de la categoría.
+
+**Cómo probarlo**
+
+Prepara la caja y un celular como en [Antes de probar cualquier tarea](#antes-de-probar-cualquier-tarea), con la carta de ejemplo (`pnpm seed`) y la impresora de prueba (`pnpm --filter @pos/hub test-printer`).
+
+*Salón*
+1. En el celular, entra con el PIN de un mesero y toca una mesa libre. Abajo debes ver **Marcar sucia** y **Reservar**. Toca **Marcar sucia**: vuelve al salón y la mesa dice «Sucia» con su ícono. Ábrela y toca **Ya está limpia**: vuelve a «Libre».
+2. Toca otra mesa libre, **Reservar**, escribe «Gómez 8 p. m.» y guarda. La mesa debe decir «Reservada» y la nota. En la caja se ve igual. Abre un pedido en esa mesa: la reserva se quita.
+3. Envía un plato a cocina y espera 10 minutos (o baja `kitchen_yellow_min` a 1 en «Cocina e impresoras»). La mesa debe llevar un anillo ámbar y la palabra «Demora»; en rojo desde el segundo tiempo.
+4. Abre una mesa con 3 personas: la tarjeta debe decir «3 personas».
+5. En la caja, en «Pedidos en cocina», marca **Listo** un plato de una mesa del mesero. En el celular de ese mesero debe salir el aviso con **Abrir** y, arriba del salón, «1 listo para llevar: Mesa N» con **Abrir**. Tócalo: se abre ese pedido.
+6. Con dos meseros (Ana y Luis), cada uno abre una mesa. Ana abre su mesa → **Mesa y pedido → Juntar con otra mesa**: la lista debe ir por zona («Salón», «Terraza»). Elige la de Luis y confirma. En el celular de Luis debe salir «Tu mesa N se juntó con la M de Ana».
+7. Con una sola mesa ocupada, **Mesa y pedido** no debe mostrar «Juntar con otra mesa».
+8. Apaga el hub y junta dos mesas desde el celular: a los 10 s debe salir el aviso «La caja no confirmó a tiempo la unión…». Prende el hub: la unión se hace sola.
+9. Une una mesa del Salón con una de la Terraza (**Unir mesas**): en el plano debe verse una franja entre las dos, además del halo.
+10. En un pedido con «3 Aperol Spritz», toca **Mesa y pedido → Mover productos**, elige la línea y baja a **1** con el botón «−». Pasa a otra mesa: el origen queda con 2 y el destino con 1. La comanda dice «CAMBIO DE MESA» con 1.
+11. Pasa todo lo que queda a otra mesa: debe salir «Pasaste todo a la mesa N: la mesa M quedó libre».
+12. En la caja, **Cocina e impresoras → Mesas por mesero**, prende el interruptor. En el celular de Luis, abre la mesa de Ana: arriba debe decir «Esta mesa es de Ana: solo Ana la cambia…» y no deja agregar. Con la caja (que puede reasignar) sí se puede. Apágalo al terminar.
+13. En el editor del plano, pon una mesa encima de otra: abajo debe salir «La mesa N y la M quedan una encima de otra…» (deja guardar). Archiva una zona: arriba debe salir «Zonas archivadas (1)» con **Volver a mostrar**.
+14. En el editor del plano mueve una mesa y, sin guardar, recarga la página: debe salir «Hay un borrador sin guardar de…» con **Recuperarlo** y **Descartarlo**. Mueve otra mesa y usa el gesto o el botón «atrás» del navegador: debe preguntar si salir sin guardar.
+15. Arma un salón grande (más de 18 m) o una barra con 5 puestos y míralo en el celular: las sillas no deben tocarse.
+
+*Pedido*
+16. En un pedido, toca una línea y luego **Nota**: deben verse los botones de notas rápidas. Toca «Sin hielo»: se agrega a la nota; tócalo otra vez y se quita. En **Cocina e impresoras → Notas rápidas** agrega «Sin limón»: aparece en el celular.
+17. Prende los cursos, agrega un fuerte, toca **Retener** y envía lo demás. Con solo el fuerte retenido, la barra del celular debe decir **Marchar fuerte**. Tócalo: sale la comanda.
+18. En el celular, abre **Pedido**, toca una línea: el panel de la línea reemplaza al del pedido (no quedan dos encima). Ciérralo: vuelve el pedido.
+19. Envía un plato de nombre largo y míralo en el pedido con «Entregar»: el nombre debe verse a lo ancho; «Entregar» baja si no cabe.
+20. Con una pantalla de cocina, cambia la nota de un plato enviado sin tocar **Enviar**: la pantalla debe seguir con la nota vieja. Toca **Enviar**: cambia.
+21. Pasa a la mesa 2 un plato de barra de la mesa 1, y en la mesa 2 cambia la nota del pedido y toca **Enviar**: la barra debe recibir una «NOTA NUEVA».
+22. En una mesa nueva toca **Más de 6** y elige 8: el pedido debe decir «8 personas» y dejar elegir P1 a P8.
+23. En un celular Android, al tocar **Enviar** debe vibrar corto y no sonar.
+
+*Cocina*
+24. Convierte una tablet en pantalla de cocina. Arriba deben verse **Agotados**, el modo de pantalla y **Ajustes de la pantalla**, y el estado de las impresoras. Toca **Agotados**, agota un producto: en el celular se ve «Agotado». Deshazlo.
+25. En **Ajustes de la pantalla → Dejar de ser pantalla**, escribe el correo y la contraseña de la caja. La tablet debe volver a la entrada como caja (o celular, si esa persona no cobra). La pantalla ya no aparece en «Personal y roles → Equipos» como pantalla.
+26. En un pedido marca **Entregar** un plato, espera más de 5 s, toca la línea y **Volver a cocina**: el plato vuelve a «Pedidos en cocina».
+27. Con las impresoras bien, junto a «Conectado» debe verse «Impresoras listas» (en la caja y la tablet).
+28. En **Cocina e impresoras**, prende **Timbre al llegar una comanda** de la impresora de prueba. Envía un plato: la ventana de la impresora de prueba debe mostrar «[timbre]» y sonar. La precuenta no suena.
+
+*Pantallas*
+29. En la caja, **Carta**: en un producto con foto, la foto se describe como «Foto de …» y **Quitar foto** pregunta «¿Quitar la foto de …?». Los productos sin foto llevan el ícono de su categoría (Postres, Vinos, Cafés…).
+30. En una tablet (de 768 a 1024 px de ancho), la barra lateral debe mostrar el nombre de cada sección bajo su ícono.
+31. En la cuenta de una mesa, presiona **F6**: sale la precuenta. **F9** abre el cobro de toda la cuenta. En Reportes, **1**, **2**, **3**… cambian el período. Al entrar, la primera tecla **Tab** muestra «Saltar al contenido».
+32. En la carta, cambia el precio de un producto y toca **Guardar** (o Enter en el campo): sale el aviso de guardado con **Deshacer**; tócalo y vuelve el precio anterior.
+33. En **Caja y pagos → Encabezado de la precuenta**, sube un logo SVG: debe verse en blanco y negro y salir en la precuenta. Un SVG con un script se acepta sin el script.
+34. En el menú, **Modo de pantalla**: «Según el equipo», «Claro» u «Oscuro». Con «Según el equipo», cambia el modo del sistema: la app lo sigue. Con la marca de La Spritzzería en oscuro, el logo y los títulos se leen bien.
+
+**Pruebas:** PENDIENTE_CHECK
+
 ### 1.15 — Una sola forma de entrar ✅
 
 Decisiones del dueño del 17-dic-2026 en [ADR-019](DECISIONES.md#adr-019--una-sola-forma-de-entrar-correo-para-todos-menos-los-meseros). Hecho: core, base del hub (migraciones 0004 y 0005), hub, nube (migración 4), app (caja, Personal y roles, «Mi cuenta» y panel) y docs. Decisiones del dueño del 18-dic-2026: el rol se sigue llamando «Cajero» y conserva cortesías y cancelar pedido; con contraseña temporal y con internet solo se puede cambiarla.
@@ -207,9 +310,9 @@ No se probó en el navegador: el hub que corría en este equipo era de otra sesi
 Tiene 31 pruebas nuevas en la app y el hub. Cubren el cobro en medio de los dos pasos, el corte de red entre ellos, el reintento sin repetir el papel, solo la nota pendiente y un plato nunca enviado.
 
 **Queda pendiente:**
-- Falta que el dueño decida si juntar la mesa de otro mesero debe pedir PIN o avisarle.
-- La lista no agrupa las mesas por zona, y la opción sale aunque no haya otra mesa ocupada.
-- Si la caja tarda más de 10 s en confirmar, la unión queda pendiente en el celular y se aplica al volver la conexión (o se rechaza si algo cambió).
+- ~~Falta que el dueño decida si juntar la mesa de otro mesero debe pedir PIN o avisarle~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
+- ~~La lista no agrupa las mesas por zona, y la opción sale aunque no haya otra mesa ocupada~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
+- ~~Si la caja tarda más de 10 s en confirmar, la unión queda pendiente en el celular y se aplica al volver la conexión (o se rechaza si algo cambió)~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
 - Un descuento al pedido del destino no cubre lo que llega ([DINERO.md](DINERO.md#descuentos)): hay que quitarlo y volver a aplicarlo.
 - En la nube, «Mesas abiertas» oculta el pedido unido aunque la unión venga de un PC de caja revocado (`apps/cloud/src/live.ts`, sin el filtro de alcance). El riesgo es bajo.
 - Todos los equipos se actualizan a la vez: un celular viejo no conoce `order_note` ni `source_guests`, y la caja nueva rechaza sus uniones.
@@ -257,9 +360,9 @@ Pedidos del dueño al probar un servicio con la impresora real. Decisiones del d
 **Pruebas:** todas pasan (`pnpm check`, 6.249). Unas 105 nuevas: el núcleo (`ChangesSent`), el hub (dos equipos, sin conexión, caída del hub, cerrado, cancelado, movido), el motor del celular, la vista del salón y el ancho de las notas en 58 y 80 mm. Se probó en el navegador (celular y caja) con la impresora de prueba.
 
 **Queda pendiente:**
-- la pantalla de cocina muestra la nota nueva de un plato apenas se guarda, antes de «Enviar» (el piloto no tiene pantalla de cocina);
-- una estación que solo tiene platos traídos de otra mesa no recibe la «NOTA NUEVA» en papel: se reimprime su comanda desde «Pedidos en cocina»;
-- en el celular, la columna del nombre del plato es angosta cuando la línea tiene «Entregar»: los nombres largos se parten en dos líneas.
+- ~~la pantalla de cocina muestra la nota nueva de un plato apenas se guarda, antes de «Enviar» (el piloto no tiene pantalla de cocina)~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
+- ~~una estación que solo tiene platos traídos de otra mesa no recibe la «NOTA NUEVA» en papel: se reimprime su comanda desde «Pedidos en cocina»~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
+- ~~en el celular, la columna del nombre del plato es angosta cuando la línea tiene «Entregar»: los nombres largos se parten en dos líneas~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
 
 **Cómo probarlo** (con la impresora real o la de prueba):
 
@@ -471,7 +574,7 @@ Revisado por `revisor-codigo`, `revisor-ux` y `qa-pruebas` (pruebas nuevas en co
 **Nube:** el Worker `faro-api` con esta versión quedó publicado el 2-nov-2026 (versión `84635e51`), así que ya acepta la configuración con logo. Una nube anterior la rechazaría: si se vuelve a una versión vieja del Worker, quitar el logo antes. Sin logo no pasa nada.
 
 **Queda pendiente:**
-- Logos SVG: no se aceptan todavía (el navegador no siempre los convierte); se pide PNG o JPG.
+- ~~Logos SVG: no se aceptan todavía (el navegador no siempre los convierte); se pide PNG o JPG~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
 - Volver a una versión anterior del PC de caja después de cambiar la configuración con esta: la versión vieja no reconoce los campos nuevos.
 - Probar en una impresora real que la imagen sale centrada y nítida (hasta ahora, solo con la impresora de prueba y pruebas automáticas).
 - La prueba «the announcement does not count as a data change» del motor de la app falla a veces por tiempos (1 de cada 3 o 4 corridas), sin relación con este cambio.
@@ -554,7 +657,7 @@ Pedido del dueño: mientras el mesero toma el pedido de una mesa y no ha enviado
 
 Revisado por `revisor-codigo`, `qa-pruebas` y `revisor-ux`. Se corrigieron dos casos que dejaban la mesa sin forma de cobrar: sin estaciones y con un pago ya hecho. 25 pruebas de `showsCheck` (enviados, servidos, anulados, movidos, mesas unidas, cursos retenidos, pagos parciales).
 
-**Queda pendiente:** con cursos prendidos, una mesa con solo platos retenidos muestra «Enviar» apagado en la barra del celular; se marchan desde el pedido con «Marchar». Un aviso o un botón «Marchar» ahí sería más claro.
+**Queda pendiente:** ~~con cursos prendidos, una mesa con solo platos retenidos muestra «Enviar» apagado en la barra del celular~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
 
 **Cómo probarlo:**
 
@@ -661,16 +764,16 @@ Revisado por `revisor-codigo`, `qa-pruebas` y `revisor-ux`. Se corrigieron, entr
 
 **Queda pendiente:**
 - **Impresoras USB**: la de la caja es para recibos y cajón (1.6 y 1.7). La impresión por USB llega con el instalador de Windows (1.13).
-- **El timbre de la impresora** (algunas Jaltech de cocina traen zumbador): no se usa todavía.
+- ~~**El timbre de la impresora** (algunas Jaltech de cocina traen zumbador): no se usa todavía~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
 - **Agrupar productos iguales** y la pantalla de expedidor: Fase 3 (KDS completo).
-- **Tiempo por mesa** en el plano con los colores de cocina: en una tarea siguiente.
-- **Volver a usar una pantalla** sin retirarla («Dejar de ser pantalla» desde la propia tablet con la contraseña del administrador): hoy se retira desde la caja y la tablet entra de nuevo.
-- **Agotados desde la pantalla de cocina**: el permiso existe; falta el botón.
+- ~~**Tiempo por mesa** en el plano con los colores de cocina: en una tarea siguiente~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
+- ~~**Volver a usar una pantalla** sin retirarla («Dejar de ser pantalla» desde la propia tablet con la contraseña del administrador): hoy se retira desde la caja y la tablet entra de nuevo~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
+- ~~**Agotados desde la pantalla de cocina**: el permiso existe; falta el botón~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
 - **«Todo entregado» entrega también lo que cocina no marcó listo**, a propósito: en el piloto nadie marca listo.
-- **Volver a cocina algo entregado** pasados los 5 s del Deshacer.
-- **El aviso de listo** no lleva al pedido; falta un contador «Listos para llevar» en el salón del celular.
-- **Indicador permanente de impresoras** (también cuando están bien): hoy solo se ve cuando una falla.
-- **Rendimiento**: «Pedidos en cocina» y el aviso de listo releen los eventos del equipo por separado.
+- ~~**Volver a cocina algo entregado** pasados los 5 s del Deshacer~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
+- ~~**El aviso de listo** no lleva al pedido; falta un contador «Listos para llevar» en el salón del celular~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
+- ~~**Indicador permanente de impresoras** (también cuando están bien): hoy solo se ve cuando una falla~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
+- ~~**Rendimiento**: «Pedidos en cocina» y el aviso de listo releen los eventos del equipo por separado~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
 
 **Cómo probarlo:**
 
@@ -749,11 +852,11 @@ Revisado por `revisor-codigo`, `qa-pruebas` y `revisor-ux`. Se corrigieron:
 
 **Queda pendiente:**
 - ~~**Juntar dos cuentas en una**~~: hecho el 10-nov-2026 (sección «Juntar dos mesas con pedido en una cuenta»).
-- **Mover solo una unidad** de una línea de varias: hoy se mueve la línea entera.
-- Un pedido que queda vacío al mover todo sigue abierto sin productos (la mesa se ve libre).
-- Mesas unidas de zonas distintas no llevan franja en el plano: solo el halo y «con la 5 (Terraza)».
+- ~~**Mover solo una unidad** de una línea de varias: hoy se mueve la línea entera~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
+- ~~Un pedido que queda vacío al mover todo sigue abierto sin productos (la mesa se ve libre)~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
+- ~~Mesas unidas de zonas distintas no llevan franja en el plano: solo el halo y «con la 5 (Terraza)»~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
 - El plano con mesas unidas no tiene prueba automática (necesita el ancho real de la pantalla): queda para Playwright (1.14).
-- El hub no revisa que la mesa exista al abrir o cambiarse (solo que esté libre).
+- ~~El hub no revisa que la mesa exista al abrir o cambiarse (solo que esté libre)~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
 - Un celular con una versión vieja de la app no conoce `TablesMerged`: hay que actualizar todos los equipos a la vez.
 
 **Cómo probarlo:**
@@ -1129,7 +1232,7 @@ Revisado por `revisor-codigo`, `auditor-dinero`, `revisor-ux` y `qa-pruebas`. Se
 - Los reportes se calculan en el PC de la caja cada vez: para períodos largos (más de 62 días) hará falta la nube (Fase 3) o guardar resúmenes por día.
 - El fondo de propinas es del período elegido, no un saldo acumulado.
 - Una anulación de pago cuyo pago original no aparece no resta nada (no debería pasar; no avisa).
-- Sin atajos de teclado en Reportes (es una pantalla de consulta).
+- ~~Sin atajos de teclado en Reportes (es una pantalla de consulta)~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
 
 **Cómo probarlo:**
 
@@ -1348,8 +1451,8 @@ Revisado por `revisor-codigo`, `qa-pruebas` y `revisor-ux`. Se corrigieron:
 
 **Queda pendiente:**
 - cambiar la nota de **un plato** ya enviado: llega con la 1.5 (comanda de cambio);
-- notas rápidas en botones («sin hielo», «sin cebolla»);
-- en el celular, el panel de la línea se abre encima del panel del pedido (dos niveles);
+- ~~notas rápidas en botones («sin hielo», «sin cebolla»)~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
+- ~~en el celular, el panel de la línea se abre encima del panel del pedido (dos niveles)~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
 - **unir pedidos (1.5)**: hoy la nota del pedido de origen se pierde al unirlo; al construir «unir» en la 1.5, la nota del origen debe pasar al destino (una alergia no se puede perder).
 
 **Cómo probarlo:**
@@ -1448,17 +1551,12 @@ Revisado por `revisor-codigo`, `qa-pruebas` y `revisor-ux`. El skill de diseño 
 
 **Queda pendiente:**
 - **Copia de seguridad**: la carpeta `data/photos` debe entrar en la copia del hub cuando se haga (1.12): con ADR-016 las fotos suben a la nube.
-- **Tablet**: la barra lateral muestra solo íconos, sin nombres.
-- **Celular**: los paneles dentro de paneles (opciones de un producto) se apilan.
-- Más de 6 personas en un pedido; el tiempo a partir del cual la demora sale en rojo; atajos de teclado y un salto al contenido para la caja; los nombres P1, P2 de las personas.
-- Detalles menores:
-  - un esqueleto mientras carga;
-  - el aviso de zona vacía;
-  - los comensales en la tarjeta de la mesa;
-  - el texto alternativo de la foto y pedir confirmación antes de quitarla;
-  - el ícono por categoría en vez de por estación.
-- **Sillas encimadas en planos grandes**: con un salón de más de unos 18 m visto en un celular, o una barra con más de 3 puestos, las sillas se tocan. Solo es dibujo.
-- **Marca que vuelve un momento**: si a un equipo le llega tarde una carta vieja, ve la marca anterior hasta el siguiente aviso, que la corrige sola.
+- ~~**Tablet**: la barra lateral muestra solo íconos, sin nombres~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
+- ~~**Celular**: los paneles dentro de paneles (opciones de un producto) se apilan~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
+- ~~Más de 6 personas en un pedido; atajos de teclado y un salto al contenido para la caja~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»). Siguen: el tiempo a partir del cual la demora sale en rojo se cambia en «Cocina e impresoras» (ya existía); los nombres P1, P2 de las personas se mantienen (no hay nombres propios por persona).
+- ~~Detalles menores: un esqueleto mientras carga, el aviso de zona vacía, los comensales en la tarjeta de la mesa, el texto alternativo de la foto y pedir confirmación antes de quitarla, el ícono por categoría en vez de por estación~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
+- ~~**Sillas encimadas en planos grandes**: con un salón de más de unos 18 m visto en un celular, o una barra con más de 3 puestos, las sillas se tocan. Solo es dibujo~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
+- ~~**Marca que vuelve un momento**: si a un equipo le llega tarde una carta vieja, ve la marca anterior hasta el siguiente aviso, que la corrige sola~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
 - **scrypt asíncrono** (de la 1.3b).
 
 **Cómo probarlo:**
@@ -1691,12 +1789,12 @@ Revisado por `revisor-codigo`, `qa-pruebas` y `revisor-ux`. Se corrigieron, entr
 - **Base:** 270, con la migración 4 sobre una base con datos.
 
 **Queda pendiente:**
-- Unir y separar mesas, y los estados precuenta, por pagar, sucia y reservada: tareas 1.5 y 1.6.
+- Unir y separar mesas, y los estados precuenta, por pagar, sucia y reservada: tareas 1.5 y 1.6 (sucia y reservada, en el cierre de la Fase 1).
 - Pedidos sin mesa (para llevar, domicilio, barra) y los comensales: tarea 1.3.
-- Color de demora por tiempo en la mesa: los tiempos de cocina ya existen (1.4); falta pintarlos en el plano.
-- El gesto de «atrás» del celular dentro de la app no pregunta por cambios sin guardar (recargar y cerrar la pestaña sí). El borrador del editor no se guarda en el equipo: si se cae el navegador, se pierde lo no guardado.
-- Una zona archivada no se puede volver a mostrar desde la pantalla todavía.
-- No avisa si dos mesas quedan una encima de otra.
+- ~~Color de demora por tiempo en la mesa: los tiempos de cocina ya existen (1.4); falta pintarlos en el plano~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
+- ~~El gesto de «atrás» del celular dentro de la app no pregunta por cambios sin guardar (recargar y cerrar la pestaña sí). El borrador del editor no se guarda en el equipo: si se cae el navegador, se pierde lo no guardado~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
+- ~~Una zona archivada no se puede volver a mostrar desde la pantalla todavía~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
+- ~~No avisa si dos mesas quedan una encima de otra~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
 
 **Cómo probarlo:**
 
@@ -1757,7 +1855,7 @@ Revisado por `revisor-codigo`, `qa-pruebas`, `auditor-dinero` y `revisor-ux`. Se
 - Cambiar las opciones de un ítem ya enviado (`ItemModifiedAfterSend`) todavía no se revisa contra la carta: llega con la toma de pedido de la 1.3.
 - Un evento guarda un solo conflicto: si ya tenía otro, el de precio no se anota.
 - Agotar un producto (86) llega en la 1.3.
-- Sin Deshacer al guardar en el editor; Enter no guarda. Los dos grupos «Sabor» (Té Hatsu y Soda Hatsu) se llaman igual en los botones del producto: conviene renombrarlos desde el editor.
+- ~~Sin Deshacer al guardar en el editor; Enter no guarda~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»). Los dos grupos «Sabor» (Té Hatsu y Soda Hatsu) se llaman igual en los botones del producto: conviene renombrarlos desde el editor.
 - Editar la carta pide conexión con el hub; sin ella, el cambio no se guarda y el panel lo dice.
 - Los modificadores reales con precio (quitar ingredientes, adicionales) los puede cargar el restaurante desde el editor.
 

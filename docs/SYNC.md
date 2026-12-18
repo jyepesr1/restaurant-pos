@@ -163,7 +163,8 @@ Si procesar un evento hace fallar al hub, pero el hub todavía puede guardar, el
 |---|---|
 | Dos meseros agregan ítems al mismo pedido | Se aceptan ambos. No hay conflicto. |
 | Dos meseros abren la misma mesa libre | Se aceptan ambos pedidos; conflicto `duplicate_table`: la caja los une con un toque. |
-| Un mesero agrega a una mesa bloqueada para otro | Si no estaba al día: se acepta con conflicto `table_locked`. Si estaba al día: rechazo. |
+| Un mesero agrega a una mesa bloqueada para otro | Si no estaba al día: se acepta con conflicto `table_locked`. Si estaba al día: rechazo. Desde el cierre de la Fase 1 el hub lo cumple con `table_lock_by_waiter` prendido: cuenta lo que necesita `take_order` o `remove_unsent_item` sobre un pedido abierto de otro mesero (abrir el pedido no), y quien tiene `reassign_table` pasa. Otro conflicto del mismo evento no tapa a `table_locked`. |
+| Se abre un pedido, se cambia de mesa, se une o se marca una mesa que no existe, o se cambia o une a una mesa archivada (cierre de la Fase 1) | Al día: rechazo (`unknown_table`, `table_archived`). No al día: se acepta con ese conflicto. Abrir un pedido en una mesa archivada se acepta (un celular sin red puede no saberlo). |
 | Se anula un ítem que otro ya movió | El hub lo aplica al pedido donde está el ítem (`affects`); conflicto informativo `item_moved`. |
 | Se agrega a un pedido que la caja ya cerró | El hub crea un pedido de rescate (`RescueOrderCreated`) y lo aplica allí; conflicto `order_closed`. |
 | El precio, extras o impuesto copiados no coinciden con el historial del catálogo en su `catalog_version`, o la franja horaria ya no aplicaba según la hora del hub | Se acepta con conflicto `price_mismatch`. |
