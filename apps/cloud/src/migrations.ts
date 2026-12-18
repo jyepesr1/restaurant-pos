@@ -372,10 +372,56 @@ CREATE POLICY location_copies_of_restaurant ON location_copies TO faro_data
   WITH CHECK (restaurant_id = current_setting('faro.restaurant_id', true));
 `
 
+// One way to sign in (task 1.15, ADR-019): everyone but the waiters has a Faro account, the same
+// one at the register, in the panel and to install a PC. An account is a member of one or more
+// restaurants, with the person it is in each one.
+const members = `
+-- An account's membership in a restaurant: the person (user_id) it is there, who created it (Faro,
+-- or that restaurant's register PC) and since when it is confirmed. A register PC that gives a
+-- person an email that already had an account leaves it unconfirmed until that person signs in
+-- once with their Faro password there: an account is never linked by its email alone.
+ALTER TABLE account_restaurants ADD COLUMN user_id text
+  CHECK (user_id IS NULL OR length(user_id) = 26);
+ALTER TABLE account_restaurants ADD COLUMN source text NOT NULL DEFAULT 'faro'
+  CHECK (source IN ('faro', 'hub'));
+ALTER TABLE account_restaurants ADD COLUMN confirmed_at timestamptz;
+UPDATE account_restaurants SET confirmed_at = created_at;
+CREATE UNIQUE INDEX account_restaurants_by_user ON account_restaurants (restaurant_id, user_id)
+  WHERE user_id IS NOT NULL AND revoked_at IS NULL;
+GRANT UPDATE (user_id, source, confirmed_at) ON account_restaurants TO faro_data;
+
+-- Who has a Faro account in each location and with which permissions (the hub's «members»
+-- snapshot, replaced whole with each one). No verifier: the panel checks the account's own password.
+CREATE TABLE restaurant_members (
+  restaurant_id text NOT NULL REFERENCES restaurants (id),
+  location_id text NOT NULL CHECK (length(location_id) = 26),
+  user_id text NOT NULL CHECK (length(user_id) = 26),
+  email text NOT NULL CHECK (length(email) BETWEEN 3 AND 254 AND email = lower(email)),
+  name text NOT NULL,
+  permissions text[] NOT NULL,
+  PRIMARY KEY (restaurant_id, location_id, user_id)
+);
+CREATE INDEX restaurant_members_by_email ON restaurant_members (email);
+GRANT SELECT, INSERT, DELETE ON restaurant_members TO faro_data;
+ALTER TABLE restaurant_members ENABLE ROW LEVEL SECURITY;
+CREATE POLICY restaurant_members_of_restaurant ON restaurant_members TO faro_data
+  USING (restaurant_id = current_setting('faro.restaurant_id', true))
+  WITH CHECK (restaurant_id = current_setting('faro.restaurant_id', true));
+
+-- A panel session opened with an account (ADR-019): its password, not a location's verifier, keeps
+-- it alive. Without account_id it is one opened with a username from before.
+ALTER TABLE panel_sessions ADD COLUMN account_id text REFERENCES accounts (id);
+
+ALTER TABLE snapshots DROP CONSTRAINT snapshots_kind_check;
+ALTER TABLE snapshots ADD CONSTRAINT snapshots_kind_check
+  CHECK (kind IN ('catalog', 'config', 'people', 'roles', 'remote_users', 'members'));
+`
+
 export const CLOUD_MIGRATIONS: readonly CloudMigration[] = [
   { version: 1, name: 'initial', sql: initial },
   { version: 2, name: 'panel', sql: panel },
   { version: 3, name: 'accounts', sql: accounts },
+  { version: 4, name: 'members', sql: members },
 ]
 
 /** 64-bit FNV-1a fingerprint of the SQL (the same idea as in `@pos/db`). */

@@ -1,4 +1,4 @@
-import { RestaurantConfig } from '@pos/core'
+import { normalizeEmail, RestaurantConfig } from '@pos/core'
 import { z } from 'zod'
 import { type AuthenticatedHub, inRestaurant, isValidText } from './cloud'
 import type { Sql } from './sql'
@@ -77,6 +77,25 @@ export const SNAPSHOT_CONTENT = {
     .max(1_000)
     .refine((list) => new Set(list.map((u) => u.username)).size === list.length)
     .refine((list) => new Set(list.map((u) => u.user_id)).size === list.length),
+  /**
+   * Who has a Faro account in the location and with which permissions (ADR-019): never a verifier,
+   * the panel checks the account's own password.
+   */
+  members: z
+    .array(
+      z.object({
+        user_id: Ulid,
+        email: z
+          .string()
+          .max(254)
+          .refine((e) => normalizeEmail(e) === e),
+        name: z.string().max(120),
+        permissions: Permissions,
+      }),
+    )
+    .max(1_000)
+    .refine((list) => new Set(list.map((u) => u.email)).size === list.length)
+    .refine((list) => new Set(list.map((u) => u.user_id)).size === list.length),
 } as const
 
 export type SnapshotKind = keyof typeof SNAPSHOT_CONTENT
@@ -150,6 +169,8 @@ export async function saveSnapshot(
       kind === 'remote_users'
         ? (content.data as z.infer<typeof SNAPSHOT_CONTENT.remote_users>)
         : null
+    const members =
+      kind === 'members' ? (content.data as z.infer<typeof SNAPSHOT_CONTENT.members>) : null
     // The upsert locks the row: two uploads of the same kind at once go one after the other.
     await tx.query(
       `INSERT INTO snapshots (restaurant_id, location_id, kind, fingerprint, content, hub_id, uploaded_at)
@@ -162,7 +183,9 @@ export async function saveSnapshot(
         hub.locationId,
         kind,
         fingerprint,
-        JSON.stringify(users ? { users: users.length } : stored),
+        JSON.stringify(
+          users ? { users: users.length } : members ? { members: members.length } : stored,
+        ),
         hub.id,
         now.toISOString(),
       ],
@@ -182,12 +205,27 @@ export async function saveSnapshot(
           [hub.restaurantId, hub.locationId, JSON.stringify(users)],
         )
     }
+    if (members) {
+      await tx.query(
+        'DELETE FROM restaurant_members WHERE restaurant_id = $1 AND location_id = $2',
+        [hub.restaurantId, hub.locationId],
+      )
+      if (members.length > 0)
+        await tx.query(
+          `INSERT INTO restaurant_members (restaurant_id, location_id, user_id, email, name, permissions)
+           SELECT $1, $2, x.user_id, x.email, x.name,
+                  ARRAY(SELECT jsonb_array_elements_text(x.permissions))
+           FROM jsonb_to_recordset($3::jsonb) AS x(
+             user_id text, email text, name text, permissions jsonb)`,
+          [hub.restaurantId, hub.locationId, JSON.stringify(members)],
+        )
+    }
     return 'saved'
   })
 }
 
 /** The last snapshot of a kind for a location, or null. */
-export async function readSnapshot<K extends Exclude<SnapshotKind, 'remote_users'>>(
+export async function readSnapshot<K extends Exclude<SnapshotKind, 'remote_users' | 'members'>>(
   tx: Sql,
   restaurantId: string,
   locationId: string,

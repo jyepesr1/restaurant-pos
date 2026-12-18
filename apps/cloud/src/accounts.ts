@@ -89,7 +89,14 @@ export type ClaimResult =
       start_sequence: number
       new_restaurant: boolean
       /** For a restaurant without data: who is its first admin (with this account's password). */
-      admin: { name: string; email: string; verifier: string } | null
+      admin: {
+        name: string
+        email: string
+        verifier: string
+        /** The person the account is in the new restaurant (ADR-019): the hub creates it with it. */
+        user_id: string
+        password_changed_at: string
+      } | null
     }
   | {
       ok: false
@@ -146,9 +153,11 @@ export class Accounts {
         ? inserted
         : await tx.query<{ id: string }>('SELECT id FROM accounts WHERE email = $1', [data.email])
       if (!account) throw new Error('The account was neither created nor found')
+      // Faro's own membership: whoever it is for administers the restaurant (installs its PCs).
       const link = await tx.query<{ revoked: boolean; inserted: boolean }>(
-        `INSERT INTO account_restaurants (account_id, restaurant_id) VALUES ($1, $2)
-         ON CONFLICT (account_id, restaurant_id) DO UPDATE SET revoked_at = NULL
+        `INSERT INTO account_restaurants (account_id, restaurant_id, source, confirmed_at)
+         VALUES ($1, $2, 'faro', now())
+         ON CONFLICT (account_id, restaurant_id) DO UPDATE SET revoked_at = NULL, source = 'faro'
          RETURNING (xmax = 0) AS inserted, false AS revoked`,
         [account.id, data.restaurantId],
       )
@@ -311,19 +320,52 @@ export class Accounts {
     }
   }
 
-  /** The restaurants the account administers and each one's locations. */
+  /**
+   * The restaurants where the account can install a register PC (ADR-019): those Faro gave it, and
+   * those where it is a confirmed member whose role can manage devices. A cashier cannot.
+   */
   async places(accountId: string): Promise<Place[]> {
-    const restaurants = await this.sql.query<{ id: string; name: string; slug: string | null }>(
-      `SELECT r.id, r.name, r.slug FROM account_restaurants ar
+    const restaurants = await this.sql.query<{
+      id: string
+      name: string
+      slug: string | null
+      source: string
+      user_id: string | null
+      confirmed: boolean
+    }>(
+      `SELECT r.id, r.name, r.slug, ar.source, ar.user_id, ar.confirmed_at IS NOT NULL AS confirmed
+       FROM account_restaurants ar
        JOIN restaurants r ON r.id = ar.restaurant_id
        WHERE ar.account_id = $1 AND ar.revoked_at IS NULL ORDER BY r.name, r.id`,
       [accountId],
     )
     const out: Place[] = []
     for (const r of restaurants) {
-      out.push({ ...r, locations: await this.locationsOf(r.id) })
+      if (!(await this.canInstall(r))) continue
+      out.push({ id: r.id, name: r.name, slug: r.slug, locations: await this.locationsOf(r.id) })
     }
     return out
+  }
+
+  /** Whether that membership can install: Faro's, or one whose person has «manage_devices». */
+  private async canInstall(m: {
+    id: string
+    source: string
+    user_id: string | null
+    confirmed: boolean
+  }): Promise<boolean> {
+    if (m.source === 'faro') return true
+    if (!m.confirmed || !m.user_id) return false
+    const userId = m.user_id
+    return inRestaurant(this.sql, m.id, async (tx) => {
+      const [row] = await tx.query(
+        `SELECT 1 FROM restaurant_members
+         WHERE restaurant_id = $1 AND user_id = $2 AND 'manage_devices' = ANY(permissions)
+         LIMIT 1`,
+        [m.id, userId],
+      )
+      return row !== undefined
+    })
   }
 
   private locationsOf(restaurantId: string): Promise<PlaceLocation[]> {
@@ -375,18 +417,23 @@ export class Accounts {
     if (!account) return { ok: false, reason: 'invalid_ticket' }
     if (account.usedBy && account.usedBy !== data.hub_id)
       return { ok: false, reason: 'invalid_ticket' }
-    const [link] = await this.sql.query(
-      `SELECT 1 FROM account_restaurants
+    const [link] = await this.sql.query<{
+      source: string
+      user_id: string | null
+      confirmed: boolean
+    }>(
+      `SELECT source, user_id, confirmed_at IS NOT NULL AS confirmed FROM account_restaurants
        WHERE account_id = $1 AND restaurant_id = $2 AND revoked_at IS NULL`,
       [account.id, data.restaurant_id],
     )
-    if (!link) return { ok: false, reason: 'no_access' }
+    if (!link || !(await this.canInstall({ id: data.restaurant_id, ...link })))
+      return { ok: false, reason: 'no_access' }
     const credential = newCredential()
     const credentialHash = await sha256(credential)
     const now = this.clock().toISOString()
     const ticketHash = await sha256(data.ticket)
-    const [admin] = await this.sql.query<{ password_hash: string }>(
-      'SELECT password_hash FROM accounts WHERE id = $1',
+    const [admin] = await this.sql.query<{ password_hash: string; password_changed_at: unknown }>(
+      'SELECT password_hash, password_changed_at FROM accounts WHERE id = $1',
       [account.id],
     )
     try {
@@ -438,13 +485,14 @@ export class Accounts {
             ])
           const empty = await this.isEmpty(tx, data.restaurant_id, data.hub_id)
           return this.claimed(
+            tx,
             restaurant,
             data,
             credential,
             Number(existing.start_sequence),
             empty,
             account,
-            admin?.password_hash,
+            admin,
           )
         }
         if (usedBy !== null) return { ok: false, reason: 'invalid_ticket' } as const
@@ -507,15 +555,7 @@ export class Accounts {
           now,
           data.hub_id,
         ])
-        return this.claimed(
-          restaurant,
-          data,
-          credential,
-          start,
-          empty,
-          account,
-          admin?.password_hash,
-        )
+        return this.claimed(tx, restaurant, data, credential, start, empty, account, admin)
       })
     } catch (e) {
       // Another registration of the same hub id at the same moment hit the key.
@@ -539,15 +579,41 @@ export class Accounts {
     return !hub
   }
 
-  private claimed(
+  private async claimed(
+    tx: Sql,
     restaurant: { id: string; name: string; slug: string | null },
     data: Claim,
     credential: string,
     start: number,
     empty: boolean,
     account: Account,
-    verifier: string | undefined,
-  ): ClaimResult {
+    admin: { password_hash: string; password_changed_at: unknown } | undefined,
+  ): Promise<ClaimResult> {
+    let first: Extract<ClaimResult, { ok: true }>['admin'] = null
+    if (empty && admin) {
+      // The account is the new restaurant's first system administrator: the hub creates that
+      // person with this id, already linked (it proved its password to install, ADR-019).
+      const [link] = await tx.query<{ user_id: string | null }>(
+        'SELECT user_id FROM account_restaurants WHERE account_id = $1 AND restaurant_id = $2',
+        [account.id, restaurant.id],
+      )
+      let userId = link?.user_id ?? null
+      if (!userId) {
+        userId = newId()
+        await tx.query(
+          `UPDATE account_restaurants SET user_id = $3, confirmed_at = coalesce(confirmed_at, $4)
+           WHERE account_id = $1 AND restaurant_id = $2`,
+          [account.id, restaurant.id, userId, this.clock().toISOString()],
+        )
+      }
+      first = {
+        name: account.name,
+        email: account.email,
+        verifier: admin.password_hash,
+        user_id: userId,
+        password_changed_at: new Date(admin.password_changed_at as string).toISOString(),
+      }
+    }
     return {
       ok: true,
       credential,
@@ -555,16 +621,24 @@ export class Accounts {
       location_id: data.location_id,
       start_sequence: start,
       new_restaurant: empty,
-      admin: empty && verifier ? { name: account.name, email: account.email, verifier } : null,
+      admin: first,
     }
   }
+}
+
+/** A good sign-in clears the failures of its keys. */
+export async function clearAttempts(sql: Sql, keys: string[], now: Date) {
+  await sql.query(
+    'UPDATE account_attempts SET failures = 0, blocked_until = $2 WHERE key = ANY($1::text[])',
+    [keys, now.toISOString()],
+  )
 }
 
 /**
  * Charges an attempt to each key, locking its row (as the panel's). If one is still waiting,
  * nothing is charged (`blockedMs`); otherwise, the wait this attempt leaves if it fails.
  */
-async function charge(tx: Sql, keys: string[], now: Date) {
+export async function charge(tx: Sql, keys: string[], now: Date) {
   const nowIso = now.toISOString()
   await tx.query('DELETE FROM account_attempts WHERE last_failure_at < $1 AND blocked_until < $2', [
     new Date(now.getTime() - ATTEMPT_RETENTION_MS).toISOString(),

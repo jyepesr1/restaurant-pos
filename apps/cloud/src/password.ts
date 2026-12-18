@@ -55,14 +55,9 @@ export function normalizeUsername(user: string): string | null {
 
 /** The cost of the verifiers the cloud creates (account passwords): the hub's (2^15). */
 export const PASSWORD_COST = 15
-export const PASSWORD_MIN_LENGTH = 8
-export const PASSWORD_MAX_LENGTH = 200
-
-/** Length is counted as stored (NFC), as in the hub. */
-export const isValidPassword = (c: string) => {
-  const n = c.normalize('NFC').length
-  return n >= PASSWORD_MIN_LENGTH && n <= PASSWORD_MAX_LENGTH
-}
+// Faro's rule (ADR-019: at least 10 characters, the same one opens the register, the panel and the
+// installation), counted as stored (NFC).
+export { isValidPassword, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '@pos/core'
 
 /** A new verifier in the hub's format (`scrypt$cost$r$p$salt$hash`), with a random salt. */
 export async function passwordHash(password: string, cost = PASSWORD_COST): Promise<string> {

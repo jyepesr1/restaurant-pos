@@ -1,3 +1,4 @@
+import { normalizeEmail } from '@pos/core'
 import { z } from 'zod'
 import { type AuthenticatedHub, inRestaurant, isValidText } from './cloud'
 import { Verifier } from './snapshots'
@@ -60,13 +61,42 @@ const Credential = z.strictObject({
   password_changed_at: z.string().max(40).nullable(),
 })
 
-export const CopyContent = z.strictObject({
-  format: z.literal(1),
+/**
+ * Format 2 (ADR-019): the email of the person's Faro account and how it stands with the cloud, and a
+ * PIN only for whoever signs in with one. A temporary password of one PC alone never travels.
+ */
+const CredentialV2 = Credential.extend({
+  pin_hash: Verifier.nullable(),
+  pin_generated_at: z.string().max(40).nullable(),
+  email: z
+    .string()
+    .max(254)
+    .refine((e) => normalizeEmail(e) === e)
+    .nullable(),
+  account_link: z.enum(['local', 'pending', 'linked', 'needs_confirmation']),
+  must_change_password: z.union([z.literal(0), z.literal(1)]),
+  cloud_password_at: z.string().max(40).nullable(),
+})
+
+const Common = {
   /** The hub's catalog counter when it built the copy: the new hub goes on from it. */
   catalog_version: z.int().min(0),
   tables: z.partialRecord(z.enum(COPY_TABLES), z.array(Row).max(50_000)),
-  credentials: z.array(Credential).max(10_000),
-})
+}
+
+/** Format 1 is the one before ADR-019: a cloud keeps it until that location's hub updates. */
+export const CopyContent = z.discriminatedUnion('format', [
+  z.strictObject({
+    format: z.literal(1),
+    ...Common,
+    credentials: z.array(Credential).max(10_000),
+  }),
+  z.strictObject({
+    format: z.literal(2),
+    ...Common,
+    credentials: z.array(CredentialV2).max(10_000),
+  }),
+])
 export type CopyContent = z.infer<typeof CopyContent>
 
 const Body = z.strictObject({ fingerprint: z.string().min(1).max(128), content: z.unknown() })

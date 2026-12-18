@@ -1,5 +1,14 @@
-import { type Alert, alertPeople, alertTables, businessDay, newId } from '@pos/core'
+import {
+  type Alert,
+  alertPeople,
+  alertTables,
+  businessDay,
+  isValidPassword,
+  newId,
+  normalizeEmail,
+} from '@pos/core'
 import type { Catalog, ReportData } from '@pos/sync'
+import { charge as chargeAccount, clearAttempts } from './accounts'
 import { ALERT_DAYS, dayAlerts, tableNames } from './alerts'
 import { currentLocation, inRestaurant, Slug, sha256 } from './cloud'
 import {
@@ -12,7 +21,7 @@ import {
   ticketJson,
 } from './live'
 import { roomOf } from './live-protocol'
-import { DECOY_VERIFIER, normalizeUsername, passwordMatches } from './password'
+import { DECOY_VERIFIER, normalizeUsername, passwordHash, passwordMatches } from './password'
 import { type OpenRegister, registersNow } from './register'
 import {
   cloudReportData,
@@ -63,9 +72,21 @@ const DAY_MS = 24 * 60 * 60 * 1000
 /** The restaurant's checkout rules, as the register receives them (`Catalog.restaurant.checkout`). */
 export type CheckoutRules = NonNullable<Catalog['restaurant']['checkout']>
 
+/** A restaurant the account can open in the panel (ADR-019), for the selector. */
+export interface PanelRestaurant {
+  id: string
+  name: string
+  slug: string | null
+}
+
 /** What the panel needs to show the reports as the register does. */
 export interface Me {
   user: { id: string; name: string; permissions: string[] }
+  /**
+   * Signed in with a Faro account (ADR-019): its email and the restaurants it can open; null if
+   * with a username from before.
+   */
+  account: { email: string; restaurants: PanelRestaurant[] } | null
   restaurant: {
     id: string
     name: string
@@ -87,6 +108,24 @@ export interface PanelSession {
   locationId: string
   user: Me['user']
   restaurant: { id: string; name: string; slug: string }
+  /** The Faro account it was opened with (ADR-019); null: a username from before. */
+  accountId: string | null
+}
+
+/** Signing in to the panel with a Faro account (ADR-019). */
+export type AccountSignInResult =
+  | { ok: true; me: Me; cookie: string }
+  | { ok: false; reason: 'invalid_credentials' | 'wait'; waitMs: number }
+  /** The password is right but temporary: it must be changed (and it was not, or not well). */
+  | { ok: false; reason: 'must_change_password' | 'invalid_password'; waitMs?: undefined }
+
+/** A membership of the account that opens the panel: its restaurant, person and location. */
+interface PanelPlace {
+  restaurant: { id: string; name: string; slug: string }
+  userId: string
+  locationId: string
+  name: string
+  permissions: string[]
 }
 
 export type SignInResult =
@@ -327,6 +366,7 @@ export class Panel {
       return {
         user: { id: user.user_id, name: user.name, permissions: [...user.permissions] },
         restaurant: await this.restaurantInfo(tx, restaurant, attempt.locationId),
+        account: null,
       }
     })
     return { ok: true, cookie: `${sessionId}.${secret}`, me }
@@ -382,11 +422,240 @@ export class Panel {
   }
 
   /** The session's `Me`: who it is and the restaurant with its time zone, brand and methods. */
-  me(s: PanelSession): Promise<Me> {
+  async me(s: PanelSession): Promise<Me> {
+    const account = s.accountId ? await this.accountInfo(s.accountId) : null
     return this.read(s, async (tx) => ({
       user: s.user,
       restaurant: await this.restaurantInfo(tx, s.restaurant, s.locationId),
+      account,
     }))
+  }
+
+  private async accountInfo(accountId: string): Promise<Me['account']> {
+    const [row] = await this.sql.query<{ email: string }>(
+      'SELECT email FROM accounts WHERE id = $1',
+      [accountId],
+    )
+    const places = await this.placesOf(accountId)
+    return {
+      email: row?.email ?? '',
+      restaurants: places.map((p) => ({
+        id: p.restaurant.id,
+        name: p.restaurant.name,
+        slug: p.restaurant.slug,
+      })),
+    }
+  }
+
+  // ── Signing in with a Faro account (ADR-019) ──
+
+  /**
+   * The same email and password as at the register: the account's password (the cloud is its
+   * source), with the wait per email and per IP charged before the hash. The account opens the
+   * panel in the restaurants where it is a confirmed member whose role has «Entrar desde fuera del
+   * local»; without any, it is the same failure as a wrong password. With several, `restaurantId`
+   * chooses (by default, the first by name). A temporary password must be changed first
+   * (`newPassword`).
+   */
+  async signInWithAccount(entry: {
+    email: string
+    password: string
+    restaurantId?: string
+    newPassword?: string
+    ip: string | null
+  }): Promise<AccountSignInResult> {
+    const email = normalizeEmail(entry.email)
+    if (!email) return { ok: false, reason: 'invalid_credentials', waitMs: 0 }
+    const keys = [`email:${email}`, ...(entry.ip ? [`ip:${entry.ip.slice(0, 100)}`] : [])].sort()
+    const now = this.clock()
+    const attempt = await this.sql.transaction(async (tx) => {
+      const charged = await chargeAccount(tx, keys, now)
+      if (charged.blockedMs > 0) return { ...charged, account: null }
+      const [account] = await tx.query<{
+        id: string
+        password_hash: string
+        must_change_password: boolean
+      }>('SELECT id, password_hash, must_change_password FROM accounts WHERE email = $1', [email])
+      return { ...charged, account: account ?? null }
+    })
+    if (attempt.blockedMs > 0) return { ok: false, reason: 'wait', waitMs: attempt.blockedMs }
+    const account = attempt.account
+    const matches = await passwordMatches(entry.password, account?.password_hash ?? DECOY_VERIFIER)
+    if (!account || !matches)
+      return { ok: false, reason: 'invalid_credentials', waitMs: attempt.waitMs }
+    const places = await this.placesOf(account.id)
+    if (places.length === 0)
+      return { ok: false, reason: 'invalid_credentials', waitMs: attempt.waitMs }
+    let verifier = account.password_hash
+    if (account.must_change_password) {
+      if (entry.newPassword === undefined) return { ok: false, reason: 'must_change_password' }
+      if (!isValidPassword(entry.newPassword) || entry.newPassword === entry.password)
+        return { ok: false, reason: 'invalid_password' }
+      verifier = await this.setAccountPassword(account.id, entry.newPassword)
+    }
+    await clearAttempts(this.sql, keys, now)
+    const place = places.find((p) => p.restaurant.id === entry.restaurantId) ?? places[0]
+    return this.openAccountSession(account.id, verifier, place as PanelPlace, places)
+  }
+
+  /** Opens the panel in another restaurant of the same account (the session there is new). */
+  async switchRestaurant(
+    s: PanelSession,
+    restaurantId: string,
+  ): Promise<{ ok: true; me: Me; cookie: string } | { ok: false }> {
+    if (!s.accountId) return { ok: false }
+    const places = await this.placesOf(s.accountId)
+    const place = places.find((p) => p.restaurant.id === restaurantId)
+    const [account] = await this.sql.query<{ password_hash: string }>(
+      'SELECT password_hash FROM accounts WHERE id = $1',
+      [s.accountId],
+    )
+    if (!place || !account) return { ok: false }
+    const opened = await this.openAccountSession(s.accountId, account.password_hash, place, places)
+    await this.signOut(null, s)
+    return opened
+  }
+
+  /**
+   * «Cambiar contraseña» in the panel: with the current one (charged like a sign-in). Every session
+   * of the account dies with the old password (also this one: it gets a new one), and the register
+   * PCs download the new verifier.
+   */
+  async changePassword(
+    s: PanelSession,
+    current: string,
+    next: string,
+  ): Promise<
+    | { ok: true; me: Me; cookie: string }
+    | { ok: false; reason: 'invalid_credentials' | 'wait' | 'invalid_password'; waitMs?: number }
+  > {
+    if (!s.accountId) return { ok: false, reason: 'invalid_credentials' }
+    if (!isValidPassword(next)) return { ok: false, reason: 'invalid_password' }
+    const [account] = await this.sql.query<{ email: string }>(
+      'SELECT email FROM accounts WHERE id = $1',
+      [s.accountId],
+    )
+    if (!account) return { ok: false, reason: 'invalid_credentials' }
+    const r = await this.signInWithAccount({
+      email: account.email,
+      password: current,
+      restaurantId: s.restaurant.id,
+      ip: null,
+    })
+    if (!r.ok && r.reason !== 'must_change_password')
+      return r.reason === 'wait'
+        ? { ok: false, reason: 'wait', waitMs: r.waitMs }
+        : { ok: false, reason: 'invalid_credentials' }
+    if (r.ok) await this.signOut(r.cookie)
+    const verifier = await this.setAccountPassword(s.accountId, next)
+    const places = await this.placesOf(s.accountId)
+    const place = places.find((p) => p.restaurant.id === s.restaurant.id) ?? places[0]
+    if (!place) return { ok: false, reason: 'invalid_credentials' }
+    return this.openAccountSession(s.accountId, verifier, place, places)
+  }
+
+  private async setAccountPassword(accountId: string, password: string): Promise<string> {
+    const verifier = await passwordHash(password)
+    const now = this.clock().toISOString()
+    await this.sql.transaction(async (tx) => {
+      await tx.query(
+        `UPDATE accounts SET password_hash = $2, must_change_password = false, password_changed_at = $3
+         WHERE id = $1`,
+        [accountId, verifier, now],
+      )
+      await tx.query(
+        'UPDATE account_tickets SET used_at = $2 WHERE account_id = $1 AND used_at IS NULL',
+        [accountId, now],
+      )
+    })
+    return verifier
+  }
+
+  private async openAccountSession(
+    accountId: string,
+    verifier: string,
+    place: PanelPlace,
+    places: PanelPlace[],
+  ): Promise<{ ok: true; me: Me; cookie: string }> {
+    const sessionId = newId()
+    const secret = randomSecret()
+    const now = this.clock()
+    const [row] = await this.sql.query<{ email: string }>(
+      'SELECT email FROM accounts WHERE id = $1',
+      [accountId],
+    )
+    const me = await inRestaurant(this.sql, place.restaurant.id, async (tx) => {
+      await tx.query(
+        `INSERT INTO panel_sessions (id, restaurant_id, user_id, secret_hash, verifier_fingerprint,
+                                     created_at, last_used_at, expires_at, account_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8)`,
+        [
+          sessionId,
+          place.restaurant.id,
+          place.userId,
+          await sha256(secret),
+          await sha256(verifier),
+          now.toISOString(),
+          new Date(now.getTime() + SESSION_MS).toISOString(),
+          accountId,
+        ],
+      )
+      return {
+        user: { id: place.userId, name: place.name, permissions: [...place.permissions] },
+        restaurant: await this.restaurantInfo(tx, place.restaurant, place.locationId),
+        account: {
+          email: row?.email ?? '',
+          restaurants: places.map((p) => ({
+            id: p.restaurant.id,
+            name: p.restaurant.name,
+            slug: p.restaurant.slug,
+          })),
+        },
+      } satisfies Me
+    })
+    return { ok: true, cookie: `${sessionId}.${secret}`, me }
+  }
+
+  /**
+   * The restaurants where the account opens the panel: confirmed memberships whose person, in the
+   * restaurant's current location, has «Entrar desde fuera del local». By name.
+   */
+  private async placesOf(accountId: string): Promise<PanelPlace[]> {
+    const links = await this.sql.query<{
+      restaurant_id: string
+      user_id: string
+      name: string
+      slug: string
+    }>(
+      `SELECT ar.restaurant_id, ar.user_id, r.name, r.slug FROM account_restaurants ar
+       JOIN restaurants r ON r.id = ar.restaurant_id
+       WHERE ar.account_id = $1 AND ar.revoked_at IS NULL AND ar.confirmed_at IS NOT NULL
+         AND ar.user_id IS NOT NULL
+       ORDER BY r.name, r.id`,
+      [accountId],
+    )
+    const out: PanelPlace[] = []
+    for (const link of links) {
+      const place = await inRestaurant(this.sql, link.restaurant_id, async (tx) => {
+        const locationId = await currentLocation(tx, link.restaurant_id)
+        if (!locationId) return null
+        const [member] = await tx.query<{ name: string; permissions: string[] }>(
+          `SELECT name, permissions FROM restaurant_members
+           WHERE restaurant_id = $1 AND location_id = $2 AND user_id = $3`,
+          [link.restaurant_id, locationId, link.user_id],
+        )
+        if (!member?.permissions.includes(REMOTE_ACCESS)) return null
+        return {
+          restaurant: { id: link.restaurant_id, name: link.name, slug: link.slug },
+          userId: link.user_id,
+          locationId,
+          name: member.name,
+          permissions: [...member.permissions],
+        }
+      })
+      if (place) out.push(place)
+    }
+    return out
   }
 
   /** Only the catalog fields it needs are read (the catalog can weigh up to 2 MB). */
@@ -459,8 +728,10 @@ export class Panel {
           last_used_at: unknown
           expires_at: unknown
           revoked_at: unknown
+          account_id: string | null
         }>(
-          `SELECT user_id, secret_hash, verifier_fingerprint, last_used_at, expires_at, revoked_at
+          `SELECT user_id, secret_hash, verifier_fingerprint, last_used_at, expires_at, revoked_at,
+                  account_id
          FROM panel_sessions WHERE id = $1`,
           [sessionId],
         )
@@ -468,6 +739,61 @@ export class Panel {
         const lastUsed = new Date(s.last_used_at as string).getTime()
         if (new Date(s.expires_at as string).getTime() <= now.getTime()) return null
         if (now.getTime() - lastUsed >= IDLE_MS) return null
+        const revoke = async () => {
+          await tx.query('UPDATE panel_sessions SET revoked_at = $2 WHERE id = $1', [
+            sessionId,
+            now.toISOString(),
+          ])
+          // Its sockets may be in any of the restaurant's locations (the row is gone).
+          const locations = await tx.query<{ location_id: string }>(
+            'SELECT DISTINCT location_id FROM hubs WHERE restaurant_id = $1',
+            [restaurantId],
+          )
+          return { revokedIn: locations.map((l) => roomOf(restaurantId, l.location_id)) }
+        }
+        if (s.account_id !== null) {
+          // A Faro account (ADR-019): its password, its membership and «Entrar desde fuera».
+          const [account] = await tx.query<{ password_hash: string; confirmed: boolean }>(
+            `SELECT a.password_hash, ar.confirmed_at IS NOT NULL AS confirmed
+             FROM accounts a JOIN account_restaurants ar ON ar.account_id = a.id
+             WHERE a.id = $1 AND ar.restaurant_id = $2 AND ar.user_id = $3
+               AND ar.revoked_at IS NULL`,
+            [s.account_id, restaurantId, s.user_id],
+          )
+          const locationId = await currentLocation(tx, restaurantId)
+          const [member] = locationId
+            ? await tx.query<{ name: string; permissions: string[] }>(
+                `SELECT name, permissions FROM restaurant_members
+                 WHERE restaurant_id = $1 AND location_id = $2 AND user_id = $3`,
+                [restaurantId, locationId, s.user_id],
+              )
+            : []
+          if (
+            !account?.confirmed ||
+            (await sha256(account.password_hash)) !== s.verifier_fingerprint ||
+            !locationId ||
+            !member?.permissions.includes(REMOTE_ACCESS)
+          )
+            return revoke()
+          if (now.getTime() - lastUsed >= TOUCH_MS)
+            await tx.query('UPDATE panel_sessions SET last_used_at = $2 WHERE id = $1', [
+              sessionId,
+              now.toISOString(),
+            ])
+          const [restaurant] = await tx.query<{ id: string; name: string; slug: string }>(
+            'SELECT id, name, slug FROM restaurants WHERE id = $1',
+            [restaurantId],
+          )
+          if (!restaurant) return null
+          return {
+            sessionId,
+            expiresAt: new Date(s.expires_at as string).toISOString(),
+            locationId,
+            restaurant,
+            user: { id: s.user_id, name: member.name, permissions: [...member.permissions] },
+            accountId: s.account_id,
+          }
+        }
         const rows = await tx.query<{
           location_id: string
           name: string
@@ -513,6 +839,7 @@ export class Panel {
           locationId,
           restaurant,
           user: { id: s.user_id, name: user.name, permissions: [...user.permissions] },
+          accountId: null,
         }
       },
     )
@@ -525,8 +852,8 @@ export class Panel {
   }
 
   /** Ends the cookie's session, if it has one, and says which one it was (null if none). */
-  async signOut(cookie: string | null): Promise<PanelSession | null> {
-    const session = await this.session(cookie)
+  async signOut(cookie: string | null, known?: PanelSession): Promise<PanelSession | null> {
+    const session = known ?? (await this.session(cookie))
     if (!session) return null
     await inRestaurant(this.sql, session.restaurant.id, (tx) =>
       tx.query('UPDATE panel_sessions SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL', [

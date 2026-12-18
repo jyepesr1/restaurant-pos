@@ -89,6 +89,8 @@ describe('signing in', () => {
         brand: 'spritzzeria',
         payment_methods: CHECKOUT,
       },
+      // With a username from before ADR-019: not a Faro account.
+      account: null,
     })
     const header = r.headers.get('set-cookie') ?? ''
     expect(header).toMatch(/^__Host-faro_panel=[0-9A-Z]{26}\.[A-Za-z0-9_-]{43}; /)

@@ -20,6 +20,14 @@ import {
   SESSION_HEADER,
 } from './live-protocol'
 import {
+  Confirmation,
+  type MemberAnswer,
+  Members,
+  NewMember,
+  PasswordChange,
+  Reset,
+} from './members'
+import {
   COOKIE_NAME,
   Panel,
   type PanelSession,
@@ -323,12 +331,16 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
       route === 'GET /v1/events/last' ||
       route === 'GET /v1/hubs/copy' ||
       route === 'GET /v1/hubs/events' ||
+      route.startsWith('GET /v1/hubs/members') ||
+      route.startsWith('POST /v1/hubs/members') ||
       snapshotKind
     ) {
       const credential = bearer(req)
       const hub = credential ? await cloud.authenticate(credential) : null
       if (!hub)
         return error(401, 'invalid_credential', 'Este PC de caja no está registrado o fue revocado')
+      if (pathname.startsWith('/v1/hubs/members'))
+        return await membersRoute(req, route, hub, environment)
       if (snapshotKind === 'copy') {
         const body = await jsonBody(req, MAX_COPY_BYTES)
         if (body === TOO_LARGE) return error(413, 'too_large', 'La copia pasa de 4 MB')
@@ -392,8 +404,14 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
         previous !== undefined &&
         (seen === null ||
           (seen instanceof Date && clock().getTime() - seen.getTime() > BACK_ONLINE_AFTER_MS))
+      // Whether the restaurant's passwords changed (ADR-019): the hub reads the list if it differs.
+      const members = {
+        'x-faro-members': await new Members(environment.sql, environment.clock)
+          .stamp(hub.restaurantId)
+          .catch(() => ''),
+      }
       if (route === 'GET /v1/events/last') {
-        const answer = json(200, { last_sequence: await cloud.lastSequence(hub) })
+        const answer = json(200, { last_sequence: await cloud.lastSequence(hub) }, members)
         if (backOnline) notify(environment, hub, 'back_online')
         return answer
       }
@@ -403,7 +421,7 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
       if (!batch.success)
         return error(400, 'invalid_data', `Un lote trae de 1 a ${MAX_EVENTS_PER_BATCH} eventos`)
       const results = await cloud.receiveEvents(hub, batch.data.events)
-      const answer = json(200, { results, last_sequence: await cloud.lastSequence(hub) })
+      const answer = json(200, { results, last_sequence: await cloud.lastSequence(hub) }, members)
       // Only after the commit, and only if something new was stored: one notice per batch.
       if (results.some((r) => r.status === 'saved')) notify(environment, hub, 'events')
       else if (backOnline) notify(environment, hub, 'back_online')
@@ -418,6 +436,59 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
     console.error('Cloud API error:', { route, code, constraint, message })
     return error(500, 'internal_error', 'La nube tuvo un problema. Se reintentará.')
   }
+}
+
+// ── People's accounts, from the register PC (ADR-019) ──────────────────
+
+const MEMBER_ERRORS: Record<Extract<MemberAnswer, { ok: false }>['reason'], [number, string]> = {
+  not_member: [404, 'Esa persona no tiene su cuenta de Faro ligada a este restaurante.'],
+  invalid_credentials: [401, 'Revisa el correo y la contraseña.'],
+  wait: [429, 'Demasiados intentos. Espera un momento y vuelve a intentar.'],
+  invalid_password: [400, 'La contraseña debe tener al menos 10 caracteres.'],
+  other_restaurant: [
+    409,
+    'Esta persona también trabaja en otro restaurante: solo Faro le restablece la contraseña.',
+  ],
+  taken: [409, 'Ese correo ya está ligado a otra persona de este restaurante.'],
+}
+
+async function membersRoute(
+  req: Request,
+  route: string,
+  hub: AuthenticatedHub,
+  environment: ApiEnv,
+): Promise<Response> {
+  const members = new Members(environment.sql, environment.clock)
+  if (route === 'GET /v1/hubs/members') return json(200, await members.list(hub))
+  const body = await jsonBody(req, 8 * 1024)
+  if (body === TOO_LARGE) return tooLarge()
+  const answer = (r: MemberAnswer) => {
+    if (r.ok) return json(200, r)
+    const [status, message] = MEMBER_ERRORS[r.reason]
+    return json(status, {
+      error: r.reason,
+      message,
+      ...(r.waitMs ? { wait_ms: r.waitMs } : {}),
+    })
+  }
+  const invalid = () => error(400, 'invalid_data', 'Datos con formato inesperado')
+  if (route === 'POST /v1/hubs/members') {
+    const data = NewMember.safeParse(body)
+    return data.success ? answer(await members.upload(hub, data.data)) : invalid()
+  }
+  if (route === 'POST /v1/hubs/members/confirm') {
+    const data = Confirmation.safeParse(body)
+    return data.success ? answer(await members.confirm(hub, data.data)) : invalid()
+  }
+  if (route === 'POST /v1/hubs/members/password') {
+    const data = PasswordChange.safeParse(body)
+    return data.success ? answer(await members.changePassword(hub, data.data)) : invalid()
+  }
+  if (route === 'POST /v1/hubs/members/reset') {
+    const data = Reset.safeParse(body)
+    return data.success ? answer(await members.reset(hub, data.data)) : invalid()
+  }
+  return error(404, 'not_found', 'Esa ruta no existe')
 }
 
 // ── Accounts ───────────────────────────────────────────────────────────
@@ -472,15 +543,28 @@ async function accountRoute(req: Request, route: string, environment: ApiEnv): P
   const r = await accounts.changePassword(data.data.ticket, data.data.password)
   if (r.ok) return signedIn(r)
   if (r.reason === 'invalid_password')
-    return error(400, 'invalid_password', 'La contraseña debe tener al menos 8 caracteres.')
+    return error(400, 'invalid_password', 'La contraseña debe tener al menos 10 caracteres.')
   return error(401, 'invalid_ticket', 'La sesión venció. Vuelve a entrar con tu correo.')
 }
 
 // ── Panel ──────────────────────────────────────────────────────────────
 
+/** With a username from before ADR-019 (it lasts while the restaurant's hub still uploads them). */
 const SignIn = z.strictObject({
   restaurant: z.string().min(1).max(80),
   username: z.string().min(1).max(100),
+  password: z.string().min(1).max(200),
+})
+/** With the email and password of the Faro account (ADR-019). */
+const AccountSignIn2 = z.strictObject({
+  email: z.string().min(1).max(254),
+  password: z.string().min(1).max(200),
+  restaurant_id: z.string().length(26).optional(),
+  new_password: z.string().min(1).max(200).optional(),
+})
+const SwitchRestaurant = z.strictObject({ restaurant_id: z.string().length(26) })
+const PanelPassword = z.strictObject({
+  current: z.string().min(1).max(200),
   password: z.string().min(1).max(200),
 })
 
@@ -550,10 +634,52 @@ async function panelRoute(req: Request, route: string, environment: ApiEnv): Pro
       return error(400, 'invalid_data', 'Datos con formato inesperado')
     const body = await jsonBody(req, 4 * 1024)
     if (body === TOO_LARGE) return tooLarge()
-    const data = SignIn.safeParse(body)
-    if (!data.success)
-      return error(400, 'invalid_data', 'Faltan el restaurante, el usuario o la contraseña')
     const ip = req.headers.get('cf-connecting-ip')
+    const withAccount = AccountSignIn2.safeParse(body)
+    if (withAccount.success) {
+      const d = withAccount.data
+      if (environment.limiter) {
+        const keys = [
+          ...(ip ? [`ip:${ip}`] : []),
+          `email:${d.email.trim().toLowerCase().slice(0, 254)}`,
+        ]
+        for (const key of keys)
+          if (!(await environment.limiter.limit({ key })).success) return waitResponse(60_000)
+      }
+      const r = await panel.signInWithAccount({
+        email: d.email,
+        password: d.password,
+        restaurantId: d.restaurant_id,
+        newPassword: d.new_password,
+        ip,
+      })
+      if (r.ok) return json(200, r.me, { 'set-cookie': sessionCookie(r.cookie, SESSION_MS / 1000) })
+      if (r.reason === 'wait') return waitResponse(r.waitMs)
+      if (r.reason === 'must_change_password')
+        return error(
+          403,
+          'must_change_password',
+          'Tu contraseña es temporal: pon una nueva para entrar.',
+        )
+      if (r.reason === 'invalid_password')
+        return error(
+          400,
+          'invalid_password',
+          'La contraseña nueva debe tener al menos 10 caracteres y ser distinta de la temporal.',
+        )
+      const waitMs = r.waitMs ?? 0
+      return json(
+        401,
+        {
+          error: 'invalid_credentials',
+          message: INVALID_ACCOUNT,
+          ...(waitMs > 0 ? { wait_ms: waitMs } : {}),
+        },
+        waitMs > 0 ? { 'retry-after': String(Math.ceil(waitMs / 1000)) } : {},
+      )
+    }
+    const data = SignIn.safeParse(body)
+    if (!data.success) return error(400, 'invalid_data', 'Faltan el correo o la contraseña')
     if (environment.limiter) {
       const keys = [
         ...(ip ? [`ip:${ip}`] : []),
@@ -588,6 +714,45 @@ async function panelRoute(req: Request, route: string, environment: ApiEnv): Pro
   }
 
   if (route === 'GET /v1/panel/live') return await liveRoute(req, panel, environment)
+
+  // Another restaurant of the same account, and «Cambiar contraseña» (ADR-019).
+  if (route === 'POST /v1/panel/restaurant' || route === 'POST /v1/panel/password') {
+    const cookie = cookieOf(req)
+    const session = await panel.session(cookie)
+    if (!session)
+      return error(
+        401,
+        'no_session',
+        'Tu sesión terminó. Vuelve a entrar.',
+        cookie === null ? {} : CLEAR_COOKIE,
+      )
+    if (!session.accountId)
+      return error(403, 'no_account', 'Entra con tu correo para usar esta opción.')
+    const body = await jsonBody(req, 4 * 1024)
+    if (body === TOO_LARGE) return tooLarge()
+    if (route === 'POST /v1/panel/restaurant') {
+      const data = SwitchRestaurant.safeParse(body)
+      if (!data.success) return error(400, 'invalid_data', 'Falta el restaurante')
+      const r = await panel.switchRestaurant(session, data.data.restaurant_id)
+      if (!r.ok) return error(403, 'no_permission', 'No puedes entrar a ese restaurante')
+      tellLive(environment, 'sign-out', (live) =>
+        live.closeSession(roomOf(session.restaurant.id, session.locationId), session.sessionId),
+      )
+      return json(200, r.me, { 'set-cookie': sessionCookie(r.cookie, SESSION_MS / 1000) })
+    }
+    const data = PanelPassword.safeParse(body)
+    if (!data.success) return error(400, 'invalid_data', 'Faltan la contraseña actual o la nueva')
+    const r = await panel.changePassword(session, data.data.current, data.data.password)
+    if (r.ok) return json(200, r.me, { 'set-cookie': sessionCookie(r.cookie, SESSION_MS / 1000) })
+    if (r.reason === 'wait') return waitResponse(r.waitMs ?? 60_000)
+    if (r.reason === 'invalid_password')
+      return error(
+        400,
+        'invalid_password',
+        'La contraseña nueva debe tener al menos 10 caracteres.',
+      )
+    return error(401, 'invalid_credentials', 'La contraseña actual no es esa.')
+  }
 
   if (!Object.hasOwn(PANEL_ROUTES, route)) return error(404, 'not_found', 'Esa ruta no existe')
   const needs = PANEL_ROUTES[route as PanelRoute]

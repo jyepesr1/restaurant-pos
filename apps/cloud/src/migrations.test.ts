@@ -29,7 +29,7 @@ const sqlTables = async (db: ReturnType<typeof emptyDatabase>['db']) =>
 describe('apply', () => {
   it('on an empty database applies them all and leaves the registry with their fingerprints', async () => {
     const { sql, db } = emptyDatabase()
-    expect(await migrate(sql)).toEqual([1, 2, 3])
+    expect(await migrate(sql)).toEqual([1, 2, 3, 4])
     const rows = (
       await db.query<{ version: number; name: string; fingerprint: string }>(
         'SELECT version, name, fingerprint FROM migrations',
@@ -39,6 +39,7 @@ describe('apply', () => {
       { version: 1, name: 'initial', fingerprint: sqlFingerprint(m1.sql) },
       { version: 2, name: 'panel', fingerprint: sqlFingerprint(panel.sql) },
       { version: 3, name: 'accounts', fingerprint: sqlFingerprint(CLOUD_MIGRATIONS[2]?.sql ?? '') },
+      { version: 4, name: 'members', fingerprint: sqlFingerprint(CLOUD_MIGRATIONS[3]?.sql ?? '') },
     ])
     expect(await sqlTables(db)).toEqual(
       expect.arrayContaining([
@@ -52,6 +53,7 @@ describe('apply', () => {
         'remote_users',
         'panel_sessions',
         'panel_attempts',
+        'restaurant_members',
       ]),
     )
   })
@@ -101,7 +103,7 @@ describe('apply', () => {
   it('if the faro_data role already exists on the server (another database), the migration neither fails nor duplicates it', async () => {
     const { sql, db } = emptyDatabase()
     await db.exec('CREATE ROLE faro_data NOLOGIN NOBYPASSRLS')
-    await expect(migrate(sql)).resolves.toEqual([1, 2, 3])
+    await expect(migrate(sql)).resolves.toEqual([1, 2, 3, 4])
     expect(
       (await db.query("SELECT count(*)::int AS n FROM pg_roles WHERE rolname = 'faro_data'")).rows,
     ).toEqual([{ n: 1 }])
@@ -123,6 +125,7 @@ describe('apply', () => {
       'panel_attempts',
       'panel_sessions',
       'remote_users',
+      'restaurant_members',
       'snapshots',
     ]
     const rls = (
@@ -146,6 +149,7 @@ describe('apply', () => {
     // Who can sign in to the panel is replaced whole with each snapshot, and old sign-in attempts
     // are cleared: the only DELETEs.
     expect(src('remote_users')).toEqual(['DELETE', 'INSERT', 'SELECT'])
+    expect(src('restaurant_members')).toEqual(['DELETE', 'INSERT', 'SELECT'])
     expect(src('panel_attempts')).toEqual(['DELETE', 'INSERT', 'SELECT'])
     expect(src('account_attempts')).toEqual(['DELETE', 'INSERT', 'SELECT'])
     expect(src('accounts')).toEqual(['INSERT', 'SELECT'])
@@ -156,7 +160,8 @@ describe('apply', () => {
     expect(src('hubs')).toEqual(['INSERT'])
     expect(src('migrations')).toEqual([])
     for (const t of permissions.filter(
-      (x) => !['remote_users', 'panel_attempts', 'account_attempts'].includes(x.t),
+      (x) =>
+        !['remote_users', 'restaurant_members', 'panel_attempts', 'account_attempts'].includes(x.t),
     ))
       expect(['DELETE', 'TRUNCATE']).not.toContain(t.p)
     // UPDATE only on the columns the API changes.
@@ -170,7 +175,10 @@ describe('apply', () => {
       'account_attempts.blocked_until',
       'account_attempts.failures',
       'account_attempts.last_failure_at',
+      'account_restaurants.confirmed_at',
       'account_restaurants.revoked_at',
+      'account_restaurants.source',
+      'account_restaurants.user_id',
       'account_tickets.hub_id',
       'account_tickets.used_at',
       'accounts.must_change_password',
