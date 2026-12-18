@@ -12,7 +12,7 @@ La tarea se hace en tres partes:
 
 ## Quién entra
 
-- **Desde la tarea 1.15 ([ADR-019](DECISIONES.md#adr-019--una-sola-forma-de-entrar-correo-para-todos-menos-los-meseros)):** se entra con el **correo y la contraseña de la cuenta de Faro**, la misma de la caja y de la instalación. La cuenta abre el panel en cada restaurante donde es miembro confirmado y su persona allí tiene `remote_access` en la sede donde se abre la sesión (instantánea `members` → `restaurant_members`). Con varios restaurantes se elige (`restaurant_id`) y se cambia después. Reportes trae `remote_access` por defecto. Una contraseña temporal se cambia antes de entrar. Lo de abajo (usuario y contraseña de la caja, `remote_users`) sigue mientras dure la transición: el hub ya solo sube ahí a quien todavía tiene un usuario de antes.
+- **Desde la tarea 1.15 ([ADR-019](DECISIONES.md#adr-019--una-sola-forma-de-entrar-correo-para-todos-menos-los-meseros)):** se entra con el **correo y la contraseña de la cuenta de Faro**, la misma de la caja y de la instalación. La cuenta abre el panel en cada restaurante donde es miembro confirmado y su persona allí tiene `remote_access` en la sede donde se abre la sesión (instantánea `members` → `restaurant_members`). Con varios restaurantes se elige (`restaurant_id`) y se cambia después. Reportes trae `remote_access` por defecto. Una contraseña temporal se cambia antes de entrar. La cuenta y su persona deben tener el **mismo correo** en la instantánea: si el administrador le cambió el correo en la caja, la cuenta vieja deja de entrar aunque la instantánea llegue antes que la cuenta nueva. Si se revoca el último PC de caja de una sede, sus personas dejan de entrar por esa sede y sus sesiones abiertas allí mueren, hasta que el PC nuevo suba su instantánea. **Mi cuenta → Cambiar contraseña** (`POST /v1/panel/password`, solo con la cuenta) cambia la contraseña en todas partes. Lo de abajo (usuario y contraseña de la caja, `remote_users`) sigue mientras dure la transición: el hub ya solo sube ahí a quien todavía tiene un usuario de antes, y la pantalla de entrada lo ofrece como opción secundaria, «Entrar con restaurante y usuario (de antes)».
 - **Usuarios (antes de la 1.15):** los mismos del local, con su usuario y contraseña de la caja. Entra quien tenga el permiso nuevo `remote_access`, «Entrar desde fuera del local», que solo se da a quien entra con contraseña:
   - en restaurantes nuevos, el rol Administrador lo trae por defecto;
   - en un hub existente se agrega una sola vez a los roles que hoy son el Administrador;
@@ -22,7 +22,7 @@ La tarea se hace en tres partes:
   - el salón y la cocina (1.11c-2) piden solo `remote_access`.
 - **Cómo se identifica el restaurante:**
   - cada restaurante tiene un `slug` en la nube (`la-spritzzeria`);
-  - la pantalla de entrada pide restaurante, usuario y contraseña;
+  - con un usuario de antes, la pantalla de entrada pide restaurante, usuario y contraseña (opción secundaria desde la 1.15);
   - el panel recuerda el restaurante en el celular;
   - la dirección `/r/<slug>` lo deja escrito.
 
@@ -124,7 +124,8 @@ En `apps/cloud/src/migrations.ts`, con el mismo estilo de la 1: seguridad por fi
 Qué permiso pide cada ruta está en una tabla de `apps/cloud/src/api.ts` (`PANEL_ROUTES`); una ruta que no está ahí es 404.
 
 - **`Me`:** `{ user: { id, name, permissions: string[] }, restaurant: { id, name, slug, time_zone, brand, payment_methods }, account: { email, restaurants: [{ id, name, slug }] } | null }` (`account` es null si se entró con un usuario de antes).
-- **Sesión de cuenta:** queda en la sede donde se abrió (`panel_sessions.location_id`) y muere si cambia la contraseña de la cuenta, si su membresía se revoca o si su persona pierde `remote_access` allí.
+- **Sesión de cuenta:** queda en la sede donde se abrió (`panel_sessions.location_id`) y muere si cambia la contraseña de la cuenta, si su membresía se revoca, si su persona pierde `remote_access` allí o cambia de correo, o si se revoca el último PC de caja de esa sede.
+- **Varias pestañas:** al cambiar de restaurante, cambiar la contraseña, entrar o salir en una pestaña, las demás se enteran (`BroadcastChannel` y el evento `storage`) y vuelven a pedir `GET /v1/panel/me`: nunca muestran datos de un restaurante con el nombre de otro.
 - **Tablero:**
 
 ```

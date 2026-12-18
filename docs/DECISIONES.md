@@ -856,9 +856,12 @@ Decisión del dueño del 17-dic-2026. Una persona tiene **una sola forma de entr
 
 ### Cómo quedó (tarea 1.15, 17-dic-2026)
 
+**Decididas por el dueño el 18-dic-2026** (antes «validar con el dueño»):
+- **El rol se sigue llamando «Cajero»** (el ADR dice «Caja», que en el piloto es el nombre de la persona con el correo compartido).
+- **El Cajero de fábrica conserva cortesías y cancelar un pedido**, para que sin supervisor en el turno los haga desde la caja con su sesión. Solo en restaurantes nuevos: en un hub existente los permisos de sus roles no cambian.
+- **Mientras alguien tenga una contraseña temporal, solo puede cambiarla.** Con internet, el hub (no solo la app) responde a cualquier otra acción de esa sesión con `must_change_password` (403) y pone en revisión sus eventos, hasta que la cambie; cerrar la sesión, cambiarla y ligar su cuenta sí se permiten. Sin internet deja trabajar y se la pide cuando vuelva la red. Quien está por confirmar su cuenta no queda bloqueado: solo su contraseña de Faro la liga.
+
 Decisiones tomadas al implementar, por la opción más segura, **(validar con el dueño)**:
-- **El rol se sigue llamando «Cajero»** (el ADR dice «Caja», que en el piloto es el nombre de la persona con el correo compartido). Cambiarle el nombre es un cambio de texto.
-- **El Cajero de fábrica trae cortesías y cancelar un pedido**, para que sin supervisor los haga desde la caja con su sesión. Solo en restaurantes nuevos: en un hub existente los permisos de sus roles no cambian.
 - **La contraseña temporal la escribe quien administra el personal** (10 caracteres o más), como «le pone correo y una contraseña temporal»; el sistema no la inventa.
 - **Una temporal puesta sin internet**, al volver la red, pasa a ser la de Faro si la cuenta es solo de ese restaurante (y pide cambiarla); si la cuenta está en otro restaurante, se olvida y vale la de Faro.
 - **Quien está por confirmar** sigue entrando en esa caja con su temporal; solo su contraseña de Faro liga la cuenta.
@@ -868,6 +871,11 @@ Decisiones tomadas al implementar, por la opción más segura, **(validar con el
 - **Emparejar la pantalla de cocina** se aprueba con la sesión abierta de quien administra equipos, ya no con PIN.
 - **Una sesión del panel abierta con la cuenta queda en la sede donde se abrió.**
 - **Un hub creado sin la nube** (desarrollo) nace con el usuario `admin` y su contraseña, sin PIN; se migra poniéndole correo.
-- El hub no bloquea acciones mientras la contraseña sea temporal: la app pide cambiarla.
+- **Quien está por confirmar** ve en la caja «Liga tu cuenta de Faro»: escribe su contraseña de Faro (`POST /api/account/confirm`) o sigue con la temporal en ese PC.
+- **La contraseña de `pnpm reset-admin` se queda en el PC de caja** (`local_override_kind = 'recovery'`, migración 0005): nunca sube a la nube, y al volver la red vale la de Faro. Solo la temporal que da quien administra el personal sin internet sube como la de Faro.
+- **Una persona archivada o pasada a PIN deja de recibir su huella** en ese restaurante: la nube solo manda la huella de quien sigue en la instantánea `members` de alguna sede (con el mismo correo). Lo mismo cuenta para el restablecimiento: una membresía vieja en otro restaurante no lo bloquea, pero un acceso que dio Faro allí sí, aunque esté por confirmar.
+- **Al revocar el último PC de caja de una sede** se borran sus `restaurant_members` y mueren las sesiones del panel abiertas allí con la cuenta: nadie entra al panel ni instala un PC por lo que dijo ese hub. El acceso que dio Faro sigue.
+- **El panel y la instalación comparan también el correo** de la cuenta con el de la persona en la instantánea.
+- **En el panel sigue la entrada con restaurante y usuario** como opción secundaria mientras dure la transición.
 
-**Migraciones:** la 0004 del hub (`user_credentials` con correo, PIN opcional, `account_link`, `must_change_password`, `local_override`, `cloud_password_at`; `roles.system_key`) y la 4 de la nube (membresías, `restaurant_members`, `panel_sessions.account_id` y `location_id`, instantánea `members`).
+**Migraciones:** la 0004 del hub (`user_credentials` con correo, PIN opcional, `account_link`, `must_change_password`, `local_override`, `cloud_password_at`; `roles.system_key`), la 0005 del hub (`local_override_kind`) y la 4 de la nube (membresías, `restaurant_members`, `panel_sessions.account_id` y `location_id`, instantánea `members`).
