@@ -1,6 +1,7 @@
 import { normalizeEmail, RestaurantConfig } from '@pos/core'
 import { z } from 'zod'
 import { type AuthenticatedHub, inRestaurant, isValidText } from './cloud'
+import { roomOf } from './live-protocol'
 import type { Sql } from './sql'
 
 // The hub's read-only snapshots (task 1.11c-1, docs/PANEL.md#instantáneas-put-v1snapshotskind):
@@ -119,6 +120,9 @@ export const isSnapshotKind = (k: string): k is SnapshotKind => Object.hasOwn(SN
 export type ConfigSnapshot = z.infer<(typeof SNAPSHOT_CONTENT)['config']>
 export type PeopleSnapshot = z.infer<(typeof SNAPSHOT_CONTENT)['people']>
 
+/** The permission to open the panel (the same as `panel.ts`, which imports this file). */
+const REMOTE_ACCESS = 'remote_access'
+
 const Body = z.strictObject({
   fingerprint: z.string().min(1).max(128),
   content: z.unknown(),
@@ -135,6 +139,11 @@ export async function saveSnapshot(
   kind: SnapshotKind,
   body: unknown,
   now: Date,
+  /**
+   * The panel sessions this upload ended (task 1.11d: someone blocked or who lost «Entrar desde
+   * fuera»), after the commit, with the rooms where their sockets may be.
+   */
+  onSessionsRevoked?: (revoked: { sessionIds: string[]; rooms: string[] }) => void,
 ): Promise<'saved' | 'unchanged' | 'revoked' | { invalid: string }> {
   const parsedBody = Body.safeParse(body)
   if (!parsedBody.success || !isValidText(parsedBody.data))
@@ -156,7 +165,8 @@ export async function saveSnapshot(
         }
       : content.data
   const { fingerprint } = parsedBody.data
-  return inRestaurant(sql, hub.restaurantId, async (tx) => {
+  let revoked: { sessionIds: string[]; rooms: string[] } | null = null
+  const result = await inRestaurant(sql, hub.restaurantId, async (tx) => {
     // The hub may have been revoked after it authenticated: checked again here, with its row
     // locked, so a revocation in progress (which empties remote_users) goes first or after, never
     // in between.
@@ -234,8 +244,47 @@ export async function saveSnapshot(
           [hub.restaurantId, hub.locationId, JSON.stringify(members)],
         )
     }
-    return 'saved'
+    // Whoever is no longer allowed in (blocked, archived, «Entrar desde fuera» taken away) leaves
+    // the panel now, not at their next request: unblocking them later does not bring an old
+    // cookie back (task 1.11d, ADR-020).
+    const ended =
+      members !== null
+        ? await tx.query<{ id: string }>(
+            `UPDATE panel_sessions SET revoked_at = $3
+             WHERE restaurant_id = $1 AND location_id = $2 AND account_id IS NOT NULL
+               AND revoked_at IS NULL
+               AND user_id NOT IN (
+                 SELECT user_id FROM restaurant_members
+                 WHERE restaurant_id = $1 AND location_id = $2 AND $4 = ANY(permissions))
+             RETURNING id`,
+            [hub.restaurantId, hub.locationId, now.toISOString(), REMOTE_ACCESS],
+          )
+        : users !== null
+          ? await tx.query<{ id: string }>(
+              `UPDATE panel_sessions SET revoked_at = $2
+               WHERE restaurant_id = $1 AND account_id IS NULL AND revoked_at IS NULL
+                 AND user_id NOT IN (
+                   SELECT user_id FROM remote_users
+                   WHERE restaurant_id = $1 AND $3 = ANY(permissions))
+               RETURNING id`,
+              [hub.restaurantId, now.toISOString(), REMOTE_ACCESS],
+            )
+          : []
+    if (ended.length > 0) {
+      const locations = await tx.query<{ location_id: string }>(
+        'SELECT DISTINCT location_id FROM hubs WHERE restaurant_id = $1',
+        [hub.restaurantId],
+      )
+      revoked = {
+        sessionIds: ended.map((r) => r.id),
+        rooms: locations.map((l) => roomOf(hub.restaurantId, l.location_id)),
+      }
+    }
+    return 'saved' as const
   })
+  // After the commit: the revocation is already stored when the sockets close.
+  if (revoked) onSessionsRevoked?.(revoked)
+  return result
 }
 
 /** The last snapshot of a kind for a location, or null. */

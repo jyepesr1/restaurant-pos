@@ -165,6 +165,38 @@ describe('the hub channel', () => {
     })
     expect(again.status).toBe(401)
   })
+
+  it('a revoked hub whose close never reached the channel gets no command and is closed', async () => {
+    const s = await openChannel()
+    const { cookie } = await signedIn(['mark_product_sold_out'])
+    // Revoked in Postgres; the call that closes its socket failed (or its connection had been
+    // checked before and reached the object after).
+    await m.db.query('UPDATE hubs SET revoked_at = $2 WHERE id = $1', [h.hub.id, NOW.toISOString()])
+    const list = await (await panel('GET', '/v1/panel/actions', cookie)).json()
+    expect(list.hub).toEqual({ connected: false })
+    expect(s.closed?.code).toBe(CHANNEL_REVOKED)
+    const r = await panel('POST', '/v1/panel/commands', cookie, {
+      kind: 'product_availability',
+      data: { product_id: newId(), variant_id: null, sold_out: true },
+    })
+    expect(r.status).toBe(409)
+    expect(commandsSent(s)).toEqual([])
+  })
+})
+
+describe('a blocked person in the panel (sessions before ADR-019)', () => {
+  it('the hub uploads them without access: the cookie ends now and unblocking does not revive it', async () => {
+    const p = person(['remote_access', 'view_reports'], 'Gerente')
+    await publish(m, h, [p])
+    const cookie = await signInAs(m, h, p)
+    expect((await panel('GET', '/v1/panel/me', cookie)).status).toBe(200)
+    // Blocked: the hub leaves them out of remote_users; unblocked: back, with no request between.
+    await publish(m, h, [], environment)
+    await ch.settle()
+    await publish(m, h, [p], environment)
+    expect((await panel('GET', '/v1/panel/me', cookie)).status).toBe(401)
+    expect(await signInAs(m, h, p)).toBeTruthy()
+  })
 })
 
 describe('commands from the panel', () => {

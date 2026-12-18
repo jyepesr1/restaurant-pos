@@ -367,6 +367,25 @@ describe('results and requests that arrive twice or out of order', () => {
     expect(await rowOf(good.id)).toEqual([])
   })
 
+  it('text Postgres cannot store (NUL, a broken surrogate) is a 400, not a 500', async () => {
+    const nul = String.fromCharCode(0)
+    const broken = '\uD800'
+    for (const message of [`hola${nul}`, `mal ${broken}`])
+      expect(
+        (
+          await hubRequest(h, 'POST', '/v1/hubs/commands/results', {
+            results: [{ id: newId(), status: 'rejected', reason: 'invalid', message }],
+          })
+        ).status,
+      ).toBe(400)
+    const good = request()
+    for (const product of [`Aperol${nul}`, `Aperol ${broken}`])
+      expect((await upload(h, request({ summary: { ...good.summary, product } }))).status).toBe(400)
+    expect(
+      (await upload(h, request({ requested_by: { user_id: newId(), name: `Luis${nul}` } }))).status,
+    ).toBe(400)
+  })
+
   it('a revoked hub can no longer post results or requests', async () => {
     const r = await hubRequest(h, 'POST', '/v1/admin/hubs/revoke', { hub_id: h.hub.id })
     expect(r.status).toBe(401)
@@ -534,7 +553,7 @@ describe('the channel’s Durable Object with odd traffic', () => {
       RemoteCommand,
       RemoteCommand,
     ]
-    for (const x of [c, a, b]) await channel.send(x)
+    for (const x of [c, a, b]) await channel.send(x, hub)
     s.sent = []
     await channel.webSocketMessage(s, JSON.stringify({ type: 'hello' }))
     await channel.webSocketMessage(s, JSON.stringify({ type: 'hello' }))
@@ -555,7 +574,7 @@ describe('the channel’s Durable Object with odd traffic', () => {
   it('an ack for a command it never had, or twice, changes nothing and closes nothing', async () => {
     const s = await connect()
     const c = command(1)
-    await channel.send(c)
+    await channel.send(c, hub)
     await channel.webSocketMessage(s, JSON.stringify({ type: 'ack', id: command(9).id }))
     await channel.webSocketMessage(s, JSON.stringify({ type: 'ack', id: c.id }))
     await channel.webSocketMessage(s, JSON.stringify({ type: 'ack', id: c.id }))
@@ -597,7 +616,7 @@ describe('the channel’s Durable Object with odd traffic', () => {
     const old = await connect()
     const fresh = await connect()
     expect(old.closed).not.toBeNull()
-    await channel.send(command(1))
+    await channel.send(command(1), hub)
     expect(old.sent).toEqual([])
     expect(fresh.sent).toHaveLength(1)
     expect(fresh.tags).toEqual([hubTag(hub)])
@@ -606,7 +625,7 @@ describe('the channel’s Durable Object with odd traffic', () => {
   it('a command is stored under its own key so a reconnect after an eviction finds it', async () => {
     await connect()
     const c = command(1)
-    await channel.send(c)
+    await channel.send(c, hub)
     expect([...ctx.storage.data.keys()]).toEqual([pendingKey(c.id)])
   })
 })

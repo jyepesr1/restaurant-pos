@@ -398,6 +398,18 @@ export class RemoteActions {
     )
   }
 
+  /** The location's active register PC (one per location, ADR-018), or null. */
+  async activeHub(s: PanelSession): Promise<string | null> {
+    const [hub] = await inRestaurant(this.sql, s.restaurant.id, (tx) =>
+      tx.query<{ id: string }>(
+        `SELECT id FROM hubs WHERE restaurant_id = $1 AND location_id = $2 AND revoked_at IS NULL
+         ORDER BY created_at DESC, id DESC LIMIT 1`,
+        [s.restaurant.id, s.locationId],
+      ),
+    )
+    return hub?.id ?? null
+  }
+
   /** The location's staff as the hub uploaded it, with who is blocked. No kitchen screens. */
   async staff(s: PanelSession) {
     return inRestaurant(

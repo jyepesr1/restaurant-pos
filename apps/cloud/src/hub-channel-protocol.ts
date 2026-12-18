@@ -31,12 +31,17 @@ export interface HubChannels {
   /** Hands the hub's WebSocket over; its 101 goes back untouched. */
   connect(room: string, request: Request): Promise<Response>
   /**
-   * Stores the command and sends it to the location's hub. `delivered: false`: no hub is
-   * connected, nothing is kept and the panel says the location has no connection.
+   * Stores the command and sends it to the location's active hub (as Postgres says now; null:
+   * none). `delivered: false`: it is not connected, nothing is kept and the panel says the
+   * location has no connection. Any other hub's socket closes.
    */
-  send(room: string, command: RemoteCommand): Promise<{ delivered: boolean }>
-  /** Whether the location's hub is connected right now. */
-  status(room: string): Promise<{ connected: boolean }>
+  send(
+    room: string,
+    command: RemoteCommand,
+    activeHubId: string | null,
+  ): Promise<{ delivered: boolean }>
+  /** Whether the location's active hub is connected right now (any other hub's socket closes). */
+  status(room: string, activeHubId: string | null): Promise<{ connected: boolean }>
   /** The hub was revoked: its socket closes and what was pending for it is dropped. */
   closeHub(room: string, hubId: string): Promise<unknown>
   /** A new hub replaced the location's PC: every other hub's socket closes. */

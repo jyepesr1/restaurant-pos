@@ -87,40 +87,54 @@ export class HubChannel extends DurableObject {
     return new Response(null, { status: 101, webSocket: client })
   }
 
-  /** The location's hub sockets that are alive: their heartbeat is recent. */
-  private alive(): HibernatableWebSocket[] {
+  /** The active hub's sockets that are alive: their heartbeat is recent. */
+  private alive(activeHubId: string | null): HibernatableWebSocket[] {
+    if (activeHubId === null) return []
     const now = Date.now()
-    return this.ctx.getWebSockets().filter((ws) => {
+    return this.ctx.getWebSockets(hubTag(activeHubId)).filter((ws) => {
       const a = attachmentOf(ws)
-      if (!a) return false
+      if (a?.hubId !== activeHubId) return false
       const beat = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0
       return now - Math.max(a.connectedAt, beat) < CONNECTED_WITHIN_MS
     })
   }
 
-  async status(): Promise<{ connected: boolean }> {
-    return { connected: this.alive().length > 0 }
+  /**
+   * Whether the location's active hub (as Postgres says now) is connected. Any other hub's socket
+   * is a revoked or replaced PC that the close did not reach (a failed call, or a connection
+   * checked before the revocation that arrived after it): it closes here, with what was pending
+   * for it.
+   */
+  async status(activeHubId: string | null): Promise<{ connected: boolean }> {
+    await this.onlyActive(activeHubId)
+    return { connected: this.alive(activeHubId).length > 0 }
   }
 
   /**
-   * Stores the command and sends it. Without a live hub nothing is stored: the panel says so and
-   * the action is not left half done.
+   * Stores the command and sends it to the location's active hub only. Without it connected
+   * nothing is stored: the panel says so and the action is not left half done.
    */
-  async send(raw: RemoteCommand): Promise<{ delivered: boolean }> {
+  async send(raw: RemoteCommand, activeHubId: string | null): Promise<{ delivered: boolean }> {
     const parsed = RemoteCommand.safeParse(raw)
     if (!parsed.success) return { delivered: false }
-    const sockets = this.alive()
-    const target = sockets.length > 0 ? attachmentOf(sockets[0] as HibernatableWebSocket) : null
-    if (!target) return { delivered: false }
+    await this.onlyActive(activeHubId)
+    const sockets = this.alive(activeHubId)
+    if (activeHubId === null || sockets.length === 0) return { delivered: false }
     const command = parsed.data
     // Pending for that PC only: another one that takes the location never gets it.
     await this.ctx.storage.put(pendingKey(command.id), {
-      hubId: target.hubId,
+      hubId: activeHubId,
       command,
     } satisfies Pending)
-    for (const ws of sockets)
-      if (attachmentOf(ws)?.hubId === target.hubId) sendQuietly(ws, { type: 'command', command })
+    for (const ws of sockets) sendQuietly(ws, { type: 'command', command })
     return { delivered: true }
+  }
+
+  /** Closes every socket that is not the active hub's, and drops what was pending for them. */
+  private async onlyActive(activeHubId: string | null) {
+    for (const ws of this.ctx.getWebSockets())
+      if (attachmentOf(ws)?.hubId !== activeHubId) closeQuietly(ws, CHANNEL_REVOKED, 'revoked')
+    await this.dropPending((p) => p.hubId !== activeHubId)
   }
 
   /** The hub was revoked: its sockets close and nothing pending is sent to anyone. */

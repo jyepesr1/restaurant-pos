@@ -6,6 +6,7 @@ import {
   type AuthenticatedHub,
   Cloud,
   hubMaxOf,
+  isValidText,
   MAX_EVENTS_PER_BATCH,
   NewRestaurant,
   Registration,
@@ -402,12 +403,16 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
         const remote = new RemoteActions(environment.sql, environment.clock)
         let changed: number
         if (route === 'POST /v1/hubs/commands/results') {
+          // Text Postgres cannot store (a NUL, a broken surrogate) is a 400, not a 500: the hub
+          // isolates that record instead of retrying it forever.
           const data = ResultsBody.safeParse(body)
-          if (!data.success) return error(400, 'invalid_data', 'Resultados con formato inesperado')
+          if (!data.success || !isValidText(data.data))
+            return error(400, 'invalid_data', 'Resultados con formato inesperado')
           changed = await remote.saveResults(hub, data.data.results)
         } else {
           const data = RequestsBody.safeParse(body)
-          if (!data.success) return error(400, 'invalid_data', 'Solicitudes con formato inesperado')
+          if (!data.success || !isValidText(data.data))
+            return error(400, 'invalid_data', 'Solicitudes con formato inesperado')
           changed = await remote.saveRequests(hub, data.data.requests)
         }
         // The panels of the location read the actions again (only if something changed).
@@ -449,7 +454,20 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
           return error(400, 'invalid_data', 'Ese tipo de instantánea no existe')
         const body = await jsonBody(req, MAX_SNAPSHOT_BYTES)
         if (body === TOO_LARGE) return error(413, 'too_large', 'La instantánea pasa de 2 MB')
-        const r = await saveSnapshot(environment.sql, hub, snapshotKind, body, clock())
+        const r = await saveSnapshot(
+          environment.sql,
+          hub,
+          snapshotKind,
+          body,
+          clock(),
+          // Someone blocked or without «Entrar desde fuera»: their open panels close now.
+          ({ sessionIds, rooms }) =>
+            tellLive(environment, 'revoked', (live) =>
+              Promise.all(
+                sessionIds.flatMap((id) => rooms.map((room) => live.closeSession(room, id))),
+              ),
+            ),
+        )
         if (typeof r === 'object') return error(400, 'invalid_data', r.invalid)
         if (r === 'revoked')
           return error(
@@ -882,10 +900,14 @@ async function panelRoute(req: Request, route: string, environment: ApiEnv): Pro
 const roomOfSession = (s: PanelSession) => roomOf(s.restaurant.id, s.locationId)
 
 /** Whether the location's PC is on the channel; without channels (tests of the hub), never. */
-async function hubConnected(environment: ApiEnv, s: PanelSession): Promise<boolean> {
+async function hubConnected(
+  environment: ApiEnv,
+  s: PanelSession,
+  activeHub: string | null,
+): Promise<boolean> {
   if (!environment.channels) return false
   try {
-    return (await environment.channels.status(roomOfSession(s))).connected
+    return (await environment.channels.status(roomOfSession(s), activeHub)).connected
   } catch (e) {
     const { message } = (e ?? {}) as Record<string, unknown>
     console.error('Could not ask the hub channel:', { message })
@@ -904,19 +926,26 @@ async function actionsRoute(
   const remote = new RemoteActions(environment.sql, environment.clock)
   if (route === 'GET /v1/panel/menu') return json(200, await remote.menu(session))
   if (route === 'GET /v1/panel/staff') return json(200, await remote.staff(session))
+  // Commands go only to the location's active hub: a revoked PC whose socket is still open
+  // never counts as connected and never gets one (ADR-020).
+  const activeHub = await remote.activeHub(session)
   if (route === 'GET /v1/panel/actions')
-    return json(200, await remote.list(session, await hubConnected(environment, session)))
+    return json(
+      200,
+      await remote.list(session, await hubConnected(environment, session, activeHub)),
+    )
 
   const body = await jsonBody(req, 8 * 1024)
   if (body === TOO_LARGE) return tooLarge()
   // Said before trying: without the location on the channel nothing is recorded or sent.
-  if (!(await hubConnected(environment, session))) return error(409, 'hub_offline', HUB_OFFLINE)
+  if (!(await hubConnected(environment, session, activeHub)))
+    return error(409, 'hub_offline', HUB_OFFLINE)
   const r = await remote.createCommand(session, body)
   if (!r.ok) return error(r.status, r.code, r.message)
   let delivered = false
   try {
     delivered = (
-      await (environment.channels as HubChannels).send(roomOfSession(session), r.command)
+      await (environment.channels as HubChannels).send(roomOfSession(session), r.command, activeHub)
     ).delivered
   } catch (e) {
     const { message } = (e ?? {}) as Record<string, unknown>

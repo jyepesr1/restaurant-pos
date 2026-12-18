@@ -186,8 +186,15 @@ describe('a session revoked with its WebSocket open', () => {
 
       await publish(m, hub, change(owner), environment)
       await rooms.settle()
-      // The snapshot told the room: the panel hears it and reads again…
-      expect(heard(socket)).toEqual(['snapshot'])
+      if (what === 'changes the password') {
+        // The snapshot told the room: the panel hears it and reads again…
+        expect(heard(socket)).toEqual(['snapshot'])
+      } else {
+        // Out of the list or without «Entrar desde fuera» (task 1.11d): the session ends at the
+        // upload itself and its socket closes, without hearing anything.
+        expect(socket.closed?.code).toBe(SESSION_ENDED)
+        expect(heard(socket)).toEqual([])
+      }
       // …and the reading is refused, as is any new socket.
       for (const route of ['/v1/panel/floor', '/v1/panel/summary', '/v1/panel/me']) {
         expect((await get(route, cookie)).status, route).toBe(401)

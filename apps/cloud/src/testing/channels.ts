@@ -42,8 +42,8 @@ export function realChannels(): Channels {
   const channels: HubChannels = {
     connect: async (room, request) =>
       (await object(room).fetch(request)) as unknown as RuntimeResponse as unknown as Response,
-    send: (room, command) => object(room).send(command),
-    status: (room) => object(room).status(),
+    send: (room, command, activeHubId) => object(room).send(command, activeHubId),
+    status: (room, activeHubId) => object(room).status(activeHubId),
     closeHub: (room, hubId) => object(room).closeHub(hubId),
     closeOthers: (room, hubId) => object(room).closeOthers(hubId),
   }

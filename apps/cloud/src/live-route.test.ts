@@ -1,3 +1,4 @@
+import { fingerprint } from '@pos/sync'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type ApiEnv, BACK_ONLINE_AFTER_MS, handle } from './api'
 import { PanelLive } from './live-object'
@@ -209,16 +210,19 @@ describe('GET /v1/panel/live', () => {
     const boss = remoteUser('jefe', PASSWORD, ['remote_access', 'view_reports'])
     const both = await signedIn(boss)
     expect(await openLive(both)).toBe(f.upgraded)
-    // The hub uploads the list again without the permission: the session dies (401), no socket
-    // opens, and the ones it had open are closed (review 1.11c-2, point 8).
-    expect(
-      await putSnapshot(m, hub, 'remote_users', [{ ...boss, permissions: ['view_reports'] }]),
-    ).toBe(204)
+    // The hub uploads the list again without the permission: the session dies at that upload
+    // (task 1.11d: not at its next request) and the sockets it had open are closed (review
+    // 1.11c-2, point 8); no socket opens again (401).
+    const people = [{ ...boss, permissions: ['view_reports'] }]
     f.clear()
-    const r = await openLive(both)
-    expect(r.status).toBe(401)
-    expect(f.calls).toEqual([{ kind: 'closeSession', room, arg: both.split('.')[0] }])
-    // Already revoked: the next try does not close anything again.
+    const put = await fromHub('PUT', '/v1/snapshots/remote_users', {
+      fingerprint: fingerprint(people),
+      content: people,
+    })
+    expect(put.status).toBe(204)
+    await f.settle()
+    expect(f.calls).toContainEqual({ kind: 'closeSession', room, arg: both.split('.')[0] })
+    // Already revoked: trying again does not close anything again.
     f.clear()
     expect((await openLive(both)).status).toBe(401)
     expect(f.calls).toEqual([])

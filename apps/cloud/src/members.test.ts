@@ -226,6 +226,33 @@ describe('the panel with the Faro account', () => {
     expect((await panelRequest(m, 'GET', '/v1/panel/me', { cookie })).status).toBe(200)
   })
 
+  it('blocked at the register: the open panel ends now, and unblocking does not bring the cookie back (1.11d)', async () => {
+    const w = await withPerson()
+    const r = await w.signIn({ email: w.p.email, password: 'clave-propia-1' })
+    const cookie = cookieFrom(r)
+    expect((await panelRequest(m, 'GET', '/v1/panel/me', { cookie })).status).toBe(200)
+    // The hub uploads her without permissions (blocked), then with them again (unblocked), with
+    // no panel request in between.
+    later()
+    expect(
+      await publishMembers(w.h, [{ user_id: w.p.userId, email: w.p.email, permissions: [] }]),
+    ).toBe(204)
+    const [row] = await m.owner.query<{ revoked_at: unknown }>(
+      'SELECT revoked_at FROM panel_sessions WHERE user_id = $1',
+      [w.p.userId],
+    )
+    expect(row?.revoked_at).not.toBeNull()
+    later()
+    expect(
+      await publishMembers(w.h, [
+        { user_id: w.p.userId, email: w.p.email, permissions: ['remote_access', 'view_reports'] },
+      ]),
+    ).toBe(204)
+    expect((await panelRequest(m, 'GET', '/v1/panel/me', { cookie })).status).toBe(401)
+    // Signing in again works.
+    expect((await w.signIn({ email: w.p.email, password: 'clave-propia-1' })).status).toBe(200)
+  })
+
   it('without «Entrar desde fuera del local», the same failure as a wrong password', async () => {
     const w = await withPerson(['view_reports'])
     const r = await w.signIn({ email: w.p.email, password: 'clave-propia-1' })

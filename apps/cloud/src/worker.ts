@@ -45,8 +45,8 @@ function liveRooms(namespace: DurableObjectNamespace<PanelLive>): LiveRooms {
 function hubChannels(namespace: DurableObjectNamespace<HubChannel>): HubChannels {
   return {
     connect: (room, request) => namespace.getByName(room).fetch(request),
-    send: (room, command) => namespace.getByName(room).send(command),
-    status: (room) => namespace.getByName(room).status(),
+    send: (room, command, activeHubId) => namespace.getByName(room).send(command, activeHubId),
+    status: (room, activeHubId) => namespace.getByName(room).status(activeHubId),
     closeHub: (room, hubId) => namespace.getByName(room).closeHub(hubId),
     closeOthers: (room, hubId) => namespace.getByName(room).closeOthers(hubId),
   }
