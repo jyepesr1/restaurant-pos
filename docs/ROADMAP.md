@@ -45,7 +45,7 @@ Orden aprobado por el dueño el 24-oct-2026.
 | 1.11d | Acciones a distancia desde el panel: agotar un producto, autorizar anulaciones, descuentos y cortesías, y cerrar sesiones o bloquear un usuario | ⏳ |
 | 1.11b | Carta, configuración y personal editados en la nube (también desde el panel) y bajando al hub | ⏳ |
 | 1.7b | Dinero de eventos guardados como conflicto: aviso al cajero, renglón aparte en el cierre, alerta en el panel y veredicto guardado por el hub | ✅ (nube publicada el 4-nov-2026; falta actualizar el hub) |
-| 1.12 | PC de caja desde la nube ([ADR-018](DECISIONES.md#adr-018--los-datos-de-cada-restaurante-viven-en-la-nube-un-pc-de-caja-nuevo-se-instala-entrando-con-la-cuenta)): todos los datos del restaurante en la nube (carta, plano, configuración, impresoras, datáfonos, personal, roles y PIN protegidos); quien administra entra con su correo; al instalar el hub e iniciar sesión baja todo, incluidos pedidos y caja abiertos. **Va antes de instalar el piloto** | ✅ (falta publicar el Worker) |
+| 1.12 | PC de caja desde la nube ([ADR-018](DECISIONES.md#adr-018--los-datos-de-cada-restaurante-viven-en-la-nube-un-pc-de-caja-nuevo-se-instala-entrando-con-la-cuenta)): todos los datos del restaurante en la nube (carta, plano, configuración, impresoras, datáfonos, personal, roles y PIN protegidos); quien administra entra con su correo; al instalar el hub e iniciar sesión baja todo, incluidos pedidos y caja abiertos. **Va antes de instalar el piloto** | ✅ |
 | 1.13 | Hub en el PC de caja (Windows): instalador, servicio, impresora USB y cajón | ✅ (falta probarlo en el PC piloto) |
 | 1.14 | Prueba de aceptación: servicio de 2 horas con un corte de internet y la sincronización al volver (y la e2e de la Fase 0) | ⏳ |
 
@@ -249,7 +249,15 @@ Decisiones del dueño (13-dic-2026), detalladas en [ADR-018, «Cómo quedó»](D
 **Publicación (13-dic-2026):**
 - **Neon:** migración 3 (`accounts`) aplicada en el proyecto `faro`.
 - **Instalador:** `Faro-PC-de-caja-0.13.exe` armado (SHA-256 `1d885401cb8218bc85e109274bf7c43d3befd391b02b8c0872ec19e398ac80f5`).
-- **Falta el Worker `faro-api`:** wrangler no tenía sesión. En una terminal, dentro de `apps/cloud`, corre `npx wrangler login`, autoriza en el navegador y luego `pnpm --filter @pos/cloud run deploy`. Al terminar debe decir `Deployed faro-api`. Mientras tanto, el Worker anterior sigue funcionando con la migración 3, pero la instalación con cuenta no anda hasta publicarlo.
+- **Worker `faro-api`:** publicado el 17-dic-2026 (versión `1fcea384`).
+- **Comprobado en la nube real:**
+  - `/v1/health` responde 200;
+  - entrar con un correo que no existe da «Revisa el correo y la contraseña.» (401), así que las tablas nuevas y sus permisos funcionan;
+  - un registro sin datos da 400, y un PC sin registrar que pide eventos da 401.
+- **Falta en el restaurante:** la instalación completa contra la nube real no se probó desde aquí, porque reemplazaría al PC de caja del piloto. Se hace al instalar, siguiendo `PUESTA_EN_MARCHA.md` sección 1:
+  - 1.1: abrir el hub del Mac con la versión nueva, para que suba la copia de la sede (hoy Neon tiene 0 copias);
+  - 1.2: crear la cuenta del dueño con `admin account`;
+  - 1.3: instalar el PC con Windows.
 
 **Revisado por** `revisor-codigo`, `qa-pruebas` (66 pruebas nuevas: cortes en cada paso, procesos matados a mitad de la importación, reconstrucción de pedidos y turno, la copia del piloto), `revisor-ux` y `auditor-dinero`. Se corrigió:
 - el turno de caja que quedaba sin dueño;
