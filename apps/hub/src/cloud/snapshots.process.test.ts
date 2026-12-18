@@ -5,7 +5,9 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { handle } from '@pos/cloud/api'
+import { ADMIN, createWorld, type World } from '@pos/cloud/testing'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { SNAPSHOT_KINDS, SNAPSHOTS_FILE } from './snapshots'
 
 // The real hub process (`src/main.ts`) uploading the owner's panel snapshots to a made-up cloud on a
@@ -13,7 +15,10 @@ import { SNAPSHOT_KINDS, SNAPSHOTS_FILE } from './snapshots'
 // everything, a staff change made through the hub's own API sends the staff right away, the
 // heartbeat carries how far the hub is, a restart does not send again what the cloud has, and a
 // cloud that does not know the route yet does not bother the hub. No fixed waits: every wait is for
-// something to happen, with a limit.
+// something to happen, with a limit. Since task 1.11b a connected hub's staff edits are saved in
+// the cloud, so the made-up cloud forwards to the real cloud API (embedded Postgres) and only
+// records what arrives; the location's copy is no longer a snapshot, it goes up through the
+// records sync.
 
 const DIR_HUB = fileURLToPath(new URL('../..', import.meta.url))
 
@@ -43,56 +48,83 @@ interface Put {
   authorization: string | null
 }
 
-/** A cloud that registers hubs, keeps events and snapshots, and can refuse the snapshot route. */
+let world: World
+beforeAll(async () => {
+  world = await createWorld()
+}, 60_000)
+
+/**
+ * The real cloud API on a local port, recording the snapshots and heartbeats that arrive, that can
+ * refuse the snapshot routes. Any code registers the PC: the restaurant and a real code are made
+ * for it on the way.
+ */
 async function fakeCloud() {
   const state = {
-    credential: 'credencial-del-proceso',
-    events: new Map<number, unknown>(),
+    credential: '',
     puts: [] as Put[],
     heartbeats: [] as (string | null)[],
+    /** Downloads of the records the cloud answered (the records sync is in step after one). */
+    downloads: 0,
+    /** For the snapshot kinds (not the location's copy): 204 forwards them to the cloud. */
     snapshotStatus: 204,
   }
   const sockets = new Set<import('node:net').Socket>()
+  const forward = async (method: string, url: string, headers: Headers, raw: string) =>
+    handle(
+      new Request(`https://cloud.faro.test${url}`, {
+        method,
+        headers,
+        ...(raw && method !== 'GET' && method !== 'HEAD' ? { body: raw } : {}),
+      }),
+      { sql: world.sql, adminToken: ADMIN, clock: () => world.clock.now },
+    )
   const server: Server = createHttpServer((req, res) => {
     const chunks: Buffer[] = []
     req.on('data', (c) => chunks.push(c))
-    req.on('end', () => {
-      const answer = (status: number, body?: unknown) => {
-        res.writeHead(status, { 'content-type': 'application/json' })
-        res.end(body === undefined ? undefined : JSON.stringify(body))
+    req.on('end', async () => {
+      try {
+        let raw = Buffer.concat(chunks).toString()
+        const body = raw ? JSON.parse(raw) : null
+        const url = req.url ?? '/'
+        const method = req.method ?? 'GET'
+        const headers = new Headers()
+        for (const [name, value] of Object.entries(req.headers))
+          if (typeof value === 'string' && name !== 'host' && name !== 'content-length')
+            headers.set(name, value)
+        // The cloud's clock is this machine's, as the hub's.
+        world.clock.now = new Date()
+        if (url === '/v1/hubs/register') {
+          await world.cloud.createRestaurant({ id: body.restaurant_id, name: 'La Spritzzería' })
+          const code = await world.cloud.createCode(body.restaurant_id)
+          raw = JSON.stringify({ ...body, code: code?.code })
+        }
+        if (url === '/v1/events/last')
+          state.heartbeats.push(String(req.headers['x-faro-hub-max'] ?? ''))
+        const kind = /^\/v1\/snapshots\/([a-z_]+)$/.exec(url)?.[1]
+        if (kind && method === 'PUT') {
+          state.puts.push({
+            kind,
+            fingerprint: body.fingerprint,
+            content: body.content,
+            raw,
+            authorization: req.headers.authorization ?? null,
+          })
+          if (kind !== 'copy' && state.snapshotStatus !== 204) {
+            res.writeHead(state.snapshotStatus, { 'content-type': 'application/json' })
+            return res.end(JSON.stringify({ error: 'not_found' }))
+          }
+        }
+        const r = await forward(method, url, headers, raw)
+        const answer = Buffer.from(await r.arrayBuffer())
+        if (url === '/v1/hubs/register' && r.status === 201)
+          state.credential = JSON.parse(answer.toString()).credential
+        if (url.startsWith('/v1/hubs/records') && r.status === 200) state.downloads += 1
+        res.writeHead(r.status, Object.fromEntries(r.headers))
+        res.end(answer)
+      } catch (error) {
+        res.writeHead(500)
+        res.end(String(error))
       }
-      const raw = Buffer.concat(chunks).toString()
-      const body = raw ? JSON.parse(raw) : null
-      if (req.url === '/v1/hubs/register')
-        return answer(201, { credential: state.credential, restaurant_id: body.restaurant_id })
-      if (req.headers.authorization !== `Bearer ${state.credential}`)
-        return answer(401, { error: 'invalid_credential' })
-      const contiguous = () => {
-        let n = 0
-        while (state.events.has(n + 1)) n += 1
-        return n
-      }
-      if (req.url === '/v1/events/last') {
-        state.heartbeats.push(String(req.headers['x-faro-hub-max'] ?? ''))
-        return answer(200, { last_sequence: contiguous() })
-      }
-      if (req.url === '/v1/events') {
-        for (const e of body.events) state.events.set(e.sequence, e)
-        return answer(200, { results: [], last_sequence: contiguous() })
-      }
-      const kind = /^\/v1\/snapshots\/([a-z_]+)$/.exec(req.url ?? '')?.[1]
-      if (kind && req.method === 'PUT') {
-        state.puts.push({
-          kind,
-          fingerprint: body.fingerprint,
-          content: body.content,
-          raw,
-          authorization: req.headers.authorization ?? null,
-        })
-        res.writeHead(state.snapshotStatus)
-        return res.end()
-      }
-      answer(404, { error: 'not_found' })
     })
   })
   server.on('connection', (s) => {
@@ -106,6 +138,8 @@ async function fakeCloud() {
     state,
     url: `http://127.0.0.1:${port}`,
     kinds: () => state.puts.map((p) => p.kind),
+    /** The panel's snapshots, without the location's copy (the records sync sends that one). */
+    snapshotKinds: () => state.puts.map((p) => p.kind).filter((k) => k !== 'copy'),
     close: async () => {
       for (const s of sockets) s.destroy()
       await new Promise((r) => server.close(r))
@@ -223,10 +257,15 @@ describe('the hub process uploads the snapshots for the panel', () => {
     const admin = await signIn(env)
     expect(cloud.state.puts).toEqual([])
     expect((await call(admin, '/api/cloud/register', { code: 'AAAA-BBBB-CCCC' })).status).toBe(200)
-    await until(() => new Set(cloud.kinds()).size === SNAPSHOT_KINDS.length, 'all the snapshots')
+    await until(
+      () => new Set(cloud.snapshotKinds()).size === SNAPSHOT_KINDS.length,
+      'all the snapshots',
+    )
+    // The location's copy goes up through the records sync (task 1.11b), once, on its own.
+    await until(() => lastOf('copy') !== undefined, 'the location’s copy')
 
-    expect(cloud.kinds().slice(0, SNAPSHOT_KINDS.length)).toEqual([...SNAPSHOT_KINDS])
-    expect(cloud.kinds()[0]).toBe('remote_users')
+    expect(cloud.snapshotKinds().slice(0, SNAPSHOT_KINDS.length)).toEqual([...SNAPSHOT_KINDS])
+    expect(cloud.snapshotKinds()[0]).toBe('remote_users')
     for (const p of cloud.state.puts)
       expect(p.authorization, p.kind).toBe(`Bearer ${cloud.state.credential}`)
     const users = lastOf('remote_users')?.content as {
@@ -248,7 +287,8 @@ describe('the hub process uploads the snapshots for the panel', () => {
       .map((p) => p.raw)
       .join('\n')
     expect(panel).not.toMatch(/pin_hash|password_hash|"pin"|"password"/)
-    // The location's copy (task 1.12) carries the credentials a new register PC needs, but like
+    // The location's copy (task 1.12, through the records sync since 1.11b) carries the
+    // credentials a new register PC needs, but like
     // remote_users only as scrypt verifiers: never a PIN or a password field in clear, and never a
     // PIN still stored with this PC's key (HMAC), which would be useless elsewhere.
     const copyRaw = lastOf('copy')?.raw as string
@@ -275,7 +315,12 @@ describe('the hub process uploads the snapshots for the panel', () => {
     hub = await startHub(env)
     const admin = await signIn(env)
     await call(admin, '/api/cloud/register', { code: 'AAAA-BBBB-CCCC' })
-    await until(() => new Set(cloud.kinds()).size === SNAPSHOT_KINDS.length, 'the first snapshots')
+    await until(
+      () => new Set(cloud.snapshotKinds()).size === SNAPSHOT_KINDS.length,
+      'the first snapshots',
+    )
+    // Connected, the staff is saved in the cloud (task 1.11b): it must have this PC's data first.
+    await until(() => cloud.state.downloads > 0, 'the records sync in step with the cloud')
 
     const staff = (await (await call(admin, '/api/staff/read')).json()) as {
       roles: { id: string; name: string }[]
@@ -293,7 +338,7 @@ describe('the hub process uploads the snapshots for the panel', () => {
         },
       },
     })
-    expect(saved.status).toBe(200)
+    expect(saved.status, await saved.clone().text()).toBe(200)
     // With an email (ADR-019) the person goes in `members`, without any verifier.
     await until(
       () => (lastOf('members')?.content as unknown[] | undefined)?.length === 1,
@@ -346,20 +391,25 @@ describe('the hub process uploads the snapshots for the panel', () => {
     hub = await startHub(env)
     const admin = await signIn(env)
     await call(admin, '/api/cloud/register', { code: 'AAAA-BBBB-CCCC' })
-    await until(() => new Set(cloud.kinds()).size === SNAPSHOT_KINDS.length, 'the first snapshots')
+    await until(
+      () => new Set(cloud.snapshotKinds()).size === SNAPSHOT_KINDS.length,
+      'the first snapshots',
+    )
+    await until(() => cloud.state.downloads > 0, 'the records sync in step with the cloud')
     expect(existsSync(join(env.DATA_DIR as string, SNAPSHOTS_FILE))).toBe(true)
     await hub.stop()
 
     const sent = cloud.state.puts.length
     hub = await startHub(env)
     const again = await signIn(env)
-    // A barrier instead of a wait: a new person (PIN only) changes `people`, the catalog's version
-    // and the location's copy (which carries the users and that version), and the checks go one at
-    // a time, so once they arrive, any earlier check is done. `copy` is the last kind of a check:
-    // waiting only for `people` would look before it goes. And it must be the copy *with that
-    // person*: the restart's own check already sends a copy (signing in again registers this
-    // browser, which moves the catalog version the copy carries), so «any copy» was there before the
-    // barrier's catalog, and on a busy machine the comparison ran in between.
+    // A barrier instead of a wait: a new person (PIN only, saved in the cloud and applied here)
+    // changes `people` and the catalog's version, and the checks go one at a time, so once they
+    // arrive, any earlier check is done. `catalog` is the last kind of a check: waiting only for
+    // `people` would look before it goes. And it must be the catalog that follows the `people`
+    // *with that person*: the restart's own check may already send a catalog (signing in again
+    // registers this browser, which moves the catalog version), so «any catalog» could be there
+    // before the barrier. The location's copy is not a snapshot (task 1.11b): the records sync
+    // sends it when this PC wrote something without the cloud, so it is left out here.
     const staff = (await (await call(again, '/api/staff/read')).json()) as {
       roles: { id: string; name: string }[]
     }
@@ -368,24 +418,24 @@ describe('the hub process uploads the snapshots for the panel', () => {
       person: { name: 'Barrera', role_id: waiter },
     })
     expect(saved.status, await saved.clone().text()).toBe(200)
+    const barrier = () =>
+      cloud.state.puts.findIndex(
+        (p, i) =>
+          i >= sent &&
+          p.kind === 'people' &&
+          (p.content as { name: string }[]).some((x) => x.name === 'Barrera'),
+      )
+    await until(() => barrier() >= 0, 'the barrier reaching the cloud')
     await until(
-      () =>
-        cloud.state.puts
-          .slice(sent)
-          .some(
-            (p) =>
-              p.kind === 'people' &&
-              (p.content as { name: string }[]).some((x) => x.name === 'Barrera'),
-          ),
-      'the barrier reaching the cloud',
-    )
-    await until(
-      () =>
-        cloud.state.puts.slice(sent).some((p) => p.kind === 'copy' && p.raw.includes('Barrera')),
-      'the end of that check (its copy, with the new person)',
+      () => cloud.state.puts.slice(barrier()).some((p) => p.kind === 'catalog'),
+      'the end of that check (its catalog, after the new person)',
     )
     // Nothing else was sent again: not the users, nor the roles, nor the configuration.
-    expect(new Set(cloud.kinds().slice(sent))).toEqual(new Set(['people', 'catalog', 'copy']))
+    const resent = cloud.state.puts
+      .slice(sent)
+      .map((p) => p.kind)
+      .filter((k) => k !== 'copy')
+    expect(new Set(resent)).toEqual(new Set(['people', 'catalog']))
   })
 
   it('a cloud that does not know the route yet (404) does not bother the hub: events keep going up and it logs once', async () => {
@@ -394,7 +444,7 @@ describe('the hub process uploads the snapshots for the panel', () => {
     hub = await startHub(env)
     const admin = await signIn(env)
     await call(admin, '/api/cloud/register', { code: 'AAAA-BBBB-CCCC' })
-    await until(() => new Set(cloud.kinds()).size === SNAPSHOT_KINDS.length, 'the attempts')
+    await until(() => new Set(cloud.snapshotKinds()).size === SNAPSHOT_KINDS.length, 'the attempts')
     const status = (await (await call(admin, '/api/cloud/status')).json()) as { state: string }
     expect(status.state).toBe('up_to_date')
     await until(

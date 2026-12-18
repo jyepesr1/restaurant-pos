@@ -26,20 +26,35 @@ export function currentVersion(db: SqliteDatabase): number {
   return Number(row?.version ?? 0)
 }
 
+/**
+ * Numbered upwards from 1, with gaps allowed (task 1.11b): branches developed at the same time
+ * take their numbers ahead, and a database gets each migration it has not applied, in order.
+ */
 function verifyNumbering(migrations: readonly Migration[]) {
   migrations.forEach((migration, index) => {
-    if (migration.version !== index + 1) {
-      throw new Error(`Migrations must be numbered 1, 2, 3…: "${migration.name}" is out of order`)
+    const previous = index === 0 ? 0 : (migrations[index - 1] as Migration).version
+    if (!Number.isInteger(migration.version) || migration.version <= previous) {
+      throw new Error(
+        `Migrations must be numbered upwards from 1: "${migration.name}" is out of order`,
+      )
     }
   })
 }
+
+const appliedVersions = (db: SqliteDatabase): Set<number> =>
+  new Set(
+    db
+      .prepare('SELECT version FROM migrations')
+      .all()
+      .map((row) => Number(row.version)),
+  )
 
 function verifyApplied(db: SqliteDatabase, migrations: readonly Migration[]) {
   const appliedMigrations = db
     .prepare('SELECT version, name, hash FROM migrations ORDER BY version')
     .all()
   for (const row of appliedMigrations) {
-    const migration = migrations[Number(row.version) - 1]
+    const migration = migrations.find((m) => m.version === Number(row.version))
     if (migration && sqlFingerprint(migration.sql) !== row.hash) {
       throw new Error(
         `Migration ${row.version} ("${row.name}") changed after it was applied. Published migrations are not edited: create a new one.`,
@@ -51,7 +66,7 @@ function verifyApplied(db: SqliteDatabase, migrations: readonly Migration[]) {
 function applyOne(db: SqliteDatabase, migration: Migration, now: () => string): boolean {
   return inTransaction(db, () => {
     // Read again inside the transaction: another process may have applied it meanwhile.
-    if (currentVersion(db) >= migration.version) return false
+    if (appliedVersions(db).has(migration.version)) return false
     db.exec(migration.sql)
     if (migration.withoutForeignKeys) {
       const violations = db.prepare('PRAGMA foreign_key_check').all()
@@ -83,15 +98,17 @@ export function applyMigrations(
   verifyNumbering(migrations)
 
   const current = currentVersion(db)
-  if (current > migrations.length) {
+  const latest = migrations.at(-1)?.version ?? 0
+  if (current > latest) {
     throw new Error(
-      `The database is at version ${current}, newer than this app (${migrations.length}). Update the hub.`,
+      `The database is at version ${current}, newer than this app (${latest}). Update the hub.`,
     )
   }
   verifyApplied(db, migrations)
 
+  const applied = appliedVersions(db)
   const appliedMigrations: number[] = []
-  for (const migration of migrations.slice(current)) {
+  for (const migration of migrations.filter((m) => !applied.has(m.version))) {
     // Rebuilding a table (SQLite's procedure to change one) requires turning foreign keys off,
     // and that only works outside a transaction.
     if (migration.withoutForeignKeys) db.exec('PRAGMA foreign_keys = OFF')

@@ -63,6 +63,11 @@ export interface LocationCopy {
   /** 2 since ADR-019 (emails); a new PC still takes 1. */
   format: 1 | 2
   catalog_version: number
+  /**
+   * A copy the cloud builds from its records (task 1.11b): its price history starts with how each
+   * menu record is now, and before this version the price check takes that oldest state.
+   */
+  history_since?: number
   tables: Partial<Record<CopyTable, Row[]>>
   credentials: CopyCredential[]
 }
@@ -222,6 +227,8 @@ export function importCopy(db: SqliteDatabase, data: ImportData): ImportSummary 
       )
     }
     setCounter(db, restaurantId, CATALOG, copy.catalog_version)
+    if (typeof copy.history_since === 'number')
+      setCounter(db, restaurantId, 'history_since', copy.history_since)
     setCounter(db, restaurantId, REMOTE_ACCESS_GRANTED, 1)
     const imported = importEvents(db, restaurantId, data.events)
     setCounter(db, restaurantId, SEQUENCE_START, data.startSequence)

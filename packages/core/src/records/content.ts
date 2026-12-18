@@ -49,13 +49,14 @@ export function contentOf(
   if (entity === 'user_credentials') {
     const out: RecordRow = {}
     for (const f of CREDENTIAL_FIELDS) out[f] = (row[f] ?? null) as RecordRow[string]
-    // An email person's password is their Faro account's (ADR-019), not the record's.
-    if (out.email !== null) {
+    if (out.account_link === null || out.account_link === undefined)
+      out.account_link = out.email === null ? 'local' : 'needs_confirmation'
+    // A linked email's password is its Faro account's (ADR-019), not the record's; one still to
+    // confirm keeps this PC's temporary password, the only way in until it is confirmed.
+    if (out.email !== null && out.account_link === 'linked') {
       out.password_hash = null
       out.password_changed_at = null
     }
-    if (out.account_link === null || out.account_link === undefined)
-      out.account_link = out.email === null ? 'local' : 'needs_confirmation'
     return out
   }
   const out: RecordRow = {}

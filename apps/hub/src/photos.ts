@@ -40,12 +40,21 @@ export class PhotoError extends Error {}
 export function savePhoto(photosDir: string, image: string): string {
   const parts = /^data:image\/(webp|jpeg|png);base64,([A-Za-z0-9+/=]+)$/.exec(image)
   if (!parts) throw new PhotoError('La foto debe ser una imagen WebP, JPEG o PNG')
-  const bytes = Buffer.from(parts[2] as string, 'base64')
+  return storePhoto(photosDir, Buffer.from(parts[2] as string, 'base64'))
+}
+
+/**
+ * Saves a photo's bytes and returns its name; with `expected` (a photo that came down from the
+ * cloud, task 1.11b), only if they are that photo's.
+ */
+export function storePhoto(photosDir: string, bytes: Buffer, expected?: string): string {
   if (bytes.length === 0) throw new PhotoError('La foto está vacía')
   if (bytes.length > MAX_PHOTO_SIZE) throw new PhotoError('La foto pesa más de 1 MB')
   const extension = (Object.keys(TYPES) as Extension[]).find((e) => TYPES[e].signature(bytes))
   if (!extension) throw new PhotoError('El archivo no es una imagen WebP, JPEG o PNG')
   const name = `${createHash('sha256').update(bytes).digest('hex').slice(0, 24)}.${extension}`
+  if (expected !== undefined && name !== expected)
+    throw new PhotoError('La foto no es la que se pidió')
   mkdirSync(photosDir, { recursive: true })
   const route = join(photosDir, name)
   // Written separately and then renamed: a power cut halfway does not leave a broken photo under
@@ -67,6 +76,10 @@ export function readPhoto(photosDir: string, name: string): { bytes: Buffer; mim
   const extension = name.split('.').pop() as Extension
   return { bytes: readFileSync(route), mime: TYPES[extension].mime }
 }
+
+/** Whether this PC already has the photo. */
+export const hasPhoto = (photosDir: string, name: string) =>
+  PHOTO_NAME.test(name) && existsSync(join(photosDir, name))
 
 /** Public path of a saved photo (for the devices' menu). */
 export const photoUrl = (name: unknown) =>

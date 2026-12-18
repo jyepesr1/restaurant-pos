@@ -5,7 +5,9 @@
   "type": "module",
   "exports": {
     "./api": "./src/api.ts",
-    "./testing": "./src/testing/world.ts"
+    "./testing": "./src/testing/world.ts",
+    "./records": "./src/records.ts",
+    "./testing/records": "./src/testing/records.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

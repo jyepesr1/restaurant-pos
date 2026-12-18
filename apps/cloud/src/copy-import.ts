@@ -1,4 +1,5 @@
 import {
+  CATALOG_ENTITIES,
   contentOf,
   DEFAULT_ROLES,
   LOCATION_ENTITIES,
@@ -12,7 +13,14 @@ import {
 import { z } from 'zod'
 import { type AuthenticatedHub, inRestaurant } from './cloud'
 import { CopyContent } from './copies'
-import { counterOf, lockCounter, readRecords, type StoredRecord, saveRecord } from './records'
+import {
+  counterOf,
+  forHubs,
+  lockCounter,
+  readRecords,
+  type StoredRecord,
+  saveRecord,
+} from './records'
 import type { Sql } from './sql'
 
 // A location's copy becomes records (task 1.11b, ADR-021). Migration 8 does it once with every
@@ -117,8 +125,8 @@ export async function importCopy(
   }
   for (const c of copy.credentials) {
     const content = contentOf('user_credentials', c)
-    // An account that had not gone up from that PC: whoever signs in confirms it (ADR-019).
-    if (content.account_link === 'pending') content.account_link = 'needs_confirmation'
+    // An account that had not gone up from that PC stays `pending`: its PC (or a new one of the
+    // location) uploads it with the members (ADR-019).
     await bring('user_credentials', c.user_id, content, null)
   }
   return changed
@@ -244,7 +252,11 @@ export async function copyFromRecords(
     async (tx) => {
       const version = await counterOf(tx, hub.restaurantId)
       if (version === 0) return null
-      const records = await readRecords(tx, hub.restaurantId, hub.locationId)
+      const records = await forHubs(
+        tx,
+        hub.restaurantId,
+        await readRecords(tx, hub.restaurantId, hub.locationId),
+      )
       const location = records.find((r) => r.entity === 'locations' && r.id === hub.locationId)
       const locationConfig = splitConfig(location?.content.config).location
       const tables: Record<string, Record<string, string | number | null>[]> = {}
@@ -264,8 +276,9 @@ export async function copyFromRecords(
             password_hash: (c.password_hash ?? null) as string | null,
             password_changed_at: (c.password_changed_at ?? null) as string | null,
             email: (c.email ?? null) as string | null,
-            account_link: (c.account_link ?? 'local') as 'local',
-            must_change_password: 0,
+            account_link: (c.account_link ?? 'local') as 'local' | 'pending',
+            // A temporary password the PC had not uploaded yet: it must still be changed.
+            must_change_password: c.account_link === 'pending' ? 1 : 0,
             cloud_password_at: null,
           })
           continue
@@ -282,11 +295,31 @@ export async function copyFromRecords(
             ...locationConfig,
           })
         if (r.entity === 'locations') delete row.config
-        ;(tables[r.entity] ??= []).push(row)
+        const rows = tables[r.entity] ?? []
+        tables[r.entity] = rows
+        rows.push(row)
+        // The copied-price check of the new PC (docs/DINERO.md#precio-copiado) needs each menu
+        // record's state: it starts its history with how each one is now, as migration 3 did.
+        const history = tables.catalog_changes ?? []
+        tables.catalog_changes = history
+        if (CATALOG_ENTITIES.has(r.entity))
+          history.push({
+            restaurant_id: hub.restaurantId,
+            version: r.version,
+            entity: r.entity,
+            record_id: r.id,
+            before: null,
+            after: JSON.stringify(row),
+            user_id: (r.content.user_id ?? null) as string | null,
+            device_id: null,
+            done_at: String(r.content.updated_at ?? new Date().toISOString()),
+          })
       }
       const content = {
         format: 2,
         catalog_version: version,
+        // Before it, the price check takes the oldest state it knows (`history_since`).
+        history_since: version + 1,
         tables,
         credentials,
       } as unknown as CopyContent

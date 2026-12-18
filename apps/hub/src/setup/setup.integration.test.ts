@@ -100,6 +100,8 @@ async function oldPc() {
     fetch: fetchCloud,
     clock: () => cloud.clock.now,
     snapshots: () => readSnapshots(m.db, m.restaurantId),
+    // Since 1.11b the location's data reaches the cloud this way (the copy merges into records).
+    records: {},
   })
   await cloud.cloud.createRestaurant({ id: m.restaurantId, name: 'La Spritzzería' })
   const code = await cloud.cloud.createCode(m.restaurantId)
@@ -223,8 +225,13 @@ describe('installing a register PC with the Faro account', () => {
     await new Promise((r) => setImmediate(r))
     expect(pc.installed()).toBe(1)
 
-    // The same rows as the old PC, devices aside.
-    const rows = (db: SqliteDatabase, sql: string) => db.prepare(sql).all()
+    // The same rows as the old PC, devices aside. Since 1.11b the copy is built from the cloud's
+    // records: the versions are the cloud's (the new PC goes on from its counter).
+    const rows = (db: SqliteDatabase, sql: string) =>
+      db
+        .prepare(sql)
+        .all()
+        .map(({ version: _v, ...row }) => row)
     for (const table of ['products', 'users', 'roles', 'role_permissions', 'dining_tables']) {
       const sql = `SELECT * FROM ${table} ORDER BY id`
       expect(rows(pc.db, sql)).toEqual(rows(old.m.db, sql))

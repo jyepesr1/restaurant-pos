@@ -320,6 +320,9 @@ export class RemoteActions implements RemoteSource {
         }
         case 'authorization_decision':
           return this.decide(author, c.by.name, data as CommandData<'authorization_decision'>)
+        case 'records_changed':
+          // The connection downloads the records before this (`cloud/records.ts`): nothing to do.
+          return null
       }
     } catch (e) {
       if (e instanceof StaffError) {

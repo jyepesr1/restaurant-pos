@@ -70,7 +70,7 @@ export interface World {
   cloud: Cloud
   clock: { now: Date }
   /** Creates the restaurant (if needed) and registers a hub with a new code. */
-  newHub: (restaurantId?: string) => Promise<TestHub>
+  newHub: (restaurantId?: string, locationId?: string) => Promise<TestHub>
   /** A request to the API with the test's token and clock. */
   request: (httpMethod: string, route: string, body?: unknown, token?: string) => Promise<Response>
 }
@@ -80,7 +80,7 @@ export async function createWorld(): Promise<World> {
   const sql = apiSql(db)
   const clock = { now: NOW }
   const cloud = new Cloud(sql, () => clock.now)
-  const newHub = async (restaurantId = newId()): Promise<TestHub> => {
+  const newHub = async (restaurantId = newId(), locationId = newId()): Promise<TestHub> => {
     await cloud.createRestaurant({ id: restaurantId, name: 'Restaurante de prueba' })
     const code = await cloud.createCode(restaurantId)
     if (!code) throw new Error('no code')
@@ -88,7 +88,7 @@ export async function createWorld(): Promise<World> {
       code: code.code,
       restaurant_id: restaurantId,
       hub_id: newId(),
-      location_id: newId(),
+      location_id: locationId,
       name: 'Caja',
       instance: 'i',
     })

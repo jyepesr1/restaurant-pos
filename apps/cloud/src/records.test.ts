@@ -321,17 +321,23 @@ describe('edits', () => {
     })
     expect(cashier.status).toBe(200)
     const carla = ((await cashier.json()) as { result: { userId: string } }).result.userId
-    const account = await m.db.query<{ must_change_password: boolean }>(
-      "SELECT must_change_password FROM accounts WHERE email = 'carla@prueba.co'",
+    const account = await m.db.query<{ must_change_password: boolean; password_hash: string }>(
+      "SELECT must_change_password, password_hash FROM accounts WHERE email = 'carla@prueba.co'",
     )
-    expect(account.rows).toEqual([{ must_change_password: true }])
+    expect(account.rows).toMatchObject([{ must_change_password: true }])
+    // The record keeps no password: it is the account's…
+    const stored = (
+      await inRestaurant(m.sql, hub.restaurantId, (tx) => readRecords(tx, hub.restaurantId, null))
+    ).find((r) => r.entity === 'user_credentials' && r.id === carla)
+    expect(stored?.content).toMatchObject({ email: 'carla@prueba.co', password_hash: null })
+    // …and the register PC downloads it with the account's verifier (its database needs one).
     const record = (await pull(m, hub)).records.find(
       (r) => r.entity === 'user_credentials' && r.id === carla,
     )
     expect(record?.content).toMatchObject({
       email: 'carla@prueba.co',
       account_link: 'linked',
-      password_hash: null,
+      password_hash: account.rows[0]?.password_hash,
     })
   }, 60_000)
 })

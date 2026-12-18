@@ -1,17 +1,17 @@
-import { EditConflict, isValidPassword, PASSWORD_MIN_LENGTH } from '@pos/core'
+import {
+  EditConflict,
+  isValidPassword,
+  PASSWORD_MIN_LENGTH,
+  type StaffMemberResult,
+} from '@pos/core'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import type { CatalogOptions } from '../catalog'
 import type { ResetResult } from '../cloud/members'
+import { EditRefused, OfflineError } from '../cloud/records'
+import { editFailure } from '../printing/routes'
 import { forbidden } from './service'
-import {
-  blockStaffMember,
-  readStaff,
-  StaffError,
-  saveRole,
-  saveStaffMember,
-  unblockStaffMember,
-} from './staff'
+import { blockStaffMember, editStaff, readStaff, StaffError, unblockStaffMember } from './staff'
 
 // Staff and roles API (task 1.3b, ADR-019): only with an open session whose role has
 // `manage_users`. Passwords go in the body, which Fastify does not write to the log.
@@ -79,6 +79,7 @@ export async function staffRoutes(
     onChange,
     members,
     onSessionsClosed,
+    records,
     clock = () => new Date().toISOString(),
   }: CatalogOptions,
 ) {
@@ -130,7 +131,7 @@ export async function staffRoutes(
 
   const withErrors = async (reply: FastifyReply, job: () => unknown) => {
     try {
-      const r = job()
+      const r = await job()
       notify()
       return reply.code(200).send(r)
     } catch (e) {
@@ -138,6 +139,10 @@ export async function staffRoutes(
         return reply.code(400).send({ error: 'invalid_data', message: e.message })
       if (e instanceof EditConflict)
         return reply.code(409).send({ error: 'conflict', message: e.message })
+      if (e instanceof OfflineError || e instanceof EditRefused) {
+        const failure = editFailure(e)
+        return reply.code(failure.status).send(failure.body)
+      }
       throw e
     }
   }
@@ -150,34 +155,52 @@ export async function staffRoutes(
   app.post('/api/staff/roles', async (req, reply) => {
     const a = admin(Bodies.role, req, reply)
     if (!a) return reply
-    return withErrors(reply, () => ({
-      id: saveRole(db, restaurantId, access, a.data.role, a.author, clock(), base(a.data)),
-    }))
+    return withErrors(reply, async () => {
+      const r = await editStaff<{ id: string }>(
+        db,
+        restaurantId,
+        access,
+        'staff.role',
+        { ...a.data.role, permissions: [...a.data.role.permissions] },
+        a.author,
+        clock(),
+        base(a.data),
+        records,
+      )
+      if (r.sessionIds.length > 0) onSessionsClosed?.(r.sessionIds)
+      return { id: r.result.id }
+    })
   })
 
   app.post('/api/staff/people', async (req, reply) => {
     const a = admin(Bodies.person, req, reply)
     if (!a) return reply
     const p = a.data.person
-    return withErrors(reply, () => {
-      const r = saveStaffMember(
+    return withErrors(reply, async () => {
+      const { result, sessionIds } = await editStaff<StaffMemberResult>(
         db,
         restaurantId,
         access,
+        'staff.person',
         {
-          id: p.id,
-          newId: p.new_id,
+          ...(p.id !== undefined ? { id: p.id } : {}),
+          ...(p.new_id !== undefined ? { new_id: p.new_id } : {}),
           name: p.name,
-          roleId: p.role_id,
-          active: p.active,
-          access: p.access,
-          regeneratePin: p.regenerate_pin,
+          role_id: p.role_id,
+          ...(p.active !== undefined ? { active: p.active } : {}),
+          ...(p.access !== undefined ? { access: p.access } : {}),
+          ...(p.regenerate_pin !== undefined ? { regenerate_pin: p.regenerate_pin } : {}),
         },
         a.author,
         clock(),
         base(a.data),
+        records,
       )
-      return { id: r.userId, pin: r.pin, ...(r.repeated ? { repeated: true } : {}) }
+      if (sessionIds.length > 0) onSessionsClosed?.(sessionIds)
+      // A new person saved again (the same form, twice) is the one already saved: no PIN again.
+      return result.repeated
+        ? { id: result.userId, pin: null, repeated: true }
+        : { id: result.userId, pin: result.pin }
     })
   })
 

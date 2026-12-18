@@ -126,6 +126,16 @@ function prepareAll(db: SqliteDatabase) {
       // The people's Faro accounts and their passwords (ADR-019).
       access: access.access,
       remote: { actions: remote },
+      // The cloud owns the menu, the configuration and the staff (task 1.11b, ADR-021): what
+      // changed comes down, and the devices fetch the menu again.
+      records: {
+        photosDir: join(dataDir, 'photos'),
+        onApplied: ({ version, sessionIds }) => {
+          floor?.notifyCatalog(version)
+          if (sessionIds.length > 0) floor?.closeSessions(sessionIds)
+          cloud?.checkSnapshots()
+        },
+      },
     })
     floor = prepareSync(
       db,
@@ -228,6 +238,7 @@ const app = createAppServer({
     photosDir: join(dataDir, 'photos'),
     members: cloud.members ?? undefined,
     onSessionsClosed: (ids) => floor.closeSessions(ids),
+    records: cloud.records ?? undefined,
   },
   printOptions: {
     db,
@@ -242,6 +253,7 @@ const app = createAppServer({
     },
     drawer,
     allowLocal: process.env.TEST_PRINTER === '1',
+    records: cloud.records ?? undefined,
     isHubDevice: (ip) => ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1',
   },
   cloud: { access, cloud },

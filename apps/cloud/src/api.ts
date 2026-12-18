@@ -42,7 +42,7 @@ import {
 } from './panel'
 import { normalizeUsername } from './password'
 import { bytesOfDataUrl, MAX_PHOTO_BYTES, PHOTO_NAME, type PhotoBucket, Photos } from './photos'
-import { CloudRecords, type EditAnswer, panelRecord, type StoredRecord } from './records'
+import { CloudRecords, type EditAnswer, forHubs, panelRecord, type StoredRecord } from './records'
 import { RemoteActions, RequestsBody, ResultsBody } from './remote'
 import { isSnapshotKind, MAX_SNAPSHOT_BYTES, saveSnapshot } from './snapshots'
 import type { Sql } from './sql'
@@ -1159,7 +1159,19 @@ async function hubRecordsRoute(
       .stamp(hub.restaurantId)
       .catch(() => ''),
   }
-  return editResponse(r, (x) => x, members)
+  // What the hub applies carries the linked emails' verifiers, as its download does.
+  const forHub =
+    r.ok || r.status === 409
+      ? await inRestaurant(
+          environment.sql,
+          hub.restaurantId,
+          (tx) => forHubs(tx, hub.restaurantId, r.records),
+          {
+            readOnly: true,
+          },
+        )
+      : []
+  return editResponse(r, () => forHub, members)
 }
 
 /** Which entities the panel sees: the staff only for whoever manages it. */

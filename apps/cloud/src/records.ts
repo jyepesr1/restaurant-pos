@@ -140,6 +140,49 @@ export async function readRecords(
 }
 
 /** The records as the editing rules see them: each row with its id and its version. */
+/**
+ * The records as a register PC takes them: a linked email's credential carries its Faro
+ * account's verifier (the hub's database needs one, and it is what the members bring, ADR-019).
+ * Inside the restaurant's transaction.
+ */
+export async function forHubs(
+  tx: Sql,
+  restaurantId: string,
+  records: readonly StoredRecord[],
+): Promise<StoredRecord[]> {
+  const linked = records.filter(
+    (r) =>
+      r.entity === 'user_credentials' && r.content.email !== null && r.content.email !== undefined,
+  )
+  if (linked.length === 0) return [...records]
+  const rows = await tx.query<{
+    user_id: string
+    email: string
+    password_hash: string
+    at: unknown
+  }>(
+    `SELECT ar.user_id, a.email, a.password_hash, a.password_changed_at AS at
+     FROM account_restaurants ar JOIN accounts a ON a.id = ar.account_id
+     WHERE ar.restaurant_id = $1 AND ar.revoked_at IS NULL AND ar.confirmed_at IS NOT NULL
+       AND ar.user_id = ANY($2::text[])`,
+    [restaurantId, linked.map((r) => r.id)],
+  )
+  const byUser = new Map(rows.map((r) => [r.user_id, r]))
+  return records.map((r) => {
+    const account = r.entity === 'user_credentials' ? byUser.get(r.id) : undefined
+    if (!account || account.email !== r.content.email || r.content.password_hash) return r
+    const at = account.at instanceof Date ? account.at.toISOString() : String(account.at ?? '')
+    return {
+      ...r,
+      content: {
+        ...r.content,
+        password_hash: account.password_hash,
+        password_changed_at: at || null,
+      },
+    }
+  })
+}
+
 export function setOf(restaurantId: string, records: readonly StoredRecord[]): RecordSet {
   const set = new RecordSet()
   for (const r of records)
@@ -228,9 +271,9 @@ export async function saveRecord(
 /** The permissions of a person of the restaurant, from its records (none if archived). */
 export function permissionsIn(set: RecordSet, userId: string): Set<Permission> {
   const user = set.get('users', userId)
-  if (!user || user.active !== 1) return new Set()
+  if (user?.active !== 1) return new Set()
   const role = set.get('roles', String(user.role_id))
-  if (!role || role.active !== 1) return new Set()
+  if (role?.active !== 1) return new Set()
   return new Set(
     set
       .active('role_permissions')
@@ -276,6 +319,9 @@ export interface EditRequest {
   /** The last version the editor had: a record changed after it is a conflict. */
   after?: number
 }
+
+/** A new email's Faro account in an edit: linked, or left to confirm with its temporary verifier. */
+type Link = { status: 'linked' | 'needs_confirmation'; verifier: string }
 
 const COMMON = ['created_at', 'updated_at', 'user_id', 'device_id'] as const
 
@@ -382,7 +428,7 @@ export class CloudRecords {
             )
         }
         // A new email: its Faro account, created or left to confirm (ADR-019), in this transaction.
-        const links = new Map<string, 'linked' | 'needs_confirmation'>()
+        const links = new Map<string, Link>()
         for (const a of outcome.effects.accounts ?? []) {
           const answer = await uploadMember(
             tx,
@@ -390,7 +436,7 @@ export class CloudRecords {
             { user_id: a.userId, email: a.email, name: a.name, verifier: a.verifier },
             now,
           )
-          links.set(a.userId, answer.status)
+          links.set(a.userId, { status: answer.status, verifier: a.verifier })
         }
         const saved: StoredRecord[] = []
         for (const w of writes) {
@@ -471,10 +517,11 @@ export class CloudRecords {
           content: r.content,
         }))
         const counter = await counterOf(tx, hub.restaurantId)
+        const forHub = await forHubs(tx, hub.restaurantId, records)
         const next = more
           ? (records.at(-1)?.version ?? after)
           : Math.max(after, counter, records.at(-1)?.version ?? 0)
-        return { records, next, more }
+        return { records: forHub, next, more }
       },
       { readOnly: true },
     )
@@ -517,7 +564,7 @@ function contentAfter(
   previous: StoredRecord | undefined,
   req: EditRequest,
   now: string,
-  links: ReadonlyMap<string, 'linked' | 'needs_confirmation'>,
+  links: ReadonlyMap<string, Link>,
 ): RecordRow {
   const base: RecordRow = { ...(previous?.content ?? {}) }
   for (const [k, v] of Object.entries(w.fields)) {
@@ -527,11 +574,18 @@ function contentAfter(
   }
   if (w.entity === 'user_credentials') {
     const link = links.get(w.id)
-    if (link) base.account_link = link
-    // An email person's password is their account's (`accounts`), never the record's.
+    if (link) base.account_link = link.status
+    // A linked email's password is its account's (`accounts`), never the record's. One left to
+    // confirm (the email already had an account elsewhere) keeps the temporary password's
+    // verifier: with it the person signs in at the register until they confirm (ADR-019).
     if (base.email !== null && base.email !== undefined) {
-      base.password_hash = null
-      base.password_changed_at = null
+      if (link?.status === 'needs_confirmation') {
+        base.password_hash = link.verifier
+        base.password_changed_at = now
+      } else if (link || base.account_link === 'linked') {
+        base.password_hash = null
+        base.password_changed_at = null
+      }
     }
     for (const f of [
       'must_change_password',

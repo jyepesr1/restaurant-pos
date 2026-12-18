@@ -103,7 +103,9 @@ describe('the copy of a seeded location', () => {
   it('the cloud accepts it, and a change in the menu makes a different copy that replaces it', async () => {
     const { db, restaurantId } = seededHub()
     const world = await createWorld()
-    const hub = await world.newHub(restaurantId)
+    // Registered with its location, as a hub does (`CloudConnection.register`).
+    const location = String(db.prepare('SELECT id FROM locations').get()?.id)
+    const hub = await world.newHub(restaurantId, location)
     const put = (copy: LocationCopy, fingerprint: string) =>
       world.request('PUT', '/v1/snapshots/copy', { fingerprint, content: copy }, hub.credential)
     // The location in the copy is the hub's one in the cloud.
@@ -117,10 +119,37 @@ describe('the copy of a seeded location', () => {
     const changed = buildCopy(db, restaurantId)
     expect(JSON.stringify(changed)).not.toBe(JSON.stringify(copy))
     expect((await put(changed, 'b')).status).toBe(204)
+    // Since 1.11b the copy becomes the cloud's records, and a new PC gets one built from them.
     const saved = (await (
       await world.request('GET', '/v1/hubs/copy', undefined, hub.credential)
-    ).json()) as { fingerprint: string }
-    expect(saved.fingerprint).toBe('b')
+    ).json()) as { fingerprint: string; content: LocationCopy }
+    expect(saved.fingerprint).toMatch(/^records-\d+$/)
+    expect(saved.content.tables.products?.map((p) => p.name)).toContain('Cambiado')
+    // A new PC installed from it has the same rows (the versions are the cloud's), and the price
+    // history starts with how each menu record is now.
+    const fresh = emptyHub()
+    importCopy(fresh, {
+      restaurantId,
+      copy: saved.content,
+      events: [],
+      startSequence: 0,
+      historyFrom: '2026-10-25',
+    })
+    const plain = (d: SqliteDatabase, table: string) =>
+      rowsOf(d, table, restaurantId).map(({ version: _v, ...row }) =>
+        'config' in row ? { ...row, config: JSON.parse(String(row.config)) } : row,
+      )
+    for (const table of COPY_TABLES.filter((t) => t !== 'catalog_changes'))
+      expect(plain(fresh, table), table).toEqual(plain(db, table))
+    const history = fresh
+      .prepare(
+        "SELECT count(*) AS n FROM catalog_changes WHERE entity = 'products' AND before IS NULL",
+      )
+      .get()
+    expect(Number(history?.n)).toBe(rowsOf(db, 'products', restaurantId).length)
+    expect(
+      fresh.prepare("SELECT value FROM counters WHERE name = 'history_since'").get()?.value,
+    ).toBe(saved.content.history_since)
   }, 60_000)
 
   it('a new PC saves exactly the same rows, and building the copy again gives the same copy', () => {

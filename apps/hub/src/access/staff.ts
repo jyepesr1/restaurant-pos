@@ -10,6 +10,7 @@ import {
 } from '@pos/core'
 import { inTransaction, type SqliteDatabase } from '@pos/db'
 import { ZodError } from 'zod'
+import { type CloudEditor, editRecords } from '../records/edit'
 import { loadRecords, runLocally } from '../records/local'
 import { type Author, updateVersioned } from './records'
 import type { AccessService, AccountLink } from './service'
@@ -173,6 +174,38 @@ function runStaff<R>(
       author,
       options,
     ).result
+  } catch (e) {
+    if (e instanceof EditError) throw new StaffError(e.message)
+    if (e instanceof ZodError) throw new StaffError('Datos con formato inesperado')
+    throw e
+  }
+}
+
+/**
+ * A staff operation from the register's screen (task 1.11b): through the cloud when this PC is
+ * connected to it, here otherwise. The same errors as `saveRole` and `saveStaffMember`.
+ */
+export async function editStaff<R>(
+  db: SqliteDatabase,
+  restaurantId: string,
+  access: AccessService,
+  name: 'staff.role' | 'staff.person',
+  data: unknown,
+  author: Author,
+  now: string,
+  options: { baseVersion?: number },
+  cloud: CloudEditor | null | undefined,
+): Promise<{ result: R; sessionIds: string[] }> {
+  try {
+    const r = await editRecords<R>(
+      { db, restaurantId, secrets: access.editSecrets(), clock: () => now, cloud },
+      name,
+      STAFF_OPERATIONS[name] as AnyOperation,
+      data,
+      author,
+      options,
+    )
+    return { result: r.result, sessionIds: r.sessionIds }
   } catch (e) {
     if (e instanceof EditError) throw new StaffError(e.message)
     if (e instanceof ZodError) throw new StaffError('Datos con formato inesperado')

@@ -123,11 +123,21 @@ describe('migrations', () => {
     expect(db.prepare('SELECT max(version) AS v FROM migrations').get()?.v).toBe(1)
   })
 
-  it('require consecutive numbering', () => {
+  it('require numbering upwards, and apply each missing one when there are gaps', () => {
     const db = openDatabase(':memory:')
-    const migrations = [{ version: 2, name: 'salta', sql: 'SELECT 1;' }]
+    const backwards = [
+      { version: 2, name: 'dos', sql: 'SELECT 1;' },
+      { version: 1, name: 'uno', sql: 'SELECT 1;' },
+    ]
+    expect(() => applyMigrations(db, backwards)).toThrow(/numbered/)
 
-    expect(() => applyMigrations(db, migrations)).toThrow(/numbered/)
+    // Branches take their numbers ahead (task 1.11b): 1 and 3 now, 2 when it arrives.
+    const one = { version: 1, name: 'uno', sql: 'CREATE TABLE a (x INTEGER) STRICT;' }
+    const three = { version: 3, name: 'tres', sql: 'CREATE TABLE c (x INTEGER) STRICT;' }
+    const two = { version: 2, name: 'dos', sql: 'CREATE TABLE b (x INTEGER) STRICT;' }
+    expect(applyMigrations(db, [one, three])).toEqual([1, 3])
+    expect(applyMigrations(db, [one, two, three])).toEqual([2])
+    expect(tableNames(db)).toEqual(expect.arrayContaining(['a', 'b', 'c']))
   })
 })
 

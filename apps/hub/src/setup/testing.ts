@@ -404,6 +404,8 @@ export async function richOldPc(world: World, net: Net, options: RichOptions = {
     fetch: net.fetch,
     clock: () => world.clock.now,
     snapshots: () => readSnapshots(m.db, m.restaurantId),
+    // Since 1.11b the location's data reaches the cloud this way (the copy merges into records).
+    records: {},
   })
   await world.cloud.createRestaurant({ id: m.restaurantId, name: 'La Spritzzería' })
   const code = await world.cloud.createCode(m.restaurantId)

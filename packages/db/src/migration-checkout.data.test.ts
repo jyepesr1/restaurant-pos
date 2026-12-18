@@ -278,7 +278,7 @@ describe('print queue: edge cases', () => {
     const db = openDatabase(':memory:')
     expect(applyMigrations(db)).toEqual(MIGRATIONS.map((m) => m.version))
     expect(applyMigrations(db)).toEqual([])
-    expect(currentVersion(db)).toBe(ALL_VERSIONS.length)
+    expect(currentVersion(db)).toBe(ALL_VERSIONS.at(-1))
   })
 
   it('re-running the migrations does nothing and does not touch the jobs', () => {

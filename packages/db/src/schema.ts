@@ -55,6 +55,8 @@ export const LOCAL_TABLES = [
   // The panel's actions as they reached this PC (task 1.11d): the cloud keeps its own record.
   'remote_commands',
   'remote_authorizations',
+  // The cloud's version of each record this PC downloaded (task 1.11b, ADR-021).
+  'cloud_records',
 ] as const
 
 export const COMMON_COLUMNS = [

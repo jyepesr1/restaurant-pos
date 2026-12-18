@@ -48,7 +48,7 @@ describe('checkout', () => {
     const { db, applied } = migratedDatabase()
     expect(MIGRATIONS[0]?.name).toBe('initial')
     expect(applied).toEqual(ALL_VERSIONS)
-    expect(currentVersion(db)).toBe(ALL_VERSIONS.length)
+    expect(currentVersion(db)).toBe(ALL_VERSIONS.at(-1))
     expect(db.prepare('SELECT name, hash FROM migrations WHERE version = 1').get()).toEqual({
       name: 'initial',
       hash: sqlFingerprint(MIGRATIONS[0]?.sql as string),

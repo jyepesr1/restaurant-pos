@@ -100,7 +100,7 @@ describe('floor plan elements on a migrated database', () => {
     expect(MIGRATIONS[0]?.name).toBe('initial')
     expect(currentVersion(db)).toBe(0)
     expect(applyMigrations(db)).toEqual(ALL_VERSIONS)
-    expect(currentVersion(db)).toBe(ALL_VERSIONS.length)
+    expect(currentVersion(db)).toBe(ALL_VERSIONS.at(-1))
     expect(
       db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'floor_plan_elements'").get(),
     ).toBeDefined()

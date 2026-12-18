@@ -170,7 +170,7 @@ export class Photos {
         status: 404,
         headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
       })
-    if (ifNoneMatch !== null && ifNoneMatch.split(',').some((t) => t.trim() === etag))
+    if (ifNoneMatch?.split(',').some((t) => t.trim() === etag))
       return new Response(null, { status: 304, headers: { ...headers, etag } })
     const object = await this.bucket.get(keyOf(restaurantId, name))
     if (!object)
@@ -179,7 +179,7 @@ export class Photos {
         headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
       })
     const extension = name.split('.').pop() as Extension
-    return new Response(object.body as BodyInit, {
+    return new Response(object.body as ConstructorParameters<typeof Response>[0], {
       status: 200,
       headers: { ...headers, etag: object.httpEtag, 'content-type': MIME[extension] },
     })

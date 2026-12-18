@@ -1,19 +1,15 @@
 import type { RemoteCommand } from '@pos/core'
 import { newId } from '@pos/core'
 import type { SqliteDatabase } from '@pos/db'
-import { type CloudStatus, cloudReachable, fingerprint } from '@pos/sync'
+import { type CloudStatus, cloudReachable } from '@pos/sync'
 import { SqliteStore } from '@pos/sync/sqlite'
 import type { AccessService } from '../access/service'
 import { type ChannelOptions, CloudChannel } from './channel'
 import { type CloudLink, readLink, saveLink } from './link'
 import { MembersSync } from './members'
+import { type CloudRecordsOptions, CloudRecordsSync } from './records'
 import { RemoteReporter, type RemoteSource, type ReporterOptions } from './remote-reporter'
-import {
-  readAccepted,
-  type Snapshots,
-  SnapshotUploader,
-  type SnapshotUploaderOptions,
-} from './snapshots'
+import { type Snapshots, SnapshotUploader, type SnapshotUploaderOptions } from './snapshots'
 import { CloudUploader, REQUEST_TIMEOUT_MS, type UploaderOptions } from './uploader'
 
 // This register PC with the cloud (task 1.11): registering it with the single-use code the
@@ -78,6 +74,14 @@ export interface CloudConnectionOptions {
     channel?: Pick<ChannelOptions, 'socket' | 'timers' | 'random'>
     reporter?: Pick<ReporterOptions, 'timers' | 'retryDelaysMs' | 'requestTimeoutMs'>
   }
+  /**
+   * The restaurant's data owned by the cloud (task 1.11b, ADR-021): what changed comes down and the
+   * register's edits go up. Without it, this PC edits on its own (as before 1.11b).
+   */
+  records?: Pick<
+    CloudRecordsOptions,
+    'photosDir' | 'onApplied' | 'timers' | 'retryDelaysMs' | 'syncEveryMs' | 'requestTimeoutMs'
+  > & { start?: boolean }
 }
 
 /** The cloud did not answer the registration (no internet, timeout). */
@@ -106,6 +110,7 @@ export class CloudConnection {
   readonly members: MembersSync | null
   readonly channel: CloudChannel | null
   readonly reporter: RemoteReporter | null
+  readonly records: CloudRecordsSync | null
   private readonly o: CloudConnectionOptions
   private readonly url: string
   private readonly fetch: typeof fetch
@@ -189,6 +194,21 @@ export class CloudConnection {
     const remote = options.remote
     const credential = () =>
       this.uploader.current().state === 'revoked' ? null : (this.link?.credential ?? null)
+    const { start: startRecords = true, ...recordOptions } = options.records ?? {}
+    this.records = options.records
+      ? new CloudRecordsSync({
+          url: this.url,
+          db,
+          restaurantId,
+          // Connected (even revoked): the cloud owns the data and this PC no longer edits alone.
+          credential: () => this.link?.credential ?? null,
+          onHeaders: (headers) => this.members?.notice(headers),
+          onFailure: options.onFailure,
+          fetch: this.fetch,
+          clock: options.clock,
+          ...recordOptions,
+        })
+      : null
     this.reporter = remote
       ? new RemoteReporter({
           url: this.url,
@@ -203,11 +223,21 @@ export class CloudConnection {
       ? new CloudChannel({
           url: this.url,
           credential,
-          onCommand: (command) => remote.actions.receive(command),
+          onCommand: (command) => {
+            // Only a notice (task 1.11b): what changed is downloaded, nothing is applied from it.
+            if (command.kind === 'records_changed') {
+              this.records?.wake()
+              return true
+            }
+            return remote.actions.receive(command)
+          },
           onState: (connected) => {
             remote.onChannel?.(connected)
-            // Back online: whatever could not go up goes now.
-            if (connected) this.reporter?.wake()
+            // Back online: whatever could not go up goes now, and what changed comes down.
+            if (connected) {
+              this.reporter?.wake()
+              this.records?.wake()
+            }
           },
           onFailure: options.onFailure,
           ...remote.channel,
@@ -215,6 +245,7 @@ export class CloudConnection {
       : null
     this.channel?.start()
     this.reporter?.wake()
+    if (startRecords) this.records?.start()
   }
 
   /** Whether the cloud's channel is open: the panel can act on this location now. */
@@ -236,6 +267,7 @@ export class CloudConnection {
     this.members?.stop()
     this.channel?.stop()
     this.reporter?.stop()
+    this.records?.stop()
   }
 
   /** Resolves once the uploads in progress finish. */
@@ -244,6 +276,7 @@ export class CloudConnection {
     await this.snapshots?.idle()
     await this.members?.idle()
     await this.reporter?.idle()
+    await this.records?.idle()
   }
 
   status(): CloudStatus {
@@ -255,10 +288,9 @@ export class CloudConnection {
    * be installed from it. null if this PC does not upload snapshots.
    */
   copyUploaded(): boolean | null {
-    if (!this.o.snapshots) return null
-    const hubId = this.link?.hubId
-    if (!hubId || !this.link?.credential) return false
-    return readAccepted(this.o.dataDir, hubId).copy === fingerprint(this.o.snapshots().copy)
+    // Since 1.11b the cloud owns the data: it has this location's once this PC is in step with it.
+    if (!this.records) return null
+    return this.link?.credential ? this.records.inStep() : false
   }
 
   private writeConfirmed(sequence: number) {
@@ -338,6 +370,8 @@ export class CloudConnection {
         // And opens the panel's channel with the new credential.
         this.channel?.restart()
         this.reporter?.wake()
+        // The cloud gets what this PC has, and this PC what the cloud has.
+        this.records?.wake()
         return { ok: true }
       }
       const error = String((r.data as { error?: unknown } | null)?.error ?? '')

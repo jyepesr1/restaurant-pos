@@ -13,10 +13,11 @@ import type { SqliteDatabase } from '@pos/db'
 import { CODE_PAGES } from '@pos/printing'
 import type { Connection } from '@pos/sync'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
-import { z } from 'zod'
+import { ZodError, z } from 'zod'
 import { type Author, updateVersioned } from '../access/records'
 import { type AccessService, forbidden } from '../access/service'
-import { runLocally } from '../records/local'
+import { EditRefused, OfflineError } from '../cloud/records'
+import { type CloudEditor, editRecords } from '../records/edit'
 import { CashDrawer } from './cash-drawer'
 import type { PrintQueue, PrintTest } from './queue'
 import { PrinterError } from './transport'
@@ -47,6 +48,8 @@ export interface PrintingOptions {
   drawer?: CashDrawer
   /** The printers installed in Windows, or `null` if the hub is not on Windows. */
   windowsPrinters?: () => Promise<WindowsPrinter[] | null>
+  /** The cloud, owner of the data (task 1.11b): connected, the edits go there. */
+  records?: CloudEditor
 }
 
 // The printer address rules are shared with the cloud (task 1.11b): they live in `@pos/core`.
@@ -95,6 +98,15 @@ export function editFailure(error: unknown): { status: number; body: Record<stri
     return { status: 409, body: { error: 'conflict', code: 'conflict', message: error.message } }
   if (error instanceof EditError)
     return { status: 400, body: { error: 'invalid_data', message: error.message } }
+  if (error instanceof ZodError)
+    return { status: 400, body: { error: 'invalid_data', message: 'Datos con formato inesperado' } }
+  // Connected to the cloud (task 1.11b): without internet nothing is saved, and the screens say so.
+  if (error instanceof OfflineError)
+    return { status: 503, body: { error: 'offline', code: 'offline', message: error.message } }
+  if (error instanceof EditRefused)
+    return error.status === 403 || error.status === 404
+      ? { status: 403, body: { error: 'no_permission', message: error.message } }
+      : { status: 503, body: { error: 'offline', code: error.code, message: error.message } }
   throw error
 }
 
@@ -170,6 +182,7 @@ export async function printingRoutes(
     isHubDevice = () => false,
     drawer = new CashDrawer({ db, restaurantId }),
     windowsPrinters = () => listWindowsPrinters(),
+    records,
   }: PrintingOptions,
 ) {
   const { connectionOf, withDevice, invalidData, who } = deviceGuards(access)
@@ -209,20 +222,30 @@ export async function printingRoutes(
    * Runs a configuration operation (`@pos/core`, the same rules as the cloud) on this hub's
    * records and answers its result, or the refusal. `null` if it already answered.
    */
-  const edit = <R>(
+  const edit = async <R>(
     reply: FastifyReply,
     name: string,
     data: unknown,
     author: Author,
     baseVersion: number | undefined,
-  ): R | null => {
+  ): Promise<R | null> => {
     try {
-      return runLocally<R>(
-        { db, restaurantId, clock, secrets: NO_SECRETS, allowLocalPrinters: allowLocal },
-        SETTINGS_OPERATIONS[name] as (typeof SETTINGS_OPERATIONS)[string],
-        data,
-        author,
-        baseVersion === undefined ? {} : { baseVersion },
+      return (
+        await editRecords<R>(
+          {
+            db,
+            restaurantId,
+            clock,
+            secrets: NO_SECRETS,
+            allowLocalPrinters: allowLocal,
+            cloud: records,
+          },
+          name,
+          SETTINGS_OPERATIONS[name] as (typeof SETTINGS_OPERATIONS)[string],
+          data,
+          author,
+          baseVersion === undefined ? {} : { baseVersion },
+        )
       ).result
     } catch (error) {
       const failure = editFailure(error)
@@ -231,14 +254,14 @@ export async function printingRoutes(
     }
   }
   /** A configuration change: tells the devices only if something changed. */
-  const editConfig = (
+  const editConfig = async (
     reply: FastifyReply,
     name: string,
     data: unknown,
     author: Author,
     baseVersion: number | undefined,
   ) => {
-    const r = edit<{ changed: boolean }>(reply, name, data, author, baseVersion)
+    const r = await edit<{ changed: boolean }>(reply, name, data, author, baseVersion)
     if (!r) return reply
     if (r.changed) notify()
     return reply.code(204).send()
@@ -317,7 +340,7 @@ export async function printingRoutes(
     if (!body.success) return invalidData(reply, 'Revisa los datos de la impresora')
     const author = who(req, reply, body.data, ['manage_devices'])
     if (!author) return reply
-    const r = edit<{ id: string }>(
+    const r = await edit<{ id: string }>(
       reply,
       'settings.printer',
       body.data.printer,
@@ -627,7 +650,7 @@ export async function printingRoutes(
     if (!body.success) return invalidData(reply, 'Escribe el nombre del medio (hasta 30 letras)')
     const author = who(req, reply, body.data, ['manage_devices'])
     if (!author) return reply
-    const r = edit<{ id: string; custom_methods: unknown; changed?: boolean }>(
+    const r = await edit<{ id: string; custom_methods: unknown; changed?: boolean }>(
       reply,
       'settings.custom_method',
       body.data.method,
@@ -679,7 +702,7 @@ export async function printingRoutes(
     if (!body.success) return invalidData(reply, 'Revisa los datos del datáfono')
     const author = who(req, reply, body.data, ['manage_devices'])
     if (!author) return reply
-    const r = edit<{ id: string }>(
+    const r = await edit<{ id: string }>(
       reply,
       'settings.card_terminal',
       body.data.cardTerminal,

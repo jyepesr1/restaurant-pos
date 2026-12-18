@@ -1034,7 +1034,11 @@ describe('editing with the version the editor loaded (task 1.11b)', () => {
       { base_version: loaded },
     )
     expect(r.code).toBe(409)
-    expect(r.body).toEqual({ error: 'conflict', message: 'Esto cambió, revisa antes de guardar' })
+    expect(r.body).toEqual({
+      error: 'conflict',
+      code: 'conflict',
+      message: 'Esto cambió, revisa antes de guardar',
+    })
     expect(m.catalog().version).toBe(after)
     expect(m.product('Burrata Spritz').price).toBe(31_000)
   })

@@ -3,6 +3,7 @@ import { applyMigrations } from './migrate'
 import { MIGRATIONS } from './migrations'
 import { openDatabase } from './node'
 import { insertVersioned, seed } from './testing/utils'
+import { ALL_VERSIONS } from './testing-versions'
 
 // Migration 0006 (task 1.11d): blocking a person, and the panel's commands and remote
 // authorization requests as they reach the register PC.
@@ -14,7 +15,7 @@ describe('migration 0006: remote actions', () => {
     const { restaurant } = seed(db)
     const role = insertVersioned(db, 'roles', restaurant, { name: 'Mesero', system: 1 })
     const person = insertVersioned(db, 'users', restaurant, { name: 'Luis', role_id: role })
-    expect(applyMigrations(db)).toEqual([6])
+    expect(applyMigrations(db)).toEqual(ALL_VERSIONS.filter((v) => v >= 6))
     // Whoever existed is not blocked.
     expect(db.prepare('SELECT blocked_at FROM users WHERE id = ?').get(person)).toEqual({
       blocked_at: null,

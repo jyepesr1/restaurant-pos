@@ -81,6 +81,8 @@ const CredentialV2 = Credential.extend({
 const Common = {
   /** The hub's catalog counter when it built the copy: the new hub goes on from it. */
   catalog_version: z.int().min(0),
+  /** Only in the copy the cloud builds from its records (task 1.11b): where its history starts. */
+  history_since: z.int().min(0).optional(),
   tables: z.partialRecord(z.enum(COPY_TABLES), z.array(Row).max(50_000)),
 }
 

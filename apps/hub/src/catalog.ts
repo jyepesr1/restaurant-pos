@@ -1,22 +1,15 @@
-import { BRANDS, fullConfig, SETTINGS_OPERATIONS } from '@pos/core'
+import { BRANDS, CATALOG_OPERATIONS, fullConfig, SETTINGS_OPERATIONS } from '@pos/core'
 import type { Row, SqliteDatabase } from '@pos/db'
 import type { Catalog } from '@pos/sync'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { updateVersioned } from './access/records'
 import { type AccessService, forbidden } from './access/service'
-import {
-  applyChanges,
-  catalogForEditing,
-  EditConflict,
-  EditError,
-  EditRequest,
-  pricesOnly,
-} from './catalog-editing'
+import { catalogForEditing, EditRequest, pricesOnly } from './catalog-editing'
 import type { MembersCloud } from './cloud/members'
+import { OFFLINE_MESSAGE } from './cloud/records'
 import { PhotoError, photoUrl, readPhoto, savePhoto } from './photos'
 import { editFailure, NO_SECRETS } from './printing/routes'
-import { runLocally } from './records/local'
+import { type CloudEditor, editRecords } from './records/edit'
 import { timeZoneOf } from './startup'
 
 // The catalog and the dining room for the devices (what is active in the versioned tables). In
@@ -206,6 +199,11 @@ export interface CatalogOptions {
   members?: MembersCloud
   /** Sessions were closed (blocking someone, task 1.11d): their devices leave them now. */
   onSessionsClosed?: (sessionIds: string[]) => void
+  /**
+   * The cloud, owner of the data (task 1.11b, ADR-021): connected, the edits go there and what it
+   * saved is applied here. Without it (or not connected), they are saved on this PC.
+   */
+  records?: CloudEditor & { uploadPhoto?(name: string): Promise<boolean> }
 }
 
 const EditSession = z.strictObject({
@@ -229,6 +227,8 @@ export async function catalogRoutes(
     occupiedTable,
     photosDir,
     clock = () => new Date().toISOString(),
+    records,
+    onSessionsClosed,
   }: CatalogOptions,
 ) {
   const device = (req: FastifyRequest, reply: FastifyReply) => {
@@ -274,23 +274,20 @@ export async function catalogRoutes(
       return reply.code(status).send({ error: who.code, message: who.message })
     }
     try {
-      const { version, changedCount } = applyChanges(
-        db,
-        restaurantId,
-        changes,
+      const r = await editRecords<{ changedCount: number }>(
+        { db, restaurantId, secrets: NO_SECRETS, clock, occupiedTable, cloud: records },
+        'catalog.changes',
+        CATALOG_OPERATIONS['catalog.changes'],
+        { changes },
         { userId: who.userId, deviceId: connection.deviceId },
-        clock(),
-        occupiedTable,
-        base_version,
+        base_version === undefined ? {} : { baseVersion: base_version },
       )
-      if (changedCount > 0) onChange?.(version)
-      return reply.code(200).send({ version, changedCount })
+      if (r.result.changedCount > 0) onChange?.(r.version)
+      if (r.sessionIds.length > 0) onSessionsClosed?.(r.sessionIds)
+      return reply.code(200).send({ version: r.version, changedCount: r.result.changedCount })
     } catch (error) {
-      if (error instanceof EditConflict)
-        return reply.code(409).send({ error: 'conflict', message: error.message })
-      if (error instanceof EditError)
-        return reply.code(400).send({ error: 'invalid_data', message: error.message })
-      throw error
+      const failure = editFailure(error)
+      return reply.code(failure.status).send(failure.body)
     }
   })
 
@@ -314,7 +311,7 @@ export async function catalogRoutes(
     }
     return { userId: who.userId, deviceId: connection.deviceId }
   }
-  const currentVersion = () =>
+  const _currentVersion = () =>
     Number(
       db
         .prepare("SELECT value FROM counters WHERE restaurant_id = ? AND name = 'catalog'")
@@ -340,14 +337,15 @@ export async function catalogRoutes(
     const author = withPermission(req, reply, body.data, 'manage_users')
     if (!author) return reply
     try {
-      const { result } = runLocally<{ changed: boolean }>(
-        { db, restaurantId, clock, secrets: NO_SECRETS },
+      const { result, version } = await editRecords<{ changed: boolean }>(
+        { db, restaurantId, clock, secrets: NO_SECRETS, cloud: records },
+        'settings.brand',
         SETTINGS_OPERATIONS['settings.brand'] as (typeof SETTINGS_OPERATIONS)[string],
         { brand: body.data.brand },
         author,
         body.data.base_version === undefined ? {} : { baseVersion: body.data.base_version },
       )
-      if (result.changed) onChange?.(currentVersion())
+      if (result.changed) onChange?.(version)
     } catch (error) {
       const failure = editFailure(error)
       return reply.code(failure.status).send(failure.body)
@@ -381,16 +379,24 @@ export async function catalogRoutes(
         throw e
       }
       if (product.photo !== name) {
-        updateVersioned(
-          db,
-          'products',
-          restaurantId,
-          body.data.product_id,
-          { photo: name },
-          author,
-          clock(),
-        )
-        onChange?.(currentVersion())
+        // Connected, the photo goes up first: the panel and the other PCs must find it.
+        if (name !== null && records?.linked() && !(await records.uploadPhoto?.(name)))
+          return reply
+            .code(503)
+            .send({ error: 'offline', code: 'offline', message: OFFLINE_MESSAGE })
+        try {
+          const r = await editRecords<{ changed: boolean }>(
+            { db, restaurantId, clock, secrets: NO_SECRETS, cloud: records },
+            'catalog.photo',
+            CATALOG_OPERATIONS['catalog.photo'],
+            { product_id: body.data.product_id, photo: name },
+            author,
+          )
+          if (r.result.changed) onChange?.(r.version)
+        } catch (error) {
+          const failure = editFailure(error)
+          return reply.code(failure.status).send(failure.body)
+        }
       }
       return reply.send({ photo: photoUrl(name) })
     },
