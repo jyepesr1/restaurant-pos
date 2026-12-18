@@ -1173,4 +1173,103 @@ describe('review of 1.15, third pass (Codex)', () => {
       access.signIn({ email: 'duena@spritz.test', password: 'su-clave-de-faro' }, null, '10.3.0.2'),
     ).toMatchObject({ ok: true })
   })
+
+  it('the sessions opened with a recovery of this PC close when it is forgotten; one opened with the Faro password stays', async () => {
+    const cloud = new PretendCloud()
+    const { m, sync } = hubWith(cloud)
+    const id = addPerson(m, 'duena@spritz.test')
+    await sync.sync()
+    // Her Faro password, then a recovery of reset-admin for this PC.
+    cloud.changePassword('duena@spritz.test', 'su-clave-de-faro')
+    await hubWith(cloud, 'cred-a', m).sync.sync()
+    m.access.setLocalOverride(id, 'recuperacion-local-1', 'recovery')
+    const withFaro = m.pair('register')
+    const faro = m.access.signIn(
+      { email: 'duena@spritz.test', password: 'su-clave-de-faro' },
+      withFaro.connection,
+      '10.4.0.1',
+    )
+    const withRecovery = m.pair('register')
+    const recovery = m.access.signIn(
+      { email: 'duena@spritz.test', password: 'recuperacion-local-1' },
+      withRecovery.connection,
+      '10.4.0.2',
+    )
+    if (!faro.ok || !recovery.ok) throw new Error('no session')
+    expect(recovery.mustChangePassword).toBe(true)
+    const open = (c: typeof withFaro, s: typeof faro) =>
+      m.access.sessionUser(c.connection, { sessionId: s.sessionId, secret: s.secret })
+    // The hub starts again with internet: the recovery is forgotten.
+    await hubWith(cloud, 'cred-a', m).sync.sync()
+    expect(m.access.accountOf(id).onlyThisPc).toBe(false)
+    expect(open(withRecovery, recovery)).toMatchObject({ ok: false, code: 'invalid_session' })
+    expect(open(withFaro, faro)).toEqual({ ok: true, userId: id })
+  })
+
+  it('a staff temporary password refused by the cloud (another restaurant) closes the sessions opened with it', async () => {
+    const cloud = new PretendCloud()
+    const a = hubWith(cloud, 'cred-a')
+    const idA = addPerson(a.m, 'contadora@estudio.co', 'temporal-A-123')
+    await a.sync.sync()
+    ;(cloud.accounts.get('contadora@estudio.co') as Account).links.set('cred-b', 'B'.repeat(26))
+    cloud.down = true
+    expect(await a.sync.resetPassword(idA, 'solo-pc-de-A-12')).toEqual({
+      ok: true,
+      scope: 'this_pc',
+    })
+    const reg = a.m.pair('register')
+    const s = a.m.access.signIn(
+      { email: 'contadora@estudio.co', password: 'solo-pc-de-A-12' },
+      reg.connection,
+      '10.4.1.1',
+    )
+    if (!s.ok) throw new Error(s.message)
+    // Without internet she works with it.
+    expect(
+      a.m.access.userWithPermission(
+        reg.connection,
+        { sessionId: s.sessionId, secret: s.secret },
+        a.m.access.permissionsOf(idA)[0] as Parameters<
+          AccessSetup['access']['userWithPermission']
+        >[2],
+      ),
+    ).toMatchObject({ ok: true })
+    cloud.down = false
+    await a.sync.sync()
+    expect(a.m.access.accountOf(idA).onlyThisPc).toBe(false)
+    // Refused: her session never proved the Faro password, so it ends.
+    expect(
+      a.m.access.sessionUser(reg.connection, { sessionId: s.sessionId, secret: s.secret }),
+    ).toMatchObject({ ok: false, code: 'invalid_session' })
+  })
+
+  it('whoever came in with the temporary password of this PC and links their account keeps that session', async () => {
+    const cloud = new PretendCloud()
+    cloud.existing('ana@otro.co', 'su-clave-de-faro')
+    const { m, sync } = hubWith(cloud)
+    const id = addPerson(m, 'ana@otro.co')
+    await sync.sync()
+    expect(link(m, id)).toBe('needs_confirmation')
+    // She forgot the first temporary one: a new one, for this PC only.
+    expect(await sync.resetPassword(id, 'otra-temporal-12')).toEqual({ ok: true, scope: 'this_pc' })
+    const reg = m.pair('register')
+    const s = m.access.signIn(
+      { email: 'ana@otro.co', password: 'otra-temporal-12' },
+      reg.connection,
+      '10.4.2.1',
+    )
+    if (!s.ok) throw new Error(s.message)
+    // She proves her Faro password in that session: it stays, as an ordinary one.
+    expect(
+      await sync.confirmAccount({
+        userId: id,
+        password: 'su-clave-de-faro',
+        sessionId: s.sessionId,
+      }),
+    ).toMatchObject({ ok: true })
+    m.access.clearLocalOverride(id)
+    expect(
+      m.access.sessionUser(reg.connection, { sessionId: s.sessionId, secret: s.secret }),
+    ).toEqual({ ok: true, userId: id })
+  })
 })

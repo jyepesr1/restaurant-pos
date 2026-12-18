@@ -1,3 +1,4 @@
+import { newId } from '@pos/core'
 import { describe, expect, it } from 'vitest'
 import { applyMigrations } from './migrate'
 import { MIGRATIONS } from './migrations'
@@ -27,11 +28,23 @@ function version4() {
     })
     return id
   }
-  return {
-    db,
-    withOverride: person('ana@spritz.test', 'scrypt$temporal'),
-    without: person('beto@spritz.test', null),
-  }
+  const withOverride = person('ana@spritz.test', 'scrypt$temporal')
+  const device = insertVersioned(db, 'devices', restaurant, {
+    location_id: String(db.prepare('SELECT id FROM locations LIMIT 1').get()?.id),
+    name: 'Caja',
+    type: 'register',
+  })
+  const session = newId()
+  insertIntoTable(db, 'sessions', {
+    id: session,
+    restaurant_id: restaurant,
+    user_id: withOverride,
+    device_id: device,
+    secret_hash: 'h',
+    start: NOW,
+    last_used: NOW,
+  })
+  return { db, withOverride, without: person('beto@spritz.test', null), session }
 }
 
 const kindOf = (db: Db, id: string) =>
@@ -57,5 +70,18 @@ describe('migration 0005: where a temporary password of this PC came from', () =
     expect(() => set('otra')).toThrow(/CHECK/)
     set('recovery')
     expect(kindOf(db, withOverride)).toBe('recovery')
+  })
+
+  it('marks the sessions opened with one: those from before were not marked', () => {
+    const { db, session } = version4()
+    applyMigrations(db)
+    const mark = () =>
+      db.prepare('SELECT local_override AS v FROM sessions WHERE id = ?').get(session)?.v
+    expect(mark()).toBe(0)
+    const set = (v: number) =>
+      db.prepare('UPDATE sessions SET local_override = ? WHERE id = ?').run(v, session)
+    expect(() => set(2)).toThrow(/CHECK/)
+    set(1)
+    expect(mark()).toBe(1)
   })
 })

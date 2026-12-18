@@ -654,7 +654,9 @@ export class AccessService implements AccessControl {
         deviceId = fresh.deviceId
         device = { ...fresh, name, type }
       }
-      const session = this.openSession(deviceId, r.user.id, now)
+      const session = this.openSession(deviceId, r.user.id, now, {
+        localOverride: 'override' in r && r.override === true,
+      })
       return {
         ok: true,
         device,
@@ -707,17 +709,54 @@ export class AccessService implements AccessControl {
   }
 
   /** Closes any session on the device and opens another (inside a transaction). */
-  private openSession(deviceId: string, userId: string, now: string) {
+  /**
+   * `localOverride`: opened with a temporary password of this PC alone (`local_override`), not with
+   * the Faro one. When that password is forgotten, refused or expires, the session closes.
+   */
+  private openSession(
+    deviceId: string,
+    userId: string,
+    now: string,
+    options: { localOverride?: boolean } = {},
+  ) {
     const sessionId = newId()
     const secret = this.secretOf(sessionId)
     this.closeSessions('device_id = ?', deviceId, now)
     this.db
       .prepare(
-        `INSERT INTO sessions (id, restaurant_id, user_id, device_id, secret_hash, start, last_used)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO sessions (id, restaurant_id, user_id, device_id, secret_hash, start, last_used,
+                               local_override)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(sessionId, this.restaurantId, userId, deviceId, secretHash(secret), now, now)
+      .run(
+        sessionId,
+        this.restaurantId,
+        userId,
+        deviceId,
+        secretHash(secret),
+        now,
+        now,
+        options.localOverride ? 1 : 0,
+      )
     return { sessionId, secret }
+  }
+
+  /**
+   * The temporary password of this PC alone no longer counts: the sessions opened with it close
+   * (they never proved the Faro password). `keep`: the session where the person just proved it
+   * (changing or confirming their password) stays, as an ordinary one.
+   */
+  private endOverrideSessions(userId: string, now: string, keep: string | null = null) {
+    this.db
+      .prepare(
+        `UPDATE sessions SET closed_at = ? WHERE restaurant_id = ? AND user_id = ?
+           AND local_override = 1 AND closed_at IS NULL AND id IS NOT ?`,
+      )
+      .run(now, this.restaurantId, userId, keep)
+    if (keep !== null)
+      this.db
+        .prepare('UPDATE sessions SET local_override = 0 WHERE restaurant_id = ? AND id = ?')
+        .run(this.restaurantId, keep)
   }
 
   closeSession(
@@ -1191,6 +1230,8 @@ export class AccessService implements AccessControl {
                AND closed_at IS NULL AND id IS NOT ?`,
           )
           .run(now, this.restaurantId, userId, options.keepSession ?? null)
+      // The password of this PC alone was forgotten above: whoever came in with it is out.
+      this.endOverrideSessions(userId, now, options.keepSession ?? null)
       return true
     })
   }
@@ -1251,6 +1292,7 @@ export class AccessService implements AccessControl {
              AND closed_at IS NULL AND id <> ?`,
         )
         .run(now, this.restaurantId, userId, keepSession)
+      this.endOverrideSessions(userId, now, keepSession)
     })
     return { ok: true }
   }
@@ -1265,14 +1307,21 @@ export class AccessService implements AccessControl {
       .run(this.restaurantId, userId)
   }
 
-  /** Forgets the passwords set only for this PC (the cloud is reachable again). */
+  /**
+   * Forgets the password set only for this PC (the cloud is reachable again, or refused it): the
+   * sessions opened with it close, and the Faro password counts.
+   */
   clearLocalOverride(userId: string) {
-    this.db
-      .prepare(
-        `UPDATE user_credentials SET local_override = NULL, local_override_kind = NULL
-         WHERE restaurant_id = ? AND user_id = ?`,
-      )
-      .run(this.restaurantId, userId)
+    const now = this.clock()
+    inTransaction(this.db, () => {
+      this.db
+        .prepare(
+          `UPDATE user_credentials SET local_override = NULL, local_override_kind = NULL
+           WHERE restaurant_id = ? AND user_id = ?`,
+        )
+        .run(this.restaurantId, userId)
+      this.endOverrideSessions(userId, now)
+    })
   }
 
   /**
@@ -1394,7 +1443,7 @@ export class AccessService implements AccessControl {
     who: string,
     email: string,
     password: string,
-  ): { ok: true; user: SessionUser; mustChange: boolean } | AccessError {
+  ): { ok: true; user: SessionUser; mustChange: boolean; override: boolean } | AccessError {
     const address = normalizeEmail(email)
     const check = `email:${address ?? 'invalid'}`
     const delay = Math.max(this.attempts.waitMs(who), this.attempts.waitMs(check))
@@ -1431,6 +1480,7 @@ export class AccessService implements AccessControl {
       ok: true,
       user: { id: String(f.id), name: String(f.name), role: String(f.role) },
       mustChange: override || f.must_change_password === 1,
+      override,
     }
   }
 
