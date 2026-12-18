@@ -223,7 +223,7 @@ Prepara la caja y un celular como en [Antes de probar cualquier tarea](#antes-de
 33. En **Caja y pagos → Encabezado de la precuenta**, sube un logo SVG: debe verse en blanco y negro y salir en la precuenta. Un SVG con un script se acepta sin el script.
 34. En el menú, **Modo de pantalla**: «Según el equipo», «Claro» u «Oscuro». Con «Según el equipo», cambia el modo del sistema: la app lo sigue. Con la marca de La Spritzzería en oscuro, el logo y los títulos se leen bien.
 
-**Pruebas:** PENDIENTE_CHECK
+**Pruebas:** `pnpm check` pasa: 7.079 pruebas (app 1.738, hub 2.534, core 982, cloud 712, sync 529, db 421, printing 163). Unas 300 nuevas en esta tarea: `ItemSplit` y los eventos de mesa en el núcleo; en el hub, mesa inexistente o archivada, bloqueo por mesero, rutas nuevas, timbre, «NOTA NUEVA» a platos traídos y comandas de líneas separadas; en la app, marcas de mesa, anillo de demora, «Listos para llevar», uniones, mesas encimadas, borrador del plano, atrás, atajos, Deshacer de la carta, SVG con intentos de saltarlo, marca tardía y cortes de red (unir sin respuesta de la caja, bloqueo y marcas sin conexión). Playwright queda para el final (1.14).
 
 ### 1.15 — Una sola forma de entrar ✅
 
