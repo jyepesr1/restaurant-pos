@@ -1,5 +1,10 @@
+import { applyMigrations, MIGRATIONS } from '@pos/db'
+import { openDatabase } from '@pos/db/node'
 import { describe, expect, it } from 'vitest'
+import { Attempts } from '../access/attempts'
+import { ensureRestaurant, ensureRoles } from '../access/initial'
 import { passwordHash, passwordMatches } from '../access/secrets'
+import { AccessService } from '../access/service'
 import { type AccessSetup, setupAccess } from '../access/setup'
 import { MEMBERS_HEADER, MembersSync } from './members'
 
@@ -1106,5 +1111,66 @@ describe('review of 1.15, second pass (Codex)', () => {
     expect(
       await sync.confirmAccount({ userId: other, password: 'x', sessionId: signedIn.sessionId }),
     ).toMatchObject({ ok: false, status: 503, code: 'offline' })
+  })
+})
+
+describe('review of 1.15, third pass (Codex)', () => {
+  it('a hub updated from version 4 with a temporary password of reset-admin never uploads it', async () => {
+    // A register PC still on version 4 of the database: the admin, linked to their Faro account,
+    // got a password for this PC alone from `pnpm reset-admin` (it wrote `local_override`, with no
+    // origin: the column did not exist).
+    const db = openDatabase(':memory:')
+    applyMigrations(db, MIGRATIONS.slice(0, 4))
+    const clock = () => '2026-10-24T20:00:00.000Z'
+    const restaurantId = ensureRestaurant(db, clock())
+    const roles = ensureRoles(db, restaurantId, clock())
+    const access = new AccessService({
+      db,
+      restaurantId,
+      key: Buffer.alloc(32, 7),
+      clock,
+      attempts: new Attempts(() => Date.parse(clock())),
+      passwordCost: 1,
+    })
+    const id = access.createUser({
+      name: 'Dueña',
+      roleId: roles.admin,
+      email: 'duena@spritz.test',
+      password: 'temporal-12345',
+    }).userId
+    const cloud = new PretendCloud()
+    const faro = cloud.existing('duena@spritz.test', 'su-clave-de-faro', 'cred-a', id)
+    db.prepare(
+      `UPDATE user_credentials SET account_link = 'linked', password_hash = ?, local_override = ?
+       WHERE user_id = ?`,
+    ).run(faro.verifier, passwordHash('recuperacion-v4-1', 1), id)
+
+    // The update, and the first start with internet.
+    expect(applyMigrations(db)).toEqual([5])
+    const sync = new MembersSync({
+      url: 'https://cloud.test',
+      db,
+      restaurantId,
+      access,
+      credential: () => 'cred-a',
+      fetch: cloud.fetchFor('cred-a'),
+      passwordCost: 1,
+    })
+    await sync.sync()
+
+    // It never went up: the Faro password stays, and the recovery is forgotten.
+    expect(cloud.calls.filter((c) => c.route === '/v1/hubs/members/reset')).toEqual([])
+    expect(cloud.accounts.get('duena@spritz.test')?.verifier).toBe(faro.verifier)
+    expect(access.accountOf(id).onlyThisPc).toBe(false)
+    expect(
+      access.signIn(
+        { email: 'duena@spritz.test', password: 'recuperacion-v4-1' },
+        null,
+        '10.3.0.1',
+      ),
+    ).toMatchObject({ ok: false })
+    expect(
+      access.signIn({ email: 'duena@spritz.test', password: 'su-clave-de-faro' }, null, '10.3.0.2'),
+    ).toMatchObject({ ok: true })
   })
 })
