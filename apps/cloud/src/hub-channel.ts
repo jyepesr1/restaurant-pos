@@ -58,6 +58,12 @@ function sendQuietly(ws: HibernatableWebSocket, message: CloudToHub): boolean {
   }
 }
 
+/** A command waiting for its PC's ack: only that PC gets it again. */
+interface Pending {
+  hubId: string
+  command: RemoteCommand
+}
+
 export class HubChannel extends DurableObject {
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env)
@@ -104,10 +110,16 @@ export class HubChannel extends DurableObject {
     const parsed = RemoteCommand.safeParse(raw)
     if (!parsed.success) return { delivered: false }
     const sockets = this.alive()
-    if (sockets.length === 0) return { delivered: false }
+    const target = sockets.length > 0 ? attachmentOf(sockets[0] as HibernatableWebSocket) : null
+    if (!target) return { delivered: false }
     const command = parsed.data
-    await this.ctx.storage.put(pendingKey(command.id), command)
-    for (const ws of sockets) sendQuietly(ws, { type: 'command', command })
+    // Pending for that PC only: another one that takes the location never gets it.
+    await this.ctx.storage.put(pendingKey(command.id), {
+      hubId: target.hubId,
+      command,
+    } satisfies Pending)
+    for (const ws of sockets)
+      if (attachmentOf(ws)?.hubId === target.hubId) sendQuietly(ws, { type: 'command', command })
     return { delivered: true }
   }
 
@@ -116,7 +128,7 @@ export class HubChannel extends DurableObject {
     if (!ULID.test(hubId)) return 0
     const list = this.ctx.getWebSockets(hubTag(hubId))
     for (const ws of list) closeQuietly(ws, CHANNEL_REVOKED, 'revoked')
-    await this.dropPending()
+    await this.dropPending((p) => p.hubId === hubId)
     return list.length
   }
 
@@ -128,14 +140,15 @@ export class HubChannel extends DurableObject {
         closeQuietly(ws, CHANNEL_REVOKED, 'revoked')
         closed++
       }
-    // Commands meant for the old PC name its requests and its people as it had them.
-    if (closed > 0) await this.dropPending()
+    // Commands meant for the old PC name its requests and its people as it had them: they go
+    // even if it was not connected.
+    await this.dropPending((p) => p.hubId !== hubId)
     return closed
   }
 
-  private async dropPending() {
-    for (const key of (await this.ctx.storage.list({ prefix: PENDING_PREFIX })).keys())
-      await this.ctx.storage.delete(key)
+  private async dropPending(which: (p: Pending) => boolean) {
+    for (const [key, p] of await this.ctx.storage.list<Pending>({ prefix: PENDING_PREFIX }))
+      if (which(p)) await this.ctx.storage.delete(key)
   }
 
   /**
@@ -161,20 +174,20 @@ export class HubChannel extends DurableObject {
       return
     }
     const m = parsed.data
+    const hubId = attachmentOf(ws)?.hubId
     if (m.type === 'ack') {
-      await this.ctx.storage.delete(pendingKey(m.id))
+      const p = await this.ctx.storage.get<Pending>(pendingKey(m.id))
+      if (p?.hubId === hubId) await this.ctx.storage.delete(pendingKey(m.id))
       return
     }
     sendQuietly(ws, { type: 'welcome' })
     const now = Date.now()
-    for (const [key, command] of await this.ctx.storage.list<RemoteCommand>({
-      prefix: PENDING_PREFIX,
-    })) {
-      if (!(Date.parse(command.expires_at) > now)) {
+    for (const [key, p] of await this.ctx.storage.list<Pending>({ prefix: PENDING_PREFIX })) {
+      if (!(Date.parse(p.command.expires_at) > now)) {
         await this.ctx.storage.delete(key)
         continue
       }
-      sendQuietly(ws, { type: 'command', command })
+      if (p.hubId === hubId) sendQuietly(ws, { type: 'command', command: p.command })
     }
   }
 

@@ -101,11 +101,13 @@ describe('HubChannel', () => {
   })
 
   it('sends the command, keeps it until the ack, and forgets it after', async () => {
-    const s = await connect(newId())
+    const hub = newId()
+    const s = await connect(hub)
     const c = command()
     expect(await channel.send(c)).toEqual({ delivered: true })
     expect(messages(s)).toEqual([{ type: 'command', command: c }])
-    expect(await ctx.storage.get(pendingKey(c.id))).toEqual(c)
+    // Kept for that PC only.
+    expect(await ctx.storage.get(pendingKey(c.id))).toEqual({ hubId: hub, command: c })
     await channel.webSocketMessage(s, JSON.stringify({ type: 'ack', id: c.id }))
     expect(ctx.storage.data.size).toBe(0)
     expect(s.closed).toBeNull()
@@ -179,6 +181,39 @@ describe('HubChannel', () => {
     const fresh = await connect(replacement)
     expect(await channel.closeOthers(replacement)).toBe(0)
     expect(fresh.closed).toBeNull()
+  })
+
+  it('what is pending is only for the PC it was sent to: another one never gets it', async () => {
+    const hub = newId()
+    const first = await connect(hub)
+    const c = command()
+    await channel.send(c)
+    first.closed = { code: 1006 }
+    // Another PC connects for the location (before the cloud learns it replaced the first).
+    const other = await connect(newId())
+    await channel.webSocketMessage(other, JSON.stringify({ type: 'hello' }))
+    expect(messages(other)).toEqual([{ type: 'welcome' }])
+    // Its ack of someone else's command does not drop it.
+    await channel.webSocketMessage(other, JSON.stringify({ type: 'ack', id: c.id }))
+    expect(await ctx.storage.get(pendingKey(c.id))).toBeDefined()
+    // Claimed by the other one: the first PC's pending commands go, even while disconnected.
+    await channel.closeOthers(newId())
+    expect(ctx.storage.data.size).toBe(0)
+  })
+
+  it('revoking a PC drops only its own pending commands', async () => {
+    const hub = newId()
+    const s = await connect(hub)
+    const mine = command()
+    await channel.send(mine)
+    s.closed = { code: 1006 }
+    const next = newId()
+    await connect(next)
+    const theirs = command()
+    await channel.send(theirs)
+    await channel.closeHub(hub)
+    expect(await ctx.storage.get(pendingKey(mine.id))).toBeUndefined()
+    expect(await ctx.storage.get(pendingKey(theirs.id))).toEqual({ hubId: next, command: theirs })
   })
 
   it('a broken socket does not throw when sending', async () => {

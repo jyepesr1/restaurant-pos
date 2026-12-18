@@ -257,6 +257,34 @@ describe('commands from the panel', () => {
     expect(byId.get(b.id)).toMatchObject({ status: 'expired' })
   })
 
+  it('the list shows each person only the kinds of command they could send', async () => {
+    await openChannel()
+    const gerente = person(['remote_access', 'manage_users'], 'Gerente')
+    const cocina = person(['remote_access', 'mark_product_sold_out'], 'Cocina')
+    await publish(m, h, [gerente, cocina])
+    const manager = { cookie: await signInAs(m, h, gerente) }
+    const seller = { cookie: await signInAs(m, h, cocina) }
+    const block = await panel('POST', '/v1/panel/commands', manager.cookie, {
+      kind: 'block_user',
+      data: { user_id: newId(), reason: 'Motivo privado' },
+    })
+    expect(block.status).toBe(201)
+    const soldOut = await panel('POST', '/v1/panel/commands', seller.cookie, {
+      kind: 'product_availability',
+      data: { product_id: newId(), variant_id: null, sold_out: true },
+    })
+    expect(soldOut.status).toBe(201)
+    const kinds = async (cookie: string) =>
+      (
+        (await (await panel('GET', '/v1/panel/actions', cookie)).json()).commands as {
+          kind: string
+        }[]
+      ).map((c) => c.kind)
+    expect(await kinds(manager.cookie)).toEqual(['block_user'])
+    // A block's reason is not for whoever cannot manage the staff.
+    expect(await kinds(seller.cookie)).toEqual(['product_availability'])
+  })
+
   it('each command asks for its own permission; blocking needs a reason and not oneself', async () => {
     await openChannel()
     const { p, cookie } = await signedIn([])

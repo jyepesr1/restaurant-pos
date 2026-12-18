@@ -3,6 +3,7 @@ import {
   type AuthorizationStatus,
   type AuthorizationSummary,
   COMMAND_DATA,
+  COMMAND_KINDS,
   COMMAND_PERMISSION,
   COMMAND_TTL_MS,
   type CommandKind,
@@ -235,14 +236,23 @@ export class RemoteActions {
       this.sql,
       s.restaurant.id,
       async (tx) => {
-        const commands = await tx.query<Record<string, unknown>>(
-          `SELECT id, kind, data, requested_by, requested_by_name, created_at, expires_at, status,
-                  reason, message, finished_at
-           FROM remote_commands
-           WHERE restaurant_id = $1 AND location_id = $2 AND created_at >= $3
-           ORDER BY created_at DESC, id DESC LIMIT $4`,
-          [s.restaurant.id, s.locationId, since, RECENT_COMMANDS],
+        // Only the kinds this person could send: a block's reason or an authorization's answer is
+        // not for whoever cannot manage the staff or authorize.
+        const kinds = COMMAND_KINDS.filter((k) =>
+          s.user.permissions.includes(COMMAND_PERMISSION[k]),
         )
+        const commands =
+          kinds.length === 0
+            ? []
+            : await tx.query<Record<string, unknown>>(
+                `SELECT id, kind, data, requested_by, requested_by_name, created_at, expires_at,
+                        status, reason, message, finished_at
+                 FROM remote_commands
+                 WHERE restaurant_id = $1 AND location_id = $2 AND created_at >= $3
+                   AND kind = ANY($5::text[])
+                 ORDER BY created_at DESC, id DESC LIMIT $4`,
+                [s.restaurant.id, s.locationId, since, RECENT_COMMANDS, kinds],
+              )
         const requests = s.user.permissions.includes('authorize_remotely')
           ? await tx.query<Record<string, unknown>>(
               `SELECT id, action, aggregate_id, summary, requested_by, requested_by_name, device_name,
