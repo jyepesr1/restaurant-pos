@@ -92,6 +92,56 @@ Al cerrar la caja sale en la impresora de precuentas (si hay una elegida) y se p
 - lo cobrado por medio de pago en el turno;
 - lo anulado (la suma de las anulaciones registradas en el día, como la lista de Reportes), lo cancelado y lo descontado del día.
 
+## Sumar períodos (tarea 1.11c-3)
+
+El panel del dueño muestra **cualquier período, sin límite** (decisión del dueño). La nube no relee los eventos de meses: guarda un **resumen por día operativo** de cada sede y suma los resúmenes del período. El resumen es el mismo cálculo del hub partido en dos pasos (`@pos/core`, `src/reports/report.ts`):
+
+1. `summarize`: las **partes que se suman** de un día (o de cualquier período): totales, conteos, las centésimas de cada impuesto y las listas, cada cosa con el **orden** en que apareció (`rank`: la secuencia del evento).
+2. `summaryReport`: lo que **no se suma**, calculado al final desde esas partes: promedios, el impuesto en pesos y el orden de las listas.
+
+`report` es exactamente `summaryReport(summarize(…))`: el hub y la nube calculan igual. Sumar los resúmenes de los días (`sumSummaries`) y terminar da **el mismo reporte, peso por peso**, que calcular todo el período desde los eventos. Lo comprueban dos pruebas de propiedades con historias al azar (pagos, anulaciones, cierres que se reabren otro día, cobros tardíos a un turno ya cerrado, eventos marcados `unapplied`): `packages/sync/src/report.summaries.properties.test.ts` (los días sumados contra el período entero, en el hub) y `apps/cloud/src/report-days.properties.test.ts` (los resúmenes guardados en la nube contra el reporte del hub, subiendo los eventos por tandas y con eventos atrasados).
+
+### Qué se suma y qué se calcula al final
+
+| Cifra | En el resumen de cada día | Al final, para el período |
+|---|---|---|
+| Bruto, anulado, descuentos, neto, ajuste por redondeo, propinas | La suma del día, en pesos enteros | Σ de los días |
+| Cuentas y comensales | Los pedidos de su **primer** cierre (uno reabierto otro día no vuelve a contar) | Σ de los días: nunca cuentan dos veces |
+| **Impuestos** por tipo y tarifa | El neto del grupo y sus **centésimas exactas**, sin redondear | Σ de neto y de centésimas por grupo; se redondea a pesos **una sola vez**, con el `rounding_mode` (igual que en un solo día, [arriba](#ventas)). La base es neto − impuesto. Sumar impuestos ya redondeados por día daría otro número: por eso se guardan las centésimas |
+| **Ticket promedio** | — (no se guarda) | neto del período ÷ cuentas del período, redondeado con el `rounding_mode`; 0 sin cuentas. **Nunca** el promedio de los promedios diarios |
+| **Gasto por comensal** | — | neto ÷ comensales, igual |
+| Por medio de pago | Venta, propina y número de pagos por medio (también los que quedaron en 0) | Σ por medio; se quitan los que suman 0 |
+| **Por mesero** | Neto y cuentas por mesero (`checks`: pedidos de su primer cierre en ese día) | Σ por mesero; su **ticket promedio** = su neto ÷ sus cuentas, al final; ordenado de más a menos neto |
+| Por producto | Unidades y neto por producto y variante (también en 0 tras una reapertura) | Σ por producto; el **nombre** es el de la primera vez que apareció en el período (como al calcular todo junto); el **%** se calcula al mostrar |
+| Anulaciones, cancelaciones, descuentos, dinero no aplicado | La lista del día | Las listas de los días, juntas y en el orden de sus eventos |
+| Fondo de propinas | Lo pagado desde la caja (`tip_payout`) | Propinas registradas (Σ de las propinas por medio) − Σ pagado = saldo |
+| Cierres de caja | Los cierres del día, con la secuencia de su `ShiftClosed` | Todos, en orden |
+
+**Sin repartos:** sumar no reparte dinero entre partes, así que no hay residuos que asignar: cada cifra es una suma de enteros o, en los impuestos, de centésimas enteras que se redondean una vez. El mayor residuo de [DINERO.md](DINERO.md) sigue aplicando donde se reparte (dividir la cuenta, el desglose de un documento), no aquí.
+
+**Tiempos:** los reportes todavía no tienen tiempos promedio (de cocina o de mesa). Cuando lleguen, el resumen guardará la suma de minutos y cuántos, y el promedio se calculará al final como los demás.
+
+**Otra configuración:** un resumen guarda la configuración con que se hizo (`sales_by_waiter`, `rounding_mode`). No se suman resúmenes con otra configuración: si cambia, la nube vuelve a calcular esos días.
+
+### Cuándo se vuelve a calcular un día
+
+La nube guarda los resúmenes en `report_days` (una fila por restaurante, sede y día operativo; migración 9 de la nube). Cada fila tiene una **versión**: cada evento nuevo que la cambia la sube, y el resumen vale solo si se calculó con la versión vigente, con el mismo formato (`SUMMARY_FORMAT`) y con la configuración de hoy. Al guardar un evento nuevo (también uno atrasado que llega días después, o uno que el hub marcó `unapplied`) quedan pendientes de volver a calcular:
+
+- el **día del evento**;
+- los días en que **ese pedido o ese turno** tiene un cierre, un pago, una anulación de pago, una devolución, una anulación de producto, una cancelación o un movimiento de caja: lo que esos días leen del pedido o del turno pudo cambiar. Por ejemplo, un cobro tardío a un turno que se cerró otro día cambia el cierre de ese día, y una anulación de pago necesita el pago que revierte (`staleReportDays` en `apps/cloud/src/cloud.ts`).
+
+El panel calcula al pedir un reporte los días que falten (como mucho 62 días o 5 s por petición). Si un período largo no alcanza en una vuelta, la nube contesta «preparando» (202, con cuántos días van) y el panel vuelve a pedir. Lo ya calculado queda guardado: la segunda vez es una suma (un año, unos 60 ms). Si se publica un cambio de cálculo, se sube `SUMMARY_FORMAT` y todos los días se rehacen solos. Para rehacer todo un restaurante: `admin rebuild-reports` ([PUESTA_EN_MARCHA.md](PUESTA_EN_MARCHA.md)).
+
+### El detalle, hasta 31 días
+
+En un período de **más de 31 días** el panel no lista una por una las anulaciones, cancelaciones y descuentos: muestra **cuántos y cuánto** (`detail_totals`: anulaciones con sus unidades y su valor, pedidos cancelados y su valor, descuentos y cortesías y su monto), con la nota «El detalle uno por uno se ve en períodos de hasta 31 días». Los totales son la suma de las mismas listas, así que cuadran con las de cualquier mes que se abra. Todo lo demás (ventas, medios, meseros, productos, cierres de caja) sale completo en cualquier período.
+
+### En un PC de caja instalado desde la nube
+
+Un PC de caja nuevo (tarea 1.12) tiene los eventos desde el día en que se instaló (`history_from`). Si el período empieza antes, la caja pide a la nube el resumen de esos días y lo suma al suyo del resto: mismo reporte que un PC que siempre tuvo todo. Sin internet, si la nube todavía está sumando o si su configuración no es la de la caja, la caja muestra solo lo que tiene y lo dice, con «Intentar de nuevo».
+
 ## Exportar
 
 El reporte se descarga en CSV para Excel: separado por punto y coma, en UTF-8 con BOM (para que Excel en español lea las tildes), con los montos como enteros en pesos, sin separador de miles.
+
+En el panel, un período de varios días trae además **«Ventas por día»** (día, ventas, cuentas, comensales y propinas, de los días con eventos) y, si pasa de 31 días, las anulaciones, cancelaciones y descuentos en totales en vez de la lista.

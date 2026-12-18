@@ -206,7 +206,7 @@ https://faro-api.johanyepes.workers.dev/r/la-spritzzeria
 
    Debes ver **«Tu restaurante desde cualquier lugar»**, con el restaurante ya escrito.
 2. Escribe tu **correo y la contraseña de tu cuenta de Faro** (los mismos de la caja) y toca **Entrar**. Si administras varios restaurantes, eliges cuál y lo cambias arriba cuando quieras. Debes ver **Hoy**, con las ventas del día comparadas con el mismo día de la semana pasada a esta hora.
-3. En **Reportes** están los mismos informes de la caja, de hasta 14 días.
+3. En **Reportes** están los mismos informes de la caja, de **cualquier período**: «Este mes», «Mes pasado», «Este año» u «Otras fechas». La primera vez que pides un período largo puede decir unos segundos «Preparando el reporte: X de Y días…»; después sale al instante. Con más de 31 días, las anulaciones y los descuentos salen en totales (el detalle uno por uno, en períodos de hasta 31 días).
 
 El panel se actualiza solo, en segundos, cuando algo cambia en el local (Salón, Cocina, Caja y Alertas). Si el local lleva más de 2 minutos sin enviar datos, dice «Sin noticias del restaurante desde las…».
 
@@ -253,7 +253,8 @@ Hazla con una mesa de prueba, de principio a fin:
 | En **Equipos** no sale «Para conectar un celular» o dice «No pudimos leer la dirección» | Toca **Intentar de nuevo**. Si sigue, la dirección es la IP fija del paso 2 con `:4000` al final |
 | Arriba sale en rojo «Barra no imprime» (o Cocina) | Revisa el cable de red y que la impresora tenga papel. Al volver, la comanda sale sola; mientras tanto va a la de respaldo |
 | La barra dice «N cambios por subir · sin internet» | No es urgente: el salón sigue normal y los cambios suben solos al volver el internet |
-| La barra dice en rojo «La nube no acepta esta caja» | Otro PC de caja reemplazó a este en la sede (paso 1.3), o Faro lo desconectó. Si este debe ser la caja, pide a Faro un código (`admin code`) y escríbelo en **Copia en la nube**: sube lo pendiente sin duplicar |
+| La barra dice en rojo «La nube no acepta esta caja» | Otro PC de caja reemplazó a este en la sede (paso 1.3), o Faro lo desconectó. Si este debe ser la caja y la sede **no tiene otro PC conectado**, pide a Faro un código (`admin code`) y escríbelo en **Copia en la nube**: sube lo pendiente sin duplicar. Si la sede ya tiene otro PC, el código no sirve («Esta sede ya tiene otro PC de caja conectado»): instala este PC de nuevo con tu cuenta de Faro (paso 1.3), que reemplaza al otro |
+| En Reportes de la caja: «Estos totales solo cuentan desde el…» | Es un PC instalado desde la nube y no pudo pedir a la nube los días de antes (sin internet, o la nube todavía los está sumando). Revisa el internet y toca **Intentar de nuevo**, o mira ese período en el panel del dueño |
 | La barra dice en rojo «N cambios sin subir · avisa a Faro» | La nube rechazó un cambio. Todo sigue guardado en el PC. Avisa a Faro |
 | El panel dice «Usuario o contraseña incorrectos» | Revisa el usuario de la caja y que su rol tenga «Entrar desde fuera del local». Tras varios intentos fallidos pide esperar unos segundos |
 | El panel dice «Sin noticias del restaurante» | El PC de caja está apagado o el local no tiene internet |
