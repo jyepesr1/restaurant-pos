@@ -10,7 +10,7 @@ import { openOrderEvents, orderClosure } from './live'
 import { openShiftIds } from './register'
 import { bySequence, locationScopes, scopeFilter } from './reports'
 import type { Sql } from './sql'
-import { createWorld, type World } from './testing/world'
+import { createWorld, secondActiveHub, type World } from './testing/world'
 
 // A new register PC's download (task 1.12) paged in SQL (pending item of 1.12, done in 1.11c-3):
 // every page is the same as the previous code's, which computed the whole set in memory on each
@@ -164,6 +164,23 @@ describe('the download of a new register PC, paged in SQL', () => {
       expect(now.events).toHaveLength(list.length)
       expect(now.pages).toBe(before.pages)
     }
+  })
+
+  it('two different events with the same sequence: an error, never a page that skips one', async () => {
+    const first = await m.newHub()
+    const day = { business_day: '2026-10-20', received_at: '2026-10-20T20:00:00.000Z' }
+    const open = (n: number) => ({
+      ...event(newId(), 'OrderOpened', { channel: 'dine_in', table_id: newId(), guests: n }, day),
+      sequence: 1,
+    })
+    expect((await m.cloud.receiveEvents(first.hub, [open(1)]))[0]?.status).toBe('saved')
+    // Another PC of the same location (legacy data, two active) that numbers from 1 again.
+    const { hub: second } = await secondActiveHub(m, first, { name: 'Otra caja' })
+    expect((await m.cloud.receiveEvents(second, [open(2)]))[0]?.status).toBe('saved')
+    for (const limit of [1, 1000])
+      await expect(bootstrapEvents(m.sql, first.hub, '2026-10-20', 0, limit)).rejects.toThrow(
+        /misma secuencia 1/,
+      )
   })
 
   it('gives the same events, pages and first day as computing the whole set each page', async () => {

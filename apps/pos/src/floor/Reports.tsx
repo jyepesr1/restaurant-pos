@@ -61,12 +61,18 @@ export function Reports() {
             </p>
           )}
           {before && earlier !== 'cloud' && (
-            <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-alert-strong bg-surface-2/60 p-4">
+            <div
+              className={`flex flex-wrap items-center gap-3 rounded-2xl border p-4 ${
+                earlier === 'preparing'
+                  ? 'border-progress-strong bg-progress-soft'
+                  : 'border-alert-strong bg-surface-2/60'
+              }`}
+            >
               <p className="flex-1">
                 <strong>Estos totales solo cuentan desde el {dayName(historyFrom)}</strong>:{' '}
                 {earlier === 'preparing'
-                  ? 'la nube todavía está sumando los días anteriores. Intenta de nuevo en un momento.'
-                  : 'este PC de caja no tiene los días anteriores y no pudo pedirlos a la nube. Revisa el internet e intenta de nuevo, o ábrelos en el panel del dueño.'}
+                  ? 'los días anteriores todavía se están sumando en la nube. Espera un momento y toca «Intentar de nuevo».'
+                  : 'este PC de caja no tiene los días anteriores y no pudo pedirlos a la nube. Revisa el internet e intenta de nuevo. Si sigue igual, el dueño los ve en el panel de Faro.'}
               </p>
               <Button onClick={() => state.load(state.requested)} disabled={state.loading}>
                 Intentar de nuevo

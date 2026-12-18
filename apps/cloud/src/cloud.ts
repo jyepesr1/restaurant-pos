@@ -112,12 +112,17 @@ const READ_BY_DAY = [
   'CashMovementRecorded',
 ]
 
+/** The charges of an order that a shift's close reads, also from another shift (`withOriginalPayments`). */
+const CHARGES = ['PaymentRecorded', 'PaymentVoided', 'RefundRecorded']
+
 /**
  * Marks old the report summaries (`report_days`, task 1.11c-3) that new events can change: the
  * days of the events themselves, and the days that read an order or a shift they touch (an
- * order's close, its voids and payments; a shift's close, which reads its charges). Each day's
- * `version` goes up; a missing day gets its row. In day order, so two hubs of the location never
- * wait on each other crosswise.
+ * order's close, its voids and payments; a shift's close, which reads its charges). Also the
+ * shifts of the charges already stored for those orders: a payment that arrives after its void
+ * (an upload out of order) changes the close of the void's shift, which reads the payment it
+ * reverses. Each day's `version` goes up; a missing day gets its row. In day order, so two hubs
+ * of the location never wait on each other crosswise.
  */
 async function staleReportDays(
   tx: Sql,
@@ -133,18 +138,27 @@ async function staleReportDays(
     if (typeof shift === 'string' && ULID_TEXT.test(shift)) keys.add(shift)
   }
   await tx.query(
-    `INSERT INTO report_days (restaurant_id, location_id, business_day)
+    `WITH k AS (
+       SELECT unnest($4::text[]) AS id
+       UNION
+       SELECT e.content -> 'data' ->> 'register_shift_id' FROM event_aggregates a
+       JOIN events e ON e.restaurant_id = a.restaurant_id AND e.id = a.event_id
+       WHERE a.restaurant_id = $1 AND a.aggregate_id = ANY($4::text[]) AND e.type = ANY($6::text[])
+         AND e.content -> 'data' ->> 'register_shift_id' IS NOT NULL
+     )
+     INSERT INTO report_days (restaurant_id, location_id, business_day)
      SELECT $1, $2, x.d FROM (
        SELECT unnest($3::date[]) AS d
        UNION
        SELECT e.business_day FROM event_aggregates a
        JOIN events e ON e.restaurant_id = a.restaurant_id AND e.id = a.event_id
-       WHERE a.restaurant_id = $1 AND a.aggregate_id = ANY($4::text[]) AND e.type = ANY($5::text[])
+       WHERE a.restaurant_id = $1 AND a.aggregate_id IN (SELECT id FROM k)
+         AND e.type = ANY($5::text[])
      ) x
      ORDER BY x.d
      ON CONFLICT (restaurant_id, location_id, business_day)
        DO UPDATE SET version = report_days.version + 1`,
-    [hub.restaurantId, hub.locationId, days, [...keys], READ_BY_DAY],
+    [hub.restaurantId, hub.locationId, days, [...keys], READ_BY_DAY, CHARGES],
   )
 }
 
@@ -702,15 +716,19 @@ export class Cloud {
             results[v.index]?.status === 'saved' || results[v.index]?.status === 'already_stored',
         )
         .flatMap((v) => v.aggregates.map((a) => ({ event_id: v.id, aggregate_id: a })))
-      if (aggregateRows.length > 0)
-        await tx.query(
+      const linked = new Set<string>()
+      if (aggregateRows.length > 0) {
+        const added = await tx.query<{ event_id: string }>(
           `INSERT INTO event_aggregates (restaurant_id, event_id, aggregate_id, hub_id, hub_sequence)
            SELECT $1, e.id, x.aggregate_id, e.hub_id, e.hub_sequence
            FROM jsonb_to_recordset($2::jsonb) AS x(event_id text, aggregate_id text)
            JOIN events e ON e.restaurant_id = $1 AND e.id = x.event_id
-           ON CONFLICT DO NOTHING`,
+           ON CONFLICT DO NOTHING
+           RETURNING event_id`,
           [hub.restaurantId, JSON.stringify(aggregateRows)],
         )
+        for (const r of added) linked.add(r.event_id)
+      }
       await tx.query(
         `UPDATE hubs SET contiguous_sequence = (
            SELECT coalesce(max(s.q), hubs.contiguous_sequence) FROM (
@@ -726,7 +744,14 @@ export class Cloud {
       // The business days whose report summary these events can change (task 1.11c-3). After the
       // hub's row is locked (above): two batches of the same hub go one after the other, so the
       // second one sees the first one's events.
-      const fresh = toSave.filter((v) => results[v.index]?.status === 'saved')
+      // An event already stored that only now gets its orders (saved before migration 2) changes
+      // what those days read too.
+      const fresh = [
+        ...toSave.filter((v) => results[v.index]?.status === 'saved'),
+        ...[...toSave, ...duplicatesInBatch].filter(
+          (v) => results[v.index]?.status === 'already_stored' && linked.has(v.id),
+        ),
+      ]
       if (fresh.length > 0) await staleReportDays(tx, hub, fresh)
       return results
     })

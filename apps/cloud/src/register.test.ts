@@ -333,6 +333,50 @@ describe('GET /v1/panel/register', () => {
     expect(summary.users[CASHIER]).toBe('Carla Caja')
   })
 
+  it('«Cajas abiertas» in Hoy: none is zero, and many add up their expected cash, each with its opener (task 1.11c-3)', async () => {
+    const cookie = await signedIn(hub, ['remote_access', 'view_reports'])
+    type Summary = {
+      registers: {
+        open: { opened_by: string; opened_at: string; expected_cash: number }[]
+        expected_cash: number
+      }
+    }
+    const summary = async () =>
+      (await (await panelRequest(m, 'GET', '/v1/panel/summary', { cookie })).json()) as Summary
+    // Without any event: zero, not missing.
+    expect((await summary()).registers).toEqual({ open: [], expected_cash: 0 })
+    // Only a closed one: still zero open.
+    const closed = shift('2026-10-26')
+    const first = numbered([...closed.events, ...closed.close(140_900)])
+    await upload(hub.hub, first)
+    expect((await summary()).registers).toEqual({ open: [], expected_cash: 0 })
+    // Three open at once, with different bases and sales.
+    const opens = [
+      shift('2026-10-26', { base: 50_000, sale: 10_000, time: '2026-10-26T12:00:00.000Z' }),
+      shift('2026-10-26', { base: 80_000, sale: 25_000, time: '2026-10-26T13:00:00.000Z' }),
+      shift('2026-10-26', { base: 20_000, sale: 5_000, time: '2026-10-26T14:00:00.000Z' }),
+    ]
+    await upload(
+      hub.hub,
+      numbered(opens.flatMap((o) => o.events)).map((e) => ({
+        ...e,
+        sequence: e.sequence + first.length,
+      })),
+    )
+    const body = await summary()
+    expect(body.registers.open).toHaveLength(3)
+    const cash = body.registers.open.map((o) => o.expected_cash)
+    expect(cash.slice().sort((a, b) => a - b)).toEqual([25_000, 60_000, 105_000])
+    expect(body.registers.expected_cash).toBe(cash.reduce((a, b) => a + b, 0))
+    expect(body.registers.expected_cash).toBe(190_000)
+    expect(new Set(body.registers.open.map((o) => o.opened_at)).size).toBe(3)
+  })
+
+  it('«Cajas abiertas» is not shown to someone without «Ver todos los reportes»', async () => {
+    const cookie = await signedIn(hub, ['remote_access'])
+    expect((await panelRequest(m, 'GET', '/v1/panel/summary', { cookie })).status).toBe(403)
+  })
+
   it('the threshold is the location’s config', async () => {
     expect(
       await putSnapshot(m, hub, 'config', {

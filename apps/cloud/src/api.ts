@@ -593,6 +593,12 @@ const MAX_HUB_SUMMARY_DAYS = 62
  * the cloud (task 1.12): it has the events only from the day it was installed, and it adds this to
  * its own. With the cloud's configuration, which the hub compares with its own.
  */
+/**
+ * Shorter than the panel's: the register waits 8 s for the hub, and the hub adds its own days
+ * after the cloud answers (it asks again on a 202).
+ */
+const HUB_REPORT_BUDGET = { days: 62, ms: 2_500 }
+
 async function hubReportSummary(
   req: Request,
   hub: AuthenticatedHub,
@@ -614,7 +620,7 @@ async function hubReportSummary(
       const config = { sales_by_waiter: full.sales_by_waiter, rounding_mode: full.rounding_mode }
       const { all } = await locationScopes(tx, hub.restaurantId, hub.locationId)
       const period = await summarizePeriod(tx, all, hub.locationId, from, until, config, {
-        budget: environment.reportBudget,
+        budget: environment.reportBudget ?? HUB_REPORT_BUDGET,
       })
       return { period, config }
     },

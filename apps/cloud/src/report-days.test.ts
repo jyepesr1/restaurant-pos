@@ -188,6 +188,59 @@ describe('what makes a stored day old', () => {
     )
   })
 
+  it("a payment that arrives after its void computes again the close of the void's shift", async () => {
+    // Shift A takes the payment on the 2nd; shift B voids it on the 3rd and closes on the 4th.
+    const a = newId()
+    const b = newId()
+    const order = newId()
+    const price = 40_900
+    const payment = event(
+      order,
+      'PaymentRecorded',
+      cashPaymentData(price, { register_shift_id: a }),
+    )
+    const paid = (payment.data as { payment_id: string }).payment_id
+    const first = [
+      openShift('2026-11-02', a),
+      stamp(
+        event(order, 'OrderOpened', { channel: 'dine_in', table_id: newId(), guests: 2 }),
+        '2026-11-02',
+      ),
+      stamp(event(order, 'ItemAdded', itemCopy({ unit_price: price })), '2026-11-02'),
+    ]
+    const late = stamp(payment, '2026-11-02')
+    const rest = [
+      openShift('2026-11-03', b),
+      stamp(
+        event(
+          order,
+          'PaymentVoided',
+          { payment_id: paid, register_shift_id: b },
+          { reason: 'Cobro duplicado' },
+        ),
+        '2026-11-03',
+      ),
+      ...closeShift('2026-11-04', b, 100_000),
+    ]
+    // Uploaded out of order: the payment (an earlier sequence) arrives last.
+    await upload(first)
+    await upload(rest)
+    expect((await read('2026-11-02', '2026-11-04')).status).toBe('ready')
+    await upload([late])
+    const old = (await rows()).filter((r) => r.version !== r.computed_version).map((r) => r.day)
+    expect(old).toContain('2026-11-04')
+    const fourth = await read('2026-11-04', '2026-11-04')
+    if (fourth.status !== 'ready') throw new Error('not ready')
+    expect(asReport(fourth.summary, '2026-11-04', '2026-11-04')).toEqual(
+      hubReport('2026-11-04', '2026-11-04'),
+    )
+    const all = await read('2026-11-02', '2026-11-04')
+    if (all.status !== 'ready') throw new Error('not ready')
+    expect(asReport(all.summary, '2026-11-02', '2026-11-04')).toEqual(
+      hubReport('2026-11-02', '2026-11-04'),
+    )
+  })
+
   it('a day computed while an event of it arrives is not kept: the next read computes it again', async () => {
     const shift = newId()
     await upload([openShift('2026-11-02', shift), ...paidTable('2026-11-02', shift)])

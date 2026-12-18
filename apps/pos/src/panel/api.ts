@@ -300,6 +300,8 @@ const REPORT_WAIT_MS = 25_000
 export const PREPARING_GAP_MS = 300
 /** At most this many «preparing» answers in a row (a whole year is about 6). */
 export const MAX_PREPARING_ROUNDS = 40
+/** And for at most this long: past it, the error with «Intentar de nuevo» (what is done stays saved). */
+export const MAX_PREPARING_MS = 120_000
 export const TAKING_LONG =
   'Este período está tardando más de lo normal. Intenta de nuevo en un momento.'
 
@@ -515,6 +517,7 @@ export function panelApi({
       const path = p
         ? `/v1/panel/reports?${new URLSearchParams({ from: p.from, until: p.until })}`
         : '/v1/panel/reports'
+      const started = Date.now()
       for (let round = 0; round < MAX_PREPARING_ROUNDS; round++) {
         const answer = await call<PeriodReport | { preparing: { ready: number; total: number } }>(
           'GET',
@@ -526,6 +529,7 @@ export function panelApi({
         await new Promise((done) => setTimeout(done, PREPARING_GAP_MS))
         // The person asked for another period: this one stops here (its days stay saved).
         if (stale?.()) throw new PanelError('server', TAKING_LONG)
+        if (Date.now() - started > MAX_PREPARING_MS) break
       }
       throw new PanelError('server', TAKING_LONG)
     },

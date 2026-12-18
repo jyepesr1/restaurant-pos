@@ -227,7 +227,12 @@ function detailSections(
         ['Anulaciones y descuentos', 'Cuántos', 'Unidades', 'Pesos'],
         ['Anulaciones', totals.voids.count, totals.voids.units, totals.voids.value],
         ['Pedidos cancelados', totals.cancellations.count, '', totals.cancellations.value],
-        ['Descuentos y cortesías', totals.discounts.count, '', totals.discounts.amount],
+        [
+          'Descuentos y cortesías',
+          Math.max(0, totals.discounts.count),
+          '',
+          totals.discounts.amount,
+        ],
         [DETAIL_NOTE],
       ],
     ]
@@ -281,7 +286,8 @@ function detailSections(
 }
 
 /** Said where a long period gives only totals. */
-export const DETAIL_NOTE = 'El detalle uno por uno se ve en períodos de hasta 31 días.'
+export const DETAIL_NOTE =
+  'Para ver cada anulación y cada descuento, elige un período de hasta 31 días.'
 
 /** The file name: «reporte-2026-10-24.csv» or «reporte-2026-10-18-a-2026-10-24.csv». */
 export const csvName = ({ from, until }: Period) =>

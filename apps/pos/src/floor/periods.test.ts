@@ -134,7 +134,9 @@ describe('CSV', () => {
     )
     expect(csv).toContain('Anulaciones;3;4;52000\r\nPedidos cancelados;1;;30000\r\n')
     expect(csv).toContain('Descuentos y cortesías;2;;12500\r\n')
-    expect(csv).toContain('El detalle uno por uno se ve en períodos de hasta 31 días.')
+    expect(csv).toContain(
+      'Para ver cada anulación y cada descuento, elige un período de hasta 31 días.',
+    )
     expect(csv).not.toContain('Anulación;Pedido')
     // A single day has no «Ventas por día»; without totals, the lists as always.
     const one = reportCsv(

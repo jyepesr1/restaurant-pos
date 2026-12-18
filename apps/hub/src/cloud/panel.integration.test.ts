@@ -322,7 +322,7 @@ async function connected(withHistory = true) {
 const norm = (v: unknown) => JSON.parse(JSON.stringify(v))
 /** The hub's report without what only the register says (where the earlier days came from). */
 const hubOnly = (v: unknown) => {
-  const { earlier: _earlier, ...rest } = norm(v) as Record<string, unknown>
+  const { earlier: _earlier, cloud_closings: _cloud, ...rest } = norm(v) as Record<string, unknown>
   return rest
 }
 

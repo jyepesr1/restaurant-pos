@@ -203,6 +203,23 @@ describe('connecting the register PC to the cloud', () => {
     expect(await h.connection.register(code)).toEqual({ ok: true })
   })
 
+  it('if the answer is lost and another code is typed, it keeps the first id: the first code connects it', async () => {
+    const h = hub()
+    const first = await h.newCode()
+    h.net.state.loseNextAnswer = true
+    expect((await h.connection.register(first)).ok).toBe(false)
+    const id = readLink(h.dir)?.hubId
+    // The first attempt is the location's register PC: a second one is not let in.
+    expect(await h.connection.register(await h.newCode())).toMatchObject({
+      ok: false,
+      code: 'location_has_hub',
+      message: expect.stringContaining('el código que escribiste antes'),
+    })
+    expect(readLink(h.dir)?.hubId).toBe(id)
+    expect(await h.connection.register(first)).toEqual({ ok: true })
+    expect(readLink(h.dir)?.hubId).toBe(id)
+  })
+
   it('already connected, another code is not accepted', async () => {
     const h = hub()
     await h.connection.register(await h.newCode())

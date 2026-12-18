@@ -7,6 +7,7 @@ import {
   lateOf,
   orderName,
   STATUSES,
+  TABLE_DELAYS,
   TableInList,
   type TableSummary,
   tableSummaries,
@@ -200,10 +201,11 @@ function Floor({
       currentItems(p.status).length > 0,
   )
   const currentZone = view === 'floorPlan' ? zone : undefined
-  const late = place.tables.filter((m) => {
-    const r = summaries.get(m.id)
-    return (!currentZone || m.zoneId === currentZone.id) && r && lateOf(r)
-  }).length
+  const delayed = (level: 'late' | 'very_late') =>
+    place.tables.filter((m) => {
+      const r = summaries.get(m.id)
+      return (!currentZone || m.zoneId === currentZone.id) && r && lateOf(r) === level
+    }).length
   const inZone = (status: TableSummary['status']) =>
     place.tables.filter(
       (m) =>
@@ -257,12 +259,18 @@ function Floor({
             <span className="figures text-muted">{inZone(status)}</span>
           </li>
         ))}
-        {late > 0 && (
-          <li className="flex items-center gap-2">
-            <Icon name="warning" className="size-4 text-alert-text" />
-            <span className="font-medium">Cocina demorada</span>
-            <span className="figures text-muted">{late}</span>
-          </li>
+        {(['late', 'very_late'] as const).map(
+          (level) =>
+            delayed(level) > 0 && (
+              <li key={level} className="flex items-center gap-2">
+                <Icon
+                  name={level === 'very_late' ? 'warning' : 'clock'}
+                  className={`size-4 ${level === 'very_late' ? 'text-alert-text' : 'text-progress-text'}`}
+                />
+                <span className="font-medium">{TABLE_DELAYS[level]}</span>
+                <span className="figures text-muted">{delayed(level)}</span>
+              </li>
+            ),
         )}
       </ul>
 

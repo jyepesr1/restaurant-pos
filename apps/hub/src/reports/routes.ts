@@ -71,6 +71,7 @@ export async function reportRoutes(app: FastifyInstance, o: PrintingOptions) {
     const since = historyFrom(db, restaurantId)
     let earlier: 'cloud' | 'preparing' | 'missing' | null = null
     let joined: PeriodSummary | null = null
+    let fromCloud: string[] = []
     if (since !== null && from < since) {
       const answer = o.earlierReport
         ? await o.earlierReport(from, until < since ? until : dayBefore(since)).catch(() => null)
@@ -85,6 +86,7 @@ export async function reportRoutes(app: FastifyInstance, o: PrintingOptions) {
         try {
           joined = sumPeriodSummaries(parts, config)
           earlier = 'cloud'
+          fromCloud = answer.summary.closings.map((c) => c.closing.shiftId)
         } catch {
           // A summary that does not add up with this one (another configuration): only what is here.
           earlier = 'missing'
@@ -97,8 +99,11 @@ export async function reportRoutes(app: FastifyInstance, o: PrintingOptions) {
       result = summaryReport(joined.report, from, until)
       closings = joined.closings.map((c) => c.closing)
     } else {
-      const data = reportData(store, from, until)
-      result = report({ ...data, config })
+      // Without the cloud's days, only from `history_from` on, as the notice says: before it this
+      // PC has just pieces (the history of the orders it downloaded open), not those days.
+      const start = earlier !== null && since !== null ? since : from
+      const data = reportData(store, start, until)
+      result = report({ ...data, from, until, config })
       closings = data.registerClosings.map(closingJson)
     }
     const users = userNames(options, [
@@ -115,6 +120,7 @@ export async function reportRoutes(app: FastifyInstance, o: PrintingOptions) {
       printer: zReportPrinter(options) !== null,
       history_from: since,
       earlier,
+      cloud_closings: fromCloud,
     }
   })
 

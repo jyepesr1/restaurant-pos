@@ -169,8 +169,10 @@ function intoTotals(s: PeriodSummary, totals: DetailTotals): PeriodSummary {
     totals.cancellations.count += 1
     totals.cancellations.value += c.value
   })
+  // A discount taken off when reopening comes as its own entry with the amount negative: it
+  // takes one off the count, so the count is of the discounts that stayed.
   add(r.discounts as readonly ReportDiscount[], (d) => {
-    totals.discounts.count += 1
+    totals.discounts.count += Math.sign(d.amount)
     totals.discounts.amount += d.amount
   })
   return { ...s, report: { ...r, voids: [], cancellations: [], discounts: [] } }

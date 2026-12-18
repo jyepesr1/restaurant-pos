@@ -103,6 +103,11 @@ export type EarlierReport =
 /** How many times the register asks again while the cloud adds the days up, and the pause. */
 export const EARLIER_ROUNDS = 3
 export const EARLIER_GAP_MS = 300
+/**
+ * The whole lookup, every round included: the register gives the hub 8 s (`WAIT_MS` of the app),
+ * and past this the hub still answers with its own days and the notice.
+ */
+export const EARLIER_DEADLINE_MS = 6_000
 
 /** The cloud did not answer the registration (no internet, timeout). */
 class NetworkError extends Error {}
@@ -320,18 +325,27 @@ export class CloudConnection {
     if (!credential) return null
     const path = `${this.url}/v1/hubs/report-summary?${new URLSearchParams({ from, until })}`
     let last: EarlierReport = null
+    const deadline = Date.now() + EARLIER_DEADLINE_MS
+    const left = () => deadline - Date.now()
     for (let round = 0; round < EARLIER_ROUNDS; round++) {
-      if (round > 0) await new Promise((done) => setTimeout(done, EARLIER_GAP_MS))
-      let r: Response
-      try {
-        r = await this.fetch(path, {
-          headers: { authorization: `Bearer ${credential}` },
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-        })
-      } catch {
-        return null
+      if (round > 0) {
+        if (left() <= EARLIER_GAP_MS) break
+        await new Promise((done) => setTimeout(done, EARLIER_GAP_MS))
       }
-      const data = (await r.json().catch(() => null)) as Record<string, unknown> | null
+      // One signal for the request and its body: a body that stalls also ends at the deadline.
+      const signal = AbortSignal.timeout(Math.max(1, Math.min(REQUEST_TIMEOUT_MS, left())))
+      let r: Response
+      let data: Record<string, unknown> | null
+      try {
+        r = await this.fetch(path, { headers: { authorization: `Bearer ${credential}` }, signal })
+        data = (await r.json().catch((e) => {
+          if (signal.aborted) throw e
+          return null
+        })) as Record<string, unknown> | null
+      } catch {
+        // At the deadline the cloud was still adding up (if it had said so); anything else, nothing.
+        return signal.aborted && left() <= 0 ? last : null
+      }
       if (r.status === 202) {
         const p = data?.preparing as { ready?: unknown; total?: unknown } | undefined
         last = { status: 'preparing', ready: Number(p?.ready) || 0, total: Number(p?.total) || 0 }
@@ -377,8 +391,20 @@ export class CloudConnection {
       // This id is already registered with another code (an earlier attempt whose answer was
       // lost): it starts over with a new id, so the code typed now is the one that counts.
       if (r.status === 409 && conflict(r) !== 'location_has_hub') {
+        const earlier = (this.link as CloudLink).hubId
         this.setLink(newId())
         r = await this.ask(rawCode, location)
+        // The location's register PC is that earlier attempt (its answer was lost): this PC keeps
+        // that id, so typing the earlier code again connects it (the cloud gives it a credential).
+        if (r.status === 409 && conflict(r) === 'location_has_hub') {
+          this.setLink(earlier)
+          return {
+            ok: false,
+            code: 'location_has_hub',
+            message:
+              'Este PC ya quedó conectado con el código que escribiste antes. Escribe ese mismo código otra vez.',
+          }
+        }
       }
       if (r.status === 201) {
         const data = r.data as { credential?: unknown; restaurant_id?: unknown } | null

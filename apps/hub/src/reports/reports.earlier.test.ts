@@ -144,7 +144,12 @@ async function threeDays() {
 }
 
 /** The report without the fields that say where it came from. */
-const figures = ({ history_from: _h, earlier: _e, ...rest }: Record<string, unknown>) => rest
+const figures = ({
+  history_from: _h,
+  earlier: _e,
+  cloud_closings: _c,
+  ...rest
+}: Record<string, unknown>) => rest
 
 describe('the days before what the PC has, from the cloud', () => {
   it('cloud summary + local summary is the same report as having every event', async () => {
@@ -179,6 +184,11 @@ describe('the days before what the PC has, from the cloud', () => {
         )
         expect(answer.earlier).toBe(from < since ? 'cloud' : null)
         expect(answer.history_from).toBe(since)
+        // The closes of the cloud's days are not reprinted here: this PC lacks their events.
+        const closings = answer.closings as { shiftId: string; businessDay: string }[]
+        expect(answer.cloud_closings).toEqual(
+          from < since ? closings.filter((c) => c.businessDay < since).map((c) => c.shiftId) : [],
+        )
       }
       // It asks only for the days before `since`, and never past the period.
       expect(w.asked.length).toBeGreaterThan(0)
@@ -194,9 +204,12 @@ describe('the days before what the PC has, from the cloud', () => {
   it('still adding up, no internet, or another configuration: only what this PC has, and it says so', async () => {
     const w = await threeDays()
     const [d0, d1, d2] = w.days
+    const fromSince = (await w.reports(d1, d2)) as { report: Record<string, unknown> }
     setHistoryFrom(w.t.db, w.t.restaurantId, d1)
     const local = (await w.reports(d0, d2)) as Record<string, unknown>
     expect(local.earlier).toBe('missing')
+    // From `history_from` on, as the notice says: not the pieces of the days before it.
+    expect(local.report).toEqual({ ...fromSince.report, from: d0 })
     w.setAnswer(async () => ({ status: 'preparing', ready: 0, total: 1 }))
     const preparing = (await w.reports(d0, d2)) as Record<string, unknown>
     expect(preparing.earlier).toBe('preparing')

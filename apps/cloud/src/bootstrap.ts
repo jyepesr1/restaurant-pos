@@ -132,6 +132,14 @@ export async function bootstrapEvents(
         [...base, from, open, after, ...f.params],
       )
       const all = page.map((r) => r.content as OrderEvent)
+      // Pages go on from the last sequence: two events with the same one at the edge would leave
+      // one out. As when computing a report (`CloudStore.add`), that location's history is not
+      // downloaded (the lookahead row counts too).
+      for (let i = 1; i < all.length; i++)
+        if (all[i]?.sequence === all[i - 1]?.sequence)
+          throw new Error(
+            `Dos eventos distintos (${all[i - 1]?.id} y ${all[i]?.id}) tienen la misma secuencia ${all[i]?.sequence} en la sede: no se baja la historia`,
+          )
       const events = all.slice(0, limit)
       const last = events.at(-1)
       return {

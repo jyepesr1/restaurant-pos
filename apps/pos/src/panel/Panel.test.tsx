@@ -66,7 +66,7 @@ describe('the dashboard', () => {
     const t = dashboard(answered(summaryOf({ registers: { open: [one], expected_cash: 350_000 } })))
     expect(t).toContain('Cajas abiertas ahora')
     expect(t).toContain('Ana desde las 4:05 p. m.')
-    expect(t).toContain('$350.000 de efectivo esperado')
+    expect(t).toContain('$350.000 en efectivo que debe haber en las cajas')
     expect(t).toContain('Ver la caja')
     const none = dashboard(answered(summaryOf({ registers: { open: [], expected_cash: 0 } })))
     expect(none).toContain('Ninguna caja abierta')
@@ -616,7 +616,9 @@ describe('the reports in the panel', () => {
     expect(html).toContain('1 pedido cancelado')
     expect(html).toContain('2 descuentos y cortesías')
     expect(html).toContain('$12.500')
-    expect(html).toContain('El detalle uno por uno se ve en períodos de hasta 31 días.')
+    expect(html).toContain(
+      'Para ver cada anulación y cada descuento, elige un período de hasta 31 días.',
+    )
     expect(html).not.toContain('Nada anulado ni cancelado')
   })
 

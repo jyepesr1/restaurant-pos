@@ -48,7 +48,7 @@ export const shortcutsFor = (maxDays: number | null) =>
 
 /** Where the longer periods are, said under the dates of the register. */
 export const longerInPanel = (maxDays: number) =>
-  `Hasta ${maxDays} días. Los períodos más largos se ven en el panel del dueño.`
+  `Hasta ${maxDays} días. Los períodos más largos los ve el dueño en el panel de Faro.`
 
 /** The cloud is adding up the days of a long period (task 1.11c-3). */
 export const preparingMessage = ({ ready, total }: Progress) =>
@@ -139,7 +139,13 @@ export function useReports(fetchReport: FetchReport): ReportsState {
         setProgress(null)
       })
   }, [])
-  useEffect(() => load(null), [load])
+  useEffect(() => {
+    load(null)
+    // Leaving the screen (or another restaurant): what was being asked stops, also «preparing».
+    return () => {
+      latest.current += 1
+    }
+  }, [load])
 
   const today = shown?.report.today ?? null
   const select = (value: Shortcut | 'range') => {
@@ -211,11 +217,16 @@ export function ReportsBody({
           <Button onClick={() => load(requested)}>Intentar de nuevo</Button>
         </div>
       )}
+      {/* Always there and outside `aria-busy`: screen readers say the progress, not each refresh. */}
+      <p role="status" className="sr-only">
+        {progress ? preparingMessage(progress) : !shown && !error ? 'Leyendo las ventas…' : ''}
+      </p>
       {!shown && !error && (
-        <p role="status" className="text-muted">
+        <p aria-hidden="true" className="text-muted">
           {progress ? preparingMessage(progress) : 'Leyendo las ventas…'}
         </p>
       )}
+      {progress && <SlowHint key={`${requested?.from}-${requested?.until}`} />}
       {shown && (
         <ReportContent
           report={shown.report}
@@ -228,6 +239,20 @@ export function ReportsBody({
       )}
     </>
   )
+}
+
+/** After 5 s of «preparing»: that it takes a moment, and that the rest of the app can be used. */
+function SlowHint() {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    const t = setTimeout(() => setSlow(true), 5_000)
+    return () => clearTimeout(t)
+  }, [])
+  return slow ? (
+    <p className="text-sm text-muted">
+      Puede tardar un momento. Mientras tanto puedes elegir otro período.
+    </p>
+  ) : null
 }
 
 /** From and to: loads on its own when a date changes (both must be filled in). */
@@ -295,7 +320,7 @@ function DateRange({
         className={`pb-3 text-sm ${tooLong ? 'font-semibold text-alert-text' : 'text-muted'}`}
       >
         {maxDays === null
-          ? 'Cualquier período. Uno largo puede tardar unos segundos la primera vez.'
+          ? 'Puedes elegir cualquier fecha. Un período largo puede tardar unos segundos la primera vez.'
           : tooLong
             ? `${tooLongMessage(maxDays)}${shown ? ` Abajo siguen las cifras de ${periodInWords(shown)}.` : ''}`
             : longerInPanel(maxDays)}
@@ -331,7 +356,7 @@ export function ReportContent({
           {periodInWords(period)}
         </h2>
         {loading && (
-          <p role="status" className="text-sm text-muted">
+          <p aria-hidden="true" className="text-sm text-muted">
             {progress ? preparingMessage(progress) : 'Actualizando…'}
           </p>
         )}
@@ -367,7 +392,13 @@ export function ReportContent({
                 many={period.from !== period.until}
                 who={who}
                 rules={rules}
-                reprint={reprint && { ...reprint, printer: report.printer }}
+                reprint={
+                  reprint && {
+                    ...reprint,
+                    printer: report.printer,
+                    here: !report.cloud_closings?.includes(c.shiftId),
+                  }
+                }
               />
             ))}
           </ul>
@@ -439,7 +470,9 @@ export function ReportContent({
         <Products report={report} />
 
         <Card title="Anulaciones y cancelaciones">
-          {totals ? (
+          {totals && totals.voids.count === 0 && totals.cancellations.count === 0 ? (
+            <EmptyState>Nada anulado ni cancelado.</EmptyState>
+          ) : totals ? (
             <>
               <Rows>
                 <Row
@@ -504,12 +537,14 @@ export function ReportContent({
         </Card>
 
         <Card title="Descuentos y cortesías">
-          {totals ? (
+          {totals && totals.discounts.count <= 0 && totals.discounts.amount === 0 ? (
+            <EmptyState>Sin descuentos en este período.</EmptyState>
+          ) : totals ? (
             <>
               <Rows>
                 <Row
                   name={plural(
-                    totals.discounts.count,
+                    Math.max(0, totals.discounts.count),
                     'descuento o cortesía',
                     'descuentos y cortesías',
                   )}
@@ -601,7 +636,7 @@ function Closeout({
   many: boolean
   who: (id: string) => string
   rules: CheckoutRules | null
-  reprint: (Reprint & { printer: boolean }) | undefined
+  reprint: (Reprint & { printer: boolean; here: boolean }) | undefined
 }) {
   const notify = useNotify()
   const [printing, setPrinting] = useState(false)
@@ -662,7 +697,12 @@ function Closeout({
           {closed.justification}
         </p>
       )}
-      {reprint && (
+      {reprint && !reprint.here && (
+        <p className="text-sm text-muted">
+          Este cierre es de antes de instalar este PC de caja: no se puede reimprimir aquí.
+        </p>
+      )}
+      {reprint?.here && (
         <div className="flex flex-wrap items-center gap-3">
           {reprint.printer ? (
             <Button icon="printer" onClick={print} disabled={printing}>

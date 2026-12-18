@@ -354,7 +354,7 @@ export function OpenRegisters({
         {n > 0 && (
           <span className="figures flex flex-col sm:text-right">
             <span className="text-lg font-bold">{pesos(registers.expected_cash)}</span>
-            <span className="text-sm text-muted">de efectivo esperado</span>
+            <span className="text-sm text-muted">en efectivo que debe haber en las cajas</span>
           </span>
         )}
       </span>

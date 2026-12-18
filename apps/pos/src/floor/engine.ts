@@ -299,6 +299,11 @@ export interface PeriodReport {
    */
   earlier?: 'cloud' | 'preparing' | 'missing' | null
   /**
+   * The closes that came from the cloud (before `history_from`): this PC does not have their
+   * events, so it cannot reprint them.
+   */
+  cloud_closings?: string[]
+  /**
    * The owner's panel, for periods longer than 31 days (task 1.11c-3): the voids, cancellations
    * and discounts come only as totals (their lists are empty). Null or absent: the lists are full.
    */

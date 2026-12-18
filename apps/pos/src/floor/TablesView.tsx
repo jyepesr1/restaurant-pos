@@ -402,11 +402,12 @@ function TableOnFloorPlan({
           // upright like the rest of the content. The button is absolute, so it is the anchor.
           <span
             style={table.rotation ? { transform: `rotate(${-table.rotation}deg)` } : undefined}
-            className={`absolute -top-3 -right-3 flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-bold shadow-float ${
+            className={`absolute -top-3 -right-3 flex items-center gap-1 rounded-full px-2 py-0.5 text-sm font-bold shadow-float ${
               lateOf(r) === 'very_late' ? STRONG_TONES.warning : STRONG_TONES.progress
             }`}
           >
-            <Icon name="warning" className="size-3.5" />
+            {/* As in the kitchen: the clock when late, the warning when very late. */}
+            <Icon name={lateOf(r) === 'very_late' ? 'warning' : 'clock'} className="size-4" />
             {detail && 'Demora'}
           </span>
         )}
@@ -444,7 +445,10 @@ export function TableInList({
             {r.pendingConfirmation ? `${v.text} · sin confirmar` : v.text}
           </Label>
           {lateOf(r) && (
-            <Label tone={lateOf(r) === 'very_late' ? 'warning' : 'progress'} icon="warning">
+            <Label
+              tone={lateOf(r) === 'very_late' ? 'warning' : 'progress'}
+              icon={lateOf(r) === 'very_late' ? 'warning' : 'clock'}
+            >
               {TABLE_DELAYS[lateOf(r) as Exclude<Delay, 'on_time'>]}
             </Label>
           )}

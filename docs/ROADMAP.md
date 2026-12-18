@@ -41,7 +41,7 @@ Orden aprobado por el dueño el 24-oct-2026.
 | 1.11 | Subida hub → nube: cola, reintentos y «cambios por subir» en la caja | ✅ (publicada el 29-oct-2026) |
 | 1.11c-1 | Panel del dueño ([ADR-017](DECISIONES.md#adr-017--panel-del-dueño-en-la-nube-en-vivo-y-con-acciones-a-distancia), [PANEL](PANEL.md)): entrar con los usuarios del local (permiso «Entrar desde fuera del local»); tablero del día y todos los reportes ([KPIS](KPIS.md)) de hasta 14 días, actualizados cada 15 s | ✅ (publicada el 2-nov-2026) |
 | 1.11c-2 | Panel en vivo: aviso al instante (Durable Object), salón, cocina, caja, alertas y «sin noticias del local desde…» | ✅ (publicada el 3-nov-2026) |
-| 1.11c-3 | Panel: períodos largos (más de 14 días) y fotos de los productos | ⏳ |
+| 1.11c-3 | Panel: reportes de cualquier período (resúmenes por día operativo en la nube), demora en el Salón, «Cajas abiertas» en Hoy; la caja pide a la nube los días de antes de instalarse. Las fotos de los productos van con la 1.11b | ✅ (falta publicar: migración 9, Worker y hub) |
 | 1.11d | Acciones a distancia desde el panel ([ADR-020](DECISIONES.md#adr-020--acciones-a-distancia-desde-el-panel-el-camino-nube--hub)): agotar un producto, autorizar anulaciones, descuentos y cortesías, y cerrar sesiones o bloquear un usuario | ✅ (falta publicar: nube, Worker y hub) |
 | 1.11b | Carta, configuración y personal editados en la nube (también desde el panel) y bajando al hub | ⏳ |
 | 1.7b | Dinero de eventos guardados como conflicto: aviso al cajero, renglón aparte en el cierre, alerta en el panel y veredicto guardado por el hub | ✅ (nube publicada el 4-nov-2026; falta actualizar el hub) |
@@ -97,6 +97,68 @@ En cada terminal nueva, desde la carpeta del proyecto:
 
 1. Escribe `nvm use 24`. Debes ver `Now using node v24…`.
 2. Solo la primera vez: escribe `corepack enable pnpm`. No muestra nada; es normal.
+
+### 1.11c-3 — Reportes de cualquier período en el panel ✅
+
+El dueño decidió que el panel muestre **cualquier período, sin límite**. Las fórmulas están en [KPIS.md](KPIS.md#sumar-períodos-tarea-111c-3) y las rutas en [PANEL.md](PANEL.md#migración-9-tarea-111c-3).
+
+**Qué trae:**
+- **Resúmenes por día operativo en la nube:** tabla `report_days`, migración 9. Se calculan con el mismo código del hub, partido en «partes que se suman» y «lo que se calcula al final».
+  - Cada evento nuevo marca viejos los días que puede cambiar, también los que llegan tarde o fuera de orden.
+  - El panel calcula lo que falte al pedir el reporte. En un período largo dice «Preparando el reporte: X de Y días…».
+  - `admin rebuild-reports` rehace todo un restaurante.
+- **Sumar períodos:** dos pruebas de propiedades comprueban que sumar los días da peso por peso lo mismo que calcular desde los eventos.
+  - Lo que no se suma sale de las partes sumadas: ticket promedio, gasto por comensal, ticket por mesero e impuesto en pesos.
+  - Medido: un año ya calculado se suma en unos 60 ms. Calcular 62 días al volumen del piloto toma unos 3 s, con unos 10 MB por tanda de 7 días, lejos de los 128 MB del Worker.
+- **En el panel:**
+  - «Este mes», «Mes pasado», «Este año» y fechas libres sin límite;
+  - con más de 31 días, las anulaciones, cancelaciones y descuentos salen en totales;
+  - el CSV trae «Ventas por día»;
+  - en el Salón, la marca «Cocina demorada» o «Cocina muy demorada»;
+  - en Hoy, la tarjeta «Cajas abiertas».
+- **En la caja instalada desde la nube:** pide a la nube los días anteriores a su instalación y los suma a los suyos. Sin internet, muestra solo desde la instalación y lo dice. Los cierres de esos días no se reimprimen ahí.
+- **Pendientes cerrados:**
+  - revocar el último PC de la sede cierra al instante los sockets del panel;
+  - el código de un solo uso no deja entrar un segundo PC activo a una sede;
+  - la bajada de un PC nuevo se pagina en SQL y se niega si dos eventos tienen la misma secuencia.
+
+Revisado por Codex, `auditor-dinero`, `qa-pruebas` (unas 110 pruebas nuevas de bordes) y `revisor-ux`. Se corrigió:
+- un pago que llegaba después de su anulación no rehacía el cierre del turno que lo anuló;
+- sin nube, la caja sumaba pedazos de días anteriores a su instalación;
+- la consulta a la nube podía pasar los 8 s que la caja espera al hub;
+- tras perder la respuesta del registro, escribir otro código dejaba el PC sin poder conectarse;
+- se ofrecía reimprimir cierres que el PC no tiene;
+- el panel seguía preguntando al salir de Reportes;
+- descuentos quitados al reabrir contaban como uno más;
+- textos, colores y anuncios de lector de pantalla.
+
+**Queda pendiente:**
+- **Publicar, en este orden:**
+  1. la migración 9 (`pnpm --filter @pos/cloud migrate`);
+  2. el Worker (`pnpm --filter @pos/cloud run deploy`);
+  3. `CLOUD_URL=… pnpm --filter @pos/cloud admin rebuild-reports <restaurante>` para La Spritzzería y para Faro Pruebas (rehace los días que el Worker viejo guardó entre los pasos 1 y 2);
+  4. el hub (instalador nuevo).
+- **Un día con eventos y sin fila** (si se olvida el paso 3) no sale en el panel. La nube no lo detecta sola: hacerlo en cada reporte costaría leer todos los eventos del período.
+- **Tiempos promedio** (cocina, mesa): los reportes no los tienen. Cuando lleguen, se guardará la suma de minutos y cuántos.
+- **La caja** sigue con 62 días y sin «Este año».
+- **Las fotos de los productos** van con la 1.11b.
+- **Para validar con el dueño:**
+  - un solo PC de caja activo por sede: para cambiar de PC se instala el nuevo con la cuenta de Faro;
+  - con más de 31 días, el detalle sale en totales;
+  - si la caja no alcanza la nube, muestra solo lo suyo con un aviso.
+
+**Cómo probarlo** (después de publicar):
+
+1. En el celular, abre el panel (`https://faro-api.johanyepes.workers.dev/r/la-spritzzeria`) y entra con tu correo. En **Reportes** deben salir **«Este mes»**, **«Mes pasado»** y **«Este año»**, todos activos.
+2. Toca **«Este año»**. Puede decir unos segundos «Preparando el reporte: X de Y días…»; luego salen las ventas del año. Tócalo otra vez: ahora sale al instante.
+3. Compara con la caja: en el PC de caja abre **Reportes → Mes pasado**. La venta, las cuentas, el ticket promedio, los impuestos y los medios de pago deben dar **exactamente** lo mismo que en el panel.
+4. En el panel, elige **Otras fechas** con más de 31 días. En «Anulaciones y cancelaciones» y «Descuentos y cortesías» deben salir cuántos y cuánto, con la nota «Para ver cada anulación y cada descuento, elige un período de hasta 31 días.».
+5. Toca **Descargar CSV** y ábrelo en Excel. Debe traer la sección **«Día · Ventas · Cuentas · Comensales · Propinas»**, con un renglón por día.
+6. En **Hoy**, con una caja abierta, debe salir **«Cajas abiertas ahora»**, con quién la abrió, a qué hora y el efectivo que debe haber. Tócala: debe ir a **Caja**.
+7. En el celular de un mesero, manda una comanda y no la marques lista. Pasados los minutos de demora de la cocina, en el **Salón** del panel la mesa debe llevar **«Cocina demorada»** en la lista y una marca con un reloj en el plano. La leyenda dice «Cocina demorada 1».
+8. En el PC de caja de pruebas del Mac (`pnpm test-register`, instalado desde la nube), abre **Reportes → Mes pasado**. Debe decir en gris que los días antes de la instalación vienen de la nube, y las cifras deben ser las del panel. Desconecta el internet y toca otra vez **Mes pasado**: debe salir el aviso «Estos totales solo cuentan desde el…» con **Intentar de nuevo**.
+9. En la consola, revoca ese PC de pruebas (`admin revoke <hub>`) con el panel abierto en el Salón. El panel debe volver a «Entrar» al instante, si esa sede no tiene otro PC.
+10. Pide un código nuevo (`admin code`) y escríbelo en **Copia en la nube** de un PC revocado cuando la sede ya tiene otro conectado. Debe decir «Esta sede ya tiene otro PC de caja conectado…».
 
 ### 1.11d — Acciones a distancia desde el panel ✅
 
@@ -399,16 +461,16 @@ Decisiones del dueño (13-dic-2026), detalladas en [ADR-018, «Cómo quedó»](D
 - el foco y los textos de la instalación.
 
 **Queda pendiente:**
-- **Las fotos de la carta** no suben a la nube: en un PC nuevo los productos quedan sin foto (tarea 1.11c-3).
+- **Las fotos de la carta** no suben a la nube: en un PC nuevo los productos quedan sin foto (pasaron a la tarea 1.11b).
 - **La cocina (KDS) y los celulares** tienen que volver a entrar en el PC nuevo: sus credenciales eran del PC viejo.
-- **Reportes viejos desde la caja por internet:** hoy se ven en el panel del dueño; la caja solo avisa.
+- ~~**Reportes viejos desde la caja por internet**~~: hecho en la 1.11c-3. La caja pide a la nube los días de antes de instalarse (hasta 62).
 - **Editar la carta y el personal en la nube** (tarea 1.11b). Hoy los edita el hub y sube la copia; con una caja por sede alcanza.
-- **El código de un solo uso** de la tarea 1.10 sigue sirviendo para reconectar un PC revocado. Si ese PC vuelve a una sede que ya tiene otro PC activo, la nube los acepta a los dos: falta impedirlo.
+- ~~**El código de un solo uso** reconectaba un PC revocado aunque la sede ya tuviera otro activo~~: hecho en la 1.11c-3. Ahora responde «Esta sede ya tiene otro PC de caja conectado» y el código queda sin usar.
 - **Lo que el PC viejo no alcanzó a subir** antes del reemplazo no llega al nuevo. La pantalla de reemplazo lo advierte.
 - **Enlace por correo** para recuperar la contraseña de la cuenta, cuando haya dominio propio y envío de correos.
 - **La cuenta todavía no entra al panel del dueño:** el panel sigue con los usuarios del local.
 - **La copia crece con el historial de la carta** (`catalog_changes`). Si pasa de 4 MB, deja de subir y la caja dice «Datos para un PC nuevo: Todavía no». Más adelante hay que recortar ese historial o subir la copia en partes.
-- **Bajar los eventos en un Worker:** cada página recalcula la lista completa. Para el piloto alcanza; con miles de eventos conviene paginar en SQL.
+- ~~**Bajar los eventos en un Worker:** cada página recalculaba la lista completa~~: hecho en la 1.11c-3. Ahora se pagina en SQL.
 - **`admin account` sobre un vínculo anulado** lo reactiva, pero la consola dice «ya administraba».
 - **Riesgos aceptados** (ADR-018, «Cómo quedó»): los verificadores de PIN se pueden adivinar, y en un restaurante nuevo la contraseña del administrador es la de la cuenta.
 
@@ -483,7 +545,7 @@ Revisado por `revisor-codigo`, `auditor-dinero` (dos veces), `revisor-ux` y `qa-
 - **Publicada:** el Worker `faro-api` con esta versión quedó publicado el 3-nov-2026 (versión `f1ec7281`), el primer despliegue con Durable Objects (clase `PanelLive`). Comprobado: `/v1/health` responde, `/v1/panel/live` rechaza sin `Upgrade` (426), sin `Origin` (403) y sin sesión (401). Falta medir con el celular cuánto aguanta la conexión sin mensajes y la demora desde Colombia.
 - **Dinero de eventos en conflicto:** resuelto en la tarea 1.7b (abajo).
 - **No medido en Cloudflare real:** el tiempo de inactividad del WebSocket (ping cada 25 s es un supuesto), la hibernación y la latencia desde Colombia. `wrangler dev` 4.149.0 no acepta la fecha de compatibilidad de faro-api (2026-10-26); se probó con 2026-10-13.
-- **No cubierto:** revocar un PC de caja no cierra los sockets del panel al instante (la revisión de cada hora lo hace). La marca de demora en el Salón y una tarjeta «Cajas abiertas» en Hoy quedaron para después.
+- ~~**No cubierto:** revocar un PC de caja no cerraba al instante los sockets del panel; faltaban la marca de demora en el Salón y la tarjeta «Cajas abiertas» en Hoy~~: hecho en la 1.11c-3.
 - Las pruebas del proceso del hub con la nube (`cloud.process`, `snapshots.process`) fallaban por carreras de la propia prueba: corregidas el 4-nov-2026 (esperan a que el hub anote la respuesta y a que termine la revisión de instantáneas). Otras pruebas pueden seguir tardando de más con la máquina muy cargada.
 
 **Cómo probarlo** (después de publicar la nube):
