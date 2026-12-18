@@ -143,7 +143,14 @@ Decisiones del dueño del 17-dic-2026 en [ADR-019](DECISIONES.md#adr-019--una-so
   - **Panel:** un número de generación compartido por todas las consultas de la sesión y los cambios de la pestaña: una respuesta vieja de `me()` o la de una conexión en vivo detenida no cambia nada.
 - La prueba «a restarted hub does not send again what the cloud already has» era inestable: la barrera esperaba cualquier copia y la del arranque ya estaba; ahora espera la copia que trae a la persona nueva.
 
-**Pendiente:** las pruebas Playwright (1.14).
+**Pendiente:** las pruebas Playwright (1.14) y lo que encontró la cuarta revisión de Codex (18-dic-2026). El dueño decidió publicar sin corregirlo, porque casi todo solo pasa con varias sedes o varios restaurantes y el piloto tiene una sola:
+- **[P1] Sede sin su primera instantánea:** si alguien confirma su cuenta en una sede que todavía no ha subido su lista de personal, y otra sede sube una lista sin esa persona, la membresía deja de proteger la cuenta y otro restaurante puede restablecerle la contraseña (`apps/cloud/src/members.ts:89-92`).
+- **[P1] Sede cuya lista no cambia:** el hub no vuelve a subir una instantánea igual. Con dos sedes, alguien confirmado y después archivado en una sigue recibiendo su huella si la lista de la otra no ha cambiado desde antes de la confirmación (`members.ts:91-92`). Hace falta revalidar las instantáneas sin cambios y no exigir frescura a sedes revocadas.
+- **[P1] Sesiones de antes de la 0005:** al actualizar desde la versión 4, una sesión abierta con la contraseña de recuperación queda con `local_override = 0` y no se cierra cuando esa contraseña se olvida (`packages/db/src/migrations/0005_local_recovery.ts:15-19`). Afecta al piloto solo si alguien usó `reset-admin` antes de actualizar.
+- **[P1] Temporal puesta sin internet:** cuando vuelve la red, el hub no sincroniza las cuentas si el sello no cambió, así que la temporal sigue valiendo hasta otro cambio de personal o un reinicio (`apps/hub/src/cloud/connection.ts:161-166`).
+- **[P2]** Una respuesta de la nube con JSON pero sin `last_sequence` marca `reachable` como verdadero (`apps/hub/src/cloud/uploader.ts:383-390`).
+- **[P2]** Al cerrar las sesiones de una temporal local, el equipo no se entera hasta su siguiente petición (`apps/hub/src/access/service.ts:749-755`).
+- **[P2]** Una respuesta tardía de `needs_confirmation` puede caer sobre la sesión de la siguiente persona que entra en esa caja (`apps/pos/src/floor/engine.ts:762-768`).
 
 ### Juntar dos mesas con pedido en una cuenta (10-nov-2026) ✅
 
