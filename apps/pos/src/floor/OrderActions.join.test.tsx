@@ -35,6 +35,7 @@ const option = (fields: Partial<JoinOption> = {}): JoinOption => ({
   notes: null,
   changes: 0,
   block: null,
+  zone: null,
   ...fields,
 })
 
@@ -126,5 +127,40 @@ describe('OrderActionsPanel: «Juntar con otra mesa»', () => {
   it('not without an order yet, nor for an order without a table', () => {
     expect(actions(true, false)).not.toContain('Juntar con otra mesa')
     expect(actions(false, true)).not.toContain('Juntar con otra mesa')
+  })
+})
+
+describe('closing of phase 1: the join list and its option', () => {
+  it('groups the occupied tables by zone when there is more than one', () => {
+    const html = renderToStaticMarkup(
+      <JoinOrdersPanel
+        online
+        here="Mesa 3"
+        options={[
+          option({ orderId: 'A', label: 'Mesa 5', zone: 'Salón' }),
+          option({ orderId: 'B', label: 'Mesa 20', zone: 'Terraza' }),
+        ]}
+        onClose={() => {}}
+        onJoin={async () => {}}
+      />,
+    )
+    expect(html).toContain('Mesas ocupadas de Salón')
+    expect(html).toContain('Mesas ocupadas de Terraza')
+    expect(html.indexOf('Mesa 5')).toBeLessThan(html.indexOf('Mesa 20'))
+  })
+
+  it('without another occupied table, «Juntar con otra mesa» does not show', () => {
+    const html = (canJoin: boolean) =>
+      renderToStaticMarkup(
+        <OrderActionsPanel
+          withTable
+          withOrder
+          canJoin={canJoin}
+          onClose={() => {}}
+          onChoose={() => {}}
+        />,
+      )
+    expect(html(false)).not.toContain('Juntar con otra mesa')
+    expect(html(true)).toContain('Juntar con otra mesa')
   })
 })

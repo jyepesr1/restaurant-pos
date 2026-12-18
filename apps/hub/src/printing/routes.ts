@@ -5,7 +5,7 @@ import {
   PaymentMethod,
   type Permission,
   PrintLogo,
-  type RestaurantConfig,
+  RestaurantConfig,
 } from '@pos/core'
 import { inTransaction, type Row, type SqliteDatabase } from '@pos/db'
 import { CODE_PAGES } from '@pos/printing'
@@ -265,6 +265,9 @@ export async function printingRoutes(
         })),
       timers: { yellow: config.kitchen_yellow_min, red: config.kitchen_red_min },
       courses_enabled: config.courses_enabled,
+      quick_notes: config.quick_notes,
+      table_lock_by_waiter: config.table_lock_by_waiter,
+      printer_beep_ids: config.printer_beep_ids,
       pre_bill_printer_id: config.pre_bill_printer_id,
       pre_bill_header: config.pre_bill_header,
       print_logo: config.print_logo,
@@ -530,6 +533,49 @@ export async function printingRoutes(
     const author = who(req, reply, body.data, ['manage_devices'])
     if (!author) return reply
     updateConfig({ courses_enabled: body.data.enabled }, author)
+    return reply.code(204).send()
+  })
+
+  // The notes a line takes with one tap («sin hielo»), in order (closing of phase 1).
+  app.post('/api/kitchen/quick-notes', withDevice, async (req, reply) => {
+    const body = Session.extend({ notes: z.array(z.string()).max(12) }).safeParse(req.body)
+    if (!body.success) return invalidData(reply, 'Hasta 12 notas')
+    const notes = RestaurantConfig.shape.quick_notes.safeParse(body.data.notes)
+    if (!notes.success) return invalidData(reply, 'Cada nota lleva de 1 a 30 letras y no se repite')
+    const author = who(req, reply, body.data, ['manage_devices'])
+    if (!author) return reply
+    updateConfig({ quick_notes: notes.data }, author)
+    return reply.code(204).send()
+  })
+
+  // The table lock by waiter (ADR-011): only the order's waiter changes it; whoever may reassign
+  // tables passes it to another.
+  app.post('/api/floor/table-lock', withDevice, async (req, reply) => {
+    const body = Session.extend({ enabled: z.boolean() }).safeParse(req.body)
+    if (!body.success) return invalidData(reply)
+    const author = who(req, reply, body.data, ['manage_devices'])
+    if (!author) return reply
+    updateConfig({ table_lock_by_waiter: body.data.enabled }, author)
+    return reply.code(204).send()
+  })
+
+  // Whether a printer sounds its buzzer when a ticket arrives (closing of phase 1).
+  app.post('/api/printers/beep', withDevice, async (req, reply) => {
+    const body = Session.extend({ printer_id: Id, enabled: z.boolean() }).safeParse(req.body)
+    if (!body.success) return invalidData(reply)
+    const author = who(req, reply, body.data, ['manage_devices'])
+    if (!author) return reply
+    const id = body.data.printer_id
+    if (!isActivePrinter(id)) return invalidData(reply, 'Esa impresora ya no está')
+    const current = fullConfig(
+      JSON.parse(
+        String(
+          db.prepare('SELECT config FROM restaurants WHERE id = ?').get(restaurantId)?.config ??
+            '{}',
+        ),
+      ),
+    ).printer_beep_ids.filter((x) => x !== id)
+    updateConfig({ printer_beep_ids: body.data.enabled ? [...current, id] : current }, author)
     return reply.code(204).send()
   })
 

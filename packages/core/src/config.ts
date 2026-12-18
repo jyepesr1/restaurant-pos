@@ -47,6 +47,17 @@ export const PrintLogo = z
 
 export type PrintLogo = z.infer<typeof PrintLogo>
 
+/** The quick notes a new restaurant starts with (closing of phase 1); each one edits its own. */
+export const DEFAULT_QUICK_NOTES = [
+  'Sin hielo',
+  'Sin sal',
+  'Sin cebolla',
+  'Sin picante',
+  'Término medio',
+  'Bien asado',
+  'Para llevar',
+] as const
+
 export const RestaurantConfig = z.strictObject({
   business_day_start: TimeOfDay.default('06:00'),
   table_lock_by_waiter: z.boolean().default(false),
@@ -132,6 +143,24 @@ export const RestaurantConfig = z.strictObject({
    * out. Without one, nothing opens on its own.
    */
   cash_drawer_printer_id: Ulid.nullable().default(null),
+  /**
+   * The notes a waiter adds to a line with one tap («sin hielo»), in the order they show (closing of
+   * phase 1). The free text is still there.
+   */
+  quick_notes: z
+    .array(z.string().trim().min(1).max(30))
+    .max(12)
+    .refine(
+      (n) => new Set(n.map((x) => x.toLocaleLowerCase('es'))).size === n.length,
+      'Hay notas repetidas',
+    )
+    .default([...DEFAULT_QUICK_NOTES]),
+  /** The printers that sound their buzzer when a ticket arrives (closing of phase 1). */
+  printer_beep_ids: z
+    .array(Ulid)
+    .max(50)
+    .refine((ids) => new Set(ids).size === ids.length, 'Hay impresoras repetidas')
+    .default([]),
 })
 
 export type RestaurantConfig = z.infer<typeof RestaurantConfig>

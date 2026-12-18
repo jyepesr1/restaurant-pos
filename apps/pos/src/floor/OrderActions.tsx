@@ -432,6 +432,12 @@ export function MergeTablesPanel({
 }
 
 /** Move products from this order to another table (someone changed tables with their things). */
+/** What is moved of a line: all its units, or some of them (the line is split first). */
+export interface MoveSelection {
+  itemId: string
+  units: number
+}
+
 export function MovePanel({
   order,
   catalog,
@@ -445,22 +451,40 @@ export function MovePanel({
   occupiedIds: Map<string, string>
   online: boolean
   onClose: () => void
-  onMove: (itemIds: string[], tableId: string) => Promise<void>
+  onMove: (selection: MoveSelection[], tableId: string) => Promise<void>
 }) {
   const items = Object.values(order.status.items)
     .filter((i) => i.status !== 'voided' && i.quantity > i.voidedQuantity)
     .sort((a, b) => a.position - b.position)
-  const [ids, setIds] = useState<string[]>([])
+  const live = (i: (typeof items)[number]) => i.quantity - i.voidedQuantity
+  // How many units of each chosen line go: all by default; with several, «−» leaves some here.
+  const [units, setUnits] = useState<Map<string, number>>(new Map())
   const [table, setTable] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const people = [...new Set(items.map((i) => i.guest).filter((c) => c !== null))].sort(
     (a, b) => (a ?? 0) - (b ?? 0),
   )
   const name = catalog.tables.find((m) => m.id === table)?.name
+  const selection = [...units].map(([itemId, n]) => ({ itemId, units: n }))
+  const total = selection.reduce((s, x) => s + x.units, 0)
+  const toggle = (i: (typeof items)[number]) =>
+    setUnits((m) => {
+      const next = new Map(m)
+      if (next.has(i.id)) next.delete(i.id)
+      else next.set(i.id, live(i))
+      return next
+    })
+  const step = (i: (typeof items)[number], delta: number) =>
+    setUnits((m) => {
+      const next = new Map(m)
+      const n = Math.max(1, Math.min(live(i), (next.get(i.id) ?? live(i)) + delta))
+      next.set(i.id, n)
+      return next
+    })
   const move = () => {
     if (!online) return setError('Mover productos pide conexión con la caja. Revisa el Wi-Fi.')
-    if (ids.length === 0 || !table) return
-    onMove(ids, table).catch((e) => setError(message(e)))
+    if (selection.length === 0 || !table) return
+    onMove(selection, table).catch((e) => setError(message(e)))
   }
   return (
     <SidePanel
@@ -478,14 +502,14 @@ export function MovePanel({
             variant="main"
             large
             className="w-full"
-            disabled={ids.length === 0 || !table}
+            disabled={selection.length === 0 || !table}
             onClick={move}
           >
-            {ids.length === 0
+            {selection.length === 0
               ? 'Elige qué mover'
               : !name
                 ? 'Elige la mesa'
-                : `Mover ${ids.length} a la mesa ${name}`}
+                : `Mover ${total} a la mesa ${name}`}
           </Button>
         </div>
       }
@@ -498,7 +522,11 @@ export function MovePanel({
               {people.map((c) => (
                 <Button
                   key={c}
-                  onClick={() => setIds(items.filter((i) => i.guest === c).map((i) => i.id))}
+                  onClick={() =>
+                    setUnits(
+                      new Map(items.filter((i) => i.guest === c).map((i) => [i.id, live(i)])),
+                    )
+                  }
                 >
                   {`Todo de P${c}`}
                 </Button>
@@ -506,21 +534,44 @@ export function MovePanel({
             </div>
           )}
           <Group label="Productos" className="flex flex-col gap-2">
-            {items.map((i) => (
-              <Option
-                key={i.id}
-                shape="card"
-                selected={ids.includes(i.id)}
-                onChoose={() =>
-                  setIds((x) => (x.includes(i.id) ? x.filter((y) => y !== i.id) : [...x, i.id]))
-                }
-                detail={
-                  [i.guest ? `P${i.guest}` : null, i.notes].filter(Boolean).join(' · ') || undefined
-                }
-              >
-                {`${i.quantity - i.voidedQuantity} × ${i.name}`}
-              </Option>
-            ))}
+            {items.map((i) => {
+              const chosen = units.get(i.id)
+              return (
+                <div key={i.id} className="flex flex-col gap-1">
+                  <Option
+                    shape="card"
+                    selected={chosen !== undefined}
+                    onChoose={() => toggle(i)}
+                    detail={
+                      [i.guest ? `P${i.guest}` : null, i.notes].filter(Boolean).join(' · ') ||
+                      undefined
+                    }
+                  >
+                    {`${live(i)} × ${i.name}`}
+                  </Option>
+                  {/* Of a line of several, how many go: the rest stays at this table. */}
+                  {chosen !== undefined && live(i) > 1 && (
+                    <div className="flex items-center gap-2 pl-2">
+                      <Button
+                        icon="minus"
+                        aria-label={`Mover una ${i.name} menos`}
+                        disabled={chosen <= 1}
+                        onClick={() => step(i, -1)}
+                      />
+                      <span className="figures min-w-24 text-center font-semibold">
+                        {`${chosen} de ${live(i)}`}
+                      </span>
+                      <Button
+                        icon="more"
+                        aria-label={`Mover una ${i.name} más`}
+                        disabled={chosen >= live(i)}
+                        onClick={() => step(i, 1)}
+                      />
+                    </div>
+                  )}
+                </div>
+              )
+            })}
           </Group>
         </div>
         <div className="flex flex-col gap-2">
@@ -652,6 +703,8 @@ export interface JoinOption {
   changes: number
   /** Why it cannot be joined, in words (`whyNotJoin`); null if it can. */
   block: string | null
+  /** Zone of its table: the list is grouped by zone, like moving and changing tables. */
+  zone: string | null
 }
 
 /**
@@ -758,40 +811,53 @@ export function JoinOrdersPanel({
       {options.length === 0 ? (
         <p className="text-muted">No hay otra mesa ocupada.</p>
       ) : (
-        <Group label="Mesas ocupadas" className="flex flex-col gap-2">
-          {options.map((o) => (
-            <div key={o.orderId} className="flex flex-col gap-1">
-              {/* One that cannot be joined shows why without tapping it (dashed and dimmed). */}
-              <Option
-                shape="card"
-                selected={o.orderId === selectedId}
-                disabled={!!o.block || taken}
-                describedBy={o.block ? `join-block-${o.orderId}` : undefined}
-                onChoose={() => {
-                  setError(null)
-                  setSelectedId(o.orderId === selectedId ? null : o.orderId)
-                }}
-                detail={[
-                  o.units === 0
-                    ? 'Sin productos'
-                    : `${o.units} ${o.units === 1 ? 'producto' : 'productos'} · ${pesos(o.total)}`,
-                  o.notes && `Nota: ${o.notes}`,
-                  o.changes > 0 &&
-                    `${o.changes === 1 ? '1 cambio' : `${o.changes} cambios`} sin enviar (salen al juntar)`,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              >
-                {o.waiter ? `${o.label} · ${o.waiter}` : o.label}
-              </Option>
-              {o.block && (
-                <p id={`join-block-${o.orderId}`} className="px-1 text-alert-text">
-                  {o.block}
-                </p>
+        <div className="flex flex-col gap-5">
+          {[...new Set(options.map((o) => o.zone ?? ''))].map((zone) => (
+            <Group
+              key={zone || 'none'}
+              label={zone ? `Mesas ocupadas de ${zone}` : 'Mesas ocupadas'}
+              className="flex flex-col gap-2"
+            >
+              {zone && new Set(options.map((o) => o.zone ?? '')).size > 1 && (
+                <h3 className="font-semibold text-muted">{zone}</h3>
               )}
-            </div>
+              {options
+                .filter((o) => (o.zone ?? '') === zone)
+                .map((o) => (
+                  <div key={o.orderId} className="flex flex-col gap-1">
+                    {/* One that cannot be joined shows why without tapping it (dashed and dimmed). */}
+                    <Option
+                      shape="card"
+                      selected={o.orderId === selectedId}
+                      disabled={!!o.block || taken}
+                      describedBy={o.block ? `join-block-${o.orderId}` : undefined}
+                      onChoose={() => {
+                        setError(null)
+                        setSelectedId(o.orderId === selectedId ? null : o.orderId)
+                      }}
+                      detail={[
+                        o.units === 0
+                          ? 'Sin productos'
+                          : `${o.units} ${o.units === 1 ? 'producto' : 'productos'} · ${pesos(o.total)}`,
+                        o.notes && `Nota: ${o.notes}`,
+                        o.changes > 0 &&
+                          `${o.changes === 1 ? '1 cambio' : `${o.changes} cambios`} sin enviar (salen al juntar)`,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    >
+                      {o.waiter ? `${o.label} · ${o.waiter}` : o.label}
+                    </Option>
+                    {o.block && (
+                      <p id={`join-block-${o.orderId}`} className="px-1 text-alert-text">
+                        {o.block}
+                      </p>
+                    )}
+                  </div>
+                ))}
+            </Group>
           ))}
-        </Group>
+        </div>
       )}
     </SidePanel>
   )
@@ -801,11 +867,14 @@ export function JoinOrdersPanel({
 export function OrderActionsPanel({
   withTable,
   withOrder,
+  canJoin = true,
   onClose,
   onChoose,
 }: {
   withTable: boolean
   withOrder: boolean
+  /** There is another occupied table: without one, «Juntar con otra mesa» does not show. */
+  canJoin?: boolean
   onClose: () => void
   onChoose: (a: 'move' | 'table' | 'merge' | 'join' | 'cancel') => void
 }) {
@@ -835,7 +904,7 @@ export function OrderActionsPanel({
           },
         ] as const)
       : []),
-    ...(withTable && withOrder
+    ...(withTable && withOrder && canJoin
       ? ([
           {
             action: 'join',

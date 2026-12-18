@@ -71,7 +71,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.argv[2] ?? 9100)
   const printer = await openTestPrinter(port, (bytes) => {
     const { text } = readEscpos(bytes)
-    console.log(`\n${text}\n`)
+    // The buzzer of a real printer: the terminal's bell, and «[timbre]» at the top of the ticket.
+    console.log(`${text.includes('[timbre]') ? '\u0007' : ''}\n${text}\n`)
   })
   console.log(
     `Test printer ready at 127.0.0.1:${printer.port}. In "Cocina e impresoras", give it the IP 127.0.0.1 and the port ${printer.port}.`,

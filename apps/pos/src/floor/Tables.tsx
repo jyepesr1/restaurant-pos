@@ -6,20 +6,23 @@ import { Label, SOFT_TONES } from '../ui/Label'
 import { useNow } from '../ui/now'
 import { Group, Option } from '../ui/Options'
 import { navigate } from '../ui/route'
-import { useFloor, useOrders } from './context'
+import { useFloor, useLocalView } from './context'
 import { FloorFrame } from './FloorFrame'
+import { ticketTarget } from './KitchenCard'
 import { CHANNELS } from './order'
-import { currentItems, type DemoTableStatus, tableStatus, type VisibleOrder } from './projection'
+import { currentItems, tableStatus, type VisibleOrder } from './projection'
 import {
   CHANNEL_ICON,
   DOT,
   orderName,
+  type ShownStatus,
   STATUSES,
   TableInList,
   type TableSummary,
   tableSummaries,
   ZoneFloorPlan,
 } from './TablesView'
+import { type KitchenTicket, timersOf } from './tickets'
 
 // Floor plan (brief §5, rule 1): the waiter's home screen. Each zone or floor with its
 // tables in their real place with their seats, and on each occupied table the status, the time,
@@ -48,9 +51,10 @@ const remembered = (key: string) => {
 }
 
 export function Tables() {
-  const { catalog, device } = useFloor()
+  const { catalog, device, session } = useFloor()
   const isRegister = device?.type === 'register'
-  const orders = useOrders()
+  const local = useLocalView()
+  const orders = local?.orders ?? null
   const now = useNow()
   const [view, setView] = useState<View>(
     () =>
@@ -60,11 +64,20 @@ export function Tables() {
   const [selectedZone, setSelectedZone] = useState(() => remembered(ZONE_KEY))
 
   const summaries = useMemo(
-    () => (catalog ? tableSummaries(catalog, orders ?? [], now) : new Map<string, TableSummary>()),
-    [catalog, orders, now],
+    () =>
+      catalog
+        ? tableSummaries(catalog, orders ?? [], now, {
+            marks: local?.tableMarks,
+            tickets: local?.tickets,
+            timers: timersOf(catalog.restaurant),
+          })
+        : new Map<string, TableSummary>(),
+    [catalog, orders, now, local],
   )
 
-  if (!catalog) return null
+  // While the first reading of the device's events arrives, the shape of the screen (not «free»
+  // tables that are not).
+  if (!catalog || !local) return <TablesSkeleton />
   const zones = catalog.zones
   const differentLevels = new Set(zones.map((z) => z.level)).size > 1
   const zone = zones.find((z) => z.id === selectedZone) ?? zones[0]
@@ -90,7 +103,7 @@ export function Tables() {
   }
 
   const currentZone = view === 'floorPlan' ? zone : undefined
-  const inZone = (status: DemoTableStatus) =>
+  const inZone = (status: ShownStatus) =>
     catalog.tables.filter(
       (m) =>
         (!currentZone || m.zoneId === currentZone.id) && summaries.get(m.id)?.status === status,
@@ -140,17 +153,25 @@ export function Tables() {
 
           {/* What each color means, with how many tables are like that (in the visible zone). */}
           <ul className="flex flex-wrap gap-x-5 gap-y-2 text-sm" aria-label="Estado de las mesas">
-            {(['free', 'taking', 'ready', 'in_kitchen', 'served'] as const).map((status) => (
-              <li key={status} className="flex items-center gap-2">
-                <span
-                  aria-hidden="true"
-                  className={`size-3 rounded-full ${DOT[STATUSES[status].tone]}`}
-                />
-                <span className="font-medium">{STATUSES[status].text}</span>
-                <span className="figures text-muted">{inZone(status)}</span>
-              </li>
-            ))}
+            {(['free', 'taking', 'ready', 'in_kitchen', 'served', 'dirty', 'reserved'] as const)
+              .filter((status) => !['dirty', 'reserved'].includes(status) || inZone(status) > 0)
+              .map((status) => (
+                <li key={status} className="flex items-center gap-2">
+                  <span
+                    aria-hidden="true"
+                    className={`size-3 rounded-full ${DOT[STATUSES[status].tone]}`}
+                  />
+                  <span className="font-medium">{STATUSES[status].text}</span>
+                  <span className="figures text-muted">{inZone(status)}</span>
+                </li>
+              ))}
           </ul>
+
+          <ReadyToTake
+            catalog={catalog}
+            tickets={local.tickets}
+            userId={isRegister ? null : (session?.user.id ?? null)}
+          />
 
           <OrdersOffFloorPlan catalog={catalog} orders={orders ?? []} />
 
@@ -182,7 +203,8 @@ export function Tables() {
                   </ul>
                 </section>
               ))
-            : zone && (
+            : zone &&
+              (catalog.tables.some((m) => m.zoneId === zone.id) ? (
                 <ZoneFloorPlan
                   catalog={catalog}
                   zoneId={zone.id}
@@ -190,10 +212,77 @@ export function Tables() {
                   summaries={summaries}
                   onTap={tap}
                 />
-              )}
+              ) : (
+                <div className="rounded-2xl border border-dashed border-border bg-surface p-8 text-center">
+                  <p className="text-lg font-semibold">{`${zone.name} no tiene mesas`}</p>
+                  <p className="mt-1 text-muted">
+                    Quien administra el restaurante las dibuja en «Plano del salón».
+                  </p>
+                </div>
+              ))}
         </div>
       </div>
     </FloorFrame>
+  )
+}
+
+/** The shape of the floor while the device reads its events: no table looks free before it is. */
+function TablesSkeleton() {
+  return (
+    <FloorFrame title="Salón">
+      <section
+        className="mx-auto flex max-w-[96rem] flex-col gap-4 p-3 md:p-5"
+        aria-busy="true"
+        aria-label="Cargando el salón"
+      >
+        <div className="h-12 w-64 animate-pulse rounded-xl bg-surface-2" />
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((k) => (
+            <div key={k} className="h-24 animate-pulse rounded-2xl bg-surface-2" />
+          ))}
+        </div>
+        <p className="text-muted">Cargando el salón…</p>
+      </section>
+    </FloorFrame>
+  )
+}
+
+/**
+ * «Listos para llevar» (closing of phase 1): how many tickets of my tables are ready, always in
+ * sight on the phone. Tapping it opens the oldest one's order. At the register (no user filter),
+ * all of them.
+ */
+function ReadyToTake({
+  catalog,
+  tickets,
+  userId,
+}: {
+  catalog: Catalog
+  tickets: readonly KitchenTicket[]
+  userId: string | null
+}) {
+  const ready = tickets.filter(
+    (c) => c.list && (userId === null || c.order.status.assignedWaiterId === userId),
+  )
+  if (ready.length === 0) return null
+  const first = ready[0] as KitchenTicket
+  const p = first.order.status
+  return (
+    <button
+      type="button"
+      onClick={() =>
+        navigate(p.tableId ? `/order?table=${p.tableId}&order=${p.id}` : `/order?order=${p.id}`)
+      }
+      className={`flex min-h-12 items-center gap-3 rounded-2xl border-2 border-free-strong px-4 py-2 text-left font-semibold transition active:scale-[0.98] focus-visible:outline-3 focus-visible:outline-focus ${SOFT_TONES.free}`}
+    >
+      <Icon name="serve" className="size-5 shrink-0" />
+      <span className="flex-1">
+        {ready.length === 1
+          ? `1 listo para llevar: ${ticketTarget(catalog, first)}`
+          : `${ready.length} listos para llevar · el primero: ${ticketTarget(catalog, first)}`}
+      </span>
+      <span className="text-sm">Abrir</span>
+    </button>
   )
 }
 

@@ -213,6 +213,10 @@ export interface KitchenConfig {
   }[]
   timers: { yellow: number; red: number }
   courses_enabled?: boolean
+  /** Closing of phase 1; an older hub does not send them. */
+  quick_notes?: string[]
+  table_lock_by_waiter?: boolean
+  printer_beep_ids?: string[]
   /** Where the pre-bill prints (task 1.6); an older hub does not send it. */
   pre_bill_printer_id?: string | null
   /** The pre-bill's header: the name or the logo; an older hub does not send them. */
@@ -923,6 +927,18 @@ export class Floor {
     await this.withSession('/api/kitchen/courses', { enabled })
   }
 
+  async quickNotes(notes: string[]): Promise<void> {
+    await this.withSession('/api/kitchen/quick-notes', { notes })
+  }
+
+  async tableLock(enabled: boolean): Promise<void> {
+    await this.withSession('/api/floor/table-lock', { enabled })
+  }
+
+  async printerBeep(printerId: string, enabled: boolean): Promise<void> {
+    await this.withSession('/api/printers/beep', { printer_id: printerId, enabled })
+  }
+
   async kitchenTimers(yellow: number, red: number): Promise<void> {
     await this.withSession('/api/kitchen/timers', { yellow, red })
   }
@@ -1333,7 +1349,7 @@ export class Floor {
       }
       if (local?.status === 'rejected') throw new RejectedError(local.reason)
       if (Date.now() > limit)
-        throw new Error(
+        throw new NotConfirmedError(
           'La caja no confirmó a tiempo. Quedó pendiente: revisa la cuenta en un momento antes de cobrar otra vez.',
         )
       await new Promise((r) => setTimeout(r, 150))
@@ -1351,6 +1367,14 @@ export class Floor {
       throw new Error('Este equipo todavía no ha entrado: escribe tu PIN o tu contraseña')
     return this.status.device
   }
+}
+
+/**
+ * `recordConfirmed` fails with this when the hub did not answer in time: the event stays saved
+ * here and goes out by itself when the hub answers.
+ */
+export class NotConfirmedError extends Error {
+  override readonly name = 'NotConfirmedError'
 }
 
 /** Why the hub rejected a money event, phrased for the register. */

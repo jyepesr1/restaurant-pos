@@ -216,6 +216,9 @@ describe('reportData with random histories', () => {
         }) => prices.set(i.item_id, i.unit_price + sum(i.modifiers.map((m) => m.extra_price)))
         for (const e of h.events) {
           if (e.type === 'ItemAdded') copy(e.data)
+          // A line split off another carries its price.
+          else if (e.type === 'ItemSplit')
+            prices.set(e.data.new_item_id, prices.get(e.data.item_id) ?? Number.NaN)
           else if (e.type === 'ItemsMoved' || e.type === 'OrdersMerged')
             for (const m of e.data.items) copy(m.item)
         }

@@ -203,6 +203,24 @@ export function KitchenSettings() {
                       Imprimir prueba
                     </Button>
                   )}
+                  {i.active && config.printer_beep_ids !== undefined && (
+                    <Switch
+                      on={config.printer_beep_ids.includes(i.id)}
+                      text={`Timbre al llegar una comanda: ${config.printer_beep_ids.includes(i.id) ? 'sí' : 'no'}`}
+                      onToggle={async () => {
+                        const on = !config.printer_beep_ids?.includes(i.id)
+                        try {
+                          await floor.printerBeep(i.id, on)
+                          notify(
+                            on ? `${i.name} suena al llegar una comanda` : `${i.name} ya no suena`,
+                          )
+                          load()
+                        } catch (e) {
+                          notify(message(e))
+                        }
+                      }}
+                    />
+                  )}
                   <Button variant="ghost" icon="pencil" onClick={() => setEditing({ ...i })}>
                     Editar
                   </Button>
@@ -215,6 +233,12 @@ export function KitchenSettings() {
         <Screens config={config} onChange={load} />
         <Timers config={config} onChange={load} />
         <Courses config={config} onChange={load} />
+        {config.quick_notes !== undefined && (
+          <QuickNotes notes={config.quick_notes} onChange={load} />
+        )}
+        {config.table_lock_by_waiter !== undefined && (
+          <TableLock active={config.table_lock_by_waiter} onChange={load} />
+        )}
       </div>
 
       {editing && (
@@ -831,6 +855,149 @@ function Courses({ config, onChange }: { config: KitchenConfig; onChange: () => 
         </span>
         {`Usar cursos: ${active ? 'sí' : 'no'}`}
       </button>
+    </section>
+  )
+}
+
+/** An on/off switch with its text (the state is also said in words: color is never alone). */
+function Switch({ on, text, onToggle }: { on: boolean; text: string; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      onClick={onToggle}
+      className="inline-flex min-h-12 w-max items-center gap-3 rounded-xl border border-border bg-surface px-4 font-semibold focus-visible:outline-3 focus-visible:outline-focus"
+    >
+      <span
+        aria-hidden="true"
+        className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${on ? 'bg-action-strong' : 'bg-border'}`}
+      >
+        <span
+          className={`absolute top-1 size-5 rounded-full bg-white transition-all ${on ? 'left-6' : 'left-1'}`}
+        />
+      </span>
+      {text}
+    </button>
+  )
+}
+
+/**
+ * The quick notes (closing of phase 1): the buttons a waiter taps to add «Sin hielo» to a line.
+ * In the order they show; up to 12 of up to 30 letters.
+ */
+function QuickNotes({ notes, onChange }: { notes: string[]; onChange: () => void }) {
+  const notify = useNotify()
+  const [list, setList] = useState(notes)
+  const [fresh, setFresh] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => setList(notes), [notes])
+  const changed = JSON.stringify(list) !== JSON.stringify(notes)
+  const add = () => {
+    const n = fresh.trim()
+    if (!n) return
+    if (list.some((x) => x.toLocaleLowerCase('es') === n.toLocaleLowerCase('es')))
+      return setError(`«${n}» ya está`)
+    if (list.length >= 12) return setError('Caben hasta 12 notas')
+    setList([...list, n.slice(0, 30)])
+    setFresh('')
+    setError(null)
+  }
+  const save = async () => {
+    try {
+      await floor.quickNotes(list)
+      notify('Guardaste las notas rápidas')
+      onChange()
+    } catch (e) {
+      setError(message(e))
+    }
+  }
+  return (
+    <section aria-labelledby="title-quick-notes" className="flex flex-col gap-3">
+      <h2 id="title-quick-notes" className="text-xl font-bold tracking-tight">
+        Notas rápidas
+      </h2>
+      <p className="text-muted">
+        Los botones que el mesero toca para agregar una nota a un producto, como «Sin hielo». Se
+        puede seguir escribiendo cualquier otra.
+      </p>
+      <ul className="flex flex-wrap gap-2">
+        {list.map((n) => (
+          <li key={n}>
+            <Button
+              icon="close"
+              aria-label={`Quitar la nota «${n}»`}
+              onClick={() => setList(list.filter((x) => x !== n))}
+            >
+              {n}
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <form
+        className="flex flex-wrap items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault()
+          add()
+        }}
+      >
+        <label className="flex flex-col gap-1">
+          <span className="font-semibold">Nota nueva</span>
+          <input
+            value={fresh}
+            maxLength={30}
+            placeholder="Sin azúcar"
+            onChange={(e) => setFresh(e.target.value)}
+            className={fieldClass}
+          />
+        </label>
+        <Button type="submit" icon="more">
+          Agregar
+        </Button>
+      </form>
+      {error && (
+        <p role="alert" className="text-alert-text">
+          {error}
+        </p>
+      )}
+      <Button variant="main" className="w-max" disabled={!changed} onClick={save}>
+        Guardar notas
+      </Button>
+    </section>
+  )
+}
+
+/**
+ * The table lock by waiter (ADR-011): with it on, only the waiter who opened a table changes it;
+ * the cashier and the supervisor pass it to another.
+ */
+function TableLock({ active, onChange }: { active: boolean; onChange: () => void }) {
+  const notify = useNotify()
+  const toggle = async () => {
+    try {
+      await floor.tableLock(!active)
+      notify(
+        active ? 'Cualquier mesero puede atender cualquier mesa' : 'Cada mesa queda de su mesero',
+      )
+      onChange()
+    } catch (e) {
+      notify(message(e))
+    }
+  }
+  return (
+    <section aria-labelledby="title-table-lock" className="flex flex-col gap-3">
+      <h2 id="title-table-lock" className="text-xl font-bold tracking-tight">
+        Mesas por mesero
+      </h2>
+      <p className="text-muted">
+        Con esto prendido, cada mesa es de quien la abrió: los demás meseros la ven pero no la
+        cambian. Quien tiene «pasar una mesa a otro mesero» (caja, supervisor) sí.
+      </p>
+      <Switch
+        on={active}
+        text={`Cada mesa es de su mesero: ${active ? 'sí' : 'no'}`}
+        onToggle={toggle}
+      />
     </section>
   )
 }

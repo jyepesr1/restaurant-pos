@@ -8,7 +8,7 @@ import {
   writeSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import type { RestaurantConfig } from '@pos/core'
+import { DEFAULT_QUICK_NOTES, type RestaurantConfig } from '@pos/core'
 import type { SqliteDatabase } from '@pos/db'
 import { fingerprint } from '@pos/sync'
 import { z } from 'zod'
@@ -165,12 +165,22 @@ export function readSnapshots(db: SqliteDatabase, restaurantId: string): Snapsho
  * not know, and a restaurant without a logo or a drawer keeps uploading exactly what it did.
  */
 function forTheCloud(config: RestaurantConfig): Partial<RestaurantConfig> {
-  const { pre_bill_header, print_logo, cash_drawer_printer_id, ...rest } = config
+  const {
+    pre_bill_header,
+    print_logo,
+    cash_drawer_printer_id,
+    quick_notes,
+    printer_beep_ids,
+    ...rest
+  } = config
   return {
     ...rest,
     ...(pre_bill_header === 'name' ? {} : { pre_bill_header }),
     ...(print_logo === null ? {} : { print_logo }),
     ...(cash_drawer_printer_id === null ? {} : { cash_drawer_printer_id }),
+    // Quick notes and the printers' buzzer (closing of phase 1), the same way.
+    ...(JSON.stringify(quick_notes) === JSON.stringify(DEFAULT_QUICK_NOTES) ? {} : { quick_notes }),
+    ...(printer_beep_ids.length === 0 ? {} : { printer_beep_ids }),
   }
 }
 

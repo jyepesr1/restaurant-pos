@@ -73,6 +73,8 @@ export function readCatalog(db: SqliteDatabase, restaurantId: string): Catalog {
       kitchenYellowMin: config.kitchen_yellow_min,
       kitchenRedMin: config.kitchen_red_min,
       coursesEnabled: config.courses_enabled,
+      tableLockByWaiter: config.table_lock_by_waiter,
+      quickNotes: config.quick_notes,
       checkout: {
         paymentMethods: config.payment_methods,
         customMethods: config.custom_methods

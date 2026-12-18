@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BRANDS, fullConfig, RestaurantConfig } from './config'
+import { BRANDS, DEFAULT_QUICK_NOTES, fullConfig, RestaurantConfig } from './config'
 import { newId } from './id'
 import { chargedInCash } from './money/cash'
 import { suggestedTip } from './money/tip'
@@ -28,6 +28,28 @@ describe('restaurant config', () => {
       pre_bill_header: 'name',
       print_logo: null,
       cash_drawer_printer_id: null,
+      quick_notes: [...DEFAULT_QUICK_NOTES],
+      printer_beep_ids: [],
+    })
+  })
+
+  describe('quick notes and printer buzzer (closing of phase 1)', () => {
+    it('quick notes are trimmed, up to 12 of up to 30 letters, without repeats', () => {
+      expect(fullConfig({ quick_notes: [' Sin hielo '] }).quick_notes).toEqual(['Sin hielo'])
+      expect(fullConfig({ quick_notes: [] }).quick_notes).toEqual([])
+      expect(() => fullConfig({ quick_notes: ['Sin hielo', 'SIN HIELO'] })).toThrow()
+      expect(() => fullConfig({ quick_notes: [' '] })).toThrow()
+      expect(() => fullConfig({ quick_notes: ['x'.repeat(31)] })).toThrow()
+      expect(() =>
+        fullConfig({ quick_notes: Array.from({ length: 13 }, (_, i) => `n${i}`) }),
+      ).toThrow()
+    })
+
+    it('the buzzer printers are ULIDs without repeats', () => {
+      const id = newId()
+      expect(fullConfig({ printer_beep_ids: [id] }).printer_beep_ids).toEqual([id])
+      expect(() => fullConfig({ printer_beep_ids: [id, id] })).toThrow()
+      expect(() => fullConfig({ printer_beep_ids: ['cocina'] })).toThrow()
     })
   })
 

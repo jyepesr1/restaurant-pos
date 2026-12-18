@@ -5,7 +5,8 @@ import { Label, SOFT_TONES, type Tone } from '../ui/Label'
 import { Canvas, ElementShape, placement, Seats, useScale } from './FloorPlanCanvas'
 import { bounds } from './floor-plan'
 import { CHANNELS } from './order'
-import { type DemoTableStatus, tableStatus, type VisibleOrder } from './projection'
+import { type DemoTableStatus, type TableMark, tableStatus, type VisibleOrder } from './projection'
+import { type Delay, delay, type KitchenTicket } from './tickets'
 
 // The floor plan's pieces that do not depend on the device's engine (task 1.11c-2): the waiter's
 // «Salón» (`Tables.tsx`) and the owner's panel (`panel/PanelFloor.tsx`) draw the same tables, with
@@ -14,8 +15,13 @@ import { type DemoTableStatus, tableStatus, type VisibleOrder } from './projecti
 /** What the plan needs of the catalog: the hub's whole catalog, or the plan the cloud sends. */
 export type FloorPlace = Pick<Catalog, 'zones' | 'tables' | 'elements' | 'staff'>
 
-export const STATUSES: Record<DemoTableStatus, { tone: Tone; icon: IconName; text: string }> = {
+/** What the plan says of a table: its orders' status or, when free, dirty or reserved. */
+export type ShownStatus = DemoTableStatus | 'dirty' | 'reserved'
+
+export const STATUSES: Record<ShownStatus, { tone: Tone; icon: IconName; text: string }> = {
   free: { tone: 'free', icon: 'circle', text: 'Libre' },
+  dirty: { tone: 'warning', icon: 'broom', text: 'Sucia' },
+  reserved: { tone: 'action', icon: 'calendar', text: 'Reservada' },
   taking: { tone: 'progress', icon: 'pencil', text: 'Tomando pedido' },
   ready: { tone: 'free', icon: 'serve', text: 'Listo para llevar' },
   check: { tone: 'action', icon: 'receipt', text: 'Pidió la cuenta' },
@@ -56,9 +62,21 @@ export const DOT: Record<Tone, string> = {
 
 type Table = Catalog['tables'][number]
 
+/** The delay on the plan (same thresholds as the kitchen): a thick ring and a text. */
+export const DELAY_RING: Record<Delay, string> = {
+  on_time: '',
+  late: 'ring-4 ring-progress-strong',
+  very_late: 'ring-4 ring-alert-strong',
+}
+export const DELAY_TEXT: Record<Delay, string> = {
+  on_time: '',
+  late: 'Demorada',
+  very_late: 'Muy demorada',
+}
+
 /** What is said about a table: status, time since it was opened, total and who is serving it. */
 export interface TableSummary {
-  status: DemoTableStatus
+  status: ShownStatus
   orders: VisibleOrder[]
   total: number
   minutes: number | null
@@ -68,16 +86,39 @@ export interface TableSummary {
   mergedWith: string | null
   /** On a table merged into another, the main one: the group's time and total show there. */
   mergedIntoTable: string | null
+  /** Diners of its orders (the cards show them). */
+  guests: number | null
+  /** How late what it has in the kitchen is, by its oldest ticket (kitchen thresholds). */
+  delay: Delay
+  /** Minutes the oldest ticket has been in the kitchen. */
+  kitchenMinutes: number | null
+  /** A reserved table's note: who and when. */
+  reservationNote: string | null
+  /** Zones of the tables merged with this one that are not this one's: the strip says where. */
+  otherZones: string[]
+}
+
+/** What the plan adds besides the orders: dirty and reserved tables and the kitchen's delay. */
+export interface FloorExtras {
+  marks?: ReadonlyMap<string, TableMark>
+  tickets?: readonly KitchenTicket[]
+  timers?: { yellow: number; red: number }
 }
 
 export function summarize(
   orders: VisibleOrder[],
   staff: Catalog['staff'],
   now: number,
+  extras: FloorExtras = {},
+  mark: TableMark | null = null,
 ): TableSummary {
   const first = orders[0]
+  const status = tableStatus(orders)
+  const ids = new Set(orders.map((p) => p.status.id))
+  const oldest = extras.tickets?.find((c) => ids.has(c.order.status.id))
+  const guests = orders.reduce((s, p) => s + p.status.guests, 0)
   return {
-    status: tableStatus(orders),
+    status: status === 'free' && mark ? (mark.kind === 'dirty' ? 'dirty' : 'reserved') : status,
     orders,
     total: orders.reduce((s, p) => s + p.total, 0),
     minutes: first ? Math.max(0, (now - Date.parse(first.status.openedAt)) / 60_000) : null,
@@ -87,19 +128,30 @@ export function summarize(
     pendingConfirmation: orders.some((p) => p.pendingConfirmation),
     mergedWith: null,
     mergedIntoTable: null,
+    guests: orders.length > 0 && guests > 0 ? guests : null,
+    delay: oldest && extras.timers ? delay(oldest.sentAt, now, extras.timers) : 'on_time',
+    kitchenMinutes: oldest ? Math.max(0, (now - Date.parse(oldest.sentAt)) / 60_000) : null,
+    reservationNote: status === 'free' && mark?.kind === 'reserved' ? mark.note : null,
+    otherZones: [],
   }
 }
+
+const isFree = (r: TableSummary) => ['free', 'dirty', 'reserved'].includes(r.status)
 
 export const describeTable = (table: Table, r: TableSummary) =>
   [
     `Mesa ${table.name}`,
     STATUSES[r.status].text,
-    r.status !== 'free' && !r.mergedIntoTable && r.minutes !== null ? minutes(r.minutes) : '',
-    r.status !== 'free' && !r.mergedIntoTable ? pesos(r.total) : '',
+    r.reservationNote ?? '',
+    r.delay !== 'on_time' && !r.mergedIntoTable ? DELAY_TEXT[r.delay] : '',
+    r.guests && !r.mergedIntoTable ? `${r.guests} ${r.guests === 1 ? 'persona' : 'personas'}` : '',
+    !isFree(r) && !r.mergedIntoTable && r.minutes !== null ? minutes(r.minutes) : '',
+    !isFree(r) && !r.mergedIntoTable ? pesos(r.total) : '',
     r.mergedIntoTable ? '' : (r.waiter ?? ''),
     r.orders.length > 1 ? `${r.orders.length} pedidos` : '',
     r.mergedWith ? `unida con ${r.mergedWith}` : '',
     r.mergedIntoTable ? `unida a la mesa ${r.mergedIntoTable}` : '',
+    r.otherZones.length > 0 ? `unida con mesas de ${r.otherZones.join(' y ')}` : '',
     r.pendingConfirmation ? 'sin confirmar' : '',
   ]
     .filter(Boolean)
@@ -113,6 +165,7 @@ export function tableSummaries(
   catalog: FloorPlace,
   orders: readonly VisibleOrder[],
   now: number,
+  extras: FloorExtras = {},
 ): Map<string, TableSummary> {
   const byTable = new Map<string, VisibleOrder[]>()
   // A group of merged tables (task 1.5) takes all of them: each one shows the same order.
@@ -129,15 +182,30 @@ export function tableSummaries(
   return new Map(
     (catalog.tables ?? []).map((m) => {
       const name = nameFrom(m)
-      const r = summarize(byTable.get(m.id) ?? [], catalog.staff, now)
+      const r = summarize(
+        byTable.get(m.id) ?? [],
+        catalog.staff,
+        now,
+        extras,
+        extras.marks?.get(m.id) ?? null,
+      )
       const group = r.orders.find((p) => p.status.mergedTables.length > 0)?.status
       const main = group?.tableId === m.id
+      const partners = group?.tableId ? [group.tableId, ...group.mergedTables] : []
+      const otherZones = [
+        ...new Set(
+          partners
+            .map((id) => catalog.tables.find((x) => x.id === id)?.zoneId)
+            .filter((z): z is string => !!z && z !== m.zoneId),
+        ),
+      ].map((z) => catalog.zones.find((x) => x.id === z)?.name ?? '?')
       return [
         m.id,
         {
           ...r,
           mergedWith: group && main ? group.mergedTables.map(name).join(', ') : null,
           mergedIntoTable: group?.tableId && !main ? name(group.tableId) : null,
+          otherZones,
         },
       ]
     }),
@@ -334,6 +402,7 @@ function TableOnFloorPlan({
     top: height.start,
     height: height.size,
   }
+  const late = r.delay !== 'on_time' && !r.mergedIntoTable
   return (
     <>
       <div style={style} aria-hidden="true" className="pointer-events-none">
@@ -352,7 +421,7 @@ function TableOnFloorPlan({
         style={tappable}
         className={`flex items-center justify-center border-2 p-1 shadow-float transition active:scale-95 focus-visible:outline-3 focus-visible:outline-focus ${
           table.shape === 'round' ? 'rounded-full' : 'rounded-2xl'
-        } ${tableClass(r)}`}
+        } ${tableClass(r)} ${late ? DELAY_RING[r.delay] : ''}`}
       >
         {/* The content does not rotate with the table: it always reads upright. */}
         <span
@@ -361,17 +430,34 @@ function TableOnFloorPlan({
         >
           <span className="flex items-center gap-1">
             <span className="font-heading text-xl font-bold">{table.name}</span>
-            <Icon name={r.pendingConfirmation ? 'clock' : v.icon} className="size-4" />
+            <Icon
+              name={r.pendingConfirmation ? 'clock' : late ? 'warning' : v.icon}
+              className="size-4"
+            />
           </span>
+          {detail && (r.status === 'dirty' || r.status === 'reserved') && (
+            <span className="max-w-full truncate text-sm font-semibold">
+              {r.reservationNote ?? v.text}
+            </span>
+          )}
           {detail && r.mergedWith && (
             <span className="max-w-full truncate text-sm font-semibold">{`+ ${r.mergedWith}`}</span>
           )}
           {detail && r.mergedIntoTable && (
             <span className="max-w-full truncate text-sm font-semibold">{`con la ${r.mergedIntoTable}`}</span>
           )}
-          {detail && r.status !== 'free' && !r.mergedIntoTable && (
+          {detail && late && (
+            <span className="max-w-full truncate text-sm font-bold">{DELAY_TEXT[r.delay]}</span>
+          )}
+          {detail && !isFree(r) && !r.mergedIntoTable && (
             <span className="figures text-sm">
               {r.minutes !== null && minutes(r.minutes)}
+              {r.guests !== null && (
+                <span className="ml-1 inline-flex items-center gap-0.5">
+                  <Icon name="people" className="size-3.5" />
+                  {r.guests}
+                </span>
+              )}
               <br />
               {pesos(r.total)}
             </span>
@@ -381,6 +467,22 @@ function TableOnFloorPlan({
           )}
         </span>
       </button>
+      {/* A merged table of another zone is not on this plan: a strip under it says which. */}
+      {r.otherZones.length > 0 && (
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute flex items-center justify-center gap-1 truncate rounded-full px-2 text-xs font-bold text-surface ${DOT[v.tone]}`}
+          style={{
+            left: Number(style.left),
+            top: Number(style.top) + Number(style.height) + 6,
+            minWidth: Math.max(Number(style.width), 64),
+            height: 20,
+          }}
+        >
+          <Icon name="table" className="size-3" />
+          {`con ${r.otherZones.join(' y ')}`}
+        </span>
+      )}
     </>
   )
 }
@@ -395,13 +497,14 @@ export function TableInList({
   onTap: () => void
 }) {
   const v = STATUSES[r.status]
-  const takenPath = r.status !== 'free'
+  const takenPath = !isFree(r)
+  const late = r.delay !== 'on_time' && !r.mergedIntoTable
   return (
     <button
       type="button"
       onClick={onTap}
       aria-label={describeTable(table, r)}
-      className="flex min-h-18 w-full items-center gap-3 rounded-2xl border border-divider bg-surface px-3 py-2 text-left transition-colors hover:border-border focus-visible:outline-3 focus-visible:outline-focus"
+      className={`flex min-h-18 w-full items-center gap-3 rounded-2xl border border-divider bg-surface px-3 py-2 text-left transition-colors hover:border-border focus-visible:outline-3 focus-visible:outline-focus ${late ? DELAY_RING[r.delay] : ''}`}
     >
       <span
         className={`font-heading flex size-12 shrink-0 items-center justify-center rounded-xl text-2xl font-bold ${tableClass(r)}`}
@@ -409,14 +512,27 @@ export function TableInList({
         {table.name}
       </span>
       <span className="flex-1">
-        <Label tone={v.tone} icon={r.pendingConfirmation ? 'clock' : v.icon}>
-          {r.pendingConfirmation ? `${v.text} · sin confirmar` : v.text}
-        </Label>
+        <span className="flex flex-wrap gap-1">
+          <Label tone={v.tone} icon={r.pendingConfirmation ? 'clock' : v.icon}>
+            {r.pendingConfirmation ? `${v.text} · sin confirmar` : v.text}
+          </Label>
+          {late && (
+            <Label tone={r.delay === 'very_late' ? 'warning' : 'progress'} icon="warning">
+              {`${DELAY_TEXT[r.delay]}${r.kitchenMinutes !== null ? ` · ${minutes(r.kitchenMinutes)}` : ''}`}
+            </Label>
+          )}
+        </span>
+        {r.reservationNote && (
+          <span className="mt-1 block text-sm text-muted">{r.reservationNote}</span>
+        )}
         {takenPath && (
           <span className="mt-1 block text-sm text-muted">
             {[
               r.mergedIntoTable ? null : r.waiter,
               r.minutes !== null && !r.mergedIntoTable ? minutes(r.minutes) : null,
+              r.guests !== null && !r.mergedIntoTable
+                ? `${r.guests} ${r.guests === 1 ? 'persona' : 'personas'}`
+                : null,
               r.orders.length > 1 ? `${r.orders.length} pedidos` : null,
               r.mergedWith ? `Unida con ${r.mergedWith}` : null,
               r.mergedIntoTable ? `Unida a la mesa ${r.mergedIntoTable}` : null,

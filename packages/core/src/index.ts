@@ -36,6 +36,7 @@ export {
 } from './catalog/menu'
 export {
   BRANDS,
+  DEFAULT_QUICK_NOTES,
   fullConfig,
   LOGO_MAX_HEIGHT,
   LOGO_MAX_WIDTH,

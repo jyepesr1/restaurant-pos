@@ -33,6 +33,9 @@ export function kitchenTickets(
   // still the one it was sent with, but the card shows the new table.
   const whereIs = new Map<string, VisibleOrder>()
   for (const p of orders) for (const id of Object.keys(p.status.items)) whereIs.set(id, p)
+  const { splitOff, asSent } = history(locals)
+  /** The line and those split off it (to move one unit of several): they went out together. */
+  const withSplits = (id: string): string[] => [id, ...(splitOff.get(id) ?? []).flatMap(withSplits)]
   const tickets: KitchenTicket[] = []
   for (const l of locals) {
     // A send the hub saved without applying (task 1.7b) put nothing in the kitchen: its dishes had
@@ -41,10 +44,14 @@ export function kitchenTickets(
     const numbers = l.event.assignments?.ticket_numbers
     for (const c of l.event.data.tickets) {
       const byOrder = new Map<VisibleOrder, OrderItem[]>()
-      for (const id of c.item_ids) {
+      for (const id of c.item_ids.flatMap(withSplits)) {
         const order = whereIs.get(id)
-        const i = order?.status.items[id]
-        if (!order || !i || !IN_KITCHEN.has(i.status) || i.quantity <= i.voidedQuantity) continue
+        const current = order?.status.items[id]
+        if (!order || !current || !IN_KITCHEN.has(current.status)) continue
+        if (current.quantity <= current.voidedQuantity) continue
+        // A change still waiting for «Enviar» is not in the kitchen yet: it shows as it went out.
+        const sent = order.status.unsentChanges.includes(id) ? asSent.get(id) : undefined
+        const i = sent ? { ...current, ...sent } : current
         byOrder.set(order, [...(byOrder.get(order) ?? []), i])
       }
       for (const [order, items] of byOrder)
@@ -61,6 +68,78 @@ export function kitchenTickets(
     }
   }
   return tickets.sort((a, b) => a.sentAt.localeCompare(b.sentAt))
+}
+
+type Sent = Pick<OrderItem, 'notes' | 'modifiers'>
+
+/**
+ * What the events say beyond the current state: the lines split off each line (`ItemSplit`) and,
+ * for each line, its notes and options as they last went to the kitchen (`ItemsSent`,
+ * `ChangesSent`). Confirmed ones by sequence, then this device's pending ones.
+ */
+function history(locals: readonly LocalEvent[]) {
+  const ordered = locals
+    .filter(isCurrent)
+    .sort(
+      (a, b) =>
+        Number(a.status === 'pending') - Number(b.status === 'pending') ||
+        (a.status === 'pending'
+          ? a.position - b.position
+          : (a.event.sequence ?? 0) - (b.event.sequence ?? 0)),
+    )
+  const splitOff = new Map<string, string[]>()
+  const current = new Map<string, Sent>()
+  const asSent = new Map<string, Sent>()
+  const modifiersOf = (m: { modifier_id: string; name: string; extra_price: number }[]) =>
+    m.map((x) => ({ modifierId: x.modifier_id, name: x.name, extraPrice: x.extra_price }))
+  for (const { event: e } of ordered) {
+    if (e.unapplied) continue
+    switch (e.type) {
+      case 'ItemAdded':
+        current.set(e.data.item_id, {
+          notes: e.data.notes,
+          modifiers: modifiersOf(e.data.modifiers),
+        })
+        break
+      case 'ItemChanged': {
+        const before = current.get(e.data.item_id)
+        if (before && e.data.notes !== undefined)
+          current.set(e.data.item_id, { ...before, notes: e.data.notes })
+        break
+      }
+      case 'ItemModifiedAfterSend': {
+        const before = current.get(e.data.item_id)
+        if (!before) break
+        current.set(e.data.item_id, {
+          notes: e.data.notes !== undefined ? e.data.notes : before.notes,
+          modifiers: e.data.modifiers ? modifiersOf(e.data.modifiers) : before.modifiers,
+        })
+        break
+      }
+      case 'ItemsSent':
+        for (const id of e.data.tickets.flatMap((c) => c.item_ids)) {
+          const v = current.get(id)
+          if (v) asSent.set(id, v)
+        }
+        break
+      case 'ChangesSent':
+        for (const id of e.data.item_ids) {
+          const v = current.get(id)
+          if (v) asSent.set(id, v)
+        }
+        break
+      case 'ItemSplit': {
+        const { item_id, new_item_id } = e.data
+        splitOff.set(item_id, [...(splitOff.get(item_id) ?? []), new_item_id])
+        const v = current.get(item_id)
+        if (v) current.set(new_item_id, v)
+        const sent = asSent.get(item_id)
+        if (sent) asSent.set(new_item_id, sent)
+        break
+      }
+    }
+  }
+  return { splitOff, asSent }
 }
 
 export type Delay = 'on_time' | 'late' | 'very_late'

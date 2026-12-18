@@ -52,6 +52,8 @@ describe('what each snapshot carries', () => {
       pre_bill_header: _header,
       print_logo: _logo,
       cash_drawer_printer_id: _drawer,
+      quick_notes: _notes,
+      printer_beep_ids: _beep,
       ...config
     } = configOf({
       db: m.db,
@@ -97,6 +99,8 @@ describe('what each snapshot carries', () => {
         pre_bill_header: _h,
         print_logo: _l,
         cash_drawer_printer_id: _d,
+        quick_notes: _n,
+        printer_beep_ids: _b,
         ...rest
       } = configOf({
         db: m.db,
@@ -104,6 +108,22 @@ describe('what each snapshot carries', () => {
       })
       saveConfig(m, { pre_bill_header: 'logo', print_logo: logo })
       expect(uploaded(m)).toEqual({ ...rest, pre_bill_header: 'logo', print_logo: logo })
+    })
+  })
+
+  describe('quick notes and the buzzer in the config snapshot (closing of phase 1)', () => {
+    const uploaded = (m: ReturnType<typeof setupAccess>) =>
+      (readSnapshots(m.db, m.restaurantId).config as { config: Record<string, unknown> }).config
+
+    it('with the defaults they do not go up; changed, they go up as saved', () => {
+      const m = setupAccess()
+      expect(uploaded(m)).not.toHaveProperty('quick_notes')
+      expect(uploaded(m)).not.toHaveProperty('printer_beep_ids')
+      const id = newId()
+      m.db
+        .prepare('UPDATE restaurants SET config = ? WHERE id = ?')
+        .run(JSON.stringify({ quick_notes: ['Sin sal'], printer_beep_ids: [id] }), m.restaurantId)
+      expect(uploaded(m)).toMatchObject({ quick_notes: ['Sin sal'], printer_beep_ids: [id] })
     })
   })
 
