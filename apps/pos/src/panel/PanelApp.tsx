@@ -15,6 +15,7 @@ import { Dashboard } from './Dashboard'
 import { createLive, LiveContext, type LiveFeed, liveUrl } from './live'
 import { PanelMenu, PanelStaff, RemoteProvider } from './PanelActions'
 import { PanelAlerts } from './PanelAlerts'
+import { PanelEdit } from './PanelEdit'
 import { PanelFloor } from './PanelFloor'
 import { PanelFrame, SECTIONS } from './PanelFrame'
 import { PanelKitchen } from './PanelKitchen'
@@ -330,6 +331,8 @@ function SignedIn({
             <NoPermission />
           ),
         )
+      case '/edit':
+        return frame('Editar', <PanelEdit api={api} me={me} onBrandChanged={onRefreshMe} />)
       case '/alerts':
         return frame(
           'Alertas',

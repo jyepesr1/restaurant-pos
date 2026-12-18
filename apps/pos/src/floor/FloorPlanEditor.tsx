@@ -4,10 +4,9 @@ import { Button } from '../ui/Button'
 import { Group, Option } from '../ui/Options'
 import { useNotify } from '../ui/toasts'
 import { ApiError } from './api'
-import { floor } from './context'
-import { Editable, LockNotice, useEditLock } from './EditLock'
+import { Editable, LockNotice } from './EditLock'
+import { useEditing } from './editing'
 import type { EditableCatalog, ElementType, TableShape } from './engine'
-import { FloorFrame } from './FloorFrame'
 import { type Box, Canvas, ElementShape, placement, useScale } from './FloorPlanCanvas'
 import {
   bounds,
@@ -75,10 +74,10 @@ export function FloorPlanEditor() {
     setHistory([])
   }, [])
 
-  const lock = useEditLock()
+  const { source, lock, Frame } = useEditing()
   const load = useCallback(
     (zoneId?: string) =>
-      floor
+      source
         .catalogForEditing()
         .then((x) => {
           setC(x)
@@ -86,7 +85,7 @@ export function FloorPlanEditor() {
           openZone(x, zoneId)
         })
         .catch((e) => setError(e instanceof Error ? e.message : 'No se pudo traer el plano')),
-    [openZone],
+    [openZone, source],
   )
   useEffect(() => {
     void load()
@@ -149,7 +148,7 @@ export function FloorPlanEditor() {
     if (!b || !c) return false
     setSaving(true)
     try {
-      await floor.editCatalog(changes)
+      await source.editCatalog(changes)
       notify(b.active ? `Guardaste ${b.name.trim()}` : `Archivaste ${b.name.trim()}`)
       await load(b.active ? b.id : undefined)
       return true
@@ -165,11 +164,11 @@ export function FloorPlanEditor() {
 
   if (!c || !b)
     return (
-      <FloorFrame title="Plano" back="/">
+      <Frame title="Plano" back="/">
         <p className="p-6 text-muted" role={error ? 'alert' : undefined}>
           {error ?? 'Cargando el plano…'}
         </p>
-      </FloorFrame>
+      </Frame>
     )
 
   const zones = c.zones.filter((z) => z.active)
@@ -199,7 +198,7 @@ export function FloorPlanEditor() {
   }
 
   return (
-    <FloorFrame title="Plano" back="/" guardExit={ifPossible}>
+    <Frame title="Plano" back="/" guardExit={ifPossible}>
       <div className="mx-auto flex max-w-7xl flex-col gap-3 p-3">
         <Group label="Zona" className="flex flex-wrap gap-2">
           {zones.map((z) => (
@@ -398,7 +397,7 @@ export function FloorPlanEditor() {
           </div>
         </Editable>
       </div>
-    </FloorFrame>
+    </Frame>
   )
 }
 

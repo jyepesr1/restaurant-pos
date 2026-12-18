@@ -3,9 +3,8 @@ import { Button } from '../ui/Button'
 import { BRANDS, type Brand as BrandId } from '../ui/brand'
 import { FaroMark } from '../ui/Logo'
 import { useNotify } from '../ui/toasts'
-import { floor, useFloor } from './context'
-import { Editable, LockNotice, useEditLock } from './EditLock'
-import { FloorFrame } from './FloorFrame'
+import { Editable, LockNotice } from './EditLock'
+import { useEditing } from './editing'
 
 // The restaurant's brand (task 1.3c): how Faro looks on every device. It is optional:
 // Faro is the system's style. The admin picks it; it reaches the devices with the menu.
@@ -34,19 +33,18 @@ const SAMPLE: Record<
 }
 
 export function Brand() {
-  const { catalog } = useFloor()
+  const { source, brand: shown, lock, Frame } = useEditing()
   const notify = useNotify()
-  const current = (catalog?.restaurant.brand ?? 'faro') as BrandId
+  const current = shown as BrandId
   const [saving, setSaving] = useState<BrandId | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const lock = useEditLock()
 
   const select = async (brand: BrandId, undoable = true) => {
     const previous = current
     setSaving(brand)
     setError(null)
     try {
-      await floor.changeBrand(brand)
+      await source.changeBrand(brand)
       const text = `Ahora todos los equipos se ven con ${BRANDS.find((m) => m.brand === brand)?.name}`
       if (undoable) notify(text, () => void select(previous, false))
       else notify(text)
@@ -57,7 +55,7 @@ export function Brand() {
   }
 
   return (
-    <FloorFrame title="Marca del restaurante">
+    <Frame title="Marca del restaurante">
       <div className="mx-auto flex max-w-4xl flex-col gap-5 p-4 md:p-6">
         <p className="max-w-2xl text-muted">
           Elige cómo se ve el sistema en todos los equipos del restaurante. Los colores de estado
@@ -149,6 +147,6 @@ export function Brand() {
           </ul>
         </Editable>
       </div>
-    </FloorFrame>
+    </Frame>
   )
 }

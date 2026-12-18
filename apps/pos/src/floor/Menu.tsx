@@ -10,7 +10,6 @@ import { SidePanel } from '../ui/SidePanel'
 import { search } from '../ui/search'
 import { useNotify } from '../ui/toasts'
 import { ApiError } from './api'
-import { floor, useFloor } from './context'
 import {
   type GroupDraft,
   groupChanges,
@@ -27,9 +26,9 @@ import {
   productsWithGroup,
   readPesos,
 } from './drafts'
-import { Editable, LockNotice, useEditLock } from './EditLock'
+import { Editable, LockNotice } from './EditLock'
+import { useEditing } from './editing'
 import type { CatalogChange, EditableCatalog } from './engine'
-import { FloorFrame } from './FloorFrame'
 
 // Menu editor (task 1.1), at the register: products with their sizes (glass or bottle) and their
 // option groups (doneness, flavor, add-ons with a price), categories and stations. On
@@ -45,26 +44,25 @@ const field =
   'min-h-12 w-full rounded-xl border border-border bg-surface px-3 text-lg disabled:opacity-60 focus-visible:outline-3 focus-visible:outline-focus'
 
 export function Menu() {
-  const { session } = useFloor()
+  const { source, permissions, lock, Frame } = useEditing()
   const notify = useNotify()
   const [c, setC] = useState<EditableCatalog | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [tab, setTab] = useState<Tab>('products')
   const [product, setProduct] = useState<ProductDraft | null>(null)
   const [group, setGroup] = useState<GroupDraft | null>(null)
-  const canDoAll = session?.permissions.includes('edit_catalog') ?? false
-  const lock = useEditLock()
+  const canDoAll = permissions.includes('edit_catalog')
 
   const load = useCallback(
     () =>
-      floor
+      source
         .catalogForEditing()
         .then((x) => {
           setC(x)
           setError(null)
         })
         .catch((e) => setError(e instanceof Error ? e.message : 'No se pudo traer la carta')),
-    [],
+    [source],
   )
   useEffect(() => {
     void load()
@@ -73,7 +71,7 @@ export function Menu() {
   /** Saves to the hub; returns the error message, or `null` if it was saved. */
   const save = async (changes: CatalogChange[], done: string) => {
     try {
-      await floor.editCatalog(changes)
+      await source.editCatalog(changes)
       await load()
       notify(done)
       return null
@@ -85,7 +83,7 @@ export function Menu() {
   }
 
   return (
-    <FloorFrame title="Carta" back="/">
+    <Frame title="Carta" back="/">
       <div className="mx-auto max-w-4xl p-3">
         <Group label="Qué editar" className="mb-4 flex flex-wrap gap-2">
           <Option selected={tab === 'products'} onChoose={() => setTab('products')}>
@@ -159,7 +157,7 @@ export function Menu() {
           }}
         />
       )}
-    </FloorFrame>
+    </Frame>
   )
 }
 
@@ -518,7 +516,7 @@ function ProductPanel({
   const groups = c.groups.filter((g) => g.active || b.groups.includes(g.id))
   const noChanges = productChanges(c, b).length === 0
   const panel = usePanel(noChanges, onClose)
-  const lock = useEditLock()
+  const { lock } = useEditing()
 
   return (
     <SidePanel
@@ -801,7 +799,7 @@ function GroupPanel({
   const usage = productsWithGroup(c, g.id)
   const noChanges = groupChanges(c, g).length === 0
   const panel = usePanel(noChanges, onClose)
-  const lock = useEditLock()
+  const { lock } = useEditing()
 
   return (
     <SidePanel
@@ -1137,7 +1135,8 @@ function ProductPhoto({
   photo: string | null
   onChange: () => void
 }) {
-  const [current, setCurrent] = useState(photo ? `/photos/${photo}` : null)
+  const { source } = useEditing()
+  const [current, setCurrent] = useState(photo ? source.photoSrc(photo) : null)
   const [taken, setTaken] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const entry = useRef<HTMLInputElement>(null)
@@ -1145,7 +1144,7 @@ function ProductPhoto({
     setTaken(true)
     setError(null)
     try {
-      setCurrent(await floor.uploadPhoto(productId, image))
+      setCurrent(await source.uploadPhoto(productId, image))
       onChange()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'No se pudo guardar la foto')

@@ -24,6 +24,8 @@ export interface Section {
   needs: 'view_reports' | 'remote_access' | 'manage_users'
   /** On the phone it goes in «Más», not in the bar. */
   more?: boolean
+  /** Besides `needs`, at least one of these (what can be edited, task 1.11b). */
+  withAny?: readonly string[]
 }
 
 export const SECTIONS: readonly Section[] = [
@@ -36,10 +38,24 @@ export const SECTIONS: readonly Section[] = [
   // Task 1.11d: sold out from the panel, and closing sessions or blocking a person.
   { route: '/menu', name: 'Carta', icon: 'menu', needs: 'remote_access', more: true },
   { route: '/staff', name: 'Personal', icon: 'person', needs: 'manage_users', more: true },
+  // Task 1.11b: the menu, the floor plan, the brand and the register's rules, edited in the cloud.
+  {
+    route: '/edit',
+    name: 'Editar',
+    icon: 'pencil',
+    needs: 'remote_access',
+    more: true,
+    withAny: ['edit_catalog', 'edit_prices', 'manage_devices', 'manage_users'],
+  },
 ]
 
 /** The sections this person can open, in order. */
-export const sectionsFor = (me: Me) => SECTIONS.filter((s) => me.user.permissions.includes(s.needs))
+export const sectionsFor = (me: Me) =>
+  SECTIONS.filter(
+    (s) =>
+      me.user.permissions.includes(s.needs) &&
+      (!s.withAny || s.withAny.some((p) => me.user.permissions.includes(p))),
+  )
 
 export function PanelFrame({
   me,

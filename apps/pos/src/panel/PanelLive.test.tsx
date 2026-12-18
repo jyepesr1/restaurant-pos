@@ -468,6 +468,9 @@ describe('the sections', () => {
     expect(sectionsFor(me(['remote_access', 'manage_users'])).map((s) => s.route)).toContain(
       '/staff',
     )
+    // «Editar» (task 1.11b) only with something to edit.
+    expect(sectionsFor(me(['remote_access', 'edit_prices'])).map((s) => s.route)).toContain('/edit')
+    expect(sectionsFor(me(['edit_catalog'])).map((s) => s.route)).not.toContain('/edit')
   })
 
   it('«Más» is marked when one of its sections is open', () => {

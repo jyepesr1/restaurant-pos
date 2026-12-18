@@ -403,6 +403,36 @@ export interface PanelApi {
   command(kind: CommandKind, data: object): Promise<{ id: string; expires_at: string }>
   menu(): Promise<MenuAnswer>
   staff(): Promise<StaffAnswer>
+  /** The restaurant's data, as the cloud keeps it (task 1.11b, ADR-021). */
+  records(): Promise<RecordsAnswer>
+  /**
+   * Saves an edit; `after` is the version the screen loaded (a record saved since is a conflict:
+   * «Esto cambió, revisa antes de guardar»).
+   */
+  edit(operation: string, data: object, after?: number): Promise<EditAnswer>
+  /** Uploads a product's photo (a data URL); returns its file name. */
+  uploadPhoto(image: string): Promise<{ photo: string }>
+}
+
+/** A record of the restaurant's data (`GET /v1/panel/records`). */
+export interface PanelRecord {
+  entity: string
+  id: string
+  location_id: string | null
+  version: number
+  content: Record<string, unknown>
+}
+
+export interface RecordsAnswer {
+  version: number
+  location_id: string
+  records: PanelRecord[]
+}
+
+export interface EditAnswer {
+  result: unknown
+  version: number
+  records: PanelRecord[]
 }
 
 /**
@@ -489,6 +519,14 @@ export function panelApi({
         kind: 'action',
       }),
     menu: () => call<MenuAnswer>('GET', '/v1/panel/menu'),
+    records: () => call<RecordsAnswer>('GET', '/v1/panel/records'),
+    edit: (operation, data, after) =>
+      call<EditAnswer>('POST', '/v1/panel/edits', {
+        body: { operation, data, ...(after === undefined ? {} : { after }) },
+        kind: 'action',
+      }),
+    uploadPhoto: (image) =>
+      call<{ photo: string }>('POST', '/v1/panel/photos', { body: { image }, kind: 'action' }),
     staff: () => call<StaffAnswer>('GET', '/v1/panel/staff'),
     reports: (p) =>
       call<PeriodReport>(
