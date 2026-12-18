@@ -2,17 +2,20 @@ import type { ApplicableEvent } from '../events/order'
 import { type RoundingMode, roundDiv, toInteger } from '../money/arithmetic'
 import type { OrderState } from '../order/state'
 import {
+  addTaxes,
   type ItemizedTax,
   itemTotals,
   orderTotals,
   pricePerUnit,
-  taxesOfOrders,
+  roundTaxes,
+  type TaxGroup,
 } from '../order/totals'
 import {
   type ChargedByMethod,
-  chargedBy,
+  chargedByEach,
   type UnappliedMovement,
   unappliedMoney,
+  withoutZero,
 } from '../register/shift'
 
 // The basic reports (task 1.9), with the formulas in docs/KPIS.md. The hub gathers the period's
@@ -29,7 +32,12 @@ export interface ReportInput {
    * the difference on that day: what was already reported for a day does not change
    * (DINERO.md#día-operativo-e-informes).
    */
-  closings?: readonly { before: OrderState | null; after: OrderState }[]
+  closings?: readonly {
+    before: OrderState | null
+    after: OrderState
+    /** The `OrderClosed`'s sequence: the order of the period when summing days (task 1.11c-3). */
+    sequence?: number
+  }[]
   /** Test shortcut: orders closed for the first time in the period (closes with no `before`). */
   closedIds?: readonly OrderState[]
   /** The orders named by the period's events (for voids and cancellations). */
@@ -147,45 +155,115 @@ const timeOf = (e: ApplicableEvent) => e.received_at ?? e.hub_estimated_time
 const inPeriod = (day: string | undefined, from: string, until: string) =>
   day !== undefined && day >= from && day <= until
 
+// ── The summable parts (task 1.11c-3, docs/KPIS.md#sumar-períodos) ───────
+
+/**
+ * Where an entry first appeared, compared position by position: the close's sequence (or the
+ * event's) and the place inside it. Summing days keeps the order the whole period would give.
+ */
+export type Rank = readonly number[]
+
+/** Lexicographic: the first different position decides. */
+export function compareRanks(a: Rank, b: Rank): number {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const d = (a[i] ?? 0) - (b[i] ?? 0)
+    if (d !== 0) return d
+  }
+  return 0
+}
+
+type Ranked<T> = T & { rank: Rank }
+
+/**
+ * A report before its last step: only what can be summed (totals, each tax group's hundredths,
+ * the counts and the lists), each entry with where it first appeared. The report of a period is
+ * the sum of its business days' summaries (`sumSummaries`, then `summaryReport`) and gives exactly
+ * what `report` gives over the whole period: the cloud keeps one per day (task 1.11c-3). What is
+ * not summed (averages, the tax in pesos, the order of the lists) is computed at the end.
+ */
+export interface ReportSummary {
+  /** The configuration it was computed with: summaries with another one are not summed. */
+  config: ReportInput['config']
+  sales: {
+    gross: number
+    voided: number
+    discounts: number
+    net: number
+    roundingAdjustments: number
+    tips: number
+    checks: number
+    guests: number
+  }
+  /** Each tax group with its exact hundredths: rounded to pesos only at the end. */
+  taxes: Ranked<TaxGroup>[]
+  /** Every method, also those at 0 (`first`: its first event's sequence). */
+  byMethod: Ranked<ChargedByMethod>[]
+  /** Every waiter with a line, also at 0; `checks` counts first closes (never in two days). */
+  byWaiter: Ranked<{ userId: string; net: number; checks: number }>[]
+  /** Every product or variant with something, also at 0 after a reopening. */
+  byProduct: Ranked<ProductSales>[]
+  voids: Ranked<VoidEntry>[]
+  cancellations: Ranked<Cancellation>[]
+  discounts: Ranked<ReportDiscount>[]
+  /** Paid out from the register to the team (`tip_payout`). */
+  paidOut: number
+  unapplied: Ranked<UnappliedMovement>[]
+}
+
+/** The report of a period (docs/KPIS.md): `summarize` and then `summaryReport`. */
 export function report(entry: ReportInput): Report {
+  return summaryReport(summarize(entry), entry.from, entry.until)
+}
+
+/** The summable parts of the report (`ReportSummary`). */
+export function summarize(entry: ReportInput): ReportSummary {
   const { config, from, until } = entry
   const mode = config.rounding_mode
   const closings = [
     ...(entry.closings ?? []),
-    ...(entry.closedIds ?? []).map((after) => ({ before: null, after })),
+    ...(entry.closedIds ?? []).map((after) => ({ before: null, after, sequence: undefined })),
   ]
 
   // Sales: what each close of the period added (the order at close minus its previous close).
-  let gross = 0
-  let voided = 0
-  let discounts = 0
-  let net = 0
-  let roundingAdjustments = 0
-  let tips = 0
-  let checks = 0
-  let guests = 0
-  const waiters = new Map<string, { net: number; orders: Set<string> }>()
-  const products = new Map<string, ProductSales>()
-  const discountList: ReportDiscount[] = []
-  const add = (p: OrderState, sign: 1 | -1, firstClose: boolean) => {
+  const sales = {
+    gross: 0,
+    voided: 0,
+    discounts: 0,
+    net: 0,
+    roundingAdjustments: 0,
+    tips: 0,
+    checks: 0,
+    guests: 0,
+  }
+  const waiters = new Map<string, Ranked<{ userId: string; net: number; checks: number }>>()
+  const products = new Map<string, Ranked<ProductSales>>()
+  const taxGroups = new Map<string, Ranked<TaxGroup>>()
+  const discountList: Ranked<ReportDiscount>[] = []
+  const add = (p: OrderState, sign: 1 | -1, firstClose: boolean, at: number) => {
     const t = orderTotals(p)
-    gross += sign * t.gross
-    voided += sign * t.voided
-    discounts += sign * t.discount
-    net += sign * t.net
-    roundingAdjustments += sign * t.roundingAdjustments
-    tips += sign * t.tips
+    sales.gross += sign * t.gross
+    sales.voided += sign * t.voided
+    sales.discounts += sign * t.discount
+    sales.net += sign * t.net
+    sales.roundingAdjustments += sign * t.roundingAdjustments
+    sales.tips += sign * t.tips
     // A check and its guests are counted once: at the first close.
     if (firstClose) {
-      guests += p.guests
-      if (t.net > 0) checks += 1
+      sales.guests += p.guests
+      if (t.net > 0) sales.checks += 1
     }
+    const phase = sign === 1 ? 0 : 1
+    let line = 0
     for (const item of Object.values(p.items)) {
+      const rank = [at, phase, line++]
       const ti = itemTotals(p, item)
       const waiter = config.sales_by_waiter === 'added_by' ? item.addedBy : p.assignedWaiterId
-      const m = waiters.get(waiter) ?? { net: 0, orders: new Set<string>() }
+      const m = waiters.get(waiter) ?? { userId: waiter, net: 0, checks: 0, rank }
       m.net += sign * ti.net
-      if (firstClose && ti.net > 0) m.orders.add(p.id)
+      if (firstClose && ti.net > 0 && !counted.has(`${waiter}|${p.id}`)) {
+        counted.add(`${waiter}|${p.id}`)
+        m.checks += 1
+      }
       waiters.set(waiter, m)
       const units = Math.max(0, item.quantity - item.voidedQuantity)
       if (units === 0 && ti.net === 0) continue
@@ -196,18 +274,23 @@ export function report(entry: ReportInput): Report {
         name: item.name,
         units: 0,
         net: 0,
+        rank,
       }
       v.units += sign * units
       v.net += sign * ti.net
       products.set(key, v)
     }
   }
+  /** Which waiter already counted which order (`checks`: orders with a line of theirs). */
+  const counted = new Set<string>()
   const amountOf = (d: OrderState['discounts'][string]) =>
     Object.values(d.amounts).reduce((a, b) => a + b, 0)
-  for (const { before, after } of closings) {
-    add(after, 1, before === null)
-    if (before) add(before, -1, false)
+  for (const [position, { before, after, sequence }] of closings.entries()) {
+    const at = sequence ?? position
+    add(after, 1, before === null, at)
+    if (before) add(before, -1, false, at)
     // The discounts new since the previous close; one removed on reopening subtracts.
+    let n = 0
     for (const d of Object.values(after.discounts))
       if (!before?.discounts[d.id])
         discountList.push({
@@ -217,6 +300,7 @@ export function report(entry: ReportInput): Report {
           value: d.value,
           amount: amountOf(d),
           reason: d.reason,
+          rank: [at, n++],
         })
     for (const d of Object.values(before?.discounts ?? {}))
       if (!after.discounts[d.id])
@@ -225,23 +309,40 @@ export function report(entry: ReportInput): Report {
           orderNumber: after.dayNumber,
           rule: d.rule,
           value: d.value,
-          amount: -amountOf(d),
+          amount: plain(-amountOf(d)),
           reason: d.reason,
+          rank: [at, n++],
         })
   }
+  // The taxes: every close first, then what is subtracted (as `taxesOfOrders`).
+  for (const [position, c] of closings.entries())
+    addTaxes(taxGroups, c.after, 1, mode, (g, line) => ({
+      ...g,
+      rank: [0, c.sequence ?? position, line],
+    }))
+  for (const [position, c] of closings.entries())
+    if (c.before)
+      addTaxes(taxGroups, c.before, -1, mode, (g, line) => ({
+        ...g,
+        rank: [1, c.sequence ?? position, line],
+      }))
 
   // What was recorded in the period: payments by method, voids, cancellations and the pool.
   const fromPeriod = (e: ApplicableEvent) => inPeriod(e.business_day, from, until)
-  const byMethod = chargedBy(entry.events, fromPeriod)
+  const sequenceOf = new Map<string, number>()
+  for (const [position, e] of entry.events.entries()) sequenceOf.set(e.id, e.sequence ?? position)
+  // The order as it is (`related`) over its state at a close of the period: a canceled order is
+  // worth what it had when canceled, whichever days the period covers (task 1.11c-3).
   const ordersById = new Map(
-    [...entry.related, ...closings.map((c) => c.after)].map((p) => [p.id, p] as const),
+    [...closings.map((c) => c.after), ...entry.related].map((p) => [p.id, p] as const),
   )
-  const voids: VoidEntry[] = []
-  const cancellations: Cancellation[] = []
+  const voids: Ranked<VoidEntry>[] = []
+  const cancellations: Ranked<Cancellation>[] = []
   let paidOut = 0
   for (const e of entry.events) {
     // What the hub did not apply changed nothing: a void or cancellation of it would count twice.
     if (!fromPeriod(e) || e.unapplied) continue
+    const rank = [sequenceOf.get(e.id) ?? 0]
     if (e.type === 'ItemVoided') {
       const order = entry.onVoid?.get(e.id) ?? ordersById.get(e.aggregate_id)
       const item = order?.items[e.data.item_id]
@@ -257,6 +358,7 @@ export function report(entry: ReportInput): Report {
         userId: e.user_id,
         authorizedById: e.authorized_by_id ?? null,
         time: timeOf(e),
+        rank,
       })
     } else if (e.type === 'OrderCanceled') {
       const order = ordersById.get(e.aggregate_id)
@@ -269,54 +371,198 @@ export function report(entry: ReportInput): Report {
         userId: e.user_id,
         authorizedById: e.authorized_by_id ?? null,
         time: timeOf(e),
+        rank,
       })
     } else if (e.type === 'CashMovementRecorded' && e.data.type === 'tip_payout') {
       paidOut += e.data.amount
     }
   }
-  const recordedTips = byMethod.reduce((a, m) => a + m.tip, 0)
 
+  return {
+    config: { sales_by_waiter: config.sales_by_waiter, rounding_mode: config.rounding_mode },
+    sales,
+    taxes: [...taxGroups.values()],
+    byMethod: chargedByEach(entry.events, fromPeriod).map(({ first, ...m }) => ({
+      ...m,
+      rank: [first],
+    })),
+    byWaiter: [...waiters.values()],
+    byProduct: [...products.values()],
+    voids,
+    cancellations,
+    discounts: discountList,
+    paidOut,
+    unapplied: unappliedMoney(entry.events, fromPeriod).map((u) => ({
+      ...u,
+      rank: [sequenceOf.get(u.eventId) ?? 0],
+    })),
+  }
+}
+
+/** Ordered by where each entry first appeared (a sort that keeps the ties). */
+const byRank = <T extends { rank: Rank }>(list: T[]) =>
+  list.sort((a, b) => compareRanks(a.rank, b.rank))
+
+/**
+ * Sums summaries (a period's business days, in any order): totals and hundredths add up, the
+ * keyed entries join by their key (keeping where they first appeared) and the lists are put in
+ * the order of the whole period. They must have the same configuration.
+ */
+export function sumSummaries(
+  summaries: readonly ReportSummary[],
+  config?: ReportSummary['config'],
+) {
+  const first = summaries[0]
+  const wanted = config ?? first?.config
+  if (!wanted) throw new Error('Para sumar reportes hace falta la configuración')
+  for (const s of summaries)
+    if (
+      s.config.sales_by_waiter !== wanted.sales_by_waiter ||
+      s.config.rounding_mode !== wanted.rounding_mode
+    )
+      throw new Error('No se suman reportes calculados con otra configuración')
+  const keyed = <T extends { rank: Rank }>(
+    pick: (s: ReportSummary) => readonly T[],
+    keyOf: (x: T) => string,
+    join: (a: T, b: T) => void,
+  ): T[] => {
+    const out = new Map<string, T>()
+    for (const s of summaries)
+      for (const x of pick(s)) {
+        const key = keyOf(x)
+        const had = out.get(key)
+        if (!had) {
+          out.set(key, { ...x })
+          continue
+        }
+        join(had, x)
+        // The name (and the rest) of where it first appeared, as over the whole period.
+        if (compareRanks(x.rank, had.rank) < 0) out.set(key, { ...had, ...pickFirst(x, had) })
+      }
+    return byRank([...out.values()])
+  }
+  const list = <T extends { rank: Rank }>(pick: (s: ReportSummary) => readonly T[]) =>
+    byRank(summaries.flatMap((s) => pick(s)))
+  const sales = {
+    gross: 0,
+    voided: 0,
+    discounts: 0,
+    net: 0,
+    roundingAdjustments: 0,
+    tips: 0,
+    checks: 0,
+    guests: 0,
+  }
+  for (const s of summaries)
+    for (const k of Object.keys(sales) as (keyof typeof sales)[]) sales[k] += s.sales[k]
+  return {
+    config: { ...wanted },
+    sales,
+    taxes: keyed(
+      (s) => s.taxes,
+      (g) => `${g.type}:${g.rate}`,
+      (a, b) => {
+        a.net += b.net
+        a.hundredths += b.hundredths
+      },
+    ),
+    byMethod: keyed(
+      (s) => s.byMethod,
+      (m) => `${m.method}:${m.customMethodId ?? ''}`,
+      (a, b) => {
+        a.sale += b.sale
+        a.tip += b.tip
+        a.payments += b.payments
+      },
+    ),
+    byWaiter: keyed(
+      (s) => s.byWaiter,
+      (w) => w.userId,
+      (a, b) => {
+        a.net += b.net
+        a.checks += b.checks
+      },
+    ),
+    byProduct: keyed(
+      (s) => s.byProduct,
+      (p) => `${p.productId}:${p.variantId ?? ''}`,
+      (a, b) => {
+        a.units += b.units
+        a.net += b.net
+      },
+    ),
+    voids: list((s) => s.voids),
+    cancellations: list((s) => s.cancellations),
+    discounts: list((s) => s.discounts),
+    paidOut: summaries.reduce((a, s) => a + s.paidOut, 0),
+    unapplied: list((s) => s.unapplied),
+  } satisfies ReportSummary
+}
+
+/**
+ * The fields that say where an entry first appeared (its rank, and a product's name): the sums
+ * stay those of the entry that already joined them.
+ */
+function pickFirst<T extends { rank: Rank }>(x: T, had: T): Partial<T> {
+  const out: Partial<T> = { rank: x.rank } as Partial<T>
+  if ('name' in x && 'name' in had) (out as { name?: unknown }).name = x.name
+  return out
+}
+
+/** −0 as 0: it does not survive JSON (the cloud keeps the summaries as JSON). */
+const plain = (n: number) => n + 0
+
+/** The report from its summable parts: averages, taxes in pesos and the lists in order. */
+export function summaryReport(summary: ReportSummary, from: string, until: string): Report {
+  const mode = summary.config.rounding_mode
+  const s = summary.sales
+  const strip = <T extends { rank: Rank }>({ rank: _, ...rest }: T) => rest
+  const byMethod = withoutZero(summary.byMethod.map(strip)).map((m) => ({
+    ...m,
+    sale: plain(m.sale),
+    tip: plain(m.tip),
+    payments: plain(m.payments),
+  }))
+  const recordedTips = byMethod.reduce((a, m) => a + m.tip, 0)
   return {
     from,
     until,
     sales: {
-      gross,
-      voided,
-      discounts,
-      net,
-      roundingAdjustments,
-      taxes: taxesOfOrders(
-        closings.map((c) => c.after),
-        mode,
-        closings.flatMap((c) => (c.before ? [c.before] : [])),
-      ),
-      tips,
-      checks,
-      guests,
-      averageTicket: average(net, checks, mode),
-      spendPerGuest: average(net, guests, mode),
+      gross: plain(s.gross),
+      voided: plain(s.voided),
+      discounts: plain(s.discounts),
+      net: plain(s.net),
+      roundingAdjustments: plain(s.roundingAdjustments),
+      taxes: roundTaxes(summary.taxes, mode),
+      tips: plain(s.tips),
+      checks: s.checks,
+      guests: s.guests,
+      averageTicket: plain(average(s.net, s.checks, mode)),
+      spendPerGuest: plain(average(s.net, s.guests, mode)),
     },
     byMethod,
-    byWaiter: [...waiters]
-      .filter(([, m]) => m.net !== 0 || m.orders.size > 0)
-      .map(([userId, m]) => ({
-        userId,
-        net: m.net,
-        checks: m.orders.size,
-        averageTicket: average(m.net, m.orders.size, mode),
+    byWaiter: summary.byWaiter
+      .filter((m) => m.net !== 0 || m.checks > 0)
+      .map((m) => ({
+        userId: m.userId,
+        net: plain(m.net),
+        checks: m.checks,
+        averageTicket: plain(average(m.net, m.checks, mode)),
       }))
       .sort((a, b) => b.net - a.net),
-    byProduct: [...products.values()]
+    byProduct: summary.byProduct
+      .map(strip)
       .filter((p) => p.units !== 0 || p.net !== 0)
+      .map((p) => ({ ...p, units: plain(p.units), net: plain(p.net) }))
       .sort((a, b) => b.net - a.net || b.units - a.units),
-    voids,
-    cancellations,
-    discounts: discountList,
+    voids: summary.voids.map(strip),
+    cancellations: summary.cancellations.map(strip),
+    discounts: summary.discounts.map(strip),
     tipPool: {
-      tips: recordedTips,
-      paidOut,
-      balance: recordedTips - paidOut,
+      tips: plain(recordedTips),
+      paidOut: summary.paidOut,
+      balance: plain(recordedTips - summary.paidOut),
     },
-    unapplied: unappliedMoney(entry.events, fromPeriod),
+    unapplied: summary.unapplied.map(strip),
   }
 }

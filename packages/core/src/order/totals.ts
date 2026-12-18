@@ -143,27 +143,62 @@ export function taxesOfOrders(
   mode?: RoundingMode,
   subtract: readonly OrderState[] = [],
 ): ItemizedTax[] {
-  const groups = new Map<string, { type: TaxType; rate: number; net: number; hundredths: number }>()
-  const add = (status: OrderState, sign: 1 | -1) => {
-    for (const item of Object.values(status.items)) {
-      const { net } = itemTotals(status, item)
-      if (net <= 0) continue
-      const rate = item.taxType === 'exempt' ? 0 : item.rate
-      const key = `${item.taxType}:${rate}`
-      const g = groups.get(key) ?? { type: item.taxType, rate, net: 0, hundredths: 0 }
-      g.net += sign * net
-      g.hundredths += sign * breakDown(net, rate, mode).taxHundredths
-      groups.set(key, g)
-    }
+  const groups = new Map<string, TaxGroup>()
+  for (const status of statuses) addTaxes(groups, status, 1, mode)
+  for (const status of subtract) addTaxes(groups, status, -1, mode)
+  return roundTaxes(groups.values(), mode)
+}
+
+/**
+ * A tax group before rounding: the exact net and hundredths of its lines. It can be summed across
+ * reports (the cloud adds up business days, task 1.11c-3) and is rounded only at the end
+ * (`roundTaxes`).
+ */
+export interface TaxGroup {
+  type: TaxType
+  rate: number
+  net: number
+  hundredths: number
+}
+
+/**
+ * Adds each line of the order with net > 0 to its group (by type and rate), with `sign`. A new
+ * group is made with `create`, which gets the group and the line's position in the order (the
+ * reports note where it first appeared, to keep the order when summing days).
+ */
+export function addTaxes<G extends TaxGroup>(
+  groups: Map<string, G>,
+  status: OrderState,
+  sign: 1 | -1,
+  mode?: RoundingMode,
+  create: (group: TaxGroup, line: number) => G = (group) => group as G,
+) {
+  let line = 0
+  for (const item of Object.values(status.items)) {
+    const position = line++
+    const { net } = itemTotals(status, item)
+    if (net <= 0) continue
+    const rate = item.taxType === 'exempt' ? 0 : item.rate
+    const key = `${item.taxType}:${rate}`
+    const g =
+      groups.get(key) ?? create({ type: item.taxType, rate, net: 0, hundredths: 0 }, position)
+    g.net += sign * net
+    g.hundredths += sign * breakDown(net, rate, mode).taxHundredths
+    groups.set(key, g)
   }
-  for (const status of statuses) add(status, 1)
-  for (const status of subtract) add(status, -1)
-  return [...groups.values()]
+}
+
+/**
+ * The groups rounded to pesos, once each: in their order, the larger net first (a tie keeps their
+ * order); a group left at 0 is not listed. A negative group is rounded by its absolute value.
+ */
+export function roundTaxes(groups: Iterable<TaxGroup>, mode?: RoundingMode): ItemizedTax[] {
+  return [...groups]
     .filter((g) => g.net !== 0 || g.hundredths !== 0)
     .sort((a, b) => b.net - a.net)
     .map((g) => {
       const abs = toInteger(roundDiv(BigInt(Math.abs(g.hundredths)), 100n, mode))
       const tax = g.hundredths < 0 ? -abs : abs
-      return { type: g.type, rate: g.rate, base: g.net - tax, tax }
+      return { type: g.type, rate: g.rate, base: g.net - tax + 0, tax: tax + 0 }
     })
 }

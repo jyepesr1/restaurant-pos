@@ -2,9 +2,12 @@ import {
   type OrderEvent,
   type OrderState,
   type ReportInput,
+  type ReportSummary,
   rebuild,
   type ShiftReconciliation,
   shiftReconciliation,
+  summarize,
+  sumSummaries,
 } from '@pos/core'
 import type { HubStore } from './store'
 
@@ -32,6 +35,8 @@ export interface ShiftClose {
   openedBy: string
   closedBy: string
   eventId: string
+  /** The `ShiftClosed`'s sequence: the order of the closes when summing days (task 1.11c-3). */
+  sequence: number
 }
 
 /** A table close in the period: the order at closing and at its previous close. */
@@ -101,6 +106,7 @@ export function shiftClose(store: HubStore, shiftId: string): ShiftClose | null 
     openedBy: opening.user_id,
     closedBy: closeout.user_id,
     eventId: closeout.id,
+    sequence: closeout.sequence,
   }
 }
 
@@ -136,6 +142,7 @@ export function reportData(store: HubStore, from: string, until: string): Report
     closings.push({
       before: previous ? stateUntil(c.aggregate_id, previous.sequence) : null,
       after,
+      sequence: c.sequence,
     })
   }
   const events = withOriginalPayments(store, store.periodEvents(PERIOD_EVENT_TYPES, from, until))
@@ -163,5 +170,52 @@ export function reportData(store: HubStore, from: string, until: string): Report
       .periodEvents(['ShiftClosed'], from, until)
       .map((e) => shiftClose(store, e.aggregate_id))
       .filter((c): c is ShiftClose => c !== null),
+  }
+}
+
+/** A register close as the reports list it (`ReportClose` in apps/pos): hub, cloud and panel. */
+export const closingJson = (c: ShiftClose) => ({
+  shiftId: c.reconciliation.shiftId,
+  businessDay: c.businessDay,
+  openedAt: c.reconciliation.openedAt,
+  openedBy: c.openedBy,
+  closedBy: c.closedBy,
+  base: c.reconciliation.base,
+  byMethod: c.reconciliation.byMethod,
+  closed: c.reconciliation.closed,
+})
+
+export type ClosingJson = ReturnType<typeof closingJson>
+
+/**
+ * The reports of a period before their last step (task 1.11c-3, docs/KPIS.md#sumar-períodos): the
+ * report's summable parts and the register closes, each with its `ShiftClosed`'s sequence. The
+ * cloud keeps one per business day and sums them for any period: the same as `reportData` and
+ * `report` over the whole period.
+ */
+export interface PeriodSummary {
+  report: ReportSummary
+  closings: { rank: number; closing: ClosingJson }[]
+}
+
+/** The summary of what `reportData` gathered. */
+export function periodSummary(data: ReportData, config: ReportInput['config']): PeriodSummary {
+  return {
+    report: summarize({ ...data, config }),
+    closings: data.registerClosings.map((c) => ({ rank: c.sequence, closing: closingJson(c) })),
+  }
+}
+
+/** Sums periods (business days, in any order) computed with the same configuration. */
+export function sumPeriodSummaries(
+  summaries: readonly PeriodSummary[],
+  config: ReportInput['config'],
+): PeriodSummary {
+  return {
+    report: sumSummaries(
+      summaries.map((s) => s.report),
+      config,
+    ),
+    closings: summaries.flatMap((s) => s.closings).sort((a, b) => a.rank - b.rank),
   }
 }

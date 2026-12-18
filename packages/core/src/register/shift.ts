@@ -189,9 +189,26 @@ export function chargedBy(
   events: readonly ApplicableEvent[],
   check: (e: CheckoutEvent) => boolean,
 ): ChargedByMethod[] {
+  return withoutZero(chargedByEach(events, check).map(({ first: _, ...m }) => m))
+}
+
+/** The methods that moved something; one that ended at 0 is not listed. */
+export const withoutZero = (methods: ChargedByMethod[]) =>
+  methods.filter((m) => m.payments !== 0 || m.sale !== 0 || m.tip !== 0)
+
+/**
+ * `chargedBy` without leaving out the methods at 0, each with the sequence of its first event
+ * (`first`): the reports sum business days with it and keep the order of the whole period (task
+ * 1.11c-3).
+ */
+export function chargedByEach(
+  events: readonly ApplicableEvent[],
+  check: (e: CheckoutEvent) => boolean,
+): (ChargedByMethod & { first: number })[] {
   const payments = paymentsById(events)
-  const byMethod = new Map<string, ChargedByMethod>()
+  const byMethod = new Map<string, ChargedByMethod & { first: number }>()
   const add = (
+    e: ApplicableEvent,
     p: Pick<ShiftPayment, 'method' | 'customMethodId'>,
     sale: number,
     tip: number,
@@ -204,6 +221,7 @@ export function chargedBy(
       sale: 0,
       tip: 0,
       payments: 0,
+      first: e.sequence ?? 0,
     }
     m.sale += sale
     m.tip += tip
@@ -220,6 +238,7 @@ export function chargedBy(
     if (e.type === 'PaymentRecorded') {
       const d = e.data
       add(
+        e,
         { method: d.method, customMethodId: d.custom_method_id ?? null },
         d.amount + d.rounding_adjustment,
         d.tip,
@@ -227,10 +246,11 @@ export function chargedBy(
       )
     } else if (e.type === 'PaymentVoided') {
       const payment = payments.get(e.data.payment_id)
-      if (payment) add(payment, -(payment.amount + payment.adjustment), -payment.tip, -1)
+      if (payment) add(e, payment, -(payment.amount + payment.adjustment), -payment.tip, -1)
     } else {
       const payment = payments.get(e.data.payment_id)
       add(
+        e,
         { method: e.data.method, customMethodId: payment?.customMethodId ?? null },
         -e.data.sale_amount,
         -e.data.tip_amount,
@@ -238,7 +258,7 @@ export function chargedBy(
       )
     }
   }
-  return [...byMethod.values()].filter((m) => m.payments !== 0 || m.sale !== 0 || m.tip !== 0)
+  return [...byMethod.values()]
 }
 
 /** −n without a −0 (it would not survive JSON and breaks equality between nodes). */
