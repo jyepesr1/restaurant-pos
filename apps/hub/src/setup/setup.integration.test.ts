@@ -279,7 +279,7 @@ describe('installing a register PC with the Faro account', () => {
     const device = floor.connect(() => {})
     device.receive({
       type: 'hello',
-      token: paired.token,
+      token: paired.device.token,
       hub_instance: null,
       until: 0,
       version_app: 'test',
