@@ -6,7 +6,7 @@ import type { IconName } from '../ui/icons'
 const BY_NAME: [RegExp, IconName][] = [
   [/dolc|postre|dessert|helad|torta|gelat/i, 'dessert'],
   [/vin[oi]\b|vinos|wine/i, 'wine'],
-  [/caf[eéè]|coffee|tinto|espresso/i, 'coffee'],
+  [/caf+[eéè]|coffee|tinto|espresso/i, 'coffee'],
   [/hamburg|burger/i, 'burger'],
   [/pizz|forno/i, 'pizza'],
   [/soda|bibit|gaseos|refresc|analcol|jugo|agua|limonad/i, 'bottle'],

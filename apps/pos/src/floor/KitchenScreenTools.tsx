@@ -33,9 +33,13 @@ export function SoldOutPanel({
   const [query, setQuery] = useState('')
   if (!catalog) return null
   const soldOutIds = view?.soldOutIds ?? new Set<string>()
-  const categories = catalog.categories.filter(
-    (c) => c.stationId !== null && stations.includes(c.stationId) && c.products.length > 0,
-  )
+  // The same station a ticket goes to (`ticketsByStation`): a category without one goes to the
+  // first station, and that screen marks its products sold out too (review, closing of phase 1).
+  const fallback = catalog.stations[0]?.id ?? null
+  const categories = catalog.categories.filter((c) => {
+    const station = c.stationId ?? fallback
+    return station !== null && stations.includes(station) && c.products.length > 0
+  })
   const all = categories.flatMap((c) => c.products)
   const found = query.trim() ? new Set(search(all, query, (p) => p.name).map((p) => p.id)) : null
 
@@ -199,7 +203,7 @@ export function ScreenSettingsPanel({ onClose }: { onClose: () => void }) {
               <div className="flex flex-wrap gap-2">
                 <Button
                   type="submit"
-                  variant="main"
+                  variant="danger"
                   icon="exit"
                   disabled={busy || !email.trim() || !password}
                 >

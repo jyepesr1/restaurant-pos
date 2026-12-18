@@ -84,6 +84,9 @@ export function Check() {
     ]),
   )
   const withKeyboard = useWithKeyboard()
+  // Every render starts without them: a screen that returns early (the order closed or moved
+  // meanwhile) must not keep the previous bill's actions (money audit, closing of phase 1).
+  keys.current = {}
 
   if (closed)
     return (
@@ -283,7 +286,9 @@ export function Check() {
     })
 
   const canPrint = !taken && balance > 0
-  const chargesAll = mode === 'single' && canCharge && balance > 0 && !noCheckout && !taken
+  // Only where «Cobrar» shows: never on a split bill (each check is charged on its own).
+  const chargesAll =
+    mode === 'single' && !order.checks && canCharge && balance > 0 && !noCheckout && !taken
   keys.current = {
     preBill: canPrint ? () => print(null, balance, shownTip) : undefined,
     charge: chargesAll

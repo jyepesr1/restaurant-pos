@@ -171,9 +171,16 @@ export function FloorPlanEditor() {
     }
     setRecoverable(null)
   }
+  // With Deshacer (UX review): the discarded draft comes back while the notice is there.
   const dropDraft = () => {
+    const dropped = recoverable
     writeDraft(null)
     setRecoverable(null)
+    if (dropped)
+      notify('Descartaste el borrador', () => {
+        writeDraft(dropped)
+        setRecoverable(dropped)
+      })
   }
 
   // Reloading or closing the tab with changes: the browser asks.

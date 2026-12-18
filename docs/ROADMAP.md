@@ -141,6 +141,30 @@ Cierra los pendientes de salón, pedido, cocina y pantallas que quedaban en las 
 - **Logos SVG** en la precuenta: se limpian antes de convertirlos (sin scripts, sin enlaces fuera del archivo).
 - **Modo oscuro**: sigue el equipo y se puede fijar a mano («Modo de pantalla» en el menú y en la pantalla de cocina). Los colores oscuros de Faro y de La Spritzzería pasan la prueba de contraste AA; el papel no cambia.
 
+**Revisado** por Codex, `revisor-ux`, `qa-pruebas` y `auditor-dinero`. Se corrigió:
+- con la cuenta dividida, F9 abría el cobro de toda la cuenta; y un atajo podía quedar con la cuenta anterior si el pedido se cerraba mientras tanto;
+- mover productos: ahora revisa que lo que queda no sea menos que un abono, que la mesa de destino no sea de otro mesero con «Mesas por mesero», y solo dice «Pasaste…» cuando la caja lo aceptó; un pedido vaciado ya no se queda con su mesa;
+- una línea separada antes de enviarla salía también en la comanda de la línea original (pantalla y reimpresión); un plato pasado a otra mesa mostraba en la pantalla de cocina la nota vieja;
+- una reserva se quitaba con un cambio de mesa que la caja guardó sin aplicar;
+- con la mesa bloqueada, la caja perdía el aviso de precio distinto del mismo evento;
+- «Dejar de ser pantalla» con una contraseña temporal; los demás equipos no se enteraban de que la pantalla ya no estaba;
+- «Deshacer» en la carta deshacía también lo que otra caja cambió mientras tanto: ahora no deshace y lo dice;
+- una nota rápida que no cabe se rechaza con aviso (antes cortaba la nota);
+- «Agotados» de la pantalla no mostraba los productos de categorías sin estación (van a la primera);
+- el modo oscuro del encabezado y el de los ajustes no se enteraban el uno del otro;
+- el SVG dejaba pasar un `url(` escrito con escapes; «Caffè» no tenía el ícono de café;
+- el anillo de demora usaba el reloj del equipo y no el del hub; el aviso de juntar recorría todos los eventos por cada unión;
+- interfaz: «Sucia» va en gris (el rojo es demora) y marcar sucia o reservar tiene «Deshacer»; descartar el borrador del plano también; la leyenda incluye «Pidió la cuenta»; los nombres de la barra lateral de la tablet y la franja entre zonas a 14 px y con contraste en oscuro; «Agotados» con su ícono; el modo de pantalla con su nombre en la caja y la tablet; «Dejar de ser pantalla» en rojo;
+- al pasar productos, una precuenta impresa de la mesa de origen queda vieja.
+
+**Queda pendiente:**
+- Una reserva hecha días antes, sin pedidos en esa mesa desde entonces, no baja a un PC de caja reinstalado desde la nube (la nube baja solo los eventos recientes): hace falta que la nube baje también el estado de las mesas, y publicar el Worker.
+- Juntar pide confirmar («No se puede deshacer») y son 4 toques; mover productos son 5 con un solo producto y no tiene «Deshacer». Se dejó así porque mueven dinero entre cuentas; queda para revisarlo con el dueño.
+- Cerrar el panel de un producto nuevo con su nota escrita la descarta sin preguntar (ya pasaba antes).
+- En el celular, «Impresoras listas» no se ve (no cabe junto a la conexión); solo se ve cuando una falla.
+- Al pasar todo a otra mesa, el pedido de origen queda vacío con sus personas y el de destino abre con 0 personas: el gasto por persona del día sale un poco alto. (validar) con el dueño si las personas se pasan también.
+- El botón «Cambiar» de la propina en la cuenta mide 40 px; es de la parte de cobro, que trabaja otra tarea.
+
 **Migraciones:** ninguna. Lo nuevo de la configuración (`quick_notes`, `printer_beep_ids`) va en el objeto de configuración del restaurante y solo sube a la nube cuando no es el de fábrica.
 
 **Al publicar:** la nube guarda los eventos nuevos (`ItemSplit` y los de mesa) aunque su Worker sea anterior, pero el panel en vivo solo los entiende con el Worker nuevo: publicar el Worker con esta versión. Actualizar todos los celulares a la vez: una app vieja no conoce `ItemSplit`.
@@ -158,7 +182,7 @@ Cierra los pendientes de salón, pedido, cocina y pantallas que quedaban en las 
 Prepara la caja y un celular como en [Antes de probar cualquier tarea](#antes-de-probar-cualquier-tarea), con la carta de ejemplo (`pnpm seed`) y la impresora de prueba (`pnpm --filter @pos/hub test-printer`).
 
 *Salón*
-1. En el celular, entra con el PIN de un mesero y toca una mesa libre. Abajo debes ver **Marcar sucia** y **Reservar**. Toca **Marcar sucia**: vuelve al salón y la mesa dice «Sucia» con su ícono. Ábrela y toca **Ya está limpia**: vuelve a «Libre».
+1. En el celular, entra con el PIN de un mesero y toca una mesa libre. Arriba debes ver **Marcar sucia** y **Reservar**. Toca **Marcar sucia**: sale «Mesa N: sucia» con **Deshacer**, y en el salón la mesa dice «Sucia» en gris con la escoba. Ábrela y toca **Ya está limpia**: vuelve a «Libre».
 2. Toca otra mesa libre, **Reservar**, escribe «Gómez 8 p. m.» y guarda. La mesa debe decir «Reservada» y la nota. En la caja se ve igual. Abre un pedido en esa mesa: la reserva se quita.
 3. Envía un plato a cocina y espera 10 minutos (o baja `kitchen_yellow_min` a 1 en «Cocina e impresoras»). La mesa debe llevar un anillo ámbar y la palabra «Demora»; en rojo desde el segundo tiempo.
 4. Abre una mesa con 3 personas: la tarjeta debe decir «3 personas».

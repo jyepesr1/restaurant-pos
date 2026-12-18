@@ -501,6 +501,28 @@ describe('stop being a screen from the tablet (closing of phase 1)', () => {
     expect(cfg.statusCode).not.toBe(401)
   })
 
+  it('with a temporary password it is changed first: the tablet stays a screen (review)', async () => {
+    const t = setupPrinting()
+    const p = await screen(t)
+    // A linked Faro account with a temporary password, with internet (ADR-019).
+    t.db
+      .prepare(
+        "UPDATE user_credentials SET must_change_password = 1, account_link = 'linked' WHERE user_id = ?",
+      )
+      .run(t.people.admin.userId)
+    t.access.setCloudOnline(() => true)
+    const r = await t.post(
+      '/api/screens/leave',
+      { email: t.people.admin.email, password: t.people.admin.password },
+      p.tablet.token,
+    )
+    expect(r.statusCode).toBe(403)
+    expect(r.json().error).toBe('must_change_password')
+    expect(
+      t.db.prepare('SELECT type FROM devices WHERE id = ?').get(p.tablet.connection.deviceId),
+    ).toEqual({ type: 'kds' })
+  })
+
   it('a device that is not a screen is refused', async () => {
     const t = setupPrinting()
     const admin = t.device('admin', 'register')

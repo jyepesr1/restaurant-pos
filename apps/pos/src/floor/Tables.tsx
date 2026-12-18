@@ -6,7 +6,7 @@ import { Label, SOFT_TONES } from '../ui/Label'
 import { useNow } from '../ui/now'
 import { Group, Option } from '../ui/Options'
 import { navigate } from '../ui/route'
-import { useFloor, useLocalView } from './context'
+import { floor, useFloor, useLocalView } from './context'
 import { FloorFrame } from './FloorFrame'
 import { ticketTarget } from './KitchenCard'
 import { CHANNELS } from './order'
@@ -70,6 +70,7 @@ export function Tables() {
             marks: local?.tableMarks,
             tickets: local?.tickets,
             timers: timersOf(catalog.restaurant),
+            hubNow: floor.hubNow(now),
           })
         : new Map<string, TableSummary>(),
     [catalog, orders, now, local],
@@ -153,7 +154,18 @@ export function Tables() {
 
           {/* What each color means, with how many tables are like that (in the visible zone). */}
           <ul className="flex flex-wrap gap-x-5 gap-y-2 text-sm" aria-label="Estado de las mesas">
-            {(['free', 'taking', 'ready', 'in_kitchen', 'served', 'dirty', 'reserved'] as const)
+            {(
+              [
+                'free',
+                'taking',
+                'ready',
+                'check',
+                'in_kitchen',
+                'served',
+                'dirty',
+                'reserved',
+              ] as const
+            )
               .filter((status) => !['dirty', 'reserved'].includes(status) || inZone(status) > 0)
               .map((status) => (
                 <li key={status} className="flex items-center gap-2">

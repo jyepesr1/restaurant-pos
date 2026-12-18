@@ -121,6 +121,8 @@ export function tableMarks(locals: readonly LocalEvent[]): Map<string, TableMark
     )
   const marks = new Map<string, TableMark>()
   for (const { event: e } of ordered) {
+    // Saved by the hub as a conflict it did not apply: nobody sat, nothing changed.
+    if (e.unapplied) continue
     if (e.type === 'TableMarkedDirty') marks.set(e.data.table_id, { kind: 'dirty' })
     else if (e.type === 'TableReserved')
       marks.set(e.data.table_id, { kind: 'reserved', note: e.data.note })

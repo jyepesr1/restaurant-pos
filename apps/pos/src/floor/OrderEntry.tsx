@@ -4,7 +4,9 @@ import {
   newId,
   type OrderItem,
   type OrderState,
+  orderTotals,
   pendingChanges,
+  pricePerUnit,
 } from '@pos/core'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
@@ -17,6 +19,7 @@ import { search } from '../ui/search'
 import { useNotify } from '../ui/toasts'
 import { categoryIcon } from './category-icon'
 import { floor, useFloor, useLocalView } from './context'
+import { NotConfirmedError } from './engine'
 import { FloorFrame } from './FloorFrame'
 import {
   CancelPanel,
@@ -166,9 +169,12 @@ export function OrderEntry() {
   }
 
   // The order: the chosen one, the one opened here or the table's first one.
+  // An order left empty after moving everything away no longer takes its table (review, closing
+  // of phase 1): the table is free for anyone, also with the lock by waiter.
   const candidates = (orders ?? []).filter((p) =>
     tableId
-      ? p.status.tableId === tableId || p.status.mergedTables.includes(tableId)
+      ? (p.status.tableId === tableId || p.status.mergedTables.includes(tableId)) &&
+        occupiesTable(p.status)
       : p.status.id === params.get('order'),
   )
   const selectedId =
@@ -537,11 +543,33 @@ export function OrderEntry() {
       const partial = chosen.filter((x) => x.units < x.item.quantity - x.item.voidedQuantity)
       if (partial.some((x) => status.unsentChanges.includes(x.item.id)))
         throw new Error('Esa línea tiene un cambio sin enviar: toca «Enviar» y luego muévela')
-      let target = (orders ?? []).find(
+      // What stays here cannot be less than what was already paid here (the hub would refuse it).
+      const totals = orderTotals(status)
+      const leaving = chosen.reduce((a, x) => a + x.units * pricePerUnit(x.item), 0)
+      if (totals.paid > 0 && totals.net - leaving < totals.paid)
+        throw new Error(
+          `Esta mesa ya tiene un abono de ${pesos(totals.paid)}: lo que queda sería menos. Mueve menos productos, o cobra o anula el abono en caja primero.`,
+        )
+      const destination = (orders ?? []).find(
         (p) =>
           p.status.id !== status.id &&
+          occupiesTable(p.status) &&
           (p.status.tableId === targetTable || p.status.mergedTables.includes(targetTable)),
-      )?.status.id
+      )?.status
+      // With the lock by waiter, someone else's table does not take products either.
+      if (
+        destination &&
+        catalog.restaurant.tableLockByWaiter &&
+        session &&
+        destination.assignedWaiterId !== session.user.id &&
+        !permissions.includes('reassign_table')
+      ) {
+        const who = catalog.staff.find((u) => u.id === destination.assignedWaiterId)?.name
+        throw new Error(
+          `Esa mesa es de ${who ?? 'otro mesero'}: solo ${who ?? 'ese mesero'} la cambia. Pídele a caja que te la pase.`,
+        )
+      }
+      let target = destination?.id
       if (!target) {
         target = newId()
         await floor.record('OrderOpened', target, {
@@ -566,14 +594,28 @@ export function OrderEntry() {
       }
       const split = await savedOrder()
       const items = ids.map((id) => split?.items[id]).filter((i): i is OrderItem => !!i)
-      await floor.record(
-        'ItemsMoved',
-        status.id,
-        { target_order_id: target, items: items.map(movedFrom) },
-        { related: [target] },
-      )
-      setAction(null)
+      // A split the reducer refused (a discount arrived meanwhile) is not moved: said, not hidden.
+      if (items.length < ids.length)
+        throw new Error(
+          'El pedido cambió mientras tanto: ciérralo, ábrelo de nuevo y vuelve a moverlo',
+        )
       const name = catalog?.tables.find((m) => m.id === targetTable)?.name
+      // The waiter is told it moved only once the register accepted it (review, closing of phase 1).
+      try {
+        await floor.recordConfirmed(
+          'ItemsMoved',
+          status.id,
+          { target_order_id: target, items: items.map(movedFrom) },
+          { related: [target] },
+        )
+      } catch (e) {
+        if (e instanceof NotConfirmedError)
+          throw new Error(
+            `La caja no confirmó a tiempo el paso a la mesa ${name ?? ''}. Quedó guardado en este celular y se hace solo cuando la caja conteste: no lo repitas.`,
+          )
+        throw e
+      }
+      setAction(null)
       const after = await savedOrder()
       // Everything went: this table is free now (the order stays empty and does not take it). Said
       // in words, and the waiter goes where the products are.
@@ -864,14 +906,29 @@ export function OrderEntry() {
             <TableMarkBar
               tableId={table.id}
               mark={view?.tableMarks.get(table.id) ?? null}
-              onMark={(type, note) =>
+              onMark={(type, note) => {
+                const before = view?.tableMarks.get(table.id) ?? null
+                const mark = (t: MarkType, n: string | null) =>
+                  t === 'TableReserved'
+                    ? floor.record(t, table.id, { table_id: table.id, note: n })
+                    : floor.record(t, table.id, { table_id: table.id })
+                // Deshacer puts the mark back as it was (brief §5, rule 5; UX review).
+                const [back, backNote]: [MarkType, string | null] = before
+                  ? before.kind === 'dirty'
+                    ? ['TableMarkedDirty', null]
+                    : ['TableReserved', before.note]
+                  : type === 'TableReserved'
+                    ? ['TableReservationCanceled', null]
+                    : ['TableCleaned', null]
                 inOrder(async () => {
-                  if (type === 'TableReserved')
-                    await floor.record(type, table.id, { table_id: table.id, note })
-                  else await floor.record(type, table.id, { table_id: table.id })
-                  notify(MARK_DONE[type](table.name))
+                  await mark(type, note)
+                  notify(MARK_DONE[type](table.name), () =>
+                    inOrder(async () => {
+                      await mark(back, backNote)
+                    }, false),
+                  )
                 }, false)
-              }
+              }}
             />
           )}
           {lockedBy && (
@@ -2102,7 +2159,7 @@ function TableMarkBar({
   }, [tableId])
   if (mark?.kind === 'dirty')
     return (
-      <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border-2 border-alert-strong bg-alert-soft p-3 text-alert-text">
+      <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border-2 border-neutral-strong bg-neutral-soft p-3 text-neutral-text">
         <Icon name="broom" className="size-5 shrink-0" />
         <span className="flex-1 font-semibold">Esta mesa está sucia</span>
         <Button variant="main" icon="check" onClick={() => onMark('TableCleaned', null)}>
@@ -2163,16 +2220,24 @@ function TableMarkBar({
   )
 }
 
-/** Adds the quick note to the text, or takes it out if it is there («sin hielo, salsa aparte»). */
-export function toggleQuickNote(text: string, note: string): string {
+/**
+ * Adds the quick note to the text, or takes it out if it is there («sin hielo, salsa aparte»).
+ * `null` if adding it does not fit in the 200 letters of a note: nothing is cut off a kitchen
+ * instruction (review, closing of phase 1); what was written is not touched.
+ */
+export function toggleQuickNote(text: string, note: string): string | null {
   const parts = text
     .split(',')
     .map((x) => x.trim())
     .filter(Boolean)
   const same = (x: string) => x.toLocaleLowerCase('es') === note.toLocaleLowerCase('es')
-  const next = parts.some(same) ? parts.filter((x) => !same(x)) : [...parts, note]
-  return next.join(', ').slice(0, 200)
+  if (parts.some(same)) return parts.filter((x) => !same(x)).join(', ')
+  const written = text.trim().replace(/,\s*$/, '')
+  const next = written ? `${written}, ${note}` : note
+  return next.length > NOTE_MAX ? null : next
 }
+
+const NOTE_MAX = 200
 
 /**
  * The note of a line, with the restaurant's quick notes as buttons («Sin hielo»): one tap adds it,
@@ -2190,6 +2255,7 @@ function NoteField({
   onChange: (text: string) => void
 }) {
   const { catalog } = useFloor()
+  const notify = useNotify()
   const quick = catalog?.restaurant.quickNotes ?? [...DEFAULT_QUICK_NOTES]
   const parts = value.split(',').map((x) => x.trim().toLocaleLowerCase('es'))
   return (
@@ -2198,7 +2264,7 @@ function NoteField({
         <span className="font-semibold">{title}</span>
         <textarea
           rows={2}
-          maxLength={200}
+          maxLength={NOTE_MAX}
           value={value}
           placeholder={placeholder}
           onChange={(e) => onChange(e.target.value)}
@@ -2211,7 +2277,14 @@ function NoteField({
             <Option
               key={n}
               selected={parts.includes(n.toLocaleLowerCase('es'))}
-              onChoose={() => onChange(toggleQuickNote(value, n))}
+              onChoose={() => {
+                const next = toggleQuickNote(value, n)
+                if (next === null)
+                  notify(
+                    `«${n}» no cabe: la nota llega hasta ${NOTE_MAX} letras. Acórtala primero.`,
+                  )
+                else onChange(next)
+              }}
             >
               {n}
             </Option>

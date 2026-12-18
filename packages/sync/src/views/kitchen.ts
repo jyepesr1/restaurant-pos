@@ -130,13 +130,24 @@ function history(locals: readonly LocalEvent[]) {
         break
       case 'ItemSplit': {
         const { item_id, new_item_id } = e.data
-        splitOff.set(item_id, [...(splitOff.get(item_id) ?? []), new_item_id])
         const v = current.get(item_id)
         if (v) current.set(new_item_id, v)
+        // Only a line split after it was sent goes on its ticket; split before, it gets its own.
         const sent = asSent.get(item_id)
-        if (sent) asSent.set(new_item_id, sent)
+        if (sent) {
+          asSent.set(new_item_id, sent)
+          splitOff.set(item_id, [...(splitOff.get(item_id) ?? []), new_item_id])
+        }
         break
       }
+      case 'ItemsMoved':
+        // The move ticket prints the dish as it is now: that is what the kitchen has.
+        for (const m of e.data.items) {
+          const v = { notes: m.item.notes, modifiers: modifiersOf(m.item.modifiers) }
+          current.set(m.item.item_id, v)
+          if (m.status !== 'held' && m.status !== 'pending') asSent.set(m.item.item_id, v)
+        }
+        break
     }
   }
   return { splitOff, asSent }

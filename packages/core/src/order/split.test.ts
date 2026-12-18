@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { validateNewEvent } from '../events/order'
 import { newId } from '../id'
-import { event, itemCopy } from '../testing/factory'
+import { event, itemCopy, WAITER } from '../testing/factory'
 import { applyAll, issueOf, sendItems } from '../testing/helpers'
 import { applyEvent } from './apply'
-import { orderTotals } from './totals'
+import { orderTaxes, orderTotals } from './totals'
 
 // Splitting units off a line (`ItemSplit`): to move one unit of three to another table, the line
 // is split first in its own order and the new line is moved whole.
@@ -185,5 +185,72 @@ describe('table events', () => {
       related: [status?.id],
     }
     expect(applyEvent(status, e as never).status).toBe(status)
+  })
+})
+
+describe('ItemSplit and the tax breakdown (money audit, closing of phase 1)', () => {
+  // The base and the tax are rounded per line (docs/DINERO.md#desglose-fiscal): splitting a line
+  // in two can move one hundredth of the tax, never the net, and at most one peso in a group.
+  it.each([
+    [3_000, 3],
+    [2_000, 3],
+    [12_900, 3],
+    [40_900, 7],
+  ])('$%i × %i: base + tax is the same net, the tax moves at most one peso', (price, units) => {
+    const order = newId()
+    const item = itemCopy({ quantity: units, unit_price: price })
+    const status = applyAll([
+      event(order, 'OrderOpened', { channel: 'dine_in', table_id: newId(), guests: 2 }),
+      event(order, 'ItemAdded', item),
+    ])
+    const split = applyAll(
+      [event(order, 'ItemSplit', { item_id: item.item_id, new_item_id: newId(), quantity: 1 })],
+      status,
+    )
+    const [before] = orderTaxes(status)
+    const [after] = orderTaxes(split)
+    if (!before || !after) throw new Error('no tax')
+    expect(after.base + after.tax).toBe(before.base + before.tax)
+    expect(Math.abs(after.tax - before.tax)).toBeLessThanOrEqual(1)
+  })
+})
+
+describe('moving out of an order', () => {
+  it('a printed pre-bill of the order the products leave becomes stale', () => {
+    const { order, item, status } = orderWithLine(3)
+    const printed = applyAll(
+      [event(order, 'PreBillPrinted', { check_id: null, subtotal: 38_700, suggested_tip: 3_583 })],
+      status,
+    )
+    expect(printed.lastPreBill).not.toBeNull()
+    const unit = newId()
+    const target = newId()
+    const split = applyAll(
+      [event(order, 'ItemSplit', { item_id: item.item_id, new_item_id: unit, quantity: 1 })],
+      printed,
+    )
+    const moved = applyAll(
+      [
+        event(
+          order,
+          'ItemsMoved',
+          {
+            target_order_id: target,
+            items: [
+              {
+                item: { ...item, item_id: unit, quantity: 1 },
+                status: 'sent',
+                voided_quantity: 0,
+                added_by: WAITER,
+              },
+            ],
+          },
+          { related: [target] },
+        ),
+      ],
+      split,
+    )
+    expect(moved.items[unit]).toBeUndefined()
+    expect(moved.lastPreBill).toBeNull()
   })
 })

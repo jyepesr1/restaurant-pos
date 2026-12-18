@@ -11,6 +11,8 @@ export interface AccessRoutesOptions {
   access: AccessService
   /** The people's Faro accounts in the cloud (ADR-019); without it, only what this PC has. */
   members?: MembersCloud
+  /** After a device changes what it is (a screen that stops being one): the others are told. */
+  onDevicesChange?: () => void
 }
 
 const STATUS: Record<AccessCode, number> = {
@@ -84,7 +86,10 @@ function read<T>(schema: z.ZodType<T>, req: FastifyRequest, reply: FastifyReply)
   return null
 }
 
-export async function accessRoutes(app: FastifyInstance, { access, members }: AccessRoutesOptions) {
+export async function accessRoutes(
+  app: FastifyInstance,
+  { access, members, onDevicesChange }: AccessRoutesOptions,
+) {
   const fromToken = (req: FastifyRequest): Connection | null => {
     const [schema, token] = (req.headers.authorization ?? '').split(' ')
     return schema === 'Bearer' && token ? access.authenticate(token) : null
@@ -144,6 +149,7 @@ export async function accessRoutes(app: FastifyInstance, { access, members }: Ac
     if (!r.ok && r.code === 'invalid_credentials' && members)
       void members.refresh(body.email, body.password).catch(() => false)
     if (!r.ok) return sendError(reply, r)
+    onDevicesChange?.()
     return reply.code(201).send({
       device: null,
       type: r.type,

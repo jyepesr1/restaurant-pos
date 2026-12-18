@@ -638,6 +638,12 @@ export class AccessService implements AccessControl {
         'no_permission',
         'Solo quien administra los equipos saca esta tablet de pantalla, con su correo y contraseña',
       )
+    // A temporary password is changed first: nothing administrative is done with it (as with events).
+    if (leavesScreen && this.passwordChangeRequired(r.user.id))
+      return error(
+        'must_change_password',
+        'Primero cambia tu contraseña temporal desde la caja; después saca esta tablet de pantalla',
+      )
     const now = this.clock()
     return inTransaction(this.db, () => {
       let device: NewDevice | null = null

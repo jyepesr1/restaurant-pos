@@ -106,6 +106,9 @@ const quoted = (v: string) =>
 
 /** A value that could load or run something: `javascript:`, a link outside, `url(` outside. */
 function dangerous(name: string, value: string): boolean {
+  // A CSS escape (`\75rl(`) or an entity (`&#117;rl(`) can spell what is checked below once the
+  // browser decodes it: a drawing attribute never needs them, so it goes (QA, closing of phase 1).
+  if (/[\\&]/.test(value)) return true
   // Spaces and control characters do not hide a `java script:` (they are taken out first).
   const plain = [...value]
     .filter((c) => c.charCodeAt(0) > 0x20)

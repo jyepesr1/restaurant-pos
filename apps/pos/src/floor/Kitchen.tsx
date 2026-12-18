@@ -68,7 +68,7 @@ export function KitchenScreen() {
         />
         <WithSound />
         {ownItem && session?.permissions.includes('mark_product_sold_out') && (
-          <Button large icon="close" onClick={() => setPanel('soldOut')}>
+          <Button large icon="erase" onClick={() => setPanel('soldOut')}>
             Agotados
           </Button>
         )}

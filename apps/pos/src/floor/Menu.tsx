@@ -87,15 +87,27 @@ export function Menu() {
       await floor.editCatalog(changes)
       const after = await load()
       const back = after && undo ? undo(after) : []
+      // Undo only what this save did: if someone changed the same thing since (another register),
+      // the inverse against the fresh menu is not the same one, and nothing is undone (review).
+      const undoNow = async () => {
+        const fresh = await floor.catalogForEditing()
+        if (!undo || JSON.stringify(undo(fresh)) !== JSON.stringify(back))
+          throw new Error(
+            'Alguien cambió eso mientras tanto: no se deshizo. Revísalo y corrígelo a mano.',
+          )
+        await floor.editCatalog(back)
+        await load()
+      }
       notify(
         done,
         back.length > 0
           ? () =>
-              void floor
-                .editCatalog(back)
-                .then(() => load())
+              void undoNow()
                 .then(() => notify('Deshiciste el cambio'))
-                .catch((e) => notify(e instanceof Error ? e.message : 'No se pudo deshacer'))
+                .catch((e) => {
+                  void load()
+                  notify(e instanceof Error ? e.message : 'No se pudo deshacer')
+                })
           : undefined,
       )
       return null

@@ -766,7 +766,13 @@ export class HubSync {
     // event stores a single conflict: if there are also two orders on the table, it goes in the
     // same description.
     const variance = !issue && event.type === 'ItemAdded' ? this.config.prices?.review(event) : null
-    if (table && conflict?.type !== 'table_locked')
+    if (conflict?.type === 'table_locked') {
+      // The lock goes first; the rest of what the register should review goes in its words.
+      const also = [table?.description, variance && `Revisa también el precio: ${variance}`]
+        .filter(Boolean)
+        .join('. ')
+      if (also) conflict = { ...conflict, description: `${conflict.description}. ${also}` }
+    } else if (table)
       conflict = variance
         ? { ...table, description: `${table.description}. Revisa también el precio: ${variance}` }
         : table

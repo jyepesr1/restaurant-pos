@@ -20,7 +20,7 @@ export type ShownStatus = DemoTableStatus | 'dirty' | 'reserved'
 
 export const STATUSES: Record<ShownStatus, { tone: Tone; icon: IconName; text: string }> = {
   free: { tone: 'free', icon: 'circle', text: 'Libre' },
-  dirty: { tone: 'warning', icon: 'broom', text: 'Sucia' },
+  dirty: { tone: 'neutral', icon: 'broom', text: 'Sucia' },
   reserved: { tone: 'action', icon: 'calendar', text: 'Reservada' },
   taking: { tone: 'progress', icon: 'pencil', text: 'Tomando pedido' },
   ready: { tone: 'free', icon: 'serve', text: 'Listo para llevar' },
@@ -103,6 +103,8 @@ export interface FloorExtras {
   marks?: ReadonlyMap<string, TableMark>
   tickets?: readonly KitchenTicket[]
   timers?: { yellow: number; red: number }
+  /** The hub's clock: the tickets' times are the hub's (as in «Pedidos en cocina»). */
+  hubNow?: number
 }
 
 export function summarize(
@@ -129,8 +131,13 @@ export function summarize(
     mergedWith: null,
     mergedIntoTable: null,
     guests: orders.length > 0 && guests > 0 ? guests : null,
-    delay: oldest && extras.timers ? delay(oldest.sentAt, now, extras.timers) : 'on_time',
-    kitchenMinutes: oldest ? Math.max(0, (now - Date.parse(oldest.sentAt)) / 60_000) : null,
+    delay:
+      oldest && extras.timers
+        ? delay(oldest.sentAt, extras.hubNow ?? now, extras.timers)
+        : 'on_time',
+    kitchenMinutes: oldest
+      ? Math.max(0, ((extras.hubNow ?? now) - Date.parse(oldest.sentAt)) / 60_000)
+      : null,
     reservationNote: status === 'free' && mark?.kind === 'reserved' ? mark.note : null,
     otherZones: [],
   }
@@ -471,7 +478,7 @@ function TableOnFloorPlan({
       {r.otherZones.length > 0 && (
         <span
           aria-hidden="true"
-          className={`pointer-events-none absolute flex items-center justify-center gap-1 truncate rounded-full px-2 text-xs font-bold text-surface ${DOT[v.tone]}`}
+          className={`pointer-events-none absolute flex items-center justify-center gap-1 truncate rounded-full px-2 text-sm font-bold text-white ${DOT[v.tone]}`}
           style={{
             left: Number(style.left),
             top: Number(style.top) + Number(style.height) + 6,

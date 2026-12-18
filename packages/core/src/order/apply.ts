@@ -685,6 +685,8 @@ function apply(status: OrderState | null, event: ApplicableEvent): Result {
           return unchanged(status, 'negative_balance', 'Se movería algo ya pagado')
         } else {
           fresh.emptiedOnMove = Object.keys(fresh.items).length === 0
+          // What leaves makes a printed pre-bill stale too (money audit, closing of phase 1).
+          fresh.lastPreBill = null
         }
         return ready(fresh)
       }

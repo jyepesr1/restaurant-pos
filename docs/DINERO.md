@@ -64,6 +64,7 @@ Base e impuesto siempre suman el total exacto. Ejemplos:
 (¹) Calculado como diferencia, el impuesto puede diferir en 1 centésima de `base × tarifa` (pasa con $200, $2.500, $16.000, $29.900, $34.900, $40.300). **(validar)** si el proveedor DIAN lo acepta o exige `impuesto = redondeo(base × tarifa)` con un ajuste en otro campo.
 
 - Granularidad por línea por defecto (`tax_granularity`) **(validar)**.
+- **Separar una línea** (`ItemSplit`, para mover una sola unidad de una línea de varias, cierre de la Fase 1): como el redondeo va por línea, partir una línea en dos puede mover 1 centésima del impuesto (3 × $3.000 al 8 %: 66.667 antes, 44.444 + 22.222 = 66.666 después; 3 × $2.000: 44.444 antes, 44.445 después). El neto no cambia nunca (base + impuesto sigue siendo exacto), ni el total, ni la propina. En la precuenta o el cierre Z, que redondean la suma del grupo una sola vez, puede mover a lo más **1 peso** entre base e impuesto. Es lo mismo que si el mesero hubiera pedido dos líneas desde el principio, y solo pasa con pedidos abiertos (nunca con un documento ya emitido). **(validar)** con el contador junto con `tax_granularity`. Prueba: `packages/core/src/order/split.test.ts`.
 - Desde la Fase 1, el cierre Z calcula impuestos con esta misma función. Los reportes de impuestos suman los documentos emitidos; no recalculan sobre totales.
 
 ## Propina sugerida

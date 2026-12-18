@@ -17,6 +17,7 @@ const status: {
 }
 
 vi.mock('./context', () => ({
+  floor: { hubNow: (now: number) => now },
   useFloor: () => ({ catalog: status.catalog }),
   useOrders: () => status.orders,
   useLocalView: () => ({ orders: status.orders, tickets: [], tableMarks: new Map() }),

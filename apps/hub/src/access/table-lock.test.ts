@@ -9,9 +9,10 @@ const ACTIVE = newId()
 const ARCHIVED = newId()
 const OTHER = newId()
 
-function scenario(lockOn = true) {
+function scenario(lockOn = true, variance: string | null = null) {
   let lock = lockOn
   const m = setupHub(undefined, (s) => ({
+    ...(variance ? { prices: { review: () => variance } } : {}),
     tableState: (id) =>
       id === ACTIVE || id === OTHER ? 'active' : id === ARCHIVED ? 'archived' : null,
     tableLock: {
@@ -63,6 +64,17 @@ describe('table lock by waiter', () => {
     expect(r?.status).toBe('confirmed')
     expect(s.m.hub.order(s.order)?.items[it1.item_id]).toBeDefined()
     expect(s.m.hub.conflicts().map((c) => c.type)).toContain('table_locked')
+  })
+
+  it('offline with a price that does not match: the lock goes first and the price is in its words', () => {
+    const s = scenario(true, 'costaba $12.900')
+    const luis = s.device('waiter2')
+    expect(s.ana.send('ItemAdded', item(), { aggregate_id: s.order })?.status).toBe('confirmed')
+    expect(
+      luis.send('ItemAdded', item(), { aggregate_id: s.order, base_sequence: 1 })?.status,
+    ).toBe('confirmed')
+    const locked = s.m.hub.conflicts().find((c) => c.type === 'table_locked')
+    expect(locked?.description).toContain('Revisa también el precio: costaba $12.900')
   })
 
   it('the order waiter, and whoever may reassign tables, change it', () => {

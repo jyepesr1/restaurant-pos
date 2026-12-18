@@ -41,16 +41,19 @@ export function ThemeButton({ withText = false }: { withText?: boolean }) {
   const { theme, select } = useTheme()
   const current = THEMES.find((t) => t.theme === theme) ?? THEMES[0]
   const label = `Modo de pantalla: ${current?.text.toLowerCase()}. Toca para cambiar`
+  // On a wide screen (register, kitchen tablet) the name shows next to the icon; on a narrow one
+  // it is read by the screen reader and shown on hover (UX review).
   return (
     <Button
       variant="ghost"
       icon={current?.icon}
-      aria-label={withText ? undefined : label}
       title={label}
       onClick={() => select(next(theme))}
       className={withText ? 'justify-start' : ''}
     >
-      {withText ? `Modo: ${current?.text.toLowerCase()}` : undefined}
+      <span className={withText ? '' : 'max-lg:sr-only'}>
+        {`Modo: ${current?.text.toLowerCase()}`}
+      </span>
     </Button>
   )
 }

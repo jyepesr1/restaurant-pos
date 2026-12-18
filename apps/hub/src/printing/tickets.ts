@@ -393,7 +393,11 @@ function lineage(o: TicketOptions, itemId: string): string[] {
   return ids
 }
 
-/** The lines split off those (`ItemSplit`), at any depth: they went out on the same ticket. */
+/**
+ * The lines split off those (`ItemSplit`), at any depth, after they were sent: they went out on the
+ * same ticket. A line split before sending (an unsent line split to move one unit) went out on its
+ * own ticket (it has its own `ItemsSent`) and does not count, nor do the lines split off it.
+ */
 function splitOff(o: TicketOptions, itemIds: readonly string[]): string[] {
   const found: string[] = []
   let frontier = [...itemIds]
@@ -408,13 +412,27 @@ function splitOff(o: TicketOptions, itemIds: readonly string[]): string[] {
         .all(o.restaurantId, id)
       for (const r of rows) {
         const child = String(r.id)
-        if (!found.includes(child) && !itemIds.includes(child)) next.push(child)
+        if (!found.includes(child) && !itemIds.includes(child) && !sentOnItsOwn(o, child))
+          next.push(child)
       }
     }
     found.push(...next)
     frontier = next
   }
   return found
+}
+
+/** Whether the line went to the kitchen in a send of its own (`ItemsSent` that names it). */
+function sentOnItsOwn(o: TicketOptions, itemId: string): boolean {
+  return !!o.db
+    .prepare(
+      `SELECT 1 FROM events e
+       WHERE e.restaurant_id = ? AND e.type = 'ItemsSent'
+         AND EXISTS (SELECT 1 FROM json_each(e.data, '$.tickets') c, json_each(c.value, '$.item_ids') i
+                     WHERE i.value = ?)
+       LIMIT 1`,
+    )
+    .get(o.restaurantId, itemId)
 }
 
 /** A ticket by its id, in any order of the restaurant. */

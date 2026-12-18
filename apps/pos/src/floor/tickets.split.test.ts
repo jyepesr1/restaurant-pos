@@ -72,7 +72,65 @@ describe('kitchen tickets and split lines', () => {
   })
 })
 
+describe('a line split before it was sent (review, closing of phase 1)', () => {
+  it('goes on its own ticket only, not also on the ticket of the line it came from', () => {
+    const p = newId()
+    const add = local('ItemAdded', p, itemData({ name: 'Tagliata', quantity: 3 }))
+    const unit = newId()
+    const locals = inOrder([
+      local('OrderOpened', p, opening),
+      add,
+      local('ItemSplit', p, { item_id: idOf(add), new_item_id: unit, quantity: 1 }),
+      sent(p, [idOf(add)]),
+      sent(p, [unit]),
+    ])
+    const r = kitchenTickets(locals, openOrders(locals))
+    expect(r.map((c) => c.items.map((i) => i.quantity))).toEqual([[2], [1]])
+  })
+})
+
 describe('a change waiting for «Enviar»', () => {
+  it('a dish moved with a new note shows the note the move ticket printed', () => {
+    const [a, b] = [newId(), newId()]
+    const add = local('ItemAdded', a, itemData({ name: 'Limonada', notes: 'con hielo' }))
+    const sentAdd = [local('OrderOpened', a, opening), local('OrderOpened', b, opening), add]
+    const base = inOrder([...sentAdd, sent(a, [idOf(add)])])
+    const item = openOrders(base).find((o) => o.status.id === a)?.status.items[idOf(add)]
+    if (!item) throw new Error('no item')
+    const move = local(
+      'ItemsMoved',
+      a,
+      {
+        target_order_id: b,
+        items: [
+          {
+            item: {
+              item_id: idOf(add),
+              product_id: item.productId,
+              variant_id: null,
+              name: item.name,
+              unit_price: item.unitPrice,
+              tax_type: item.taxType,
+              rate: item.rate,
+              quantity: 1,
+              guest: null,
+              course: null,
+              modifiers: [],
+              notes: 'sin hielo',
+            },
+            status: 'sent',
+            voided_quantity: 0,
+            added_by: item.addedBy,
+          },
+        ],
+      },
+      'confirmed',
+      { related: [b] },
+    )
+    const moved = inOrder([...sentAdd, sent(a, [idOf(add)]), move])
+    expect(kitchenTickets(moved, openOrders(moved))[0]?.items[0]?.notes).toBe('sin hielo')
+  })
+
   it('the kitchen screen shows the note as it went out until it is sent', () => {
     const p = newId()
     const add = local('ItemAdded', p, itemData({ name: 'Limonada', notes: 'con hielo' }))
@@ -119,6 +177,20 @@ describe('tableMarks', () => {
     expect(tableMarks(inOrder([reserve, ev('TableReservationCanceled')])).has(table)).toBe(false)
     const open = local('OrderOpened', newId(), { ...opening, table_id: table })
     expect(tableMarks(inOrder([reserve, open])).has(table)).toBe(false)
+  })
+
+  it('a move the hub saved without applying it (unapplied) does not take a reservation off', () => {
+    const reserve = local(
+      'TableReserved' as never,
+      table,
+      { table_id: table, note: null } as never,
+      'confirmed',
+      { aggregate_type: 'table' } as never,
+    )
+    const move = local('OrderMovedTable', newId(), { target_table_id: table })
+    const stale = { ...move, event: { ...move.event, unapplied: true } } as LocalEvent
+    expect(tableMarks(inOrder([reserve, stale])).get(table)?.kind).toBe('reserved')
+    expect(tableMarks(inOrder([reserve, move])).has(table)).toBe(false)
   })
 
   it('a pending one goes after every confirmed one', () => {

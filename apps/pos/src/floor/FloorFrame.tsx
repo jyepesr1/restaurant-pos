@@ -255,7 +255,7 @@ export function FloorFrame({
                 onClick={() => go(s.route)}
                 className={`flex min-h-12 items-center gap-3 rounded-xl px-3 text-left font-medium transition-colors focus-visible:outline-3 focus-visible:outline-focus ${
                   current ? 'bg-action-soft text-action-text' : 'text-foreground hover:bg-surface-2'
-                } ${isCompact ? 'flex-col justify-center gap-1 px-1 py-2 text-xs lg:flex-row lg:justify-start lg:gap-3 lg:px-3 lg:py-0 lg:text-base' : ''}`}
+                } ${isCompact ? 'flex-col justify-center gap-1 px-1 py-2 text-sm lg:flex-row lg:justify-start lg:gap-3 lg:px-3 lg:py-0 lg:text-base' : ''}`}
               >
                 <Icon name={s.icon} className="size-5 shrink-0" />
                 {/* On the tablet, the name under the icon (closing of phase 1), not the icon alone. */}

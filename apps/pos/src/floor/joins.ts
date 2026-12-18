@@ -22,14 +22,27 @@ export function joinNotices(locals: readonly LocalEvent[]): JoinNotice[] {
     (l) => l.status === 'confirmed' && l.event.type === 'OrdersMerged' && !l.event.unapplied,
   )
   if (joins.length === 0) return []
-  const current = locals.filter(isCurrent)
+  // Only the orders the joins name, indexed once (review: not the whole history per join).
+  const wanted = new Set(
+    joins.flatMap(({ event: e }) =>
+      e.type === 'OrdersMerged' ? [e.aggregate_id, e.data.source_order_id] : [],
+    ),
+  )
+  const byOrder = new Map<string, LocalEvent[]>()
+  for (const l of locals) {
+    if (!isCurrent(l)) continue
+    for (const id of ordersOf(l.event)) {
+      if (!wanted.has(id)) continue
+      const list = byOrder.get(id)
+      if (list) list.push(l)
+      else byOrder.set(id, [l])
+    }
+  }
   /** The order as it was right before the join (its table and waiter). */
   const before = (orderId: string, sequence: number) =>
     rebuild(
-      current
-        .filter(
-          (l) => (l.event.sequence ?? Infinity) < sequence && ordersOf(l.event).includes(orderId),
-        )
+      (byOrder.get(orderId) ?? [])
+        .filter((l) => (l.event.sequence ?? Infinity) < sequence)
         .map((l) => l.event),
       orderId,
     )
