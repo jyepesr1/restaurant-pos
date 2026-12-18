@@ -3,6 +3,7 @@ import { Button } from '../ui/Button'
 import { fieldClass } from '../ui/field'
 import { Logo } from '../ui/Logo'
 import { Group, Option } from '../ui/Options'
+import { newPasswordProblem, PASSWORD_HINT } from '../ui/password'
 
 // Installing a register PC from the cloud (task 1.12, ADR-018). A hub without a restaurant serves
 // only this: the person signs in with their Faro account, chooses the restaurant and the location,
@@ -321,7 +322,7 @@ function SignInForm({
   )
 }
 
-function NewPassword({
+export function NewPassword({
   busy,
   error,
   onSend,
@@ -336,8 +337,8 @@ function NewPassword({
   const send = (e: FormEvent) => {
     e.preventDefault()
     if (busy) return
-    if (password.length < 8) return setProblem('Usa al menos 8 caracteres.')
-    if (password !== again) return setProblem('Las dos contraseñas no son iguales.')
+    const wrong = newPasswordProblem(password, again)
+    if (wrong) return setProblem(wrong)
     setProblem(null)
     onSend(password)
   }
@@ -351,7 +352,7 @@ function NewPassword({
         <label className="flex flex-col gap-1">
           <span className="font-semibold">Contraseña nueva</span>
           <span id="setup-password-hint" className="text-muted">
-            Mínimo 8 caracteres.
+            {PASSWORD_HINT}
           </span>
           <input
             className={fieldClass}
