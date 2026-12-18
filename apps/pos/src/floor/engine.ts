@@ -677,6 +677,7 @@ export class Floor {
       '/api/catalog/editing',
       { token: this.currentDevice().token },
     )
+    this.loaded(c.version)
     return completeEdit(c)
   }
 
@@ -688,8 +689,9 @@ export class Floor {
     this.markUsed()
     const session = this.status.session
     if (!session) throw new Error('Sin sesión: escribe tu PIN')
+    const base = this.takeBase()
     const { version } = await this.api<{ version: number }>('POST', '/api/catalog/changes', {
-      body: { session_id: session.sessionId, secret: session.secret, changes },
+      body: { session_id: session.sessionId, secret: session.secret, changes, ...base },
       token: this.currentDevice().token,
     }).catch(async (e) => {
       if (e instanceof ApiError && e.code === 'must_change_password') await this.passwordRequired()
@@ -725,7 +727,9 @@ export class Floor {
 
   /** Roles and people, archived ones too (requires `manage_users`). */
   async staff(): Promise<Staff> {
-    return this.withSession('/api/staff/read', {})
+    const r = await this.withSession<Staff & { version?: number }>('/api/staff/read', {})
+    this.loaded(r.version)
+    return r
   }
 
   /** Creates a role or changes its name, its permissions or whether it is active. */
@@ -735,7 +739,7 @@ export class Floor {
     permissions: string[]
     active?: boolean
   }): Promise<string> {
-    return (await this.withSession<{ id: string }>('/api/staff/roles', { role })).id
+    return (await this.edit<{ id: string }>('/api/staff/roles', { role })).id
   }
 
   /**
@@ -754,7 +758,7 @@ export class Floor {
       | { type: 'password'; user: string; password?: string }
     regenerate_pin?: boolean
   }): Promise<{ id: string; pin: string | null; repeated?: boolean }> {
-    const r = await this.withSession<{ id: string; pin: string | null; repeated?: boolean }>(
+    const r = await this.edit<{ id: string; pin: string | null; repeated?: boolean }>(
       '/api/staff/people',
       {
         person,
@@ -943,12 +947,17 @@ export class Floor {
 
   // ── Kitchen and printers (ADR-015) ───────────────────────────────────
 
-  kitchenConfig(): Promise<KitchenConfig> {
-    return this.withSession('/api/kitchen/config', {})
+  async kitchenConfig(): Promise<KitchenConfig> {
+    const r = await this.withSession<KitchenConfig & { version?: number }>(
+      '/api/kitchen/config',
+      {},
+    )
+    this.loaded(r.version)
+    return r
   }
 
   async savePrinter(printer: KitchenPrinter): Promise<string> {
-    const { id } = await this.withSession<{ id: string }>('/api/printers', { printer })
+    const { id } = await this.edit<{ id: string }>('/api/printers', { printer })
     return id
   }
 
@@ -977,11 +986,11 @@ export class Floor {
   }
 
   async coursesEnabled(enabled: boolean): Promise<void> {
-    await this.withSession('/api/kitchen/courses', { enabled })
+    await this.edit('/api/kitchen/courses', { enabled })
   }
 
   async kitchenTimers(yellow: number, red: number): Promise<void> {
-    await this.withSession('/api/kitchen/timers', { yellow, red })
+    await this.edit('/api/kitchen/timers', { yellow, red })
   }
 
   // ── Reports (task 1.9) ───────────────────────────────────────────────
@@ -997,16 +1006,21 @@ export class Floor {
 
   // ── Register and payments (task 1.6) ─────────────────────────────────
 
-  registerConfig(): Promise<RegisterConfig> {
-    return this.withSession('/api/register/config', {})
+  async registerConfig(): Promise<RegisterConfig> {
+    const r = await this.withSession<RegisterConfig & { version?: number }>(
+      '/api/register/config',
+      {},
+    )
+    this.loaded(r.version)
+    return r
   }
 
   async savePaymentMethods(methods: PaymentMethod[]): Promise<void> {
-    await this.withSession('/api/register/payment-methods', { methods })
+    await this.edit('/api/register/payment-methods', { methods })
   }
 
   async saveCardTerminal(cardTerminal: CardTerminal): Promise<RegisterConfig['cardTerminals']> {
-    const r = await this.withSession<{ cardTerminals: RegisterConfig['cardTerminals'] }>(
+    const r = await this.edit<{ cardTerminals: RegisterConfig['cardTerminals'] }>(
       '/api/card-terminals',
       { cardTerminal },
     )
@@ -1014,34 +1028,31 @@ export class Floor {
   }
 
   async saveCustomMethod(method: CustomMethod): Promise<CustomMethod[]> {
-    const r = await this.withSession<{ custom_methods: CustomMethod[] }>(
-      '/api/register/custom-methods',
-      {
-        method,
-      },
-    )
+    const r = await this.edit<{ custom_methods: CustomMethod[] }>('/api/register/custom-methods', {
+      method,
+    })
     return r.custom_methods
   }
 
   async varianceThreshold(pesos: number): Promise<void> {
-    await this.withSession('/api/register/threshold', { pesos })
+    await this.edit('/api/register/threshold', { pesos })
   }
 
   async suggestedTip(points: number): Promise<void> {
-    await this.withSession('/api/register/tip', { points })
+    await this.edit('/api/register/tip', { points })
   }
 
   async preBillPrinter(printerId: string | null): Promise<void> {
-    await this.withSession('/api/register/pre-bill', { printer_id: printerId })
+    await this.edit('/api/register/pre-bill', { printer_id: printerId })
   }
 
   async preBillHeader(header: 'name' | 'logo', logo: PrintLogo | null): Promise<void> {
-    await this.withSession('/api/register/pre-bill-header', { header, logo })
+    await this.edit('/api/register/pre-bill-header', { header, logo })
   }
 
   /** Which printer the cash drawer is wired to; `null`: no drawer. */
   async cashDrawerPrinter(printerId: string | null): Promise<void> {
-    await this.withSession('/api/register/cash-drawer', { printer_id: printerId })
+    await this.edit('/api/register/cash-drawer', { printer_id: printerId })
   }
 
   /** Opens the cash drawer now, to check it is wired right. */
@@ -1110,6 +1121,29 @@ export class Floor {
   }
 
   /** A call with the open session. If the hub says it is no longer valid, asks to sign in again. */
+  /**
+   * The catalog version the editor on screen loaded (task 1.11b): the next save sends it, and a
+   * record someone else saved after it is a conflict («Esto cambió, revisa antes de guardar»).
+   * Used once: after a save (or a conflict), the screen reloads and arms it again; a save
+   * without one is not checked, so a screen never conflicts with its own previous save.
+   */
+  private editBase: number | null = null
+
+  private loaded(version: number | undefined) {
+    this.editBase = typeof version === 'number' ? version : null
+  }
+
+  private takeBase(): { base_version?: number } {
+    const base = this.editBase
+    this.editBase = null
+    return base === null ? {} : { base_version: base }
+  }
+
+  /** A save from an editor: with the version it loaded (see `editBase`). */
+  private edit<T>(route: string, body: object): Promise<T> {
+    return this.withSession<T>(route, { ...body, ...this.takeBase() })
+  }
+
   private async withSession<T>(
     route: string,
     body: object,

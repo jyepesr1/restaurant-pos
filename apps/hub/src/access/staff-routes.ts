@@ -10,6 +10,7 @@ import type { CatalogOptions } from '../catalog'
 import type { ResetResult } from '../cloud/members'
 import { EditRefused, OfflineError } from '../cloud/records'
 import { editFailure } from '../printing/routes'
+import { catalogVersion } from '../records/local'
 import { forbidden } from './service'
 import { blockStaffMember, editStaff, readStaff, StaffError, unblockStaffMember } from './staff'
 
@@ -149,7 +150,8 @@ export async function staffRoutes(
 
   app.post('/api/staff/read', async (req, reply) => {
     if (!admin(Bodies.read, req, reply)) return reply
-    return readStaff(db, restaurantId, access)
+    // With the version this screen loaded: a save with it is a conflict if someone saved first.
+    return { ...readStaff(db, restaurantId, access), version: catalogVersion(db, restaurantId) }
   })
 
   app.post('/api/staff/roles', async (req, reply) => {

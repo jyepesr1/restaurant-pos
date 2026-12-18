@@ -6,7 +6,9 @@ import { Group, Option } from '../ui/Options'
 import { FORGOT_PASSWORD } from '../ui/password'
 import { SidePanel } from '../ui/SidePanel'
 import { useNotify } from '../ui/toasts'
+import { ApiError } from './api'
 import { floor, useFloor } from './context'
+import { LockNotice, useEditLock } from './EditLock'
 import type { Staff as StaffData } from './engine'
 import { FloorFrame } from './FloorFrame'
 import {
@@ -89,6 +91,12 @@ export function Staff() {
   useEffect(() => {
     read()
   }, [read])
+  const lock = useEditLock()
+  /** Someone saved first (task 1.11b): what they saved comes in, to look at before saving. */
+  const reloadOnConflict = async (e: unknown): Promise<never> => {
+    if (e instanceof ApiError && e.code === 'conflict') await read()
+    throw e
+  }
 
   const roles = data?.roles ?? []
   const roleOf = (id: string) => {
@@ -109,7 +117,7 @@ export function Staff() {
       ...staffMemberData(b, extras, original),
       ...(original ? {} : { new_id: newPersonId }),
     }
-    const r = await floor.saveStaffMember(sent)
+    const r = await floor.saveStaffMember(sent).catch(reloadOnConflict)
     await read()
     const name = b.name.trim()
     if (r.repeated)
@@ -133,6 +141,7 @@ export function Staff() {
   return (
     <FloorFrame title="Personal y roles" back="/">
       <div className="mx-auto flex max-w-2xl flex-col gap-4 p-4">
+        <LockNotice lock={lock} />
         <Group label="Qué ver" className="flex flex-wrap gap-2">
           <Option selected={tab === 'people'} onChoose={() => setTab('people')}>
             Personas
@@ -299,7 +308,7 @@ export function Staff() {
           }
           onClose={() => setRole(null)}
           onSave={async (r) => {
-            await floor.saveRole(r)
+            await floor.saveRole(r).catch(reloadOnConflict)
             await read()
             notify(
               r.active === false ? `Archivaste el rol ${r.name}` : `Guardaste el rol ${r.name}`,
@@ -860,6 +869,7 @@ function StaffMemberPanel({
     void act(() => onSave(b, person && !person.active ? { active: true } : {}))
   }
   const close = () => (dirty && confirming !== 'exit' ? setConfirming('exit') : onClose())
+  const lock = useEditLock()
   const selectRole = (r: StaffRole) =>
     patch({
       roleId: r.id,
@@ -871,6 +881,7 @@ function StaffMemberPanel({
       opened
       title={person ? person.name : 'Persona nueva'}
       onClose={close}
+      locked={lock && <LockNotice lock={lock} />}
       footer={
         <div className="flex flex-col gap-2">
           <p key={attempt} className="min-h-6 text-alert-text" role="alert">
@@ -1199,12 +1210,14 @@ function RolePanel({
     void act(role && !role.active ? true : undefined)
   }
   const close = () => (dirty && confirming !== 'exit' ? setConfirming('exit') : onClose())
+  const lock = useEditLock()
 
   return (
     <SidePanel
       opened
       title={role ? `Rol ${roleName(role.name)}` : 'Rol nuevo'}
       onClose={close}
+      locked={lock && <LockNotice lock={lock} />}
       footer={
         <div className="flex flex-col gap-2">
           <p key={attempt} className="min-h-6 text-alert-text" role="alert">

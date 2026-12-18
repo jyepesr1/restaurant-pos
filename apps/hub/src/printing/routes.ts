@@ -18,6 +18,7 @@ import { type Author, updateVersioned } from '../access/records'
 import { type AccessService, forbidden } from '../access/service'
 import { EditRefused, OfflineError } from '../cloud/records'
 import { type CloudEditor, editRecords } from '../records/edit'
+import { catalogVersion } from '../records/local'
 import { CashDrawer } from './cash-drawer'
 import type { PrintQueue, PrintTest } from './queue'
 import { PrinterError } from './transport'
@@ -281,6 +282,8 @@ export async function printingRoutes(
       ),
     )
     return {
+      // The version this screen loaded: a save with it is a conflict if someone saved first.
+      version: catalogVersion(db, restaurantId),
       stations: activeStations(),
       printers: db
         .prepare('SELECT * FROM printers WHERE restaurant_id = ? ORDER BY active DESC, name, id')
@@ -608,6 +611,7 @@ export async function printingRoutes(
       ),
     )
     return {
+      version: catalogVersion(db, restaurantId),
       payment_methods: config.payment_methods,
       custom_methods: config.custom_methods,
       suggested_tip: config.suggested_tip,

@@ -8,6 +8,7 @@ import { Group, Option } from '../ui/Options'
 import { SidePanel } from '../ui/SidePanel'
 import { useNotify } from '../ui/toasts'
 import { floor } from './context'
+import { Editable, LockNotice, useEditLock } from './EditLock'
 import type {
   CardTerminal,
   CardTerminalProvider,
@@ -48,6 +49,7 @@ export function RegisterSettings() {
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState<CardTerminal | null>(null)
   const [editingMethod, setEditingMethod] = useState<CustomMethod | null>(null)
+  const lock = useEditLock()
   const [testingDrawer, setTestingDrawer] = useState(false)
 
   const load = useCallback(() => {
@@ -175,207 +177,222 @@ export function RegisterSettings() {
   return (
     <FloorFrame title="Caja y pagos">
       <div className="mx-auto flex max-w-3xl flex-col gap-8 p-3 md:p-5">
-        <section aria-labelledby="title-methods" className="flex flex-col gap-3">
-          <h2 id="title-methods" className="text-xl font-bold tracking-tight">
-            Medios de pago
-          </h2>
-          <p className="text-muted">Los que salen al cobrar. El efectivo siempre está.</p>
-          <Group label="Medios de pago" className="flex flex-wrap gap-2">
-            {METHODS.map((m) => (
-              <Option
-                key={m}
-                selected={register.payment_methods.includes(m)}
-                onChoose={() => m !== 'cash' && changeMethod(m)}
-                label={m === 'cash' ? 'Efectivo: siempre se recibe' : undefined}
-              >
-                {m === 'cash'
-                  ? 'Efectivo (siempre)'
-                  : m === 'card'
-                    ? 'Tarjeta crédito y débito'
-                    : METHOD_NAME[m]}
-              </Option>
-            ))}
-          </Group>
-          <div className="mt-2 flex items-center justify-between gap-2">
-            <h3 className="font-semibold">Medios propios</h3>
-            <Button icon="more" onClick={() => setEditingMethod({ name: '', active: true })}>
-              Agregar
-            </Button>
+        {lock && (
+          <div className="-mb-4">
+            <LockNotice lock={lock} />
           </div>
-          <p className="text-sm text-muted">
-            Los que recibe este restaurante con su nombre: Sodexo, QR Bancolombia, Rappi…
-          </p>
-          <ul className="flex flex-col gap-2">
-            {register.custom_methods.map((m) => (
-              <li key={m.id}>
-                <button
-                  type="button"
-                  onClick={() => setEditingMethod(m)}
-                  className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-divider bg-surface px-4 text-left hover:border-border focus-visible:outline-3 focus-visible:outline-focus"
-                >
-                  <span className="flex-1 font-semibold">{m.name}</span>
-                  {!m.active && <Label tone="neutral">Archivado</Label>}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-
-        <section aria-labelledby="title-tip" className="flex flex-col gap-3">
-          <h2 id="title-tip" className="text-xl font-bold tracking-tight">
-            Propina sugerida
-          </h2>
-          <p className="text-muted">
-            La que sale en la precuenta y aparece marcada al cobrar, sobre la base sin impuestos. Es
-            voluntaria: el cajero la quita o la cambia en cada cobro.
-          </p>
-          <Group label="Propina sugerida" className="flex flex-wrap gap-2">
-            {[0, 500, 800, 1000].map((p) => (
-              <Option key={p} selected={register.suggested_tip === p} onChoose={() => changeTip(p)}>
-                {p === 0 ? 'Sin propina' : `${p / 100} %`}
-              </Option>
-            ))}
-          </Group>
-        </section>
-
-        <section aria-labelledby="title-threshold" className="flex flex-col gap-3">
-          <h2 id="title-threshold" className="text-xl font-bold tracking-tight">
-            Cierre de caja
-          </h2>
-          <p className="text-muted">
-            Desde qué diferencia (sobrante o faltante) el cajero debe explicar por qué no cuadra.
-          </p>
-          <Group label="Justificar desde" className="flex flex-wrap gap-2">
-            {[0, 1000, 5000, 10_000].map((v) => (
-              <Option
-                key={v}
-                selected={(register.register_variance_threshold ?? 1000) === v}
-                onChoose={() => changeThreshold(v)}
-              >
-                {v === 0 ? 'Cualquier diferencia' : `Desde ${pesos(v)}`}
-              </Option>
-            ))}
-          </Group>
-        </section>
-
-        <section aria-labelledby="title-pre-bill" className="flex flex-col gap-3">
-          <h2 id="title-pre-bill" className="text-xl font-bold tracking-tight">
-            Impresora de precuentas
-          </h2>
-          <p className="text-muted">
-            Dónde sale la precuenta que pide el mesero o la caja. Sin impresora, se muestra en la
-            pantalla.
-          </p>
-          <Group label="Impresora de precuentas" className="flex flex-col gap-2">
-            <Option shape="card" selected={selected === null} onChoose={() => selectPrinter(null)}>
-              Solo en pantalla
-            </Option>
-            {printers.map((i) => (
-              <Option
-                key={i.id}
-                shape="card"
-                selected={selected === i.id}
-                onChoose={() => selectPrinter(i.id)}
-                detail={printerDetail(i)}
-              >
-                {i.name}
-              </Option>
-            ))}
-          </Group>
-          {printers.length === 0 && (
-            <p className="text-sm text-muted">
-              Agrega la impresora en «Cocina e impresoras» y luego elígela aquí.
-            </p>
-          )}
-          <PreBillHeader
-            printed={selected !== null}
-            header={kitchen.pre_bill_header ?? 'name'}
-            logo={kitchen.print_logo ?? null}
-            onSaved={load}
-          />
-        </section>
-
-        <section aria-labelledby="title-drawer" className="flex flex-col gap-3">
-          <h2 id="title-drawer" className="text-xl font-bold tracking-tight">
-            Cajón monedero
-          </h2>
-          <p className="text-muted">
-            A qué impresora va conectado con su cable. Se abre solo al cobrar o devolver en efectivo
-            y al registrar una entrada o salida de caja.
-          </p>
-          {archivedDrawer && (
-            <Label tone="progress" icon="warning">
-              {`El cajón estaba conectado a «${archivedDrawer.name}», que está archivada: elige otra impresora o «Sin cajón»`}
-            </Label>
-          )}
-          <Group label="Cajón monedero" className="flex flex-col gap-2">
-            <Option shape="card" selected={drawer === null} onChoose={() => selectDrawer(null)}>
-              Sin cajón
-            </Option>
-            {printers.map((i) => (
-              <Option
-                key={i.id}
-                shape="card"
-                selected={drawer === i.id}
-                onChoose={() => selectDrawer(i.id)}
-                detail={printerDetail(i)}
-              >
-                {`Conectado a ${i.name}`}
-              </Option>
-            ))}
-          </Group>
-          {printers.length === 0 && (
-            <p className="text-sm text-muted">
-              Agrega la impresora en «Cocina e impresoras» y luego elígela aquí.
-            </p>
-          )}
-          {drawer !== null && (
-            <Button className="self-start" disabled={testingDrawer} onClick={testDrawer}>
-              {testingDrawer ? 'Probando…' : 'Probar el cajón'}
-            </Button>
-          )}
-        </section>
-
-        <section aria-labelledby="title-card-terminals" className="flex flex-col gap-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 id="title-card-terminals" className="text-xl font-bold tracking-tight">
-              Datáfonos
+        )}
+        <Editable lock={lock} className="flex flex-col gap-8">
+          <section aria-labelledby="title-methods" className="flex flex-col gap-3">
+            <h2 id="title-methods" className="text-xl font-bold tracking-tight">
+              Medios de pago
             </h2>
-            <Button
-              icon="more"
-              onClick={() => setEditing({ name: '', provider: 'bold', active: true })}
-            >
-              Agregar
-            </Button>
-          </div>
-          <p className="text-muted">
-            Los de un mismo proveedor entregan un solo cierre: al cobrar no se pregunta en cuál se
-            pasó la tarjeta. Si hay de proveedores distintos (Bold y Redeban), se elige el
-            proveedor.
-          </p>
-          <ul className="flex flex-col gap-2">
-            {register.cardTerminals.map((d) => (
-              <li key={d.id}>
-                <button
-                  type="button"
-                  onClick={() => setEditing(d)}
-                  className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-divider bg-surface px-4 text-left hover:border-border focus-visible:outline-3 focus-visible:outline-focus"
+            <p className="text-muted">Los que salen al cobrar. El efectivo siempre está.</p>
+            <Group label="Medios de pago" className="flex flex-wrap gap-2">
+              {METHODS.map((m) => (
+                <Option
+                  key={m}
+                  selected={register.payment_methods.includes(m)}
+                  onChoose={() => m !== 'cash' && changeMethod(m)}
+                  label={m === 'cash' ? 'Efectivo: siempre se recibe' : undefined}
                 >
-                  <span className="flex-1 font-semibold">{d.name}</span>
-                  <span className="text-muted">
-                    {PROVIDERS.find((p) => p.value === d.provider)?.name}
-                  </span>
-                  {!d.active && <Label tone="neutral">Archivado</Label>}
-                </button>
-              </li>
-            ))}
-            {register.cardTerminals.length === 0 && (
-              <li className="text-muted">
-                Sin datáfonos: no se puede cobrar con tarjeta hasta agregar uno.
-              </li>
+                  {m === 'cash'
+                    ? 'Efectivo (siempre)'
+                    : m === 'card'
+                      ? 'Tarjeta crédito y débito'
+                      : METHOD_NAME[m]}
+                </Option>
+              ))}
+            </Group>
+            <div className="mt-2 flex items-center justify-between gap-2">
+              <h3 className="font-semibold">Medios propios</h3>
+              <Button icon="more" onClick={() => setEditingMethod({ name: '', active: true })}>
+                Agregar
+              </Button>
+            </div>
+            <p className="text-sm text-muted">
+              Los que recibe este restaurante con su nombre: Sodexo, QR Bancolombia, Rappi…
+            </p>
+            <ul className="flex flex-col gap-2">
+              {register.custom_methods.map((m) => (
+                <li key={m.id}>
+                  <button
+                    type="button"
+                    onClick={() => setEditingMethod(m)}
+                    className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-divider bg-surface px-4 text-left hover:border-border focus-visible:outline-3 focus-visible:outline-focus"
+                  >
+                    <span className="flex-1 font-semibold">{m.name}</span>
+                    {!m.active && <Label tone="neutral">Archivado</Label>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          <section aria-labelledby="title-tip" className="flex flex-col gap-3">
+            <h2 id="title-tip" className="text-xl font-bold tracking-tight">
+              Propina sugerida
+            </h2>
+            <p className="text-muted">
+              La que sale en la precuenta y aparece marcada al cobrar, sobre la base sin impuestos.
+              Es voluntaria: el cajero la quita o la cambia en cada cobro.
+            </p>
+            <Group label="Propina sugerida" className="flex flex-wrap gap-2">
+              {[0, 500, 800, 1000].map((p) => (
+                <Option
+                  key={p}
+                  selected={register.suggested_tip === p}
+                  onChoose={() => changeTip(p)}
+                >
+                  {p === 0 ? 'Sin propina' : `${p / 100} %`}
+                </Option>
+              ))}
+            </Group>
+          </section>
+
+          <section aria-labelledby="title-threshold" className="flex flex-col gap-3">
+            <h2 id="title-threshold" className="text-xl font-bold tracking-tight">
+              Cierre de caja
+            </h2>
+            <p className="text-muted">
+              Desde qué diferencia (sobrante o faltante) el cajero debe explicar por qué no cuadra.
+            </p>
+            <Group label="Justificar desde" className="flex flex-wrap gap-2">
+              {[0, 1000, 5000, 10_000].map((v) => (
+                <Option
+                  key={v}
+                  selected={(register.register_variance_threshold ?? 1000) === v}
+                  onChoose={() => changeThreshold(v)}
+                >
+                  {v === 0 ? 'Cualquier diferencia' : `Desde ${pesos(v)}`}
+                </Option>
+              ))}
+            </Group>
+          </section>
+
+          <section aria-labelledby="title-pre-bill" className="flex flex-col gap-3">
+            <h2 id="title-pre-bill" className="text-xl font-bold tracking-tight">
+              Impresora de precuentas
+            </h2>
+            <p className="text-muted">
+              Dónde sale la precuenta que pide el mesero o la caja. Sin impresora, se muestra en la
+              pantalla.
+            </p>
+            <Group label="Impresora de precuentas" className="flex flex-col gap-2">
+              <Option
+                shape="card"
+                selected={selected === null}
+                onChoose={() => selectPrinter(null)}
+              >
+                Solo en pantalla
+              </Option>
+              {printers.map((i) => (
+                <Option
+                  key={i.id}
+                  shape="card"
+                  selected={selected === i.id}
+                  onChoose={() => selectPrinter(i.id)}
+                  detail={printerDetail(i)}
+                >
+                  {i.name}
+                </Option>
+              ))}
+            </Group>
+            {printers.length === 0 && (
+              <p className="text-sm text-muted">
+                Agrega la impresora en «Cocina e impresoras» y luego elígela aquí.
+              </p>
             )}
-          </ul>
-        </section>
+            <PreBillHeader
+              printed={selected !== null}
+              header={kitchen.pre_bill_header ?? 'name'}
+              logo={kitchen.print_logo ?? null}
+              onSaved={load}
+            />
+          </section>
+
+          <section aria-labelledby="title-drawer" className="flex flex-col gap-3">
+            <h2 id="title-drawer" className="text-xl font-bold tracking-tight">
+              Cajón monedero
+            </h2>
+            <p className="text-muted">
+              A qué impresora va conectado con su cable. Se abre solo al cobrar o devolver en
+              efectivo y al registrar una entrada o salida de caja.
+            </p>
+            {archivedDrawer && (
+              <Label tone="progress" icon="warning">
+                {`El cajón estaba conectado a «${archivedDrawer.name}», que está archivada: elige otra impresora o «Sin cajón»`}
+              </Label>
+            )}
+            <Group label="Cajón monedero" className="flex flex-col gap-2">
+              <Option shape="card" selected={drawer === null} onChoose={() => selectDrawer(null)}>
+                Sin cajón
+              </Option>
+              {printers.map((i) => (
+                <Option
+                  key={i.id}
+                  shape="card"
+                  selected={drawer === i.id}
+                  onChoose={() => selectDrawer(i.id)}
+                  detail={printerDetail(i)}
+                >
+                  {`Conectado a ${i.name}`}
+                </Option>
+              ))}
+            </Group>
+            {printers.length === 0 && (
+              <p className="text-sm text-muted">
+                Agrega la impresora en «Cocina e impresoras» y luego elígela aquí.
+              </p>
+            )}
+            {drawer !== null && (
+              <Button className="self-start" disabled={testingDrawer} onClick={testDrawer}>
+                {testingDrawer ? 'Probando…' : 'Probar el cajón'}
+              </Button>
+            )}
+          </section>
+
+          <section aria-labelledby="title-card-terminals" className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 id="title-card-terminals" className="text-xl font-bold tracking-tight">
+                Datáfonos
+              </h2>
+              <Button
+                icon="more"
+                onClick={() => setEditing({ name: '', provider: 'bold', active: true })}
+              >
+                Agregar
+              </Button>
+            </div>
+            <p className="text-muted">
+              Los de un mismo proveedor entregan un solo cierre: al cobrar no se pregunta en cuál se
+              pasó la tarjeta. Si hay de proveedores distintos (Bold y Redeban), se elige el
+              proveedor.
+            </p>
+            <ul className="flex flex-col gap-2">
+              {register.cardTerminals.map((d) => (
+                <li key={d.id}>
+                  <button
+                    type="button"
+                    onClick={() => setEditing(d)}
+                    className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-divider bg-surface px-4 text-left hover:border-border focus-visible:outline-3 focus-visible:outline-focus"
+                  >
+                    <span className="flex-1 font-semibold">{d.name}</span>
+                    <span className="text-muted">
+                      {PROVIDERS.find((p) => p.value === d.provider)?.name}
+                    </span>
+                    {!d.active && <Label tone="neutral">Archivado</Label>}
+                  </button>
+                </li>
+              ))}
+              {register.cardTerminals.length === 0 && (
+                <li className="text-muted">
+                  Sin datáfonos: no se puede cobrar con tarjeta hasta agregar uno.
+                </li>
+              )}
+            </ul>
+          </section>
+        </Editable>
       </div>
 
       <EditMethod
@@ -566,11 +583,13 @@ function EditCardTerminal({
   const valid = name.trim().length > 0
   const save = (active: boolean) =>
     cardTerminal && onSave({ ...cardTerminal, name: name.trim(), provider, active })
+  const lock = useEditLock()
   return (
     <SidePanel
       opened={cardTerminal !== null}
       title={cardTerminal?.id ? 'Datáfono' : 'Datáfono nuevo'}
       onClose={onClose}
+      locked={lock && <LockNotice lock={lock} />}
       footer={
         <div className="flex flex-col gap-2">
           <Button variant="main" large disabled={!valid} onClick={() => save(true)}>
@@ -623,11 +642,13 @@ function EditMethod({
   const [name, setName] = useState(method?.name ?? '')
   const valid = name.trim().length > 0
   const save = (active: boolean) => method && onSave({ ...method, name: name.trim(), active })
+  const lock = useEditLock()
   return (
     <SidePanel
       opened={method !== null}
       title={method?.id ? 'Medio de pago' : 'Medio de pago nuevo'}
       onClose={onClose}
+      locked={lock && <LockNotice lock={lock} />}
       footer={
         <div className="flex flex-col gap-2">
           <Button variant="main" large disabled={!valid} onClick={() => save(true)}>

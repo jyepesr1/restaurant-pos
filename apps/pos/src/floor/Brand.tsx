@@ -4,6 +4,7 @@ import { BRANDS, type Brand as BrandId } from '../ui/brand'
 import { FaroMark } from '../ui/Logo'
 import { useNotify } from '../ui/toasts'
 import { floor, useFloor } from './context'
+import { Editable, LockNotice, useEditLock } from './EditLock'
 import { FloorFrame } from './FloorFrame'
 
 // The restaurant's brand (task 1.3c): how Faro looks on every device. It is optional:
@@ -38,6 +39,7 @@ export function Brand() {
   const current = (catalog?.restaurant.brand ?? 'faro') as BrandId
   const [saving, setSaving] = useState<BrandId | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const lock = useEditLock()
 
   const select = async (brand: BrandId, undoable = true) => {
     const previous = current
@@ -66,83 +68,86 @@ export function Brand() {
             {error}
           </p>
         )}
-        <ul className="grid gap-4 md:grid-cols-2">
-          {BRANDS.map((m) => {
-            const v = SAMPLE[m.brand]
-            const selected = m.brand === current
-            return (
-              <li
-                key={m.brand}
-                className={`flex flex-col overflow-hidden rounded-2xl border-2 bg-surface ${selected ? 'border-action-strong' : 'border-divider'}`}
-              >
-                {/* A preview of the screen in that brand (deliberately outside the current theme). */}
-                <div
-                  aria-hidden="true"
-                  className="flex flex-col gap-3 p-5"
-                  style={{ background: v.background }}
+        <LockNotice lock={lock} />
+        <Editable lock={lock}>
+          <ul className="grid gap-4 md:grid-cols-2">
+            {BRANDS.map((m) => {
+              const v = SAMPLE[m.brand]
+              const selected = m.brand === current
+              return (
+                <li
+                  key={m.brand}
+                  className={`flex flex-col overflow-hidden rounded-2xl border-2 bg-surface ${selected ? 'border-action-strong' : 'border-divider'}`}
                 >
-                  <div className="flex items-center gap-3">
-                    {m.brand === 'faro' ? (
-                      <FaroMark className="size-10" />
-                    ) : (
-                      <img
-                        src="/brand/la-spritzzeria.svg"
-                        alt=""
-                        className="size-10 rounded-full border-2 bg-[#fff8ec] p-0.5"
-                        style={{ borderColor: v.title }}
-                      />
-                    )}
-                    <span className="text-2xl" style={{ color: v.title, fontFamily: v.font }}>
-                      {m.brand === 'faro' ? 'Salón' : 'LA SPRITZZERÍA'}
+                  {/* A preview of the screen in that brand (deliberately outside the current theme). */}
+                  <div
+                    aria-hidden="true"
+                    className="flex flex-col gap-3 p-5"
+                    style={{ background: v.background }}
+                  >
+                    <div className="flex items-center gap-3">
+                      {m.brand === 'faro' ? (
+                        <FaroMark className="size-10" />
+                      ) : (
+                        <img
+                          src="/brand/la-spritzzeria.svg"
+                          alt=""
+                          className="size-10 rounded-full border-2 bg-[#fff8ec] p-0.5"
+                          style={{ borderColor: v.title }}
+                        />
+                      )}
+                      <span className="text-2xl" style={{ color: v.title, fontFamily: v.font }}>
+                        {m.brand === 'faro' ? 'Salón' : 'LA SPRITZZERÍA'}
+                      </span>
+                    </div>
+                    <div className="flex gap-2">
+                      {['Mesa 4', 'Mesa 5'].map((table, i) => (
+                        <span
+                          key={table}
+                          className="flex-1 rounded-xl p-3 text-sm font-semibold"
+                          style={{ background: v.card, color: v.text }}
+                        >
+                          {table}
+                          <span
+                            className="mt-1 block h-1.5 w-10 rounded-full"
+                            style={{ background: i === 0 ? '#15803d' : '#b45309' }}
+                          />
+                        </span>
+                      ))}
+                    </div>
+                    <span
+                      className="rounded-xl py-2.5 text-center font-semibold text-white"
+                      style={{ background: v.action }}
+                    >
+                      Enviar a cocina
                     </span>
                   </div>
-                  <div className="flex gap-2">
-                    {['Mesa 4', 'Mesa 5'].map((table, i) => (
-                      <span
-                        key={table}
-                        className="flex-1 rounded-xl p-3 text-sm font-semibold"
-                        style={{ background: v.card, color: v.text }}
-                      >
-                        {table}
-                        <span
-                          className="mt-1 block h-1.5 w-10 rounded-full"
-                          style={{ background: i === 0 ? '#15803d' : '#b45309' }}
-                        />
-                      </span>
-                    ))}
+                  <div className="flex flex-1 flex-col gap-3 p-5">
+                    <div>
+                      <p className="text-lg font-bold">{m.name}</p>
+                      <p className="text-muted">{m.description}</p>
+                    </div>
+                    <span className="mt-auto">
+                      {selected ? (
+                        <span className="inline-flex min-h-12 items-center gap-2 font-semibold text-action-text">
+                          Es la que usan los equipos
+                        </span>
+                      ) : (
+                        <Button
+                          variant="main"
+                          disabled={saving !== null}
+                          onClick={() => void select(m.brand)}
+                        >
+                          {saving === m.brand ? 'Cambiando…' : `Usar ${m.name}`}
+                        </Button>
+                      )}
+                    </span>
                   </div>
-                  <span
-                    className="rounded-xl py-2.5 text-center font-semibold text-white"
-                    style={{ background: v.action }}
-                  >
-                    Enviar a cocina
-                  </span>
-                </div>
-                <div className="flex flex-1 flex-col gap-3 p-5">
-                  <div>
-                    <p className="text-lg font-bold">{m.name}</p>
-                    <p className="text-muted">{m.description}</p>
-                  </div>
-                  <span className="mt-auto">
-                    {selected ? (
-                      <span className="inline-flex min-h-12 items-center gap-2 font-semibold text-action-text">
-                        Es la que usan los equipos
-                      </span>
-                    ) : (
-                      <Button
-                        variant="main"
-                        disabled={saving !== null}
-                        onClick={() => void select(m.brand)}
-                      >
-                        {saving === m.brand ? 'Cambiando…' : `Usar ${m.name}`}
-                      </Button>
-                    )}
-                  </span>
-                </div>
-              </li>
-            )
-          })}
-        </ul>
+                </li>
+              )
+            })}
+          </ul>
+        </Editable>
       </div>
     </FloorFrame>
   )

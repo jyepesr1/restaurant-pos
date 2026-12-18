@@ -9,6 +9,7 @@ import { shrinkPhoto } from '../ui/photo'
 import { SidePanel } from '../ui/SidePanel'
 import { search } from '../ui/search'
 import { useNotify } from '../ui/toasts'
+import { ApiError } from './api'
 import { floor, useFloor } from './context'
 import {
   type GroupDraft,
@@ -26,6 +27,7 @@ import {
   productsWithGroup,
   readPesos,
 } from './drafts'
+import { Editable, LockNotice, useEditLock } from './EditLock'
 import type { CatalogChange, EditableCatalog } from './engine'
 import { FloorFrame } from './FloorFrame'
 
@@ -51,6 +53,7 @@ export function Menu() {
   const [product, setProduct] = useState<ProductDraft | null>(null)
   const [group, setGroup] = useState<GroupDraft | null>(null)
   const canDoAll = session?.permissions.includes('edit_catalog') ?? false
+  const lock = useEditLock()
 
   const load = useCallback(
     () =>
@@ -75,6 +78,8 @@ export function Menu() {
       notify(done)
       return null
     } catch (e) {
+      // Someone saved first (task 1.11b): what they saved comes in, to look at before saving.
+      if (e instanceof ApiError && e.code === 'conflict') await load()
       return e instanceof Error ? e.message : 'No se pudo guardar'
     }
   }
@@ -93,6 +98,7 @@ export function Menu() {
             Categorías y estaciones
           </Option>
         </Group>
+        <LockNotice lock={lock} />
         {!canDoAll && (
           <p className="mb-3 rounded-xl bg-neutral-soft p-3 text-neutral-text">
             Tu rol solo puede cambiar precios.
@@ -121,7 +127,9 @@ export function Menu() {
             onCreate={() => setGroup(newGroup())}
           />
         ) : (
-          <Categories c={c} canDoAll={canDoAll} save={save} />
+          <Editable lock={lock}>
+            <Categories c={c} canDoAll={canDoAll} save={save} />
+          </Editable>
         )}
       </div>
       {c && product && (
@@ -510,12 +518,14 @@ function ProductPanel({
   const groups = c.groups.filter((g) => g.active || b.groups.includes(g.id))
   const noChanges = productChanges(c, b).length === 0
   const panel = usePanel(noChanges, onClose)
+  const lock = useEditLock()
 
   return (
     <SidePanel
       opened
       title={initial.fresh ? 'Nuevo producto' : initial.name}
       onClose={panel.close}
+      locked={lock && <LockNotice lock={lock} />}
       footer={
         <SaveFooter
           issues={[...panel.badPrice, ...productIssues(b)]}
@@ -791,12 +801,14 @@ function GroupPanel({
   const usage = productsWithGroup(c, g.id)
   const noChanges = groupChanges(c, g).length === 0
   const panel = usePanel(noChanges, onClose)
+  const lock = useEditLock()
 
   return (
     <SidePanel
       opened
       title={initial.fresh ? 'Nuevo grupo de opciones' : initial.name}
       onClose={panel.close}
+      locked={lock && <LockNotice lock={lock} />}
       footer={
         <SaveFooter
           issues={[...panel.badPrice, ...groupIssues(g)]}

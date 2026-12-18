@@ -3,7 +3,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
 import { Group, Option } from '../ui/Options'
 import { useNotify } from '../ui/toasts'
+import { ApiError } from './api'
 import { floor } from './context'
+import { Editable, LockNotice, useEditLock } from './EditLock'
 import type { EditableCatalog, ElementType, TableShape } from './engine'
 import { FloorFrame } from './FloorFrame'
 import { type Box, Canvas, ElementShape, placement, useScale } from './FloorPlanCanvas'
@@ -73,6 +75,7 @@ export function FloorPlanEditor() {
     setHistory([])
   }, [])
 
+  const lock = useEditLock()
   const load = useCallback(
     (zoneId?: string) =>
       floor
@@ -151,6 +154,8 @@ export function FloorPlanEditor() {
       await load(b.active ? b.id : undefined)
       return true
     } catch (e) {
+      // Someone saved first (task 1.11b): what they saved comes in, to look at before saving.
+      if (e instanceof ApiError && e.code === 'conflict') await load(b.id)
       setError(e instanceof Error ? e.message : 'No se pudo guardar')
       return false
     } finally {
@@ -227,168 +232,171 @@ export function FloorPlanEditor() {
             Deshacer
           </Button>
         </Group>
+        <LockNotice lock={lock} />
 
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold">Agregar mesa:</span>
-          {(Object.keys(SHAPES) as TableShape[]).map((f, i) => (
+        <Editable lock={lock} className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold">Agregar mesa:</span>
+            {(Object.keys(SHAPES) as TableShape[]).map((f, i) => (
+              <Button
+                key={f}
+                id={i === 0 ? 'add-table' : undefined}
+                icon="more"
+                onClick={() => addTable(f)}
+              >
+                {SHAPES[f].name}
+              </Button>
+            ))}
             <Button
-              key={f}
-              id={i === 0 ? 'add-table' : undefined}
-              icon="more"
-              onClick={() => addTable(f)}
+              variant={several ? 'main' : 'secondary'}
+              aria-expanded={several !== null}
+              onClick={() =>
+                setSeveral(several ? null : { shape: 'square', quantity: 10, perRow: 5 })
+              }
             >
-              {SHAPES[f].name}
+              Varias a la vez…
             </Button>
-          ))}
-          <Button
-            variant={several ? 'main' : 'secondary'}
-            aria-expanded={several !== null}
-            onClick={() =>
-              setSeveral(several ? null : { shape: 'square', quantity: 10, perRow: 5 })
-            }
-          >
-            Varias a la vez…
-          </Button>
-        </div>
-        {several && (
-          <fieldset className="flex flex-wrap items-end gap-3 rounded-2xl border border-border bg-surface p-3">
-            <legend className="px-1 font-semibold">Varias mesas iguales, en filas</legend>
-            <Group label="Forma" className="flex flex-wrap gap-2">
-              {(Object.keys(SHAPES) as TableShape[]).map((f) => (
-                <Option
-                  key={f}
-                  selected={several.shape === f}
-                  onChoose={() => setSeveral({ ...several, shape: f })}
-                >
-                  {SHAPES[f].name}
-                </Option>
-              ))}
-            </Group>
-            <span className="w-28">
-              <NumberField
-                label="Cuántas"
-                value={several.quantity}
-                min={1}
-                max={60}
-                onChange={(quantity) => setSeveral({ ...several, quantity })}
-              />
-            </span>
-            <span className="w-28">
-              <NumberField
-                label="Por fila"
-                value={several.perRow}
-                min={1}
-                max={20}
-                onChange={(perRow) => setSeveral({ ...several, perRow })}
-              />
-            </span>
-            <Button variant="main" onClick={addSeveral}>
-              {`Agregar ${several.quantity}`}
-            </Button>
-          </fieldset>
-        )}
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold">Agregar al plano:</span>
-          {(Object.keys(ELEMENT_TYPES) as ElementType[]).map((t) => (
-            <Button key={t} icon="more" onClick={() => addElement(t)}>
-              {ELEMENT_TYPES[t].name}
-            </Button>
-          ))}
-        </div>
-
-        <div className="flex flex-col gap-3 md:flex-row">
-          <div className="min-w-0 flex-1">
-            <EditableCanvas
-              b={b}
-              selection={selection}
-              onChoose={setSelection}
-              onChange={edit}
-              focus={focus}
-              onFocused={() => setFocus(null)}
-            />
-            <p className="mt-2 text-muted">
-              Arrastra para mover; la esquina cambia el tamaño. Con el teclado, las flechas mueven{' '}
-              {GRID} cm (con Mayúsculas, 50), la R gira 15° y Ctrl+Z deshace.
-            </p>
           </div>
-          <aside className="w-full shrink-0 rounded-2xl border border-border bg-surface p-4 md:w-80">
-            {selection ? (
-              <Properties
+          {several && (
+            <fieldset className="flex flex-wrap items-end gap-3 rounded-2xl border border-border bg-surface p-3">
+              <legend className="px-1 font-semibold">Varias mesas iguales, en filas</legend>
+              <Group label="Forma" className="flex flex-wrap gap-2">
+                {(Object.keys(SHAPES) as TableShape[]).map((f) => (
+                  <Option
+                    key={f}
+                    selected={several.shape === f}
+                    onChoose={() => setSeveral({ ...several, shape: f })}
+                  >
+                    {SHAPES[f].name}
+                  </Option>
+                ))}
+              </Group>
+              <span className="w-28">
+                <NumberField
+                  label="Cuántas"
+                  value={several.quantity}
+                  min={1}
+                  max={60}
+                  onChange={(quantity) => setSeveral({ ...several, quantity })}
+                />
+              </span>
+              <span className="w-28">
+                <NumberField
+                  label="Por fila"
+                  value={several.perRow}
+                  min={1}
+                  max={20}
+                  onChange={(perRow) => setSeveral({ ...several, perRow })}
+                />
+              </span>
+              <Button variant="main" onClick={addSeveral}>
+                {`Agregar ${several.quantity}`}
+              </Button>
+            </fieldset>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold">Agregar al plano:</span>
+            {(Object.keys(ELEMENT_TYPES) as ElementType[]).map((t) => (
+              <Button key={t} icon="more" onClick={() => addElement(t)}>
+                {ELEMENT_TYPES[t].name}
+              </Button>
+            ))}
+          </div>
+
+          <div className="flex flex-col gap-3 md:flex-row">
+            <div className="min-w-0 flex-1">
+              <EditableCanvas
                 b={b}
                 selection={selection}
+                onChoose={setSelection}
                 onChange={edit}
-                onChoose={(s) => {
-                  setSelection(s)
-                  if (s) setFocus(s.id)
-                }}
-                onRelease={() => {
-                  setSelection(null)
-                  document.getElementById('add-table')?.focus()
-                }}
-                usedNames={usedNames}
+                focus={focus}
+                onFocused={() => setFocus(null)}
               />
-            ) : (
-              <ZoneProperties c={c} b={b} onChange={edit} />
-            )}
-          </aside>
-        </div>
+              <p className="mt-2 text-muted">
+                Arrastra para mover; la esquina cambia el tamaño. Con el teclado, las flechas mueven{' '}
+                {GRID} cm (con Mayúsculas, 50), la R gira 15° y Ctrl+Z deshace.
+              </p>
+            </div>
+            <aside className="w-full shrink-0 rounded-2xl border border-border bg-surface p-4 md:w-80">
+              {selection ? (
+                <Properties
+                  b={b}
+                  selection={selection}
+                  onChange={edit}
+                  onChoose={(s) => {
+                    setSelection(s)
+                    if (s) setFocus(s.id)
+                  }}
+                  onRelease={() => {
+                    setSelection(null)
+                    document.getElementById('add-table')?.focus()
+                  }}
+                  usedNames={usedNames}
+                />
+              ) : (
+                <ZoneProperties c={c} b={b} onChange={edit} />
+              )}
+            </aside>
+          </div>
 
-        <div className="sticky bottom-0 flex flex-wrap items-center gap-3 border-t border-border bg-background py-3">
-          <p
-            className="flex-1 text-alert-text"
-            role={error ? 'alert' : undefined}
-            aria-live="polite"
-          >
-            {exit ? 'Tienes cambios sin guardar en esta zona.' : (error ?? issues[0] ?? '')}
-          </p>
-          {exit ? (
-            <>
-              <Button
-                onClick={() => {
-                  const action = exit
-                  setExit(null)
-                  setError(null)
-                  action()
-                }}
-              >
-                Descartar los cambios
-              </Button>
-              {issues.length === 0 && (
+          <div className="sticky bottom-0 flex flex-wrap items-center gap-3 border-t border-border bg-background py-3">
+            <p
+              className="flex-1 text-alert-text"
+              role={error ? 'alert' : undefined}
+              aria-live="polite"
+            >
+              {exit ? 'Tienes cambios sin guardar en esta zona.' : (error ?? issues[0] ?? '')}
+            </p>
+            {exit ? (
+              <>
                 <Button
-                  disabled={saving}
-                  onClick={async () => {
+                  onClick={() => {
                     const action = exit
                     setExit(null)
-                    if (await save()) action()
+                    setError(null)
+                    action()
                   }}
                 >
-                  Guardar y seguir
+                  Descartar los cambios
                 </Button>
-              )}
-              {/* Focus goes to the safe option. */}
-              <Button variant="main" autoFocus onClick={() => setExit(null)}>
-                Seguir editando
-              </Button>
-            </>
-          ) : (
-            <>
-              <Button
-                disabled={!dirty || saving}
-                onClick={() => ifPossible(() => openZone(c, b.fresh ? undefined : b.id))}
-              >
-                Descartar
-              </Button>
-              <Button
-                variant="main"
-                large
-                disabled={!dirty || issues.length > 0 || saving}
-                onClick={() => void save()}
-              >
-                {saving ? 'Guardando…' : dirty ? 'Guardar' : 'Sin cambios'}
-              </Button>
-            </>
-          )}
-        </div>
+                {issues.length === 0 && (
+                  <Button
+                    disabled={saving}
+                    onClick={async () => {
+                      const action = exit
+                      setExit(null)
+                      if (await save()) action()
+                    }}
+                  >
+                    Guardar y seguir
+                  </Button>
+                )}
+                {/* Focus goes to the safe option. */}
+                <Button variant="main" autoFocus onClick={() => setExit(null)}>
+                  Seguir editando
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button
+                  disabled={!dirty || saving}
+                  onClick={() => ifPossible(() => openZone(c, b.fresh ? undefined : b.id))}
+                >
+                  Descartar
+                </Button>
+                <Button
+                  variant="main"
+                  large
+                  disabled={!dirty || issues.length > 0 || saving}
+                  onClick={() => void save()}
+                >
+                  {saving ? 'Guardando…' : dirty ? 'Guardar' : 'Sin cambios'}
+                </Button>
+              </>
+            )}
+          </div>
+        </Editable>
       </div>
     </FloorFrame>
   )

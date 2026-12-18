@@ -7,6 +7,7 @@ import { navigate } from '../ui/route'
 import { SidePanel } from '../ui/SidePanel'
 import { useNotify } from '../ui/toasts'
 import { floor, useFloor } from './context'
+import { Editable, LockNotice, useEditLock } from './EditLock'
 import type { KitchenConfig, KitchenPrinter, WindowsPrinters } from './engine'
 import { FloorFrame } from './FloorFrame'
 import { fieldClass } from './SignIn'
@@ -50,6 +51,7 @@ export function KitchenSettings() {
   const [config, setConfig] = useState<KitchenConfig | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState<KitchenPrinter | null>(null)
+  const lock = useEditLock()
 
   const load = useCallback(() => {
     floor
@@ -102,6 +104,11 @@ export function KitchenSettings() {
       }
     >
       <div className="mx-auto flex max-w-4xl flex-col gap-8 p-4 md:p-6">
+        {lock && (
+          <div className="-mb-4">
+            <LockNotice lock={lock} />
+          </div>
+        )}
         <section aria-labelledby="title-stations" className="flex flex-col gap-3">
           <h2 id="title-stations" className="text-xl font-bold tracking-tight">
             Cómo recibe cada estación
@@ -213,8 +220,10 @@ export function KitchenSettings() {
         </section>
 
         <Screens config={config} onChange={load} />
-        <Timers config={config} onChange={load} />
-        <Courses config={config} onChange={load} />
+        <Editable lock={lock} className="flex flex-col gap-8">
+          <Timers config={config} onChange={load} />
+          <Courses config={config} onChange={load} />
+        </Editable>
       </div>
 
       {editing && (
@@ -304,11 +313,13 @@ function EditPrinter({
     }
   }
 
+  const lock = useEditLock()
   return (
     <SidePanel
       opened
       title={initial.id ? `Editar ${initial.name}` : 'Impresora nueva'}
       onClose={onClose}
+      locked={lock && <LockNotice lock={lock} />}
       footer={
         <div className="flex flex-col gap-2">
           {error && (
