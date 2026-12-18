@@ -130,6 +130,8 @@ function prepareAll(db: SqliteDatabase) {
       // changed comes down, and the devices fetch the menu again.
       records: {
         photosDir: join(dataDir, 'photos'),
+        // A table the panel archived while it has an open order here stays until it closes.
+        occupiedTable: (tableId) => floor?.hasOpenOrder(tableId) ?? false,
         onApplied: ({ version, sessionIds }) => {
           floor?.notifyCatalog(version)
           if (sessionIds.length > 0) floor?.closeSessions(sessionIds)

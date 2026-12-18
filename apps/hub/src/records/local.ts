@@ -140,6 +140,9 @@ export function writeRecords(
           (CREDENTIAL_FIELDS as readonly string[]).includes(k),
         ),
       )
+      // The cloud's temporary password says it must be changed (an account still to change it).
+      if (typeof fields.must_change_password === 'number')
+        own.must_change_password = fields.must_change_password
       if (w.created) {
         const row = { user_id: w.id, restaurant_id: restaurantId, ...own }
         const columns = Object.keys(row)
@@ -147,15 +150,23 @@ export function writeRecords(
           `INSERT INTO user_credentials (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
         ).run(...(Object.values(row) as SqlValue[]))
       } else if (Object.keys(own).length > 0) {
-        // Whoever stops signing in with an email or a username has no account state on this PC
-        // (its temporary password, «must change»): cleared first, so the email can go.
-        if (own.email === null) clearAccountState(db, restaurantId, w.id)
+        // Whoever stops signing in with an email or a username, or changes it for another, has no
+        // account state on this PC (its temporary password, «must change»): cleared first, so the
+        // email can go and the old one's password is not valid for the new one.
+        const before = db
+          .prepare('SELECT email FROM user_credentials WHERE restaurant_id = ? AND user_id = ?')
+          .get(restaurantId, w.id)
+        if (own.email === null || (own.email !== undefined && before?.email !== own.email))
+          clearAccountState(db, restaurantId, w.id)
         db.prepare(
           `UPDATE user_credentials SET ${Object.keys(own)
             .map((c) => `${c} = ?`)
             .join(', ')} WHERE restaurant_id = ? AND user_id = ?`,
         ).run(...(Object.values(own) as SqlValue[]), restaurantId, w.id)
         clearAccountState(db, restaurantId, w.id, 'AND email IS NULL AND username IS NULL')
+        // The credentials have no version of their own: the person's record takes one, so a screen
+        // that loaded them before sees the change as a conflict.
+        updateVersioned(db, 'users', restaurantId, w.id, {}, author, now)
       }
       continue
     }
@@ -185,8 +196,10 @@ export function writeRecords(
 /** The records an edit changed that were already stored and are newer than what the screen saw. */
 export function staleWrites(set: RecordSet, writes: readonly RecordWrite[], baseVersion: number) {
   return writes.filter((w) => {
-    if (w.created || w.entity === 'user_credentials') return false
-    const version = Number(set.get(w.entity, w.id)?.version ?? 0)
+    if (w.created) return false
+    // A person's credentials are checked by the person's version (it changes with them).
+    const entity = w.entity === 'user_credentials' ? 'users' : w.entity
+    const version = Number(set.get(entity, w.id)?.version ?? 0)
     return version > baseVersion
   })
 }

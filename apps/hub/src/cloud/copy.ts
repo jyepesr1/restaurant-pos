@@ -227,8 +227,14 @@ export function importCopy(db: SqliteDatabase, data: ImportData): ImportSummary 
       )
     }
     setCounter(db, restaurantId, CATALOG, copy.catalog_version)
-    if (typeof copy.history_since === 'number')
+    if (typeof copy.history_since === 'number') {
       setCounter(db, restaurantId, 'history_since', copy.history_since)
+      // Built from the cloud's records at that version (task 1.11b): this PC has them all and has
+      // written nothing of its own, so it downloads from there and does not send a copy back. The
+      // names are those of `cloud/records.ts` (`RECORDS_CURSOR`, `RECORDS_IN_STEP`).
+      setCounter(db, restaurantId, 'cloud_records', copy.catalog_version)
+      setCounter(db, restaurantId, 'cloud_records_in_step', copy.catalog_version)
+    }
     setCounter(db, restaurantId, REMOTE_ACCESS_GRANTED, 1)
     const imported = importEvents(db, restaurantId, data.events)
     setCounter(db, restaurantId, SEQUENCE_START, data.startSequence)

@@ -6,6 +6,7 @@ import {
   EditConflict,
   EditError,
   isRecordEntity,
+  lenientConfig,
   RECORD_ENTITIES,
   type RecordEntity,
   type RecordRow,
@@ -85,6 +86,8 @@ export interface CloudRecordsOptions {
   syncEveryMs?: number
   /** Records per page (tests). */
   pageSize?: number
+  /** Whether a table has an open order here: the cloud's archive of it waits until it closes. */
+  occupiedTable?: (tableId: string) => boolean
 }
 
 const counter = (db: SqliteDatabase, restaurantId: string, name: string) =>
@@ -125,11 +128,36 @@ function columnsOf(db: SqliteDatabase, table: string): Set<string> {
   return columns
 }
 
+/**
+ * A configuration from the cloud as this version reads it: a key it does not know (from a newer
+ * cloud) or an invalid value is left out and reported, so the hub keeps charging, serving the
+ * menu and printing the Z report with what it can read (its default for what was left out).
+ */
+function readableConfig<T>(value: T, onDropped?: (keys: string[]) => void): T | string {
+  if (typeof value !== 'string') return value
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(value)
+  } catch {
+    onDropped?.(['config'])
+    return '{}'
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return '{}'
+  const { dropped } = lenientConfig(parsed)
+  if (dropped.length === 0) return value
+  onDropped?.(dropped)
+  const kept = Object.fromEntries(
+    Object.entries(parsed as Record<string, unknown>).filter(([k]) => !dropped.includes(k)),
+  )
+  return JSON.stringify(kept)
+}
+
 /** The record's fields as this hub stores them, or what of them it leaves as it is. */
 function hubFields(
   db: SqliteDatabase,
   record: CloudRecord,
   current: RecordRow | undefined,
+  onDropped?: (keys: string[]) => void,
 ): RecordRow {
   const columns = columnsOf(db, record.entity)
   const fields: RecordRow = {}
@@ -145,7 +173,7 @@ function hubFields(
       sameContent({ config: current.config ?? null }, { config: value })
     )
       continue
-    fields[key] = value
+    fields[key] = key === 'config' ? readableConfig(value, onDropped) : value
   }
   if (record.entity === 'locations' && !('config' in record.content)) delete fields.config
   if (record.entity === 'user_credentials' && fields.email !== null && fields.email !== undefined) {
@@ -155,7 +183,9 @@ function hubFields(
     if (current?.email === fields.email && current.password_hash) {
       delete fields.password_hash
       delete fields.password_changed_at
-    }
+    } else if (fields.password_hash && record.content.must_change_password !== undefined)
+      // The account's temporary password comes with the obligation to change it, in the same write.
+      fields.must_change_password = record.content.must_change_password ? 1 : 0
     // The cloud confirmed it already, or this PC is about to: it is not taken back.
     if (
       current?.email === fields.email &&
@@ -182,6 +212,30 @@ function closesSessions(w: RecordWrite): string | null {
 const order = (entity: string) => RECORD_ENTITIES.indexOf(entity as RecordEntity)
 
 /**
+ * A person's credentials go before that person's own change when it is not new: reactivating
+ * someone whose PIN or email another person took needs the new credential first (the hub's
+ * triggers check it when `active` changes).
+ */
+function inApplyOrder(writes: readonly RecordWrite[]): RecordWrite[] {
+  const credentials = new Map(
+    writes.filter((w) => w.entity === 'user_credentials').map((w) => [w.id, w]),
+  )
+  const out: RecordWrite[] = []
+  const placed = new Set<RecordWrite>()
+  for (const w of writes) {
+    if (placed.has(w)) continue
+    const credential = w.entity === 'users' && !w.created ? credentials.get(w.id) : undefined
+    if (credential && !placed.has(credential)) {
+      out.push(credential)
+      placed.add(credential)
+    }
+    out.push(w)
+    placed.add(w)
+  }
+  return out
+}
+
+/**
  * Applies records the cloud sent, all or nothing: each one only if the cloud's version is newer
  * than the one this PC has. Inside the same transaction, `cursor` (how far it downloaded) is saved.
  * Returns how many records changed here and the sessions it closed.
@@ -190,8 +244,12 @@ export function applyCloudRecords(
   db: SqliteDatabase,
   restaurantId: string,
   records: readonly CloudRecord[],
-  options: { cursor?: number; onSkipped?: (error: unknown) => void } = {},
-): { changed: number; sessionIds: string[]; version: number } {
+  options: {
+    cursor?: number
+    onSkipped?: (error: unknown) => void
+    occupiedTable?: (tableId: string) => boolean
+  } = {},
+): { changed: number; sessionIds: string[]; version: number; deferred: number } {
   return inTransaction(db, () => {
     // A record can arrive before one it references (they come by version): checked at the end.
     db.exec('PRAGMA defer_foreign_keys = ON')
@@ -208,13 +266,29 @@ export function applyCloudRecords(
     const sorted = [...records]
       .filter((r) => isRecordEntity(r.entity))
       .sort((a, b) => order(a.entity) - order(b.entity) || a.version - b.version)
+    // The lowest version left for later (a table archived in the cloud while it has an open order
+    // here, which the cloud could not see without internet): downloaded again until it applies.
+    let deferred = 0
     for (const r of sorted) {
       const mine = Number(known.get(restaurantId, r.entity, r.id)?.version ?? 0)
       if (mine >= r.version) continue
+      if (
+        r.entity === 'dining_tables' &&
+        r.content.active === 0 &&
+        options.occupiedTable?.(r.id) &&
+        set.get(r.entity, r.id)?.active === 1
+      ) {
+        deferred = deferred === 0 ? r.version : Math.min(deferred, r.version)
+        continue
+      }
       remember.run(restaurantId, r.entity, r.id, r.version)
       const current = set.get(r.entity, r.id)
       try {
-        const fields = hubFields(db, r, current)
+        const fields = hubFields(db, r, current, (keys) =>
+          options.onSkipped?.(
+            new Error(`Configuration keys this hub cannot read were left out: ${keys.join(', ')}`),
+          ),
+        )
         if (current) set.update(r.entity, r.id, fields)
         else set.insert(r.entity, r.id, fields)
         byKey.set(`${r.entity}:${r.id}`, r)
@@ -224,9 +298,11 @@ export function applyCloudRecords(
         options.onSkipped?.(error)
       }
     }
-    const writes = set.writes()
+    const writes = inApplyOrder(set.writes())
     const closing = new Set<string>()
-    for (const w of writes) {
+    // A write that fails can depend on another one later in the list: it is tried again at the end.
+    const failed: { w: RecordWrite; error: unknown }[] = []
+    const apply = (w: RecordWrite) => {
       const r = byKey.get(`${w.entity}:${w.id}`)
       const author: Author = {
         userId: typeof r?.content.user_id === 'string' ? r.content.user_id : null,
@@ -243,21 +319,43 @@ export function applyCloudRecords(
       } catch (error) {
         db.exec('ROLLBACK TO cloud_record')
         db.exec('RELEASE cloud_record')
-        options.onSkipped?.(error)
-        continue
+        return error
       }
       const userId = closesSessions(w)
       if (userId) closing.add(userId)
+      return null
+    }
+    for (const w of writes) {
+      const error = apply(w)
+      if (error) failed.push({ w, error })
+    }
+    for (const { w } of failed) {
+      const error = apply(w)
+      if (!error) continue
+      options.onSkipped?.(error)
+      // Not remembered: the next full download brings it again.
+      const r = byKey.get(`${w.entity}:${w.id}`)
+      if (r) deferred = deferred === 0 ? r.version : Math.min(deferred, r.version)
+      db.prepare('DELETE FROM cloud_records WHERE restaurant_id = ? AND entity = ? AND id = ?').run(
+        restaurantId,
+        w.entity,
+        w.id,
+      )
     }
     const now = new Date().toISOString()
     const sessionIds = [...closing].flatMap((userId) =>
       closeSessionsOf(db, restaurantId, userId, now),
     )
-    if (options.cursor !== undefined && options.cursor > counter(db, restaurantId, RECORDS_CURSOR))
-      setCounter(db, restaurantId, RECORDS_CURSOR, options.cursor)
+    if (options.cursor !== undefined) {
+      // What was left for later is downloaded again from just before it.
+      if (deferred > 0)
+        setCounter(db, restaurantId, RECORDS_CURSOR, Math.min(options.cursor, deferred - 1))
+      else if (options.cursor > counter(db, restaurantId, RECORDS_CURSOR))
+        setCounter(db, restaurantId, RECORDS_CURSOR, options.cursor)
+    }
     const version = catalogVersion(db, restaurantId)
     if (inStep) setCounter(db, restaurantId, RECORDS_IN_STEP, version)
-    return { changed: writes.length, sessionIds, version }
+    return { changed: writes.length - failed.length, sessionIds, version, deferred }
   })
 }
 
@@ -393,6 +491,9 @@ export class CloudRecordsSync {
     try {
       if (!(await this.uploadCopyIfNeeded(credential))) return this.failed()
       if (!(await this.download(credential))) return this.failed()
+      // The photos this PC had before the cloud (or that failed to go up) go up until all are
+      // there, on their own: a copy already in step does not stop them.
+      if (!this.photosUp) await this.uploadPhotos(credential)
       await this.photos(credential)
       this.failures = 0
     } catch (error) {
@@ -440,7 +541,6 @@ export class CloudRecordsSync {
       if (catalogVersion(db, restaurantId) === version)
         setCounter(db, restaurantId, RECORDS_IN_STEP, version)
     })
-    if (!this.photosUp) await this.uploadPhotos(credential)
     return true
   }
 
@@ -466,6 +566,7 @@ export class CloudRecordsSync {
     const r = applyCloudRecords(db, restaurantId, records, {
       cursor: after,
       onSkipped: (error) => this.o.onFailure?.(error),
+      ...(this.o.occupiedTable ? { occupiedTable: this.o.occupiedTable } : {}),
     })
     if (r.changed > 0 || r.sessionIds.length > 0)
       this.o.onApplied?.({ version: r.version, sessionIds: r.sessionIds })
@@ -553,7 +654,7 @@ export class CloudRecordsSync {
       operation,
       data,
       user_id: userId,
-      ...(options.check ? { after: this.cursor() } : {}),
+      ...(options.check ? { after: this.cursor(), known: this.knownPastCursor() } : {}),
     })
     if (!answer || answer.status >= 500) throw new OfflineError()
     const body = (answer.data ?? {}) as {
@@ -583,6 +684,22 @@ export class CloudRecordsSync {
     // Whatever else changed meanwhile comes down too.
     this.wake()
     return { result: body.result, version: applied.version, sessionIds: applied.sessionIds }
+  }
+
+  /**
+   * What this PC already has past its cursor (its own saves, applied before the download caught
+   * up): the cloud does not count those as someone else's change.
+   */
+  private knownPastCursor(): Record<string, number> {
+    const rows = this.o.db
+      .prepare(
+        `SELECT entity, id, version FROM cloud_records
+         WHERE restaurant_id = ? AND version > ? ORDER BY version DESC LIMIT 500`,
+      )
+      .all(this.o.restaurantId, this.cursor())
+    return Object.fromEntries(
+      rows.map((r) => [`${String(r.entity)}:${String(r.id)}`, Number(r.version)]),
+    )
   }
 
   private applyNow(records: CloudRecord[]) {

@@ -80,7 +80,13 @@ export interface CloudConnectionOptions {
    */
   records?: Pick<
     CloudRecordsOptions,
-    'photosDir' | 'onApplied' | 'timers' | 'retryDelaysMs' | 'syncEveryMs' | 'requestTimeoutMs'
+    | 'photosDir'
+    | 'onApplied'
+    | 'occupiedTable'
+    | 'timers'
+    | 'retryDelaysMs'
+    | 'syncEveryMs'
+    | 'requestTimeoutMs'
   > & { start?: boolean }
 }
 

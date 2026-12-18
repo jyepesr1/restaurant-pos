@@ -18,7 +18,7 @@ import { editRecords } from '../records/edit'
 import { readMenu } from '../seed/menu'
 import { seed } from '../seed/seed'
 import { buildCopy, importCopy } from './copy'
-import { CloudRecordsSync, OfflineError, RECORDS_CURSOR } from './records'
+import { applyCloudRecords, CloudRecordsSync, OfflineError, RECORDS_CURSOR } from './records'
 
 // The restaurant's data comes down from the cloud and the register edits through it (task 1.11b,
 // ADR-021): against the real cloud API on PGlite, with the internet cut when the test says.
@@ -88,7 +88,13 @@ async function oldHub(w: CloudWorld) {
 }
 
 /** The records sync of a hub, with the waits out of the way (the test calls `sync`). */
-function attach(w: CloudWorld, db: SqliteDatabase, restaurantId: string, credential: string) {
+function attach(
+  w: CloudWorld,
+  db: SqliteDatabase,
+  restaurantId: string,
+  credential: string,
+  occupied: Set<string> = new Set(),
+) {
   const photosDir = join(folder(), 'photos')
   const applied: { version: number; sessionIds: string[] }[] = []
   const failures: unknown[] = []
@@ -104,8 +110,9 @@ function attach(w: CloudWorld, db: SqliteDatabase, restaurantId: string, credent
     retryDelaysMs: [3_600_000],
     syncEveryMs: 3_600_000,
     pageSize: 7,
+    occupiedTable: (id) => occupied.has(id),
   })
-  return { sync, applied, failures, photosDir, credential }
+  return { sync, applied, failures, photosDir, credential, occupied }
 }
 
 const adminOf = (db: SqliteDatabase) =>
@@ -239,6 +246,76 @@ describe('what changes in the cloud comes down', () => {
       a.db.prepare('SELECT count(*) AS n FROM dining_tables WHERE zone_id = ?').get(zone)?.n,
     ).toBe(12)
     expect(a.failures).toEqual([])
+  })
+})
+
+describe('what this PC knows and the cloud could not see', () => {
+  it('a table the panel archived while it has an open order here stays until the order closes', async () => {
+    const w = await cloudWorld()
+    const a = await oldHub(w)
+    await a.sync.sync()
+    const table = String(
+      a.db.prepare('SELECT id FROM dining_tables WHERE active = 1 ORDER BY id LIMIT 1').get()?.id,
+    )
+    // The register opened an order without internet: the cloud does not know it.
+    a.occupied.add(table)
+    const r = await panelEdit(w.cloud, a, 'catalog.changes', {
+      changes: [{ entity: 'dining_tables', id: table, data: { active: false } }],
+    })
+    expect(r).toMatchObject({ ok: true })
+    const active = () =>
+      Number(a.db.prepare('SELECT active FROM dining_tables WHERE id = ?').get(table)?.active)
+    await a.sync.sync()
+    expect(active()).toBe(1)
+    // Each download asks again from just before it…
+    await a.sync.sync()
+    expect(active()).toBe(1)
+    // …and once the order is closed, it applies.
+    a.occupied.delete(table)
+    await a.sync.sync()
+    expect(active()).toBe(0)
+    expect(a.failures).toEqual([])
+  })
+})
+
+describe('credentials from the cloud', () => {
+  it('another email leaves nothing of the old one on this PC, and a temporary password asks to change it', async () => {
+    const w = await cloudWorld()
+    const a = await oldHub(w)
+    const admin = adminOf(a.db)
+    a.db
+      .prepare(
+        `UPDATE user_credentials SET email = 'antes@prueba.co', username = NULL, password_hash = 'scrypt$x',
+           account_link = 'linked', local_override = 'scrypt$solo-este-pc', local_override_kind = 'staff',
+           must_change_password = 0 WHERE user_id = ?`,
+      )
+      .run(admin)
+    applyCloudRecords(a.db, a.restaurantId, [
+      {
+        entity: 'user_credentials',
+        id: admin,
+        version: 10_000,
+        content: {
+          email: 'despues@prueba.co',
+          password_hash: 'scrypt$temporal',
+          password_changed_at: NOW,
+          account_link: 'linked',
+          must_change_password: 1,
+        },
+      } as never,
+    ])
+    const row = a.db
+      .prepare(
+        'SELECT email, password_hash, local_override, local_override_kind, must_change_password FROM user_credentials WHERE user_id = ?',
+      )
+      .get(admin)
+    expect(row).toMatchObject({
+      email: 'despues@prueba.co',
+      password_hash: 'scrypt$temporal',
+      local_override: null,
+      local_override_kind: null,
+      must_change_password: 1,
+    })
   })
 })
 
