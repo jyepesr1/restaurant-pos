@@ -19,6 +19,7 @@ import {
   MovePanel,
   OrderActionsPanel,
   VoidPanel,
+  WaiterPanel,
 } from './OrderActions'
 import {
   asksForOptions,
@@ -116,10 +117,12 @@ export function OrderEntry() {
   const [editingNote, setEditingNote] = useState(false)
   // Table and order (task 1.5): which panel is open, and which item is being voided.
   const [action, setAction] = useState<
-    'menu' | 'move' | 'table' | 'merge' | 'join' | 'cancel' | null
+    'menu' | 'move' | 'table' | 'merge' | 'join' | 'waiter' | 'cancel' | null
   >(null)
   const [voiding, setVoiding] = useState<string | null>(null)
   const permissions = session?.permissions ?? []
+  const staffName = (id: string) =>
+    catalog?.staff.find((u) => u.id === id)?.name ?? 'el otro mesero'
 
   // "/" goes to the search (register shortcut, brief §5, rule 8).
   useEffect(() => {
@@ -372,6 +375,7 @@ export function OrderEntry() {
       notes: p.status.notes,
       changes: unsentChangeCount(p.status),
       block: whyNotJoin(order.status, p.status, label),
+      discounted: Object.keys(p.status.discounts).length > 0,
     })
   }
   joinOptions.sort((a, b) => a.label.localeCompare(b.label, 'es', { numeric: true }))
@@ -383,7 +387,23 @@ export function OrderEntry() {
       if (!status) throw new Error('El pedido cambió: ciérralo y ábrelo de nuevo')
       const label = (await joinChecks(floor, catalog, status.id, sourceId)).toLowerCase()
       setAction(null)
-      notify(`Juntaste la ${label} con esta cuenta: la ${label} quedó libre`)
+      // An order discount stays on what it had (DINERO.md#descuentos): it is reapplied in the check.
+      if (Object.values(status.discounts).some((d) => d.scope === 'order'))
+        notify(`Juntaste la ${label}: el descuento de la cuenta no cubre lo que llegó`, undefined, {
+          label: 'Reaplicar',
+          run: () => navigate(`/check?order=${status.id}&discounts=1`),
+        })
+      else notify(`Juntaste la ${label} con esta cuenta: la ${label} quedó libre`)
+    })
+
+  /**
+   * What has a discount cannot be voided, moved or joined (DINERO.md#descuentos): the notice leads
+   * to the check, where the discounts are removed.
+   */
+  const discountsFirst = (orderId: string, text: string) =>
+    notify(text, undefined, {
+      label: 'Ver descuentos',
+      run: () => navigate(`/check?order=${orderId}&discounts=1`),
     })
 
   /** Void what was sent, with a reason; without the permission the cashier authorizes it by PIN. */
@@ -395,6 +415,11 @@ export function OrderEntry() {
       const status = await savedOrder()
       const item = status?.items[itemId]
       if (!status || !item) throw new Error('El pedido cambió: ciérralo y ábrelo de nuevo')
+      if (Object.values(status.discounts).some((x) => (x.amounts[item.id] ?? 0) > 0)) {
+        setVoiding(null)
+        discountsFirst(status.id, `${item.name} tiene descuento: primero quítalo en la cuenta`)
+        return
+      }
       await floor.record(
         'ItemVoided',
         status.id,
@@ -450,6 +475,41 @@ export function OrderEntry() {
           notify(`Anulaste ${d.quantity}: lo autorizó ${r.decidedBy ?? 'el panel'}`)
         }),
     })
+
+  /** Pass the table to another waiter; without the permission, the supervisor's PIN. */
+  const assignWaiter = (d: { waiterId: string; pin: string | null }) =>
+    withoutBlockingQueue(async () => {
+      const status = await savedOrder()
+      if (!status) throw new Error('El pedido cambió: ciérralo y ábrelo de nuevo')
+      await floor.recordConfirmed(
+        'WaiterAssigned',
+        status.id,
+        { waiter_id: d.waiterId },
+        d.pin ? { authorizes: { pin: d.pin, permission: 'reassign_table' } } : {},
+      )
+      setAction(null)
+      notify(`Ahora la atiende ${staffName(d.waiterId)}`)
+    })
+
+  /** The same, asked from the panel (task 1.11d). */
+  const assignRemotely = (d: { waiterId: string }): RemoteAsk => ({
+    follower: floor,
+    ask: async () => {
+      const status = await savedOrder()
+      if (!status) throw new Error('El pedido cambió: ciérralo y ábrelo de nuevo')
+      return floor.requestRemoteAuthorization('WaiterAssigned', status.id, {
+        waiter_id: d.waiterId,
+      })
+    },
+    onApproved: (r) =>
+      withoutBlockingQueue(async () => {
+        await floor.recordRemotelyAuthorized(r.id, r.authorizationId as string)
+        setAction(null)
+        notify(
+          `Ahora la atiende ${staffName(d.waiterId)}: lo autorizó ${r.decidedBy ?? 'el panel'}`,
+        )
+      }),
+  })
 
   /** Cancel asked from the panel (task 1.11d). */
   const cancelRemotely = (d: { reason: string }): RemoteAsk => ({
@@ -518,8 +578,11 @@ export function OrderEntry() {
         items.some((i) =>
           Object.values(status.discounts).some((d) => d.amounts[i.id] !== undefined),
         )
-      )
-        throw new Error('Algo tiene descuento: primero quítalo en caja')
+      ) {
+        setAction(null)
+        discountsFirst(status.id, 'Algo tiene descuento: primero quítalo en la cuenta')
+        return
+      }
       let target = (orders ?? []).find(
         (p) =>
           p.status.id !== status.id &&
@@ -1139,8 +1202,22 @@ export function OrderEntry() {
           online={online}
           here={title}
           options={joinOptions}
+          orderDiscount={Object.values(order.status.discounts).some((d) => d.scope === 'order')}
           onClose={() => setAction(null)}
           onJoin={joinOrders}
+          onSeeDiscounts={(id) => navigate(`/check?order=${id}&discounts=1`)}
+        />
+      )}
+      {order && action === 'waiter' && (
+        <WaiterPanel
+          table={title}
+          current={order.status.assignedWaiterId}
+          staff={catalog.staff}
+          withPermission={permissions.includes('reassign_table')}
+          online={online}
+          onClose={() => setAction(null)}
+          onAssign={assignWaiter}
+          remote={assignRemotely}
         />
       )}
       {order && action === 'cancel' && (

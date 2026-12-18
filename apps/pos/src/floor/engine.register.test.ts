@@ -81,6 +81,26 @@ async function open(noConnection = false) {
 const forRoute = (l: Call[], route: string) => l.filter((x) => x.url === route)
 const locals = async (s: Floor) => (await s.sync?.locals()) ?? []
 
+/**
+ * Starts opening the register without a hub that confirms (there is no sync here): it waits until
+ * the `ShiftOpened` is saved and gives its id. Opening waits for the hub, so the promise is left
+ * waiting (and its eventual timeout ignored).
+ */
+async function started(s: Floor, base: number): Promise<string> {
+  const before = (await locals(s)).length
+  let failure: unknown = null
+  s.openShift(base).catch((e) => {
+    failure = e
+  })
+  for (let i = 0; i < 200; i++) {
+    const now = await locals(s)
+    if (now.length > before) return (now.at(-1)?.event as NewEvent).aggregate_id
+    if (failure) throw failure
+    await new Promise((r) => setTimeout(r, 5))
+  }
+  throw new Error('ShiftOpened was not saved')
+}
+
 describe('«Caja y pagos» methods: route, token and session', () => {
   it.each([
     ['registerConfig', '/api/register/config', (s: Floor) => s.registerConfig(), {}],
@@ -247,7 +267,7 @@ describe('Floor.openShift', () => {
   it('saves a signed ShiftOpened, of the register_shift aggregate, with this device as the register and the base', async () => {
     fakeHub()
     const { floor, session: s } = await open(true)
-    const shiftId = await floor.openShift(200_000)
+    const shiftId = await started(floor, 200_000)
     const savedList = await locals(floor)
     expect(savedList).toHaveLength(1)
     const [l] = savedList
@@ -268,10 +288,24 @@ describe('Floor.openShift', () => {
     expect(validateNewEvent(e).ok).toBe(true)
   })
 
+  it('opening waits for the hub: without its confirmation it does not resolve', async () => {
+    fakeHub()
+    const { floor } = await open(true)
+    let done = false
+    floor.openShift(1_000).then(
+      () => {
+        done = true
+      },
+      () => {},
+    )
+    await started(floor, 2_000)
+    expect(done).toBe(false)
+  })
+
   it('the shift shows in the projection (pending confirmation) before the hub responds', async () => {
     fakeHub()
     const { floor } = await open(true)
-    const shiftId = await floor.openShift(50_000)
+    const shiftId = await started(floor, 50_000)
     expect(shiftOfRegister(await locals(floor), device.deviceId)).toMatchObject({
       id: shiftId,
       base: 50_000,
@@ -282,7 +316,7 @@ describe('Floor.openShift', () => {
   it('a $0 base is valid; a negative one or one with decimals is not saved', async () => {
     fakeHub()
     const { floor } = await open(true)
-    await expect(floor.openShift(0)).resolves.toBeTruthy()
+    await expect(started(floor, 0)).resolves.toBeTruthy()
     await expect(floor.openShift(-1)).rejects.toThrow(/Evento inválido/)
     await expect(floor.openShift(10.5)).rejects.toThrow(/Evento inválido/)
     expect(await locals(floor)).toHaveLength(1)
@@ -298,8 +332,8 @@ describe('Floor.openShift', () => {
   it('each call is a new shift with its own id', async () => {
     fakeHub()
     const { floor } = await open(true)
-    const a = await floor.openShift(1)
-    const b = await floor.openShift(2)
+    const a = await started(floor, 1)
+    const b = await started(floor, 2)
     expect(a).not.toBe(b)
   })
 })

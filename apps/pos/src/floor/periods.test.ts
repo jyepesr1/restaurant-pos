@@ -87,8 +87,9 @@ describe('CSV', () => {
       voids: [],
       cancellations: [],
       discounts: [],
-      tipPool: { tips: 5_000, paidOut: 0, balance: 5_000 },
+      tipPool: { opening: 0, tips: 5_000, paidOut: 0, balance: 5_000 },
       unapplied: [],
+      orphanVoids: [],
     },
   }
 

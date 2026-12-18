@@ -97,11 +97,11 @@ describe('shiftCloseMethods: the card label', () => {
     expect(m.find((x) => x.method === 'card')?.label).toBe(label)
   })
 
-  it('several providers: the generic label, with the sum', () => {
+  it('several providers: the generic label, and one field per provider', () => {
     const m = shiftCloseMethods(rules(), reconciliationWith(), catalogWith(['bold', 'redeban']))
-    expect(m.find((x) => x.method === 'card')?.label).toBe(
-      'Cierre de los datáfonos (la suma, con propinas)',
-    )
+    const card = m.find((x) => x.method === 'card')
+    expect(card?.label).toBe('Cierre de los datáfonos (con propinas)')
+    expect(card?.providers).toEqual(['bold', 'redeban'])
   })
 
   it('an unknown provider or no provider: the generic one', () => {
@@ -116,6 +116,7 @@ describe('shiftCloseMethods: the card label', () => {
   it('a known provider and one without a provider are two: the generic one', () => {
     const m = shiftCloseMethods(rules(), reconciliationWith(), catalogWith(['bold', undefined]))
     expect(m.find((x) => x.method === 'card')?.label).toContain('datáfonos')
+    expect(m.find((x) => x.method === 'card')?.providers).toEqual(['bold', 'other'])
   })
 
   it('no card terminals or no catalog: the generic one', () => {

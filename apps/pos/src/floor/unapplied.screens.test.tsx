@@ -65,6 +65,8 @@ const reconciliation = (unapplied: UnappliedMovement[] = []): ShiftReconciliatio
   movements: [],
   cashCounts: [],
   unapplied,
+  drawerOpenings: [],
+  orphanVoids: [],
   cash: {
     charged: 0,
     refunds: 0,

@@ -68,6 +68,13 @@ async function until(condition: () => Promise<boolean> | boolean, maxMs = 20_000
   }
   throw new Error('Not met within the simulated time')
 }
+/** Opens the register and lets the simulated clock run until the hub confirms it. */
+async function openShift(f: { openShift: (base: number) => Promise<string> }, base: number) {
+  const r = await resolve(f.openShift(base))
+  if (!r.ok) throw r.error
+  return r.value
+}
+
 /** Lets the simulated clock run until the promise settles (well or badly). */
 async function resolve<T>(
   promise: Promise<T>,
@@ -226,8 +233,8 @@ async function lateCharge() {
   const h = setupHub()
   const one = await register(h, 'Caja 1')
   const two = await register(h, 'Caja 2')
-  const shift1 = await one.floor.openShift(100_000)
-  const shift2 = await two.floor.openShift(0)
+  const shift1 = await openShift(one.floor, 100_000)
+  const shift2 = await openShift(two.floor, 0)
   const order = newId()
   await one.floor.record('OrderOpened', order, { channel: 'dine_in', table_id: null, guests: 2 })
   await one.floor.record('ItemAdded', order, itemData({ unit_price: 40_000, name: 'Pinsa' }))
@@ -379,8 +386,8 @@ async function lateCharges(howMany: number) {
   const h = setupHub()
   const one = await register(h, 'Caja 1')
   const two = await register(h, 'Caja 2')
-  const shift1 = await one.floor.openShift(100_000)
-  const shift2 = await two.floor.openShift(0)
+  const shift1 = await openShift(one.floor, 100_000)
+  const shift2 = await openShift(two.floor, 0)
   const orders = Array.from({ length: howMany }, () => newId())
   for (const order of orders) {
     await one.floor.record('OrderOpened', order, { channel: 'dine_in', table_id: null, guests: 2 })

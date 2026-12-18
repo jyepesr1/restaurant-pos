@@ -17,13 +17,20 @@ import { Icon } from './icons'
 export const TOAST_DURATION_MS = 5000
 const MAXIMUM = 3
 
+/** What a notice can lead to besides «Deshacer»: «Ver descuentos» takes you where to fix it. */
+export interface ToastAction {
+  label: string
+  run: () => void
+}
+
 interface Toast {
   id: number
   text: string
   undo?: () => void
+  action?: ToastAction
 }
 
-type Notify = (text: string, undo?: () => void) => void
+type Notify = (text: string, undo?: () => void, action?: ToastAction) => void
 
 const ToastContext = createContext<Notify | null>(null)
 
@@ -38,9 +45,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [alerts, setAlerts] = useState<Toast[]>([])
   const next = useRef(0)
 
-  const notify = useCallback<Notify>((text, undo) => {
+  const notify = useCallback<Notify>((text, undo, action) => {
     next.current += 1
-    const alert = { id: next.current, text, undo }
+    const alert = { id: next.current, text, undo, action }
     setAlerts((a) => [...a, alert].slice(-MAXIMUM))
   }, [])
   const remove = useCallback((id: number) => setAlerts((a) => a.filter((x) => x.id !== id)), [])
@@ -101,6 +108,18 @@ function ToastCard({ alert, onFinish }: { alert: Toast; onFinish: () => void }) 
         >
           <Icon name="undo" />
           Deshacer
+        </button>
+      )}
+      {alert.action && (
+        <button
+          type="button"
+          className="inline-flex min-h-12 shrink-0 items-center rounded-xl px-3 font-bold underline hover:bg-white/10 focus-visible:outline-3 focus-visible:outline-focus"
+          onClick={() => {
+            alert.action?.run()
+            onFinish()
+          }}
+        >
+          {alert.action.label}
         </button>
       )}
       <span

@@ -32,8 +32,9 @@ export function reportOf(sales: Partial<Report['sales']> = {}, day = '2026-10-29
     voids: [],
     cancellations: [],
     discounts: [],
-    tipPool: { tips: 0, paidOut: 0, balance: 0 },
+    tipPool: { opening: 0, tips: 0, paidOut: 0, balance: 0 },
     unapplied: [],
+    orphanVoids: [],
   }
 }
 

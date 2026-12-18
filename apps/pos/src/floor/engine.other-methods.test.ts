@@ -73,6 +73,13 @@ async function until(condition: () => Promise<boolean> | boolean, maxMs = 20_000
   }
   throw new Error('Not met within the simulated time')
 }
+/** Opens the register and lets the simulated clock run until the hub confirms it. */
+async function openShift(f: { openShift: (base: number) => Promise<string> }, base: number) {
+  const r = await resolve(f.openShift(base))
+  if (!r.ok) throw r.error
+  return r.value
+}
+
 /** Lets the simulated clock run until the promise settles (either way). */
 async function resolve<T>(
   promise: Promise<T>,
@@ -241,7 +248,7 @@ const payment = (shift: string, method: 'card' | 'nequi' | 'own', amount: number
 /** A shift with a $50.000 float and a $100.050 order charged by card (60.050 + 6.000) and Nequi. */
 async function shiftCharged(h: Hub) {
   const { floor, e } = await register(h)
-  const shift = await floor.openShift(50_000)
+  const shift = await openShift(floor, 50_000)
   const order = await orderOfHundred(floor)
   expect(
     (
@@ -442,7 +449,7 @@ describe('end to end (1.8): open shift → charge by card and Nequi → count wi
   it('a custom method (Sodexo) with a charge and a different typed amount', async () => {
     const h = setupHub()
     const { floor, e } = await register(h)
-    const shift = await floor.openShift(0)
+    const shift = await openShift(floor, 0)
     const order = await orderOfHundred(floor)
     expect(
       (
@@ -522,7 +529,7 @@ describe('end to end (1.8): open shift → charge by card and Nequi → count wi
     // That close was accepted; to test the mismatch another shift is set up.
     expect(firstClose.closeout.ok).toBe(true)
 
-    const t2 = await floor.openShift(0)
+    const t2 = await openShift(floor, 0)
     const order = await orderOfHundred(floor)
     expect(
       (await resolve(floor.recordConfirmed('PaymentRecorded', order, payment(t2, 'nequi', 10_000))))

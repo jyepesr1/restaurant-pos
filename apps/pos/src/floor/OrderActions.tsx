@@ -28,16 +28,16 @@ const NO_NETWORK_TABLES =
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Algo falló. Intenta de nuevo.')
 
 /** What a PIN request holds: the last attempt's error and the wait the hub imposes (ADR-008). */
-interface PinState {
+export interface PinState {
   error: string | null
   attempt: number
   waitMs: number
 }
 
-const noError: PinState = { error: null, attempt: 0, waitMs: 0 }
+export const noError: PinState = { error: null, attempt: 0, waitMs: 0 }
 
 /** The error of an attempt, with the wait the hub may impose after several wrong PINs. */
-const failure = (e: unknown, previous: PinState): PinState => ({
+export const failure = (e: unknown, previous: PinState): PinState => ({
   error: message(e),
   attempt: previous.attempt + 1,
   waitMs: e instanceof ApiError ? e.waitMs : 0,
@@ -49,7 +49,7 @@ const failure = (e: unknown, previous: PinState): PinState => ({
  * who authorizes is in the restaurant, it can be asked from the panel instead (task 1.11d): while
  * that wait lasts, the keypad is hidden.
  */
-function AuthorizeWithPin({
+export function AuthorizeWithPin({
   ready,
   missing,
   online,
@@ -146,7 +146,7 @@ function SelectReason({
 }
 
 /** The chosen reason as text, or null if missing. */
-const finalReason = (reason: string | null, other: string) =>
+export const finalReason = (reason: string | null, other: string) =>
   reason === 'other' ? other.trim() || null : reason
 
 /**
@@ -694,6 +694,8 @@ export interface JoinOption {
   changes: number
   /** Why it cannot be joined, in words (`whyNotJoin`); null if it can. */
   block: string | null
+  /** It has discounts: the block leads to its check, where they are removed. */
+  discounted?: boolean
 }
 
 /**
@@ -705,15 +707,24 @@ export function JoinOrdersPanel({
   online,
   here,
   options,
+  orderDiscount = false,
   onClose,
   onJoin,
+  onSeeDiscounts,
 }: {
   online: boolean
   /** «Mesa 3»: where the check stays. */
   here: string
   options: JoinOption[]
+  /**
+   * This check has a discount to the whole check: it stays fixed in pesos on what it had and does
+   * not cover what arrives (DINERO.md#descuentos); it is said before joining.
+   */
+  orderDiscount?: boolean
   onClose: () => void
   onJoin: (orderId: string) => Promise<void>
+  /** Go to the check of that order, to remove its discounts. */
+  onSeeDiscounts?: (orderId: string) => void
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -742,7 +753,10 @@ export function JoinOrdersPanel({
       o.changes > 0
         ? `${o.changes === 1 ? 'Primero sale a cocina, en papel, el cambio' : `Primero salen a cocina, en papel, los ${o.changes} cambios`} que la ${from} tenía sin enviar. `
         : ''
-    return `${first}${what}${o.notes ? ' Su nota se suma a la de este pedido.' : ''} No se puede deshacer.`
+    const discount = orderDiscount
+      ? ' El descuento de esta cuenta no cubre lo que llega: después de juntar, reaplícalo en la cuenta.'
+      : ''
+    return `${first}${what}${o.notes ? ' Su nota se suma a la de este pedido.' : ''}${discount} No se puede deshacer.`
   }
   return (
     <SidePanel
@@ -831,6 +845,15 @@ export function JoinOrdersPanel({
                   {o.block}
                 </p>
               )}
+              {o.block && o.discounted && onSeeDiscounts && (
+                <Button
+                  variant="ghost"
+                  className="self-start"
+                  onClick={() => onSeeDiscounts(o.orderId)}
+                >
+                  {`Ver los descuentos de la ${o.label.toLowerCase()}`}
+                </Button>
+              )}
             </div>
           ))}
         </Group>
@@ -849,10 +872,10 @@ export function OrderActionsPanel({
   withTable: boolean
   withOrder: boolean
   onClose: () => void
-  onChoose: (a: 'move' | 'table' | 'merge' | 'join' | 'cancel') => void
+  onChoose: (a: 'move' | 'table' | 'merge' | 'join' | 'waiter' | 'cancel') => void
 }) {
   const options: {
-    action: 'move' | 'table' | 'merge' | 'join'
+    action: 'move' | 'table' | 'merge' | 'join' | 'waiter'
     icon: IconName
     text: string
     detail: string
@@ -895,6 +918,12 @@ export function OrderActionsPanel({
             text: 'Mover productos',
             detail: 'Pasar algunos a otra mesa',
           },
+          {
+            action: 'waiter',
+            icon: 'person',
+            text: 'Pasar a otro mesero',
+            detail: 'Otro mesero atiende la mesa desde ahora',
+          },
         ] as const)
       : []),
   ]
@@ -931,6 +960,121 @@ export function OrderActionsPanel({
           </button>
         </div>
       )}
+    </SidePanel>
+  )
+}
+
+/**
+ * Pass the table to another waiter (`WaiterAssigned`): who serves it from now on. The supervisor
+ * authorizes it with their PIN or from the panel; whoever has «Pasar una mesa a otro mesero» (the
+ * cashier, from the register) does it with their own session.
+ */
+export function WaiterPanel({
+  table,
+  current,
+  staff,
+  withPermission,
+  online,
+  onClose,
+  onAssign,
+  remote,
+}: {
+  table: string
+  /** Who serves it now (not offered). */
+  current: string
+  staff: readonly { id: string; name: string }[]
+  withPermission: boolean
+  online: boolean
+  onClose: () => void
+  onAssign: (d: { waiterId: string; pin: string | null }) => Promise<void>
+  remote?: (d: { waiterId: string }) => RemoteAsk
+}) {
+  const [waiterId, setWaiterId] = useState<string | null>(null)
+  const [pin, setPin] = useState(noError)
+  const [taken, setTaken] = useState(false)
+  const [frozen, setFrozen] = useState(false)
+  const name = staff.find((p) => p.id === waiterId)?.name ?? null
+  const currentName = staff.find((p) => p.id === current)?.name ?? null
+  const assign = async (key: string | null) => {
+    if (!waiterId) return
+    setTaken(true)
+    try {
+      await onAssign({ waiterId, pin: key })
+    } catch (e) {
+      setPin((p) => failure(e, p))
+      setTaken(false)
+    }
+  }
+  const others = staff
+    .filter((p) => p.id !== current)
+    .sort((a, b) => a.name.localeCompare(b.name, 'es'))
+  return (
+    <SidePanel
+      opened
+      title={`Pasar la ${table.toLowerCase()} a otro mesero`}
+      onClose={onClose}
+      footer={
+        <div className="flex flex-col gap-2">
+          {withPermission && pin.error && (
+            <p role="alert" className="text-alert-text">
+              {pin.error}
+            </p>
+          )}
+          <div className="flex gap-2">
+            <Button large className="flex-1" onClick={onClose}>
+              Volver
+            </Button>
+            {withPermission && (
+              <Button
+                variant="main"
+                large
+                className="flex-1"
+                disabled={taken || !name || !online}
+                onClick={() => assign(null)}
+              >
+                {name ? `Pasarla a ${name}` : 'Elige el mesero'}
+              </Button>
+            )}
+          </div>
+        </div>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <p className="text-muted">
+          {currentName
+            ? `Hoy la atiende ${currentName}. Sus ventas pasan a quien la reciba desde ahora.`
+            : 'Lo que se venda desde ahora queda a nombre de quien la reciba.'}
+        </p>
+        {!online && <p className="rounded-xl bg-alert-soft p-3 text-alert-text">{NO_CONNECTION}</p>}
+        <fieldset disabled={frozen} className="m-0 min-w-0 border-0 p-0">
+          <Group label="Mesero" single className="grid grid-cols-2 gap-2">
+            {others.map((p) => (
+              <Option
+                key={p.id}
+                radio
+                shape="card"
+                selected={waiterId === p.id}
+                onChoose={() => setWaiterId(p.id)}
+              >
+                {p.name}
+              </Option>
+            ))}
+          </Group>
+          {others.length === 0 && <p className="text-muted">No hay otro mesero en el personal.</p>}
+        </fieldset>
+        {!withPermission && (
+          <AuthorizeWithPin
+            ready={!!waiterId}
+            missing="Elige el mesero y después pásale el celular al supervisor para su PIN."
+            online={online}
+            status={pin}
+            taken={taken}
+            onPin={(key) => assign(key)}
+            remote={waiterId && remote ? remote({ waiterId }) : undefined}
+            onWaitingRemote={setFrozen}
+          />
+        )}
+      </div>
     </SidePanel>
   )
 }
