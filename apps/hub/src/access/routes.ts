@@ -1,6 +1,7 @@
 import type { Connection } from '@pos/sync'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
+import type { MembersCloud } from '../cloud/members'
 import type { AccessCode, AccessError, AccessService } from './service'
 
 // Hub access API. The device token goes in `Authorization: Bearer …`. Fastify does not log
@@ -8,6 +9,8 @@ import type { AccessCode, AccessError, AccessService } from './service'
 
 export interface AccessRoutesOptions {
   access: AccessService
+  /** The people's Faro accounts in the cloud (ADR-019); without it, only what this PC has. */
+  members?: MembersCloud
 }
 
 const STATUS: Record<AccessCode, number> = {
@@ -30,7 +33,8 @@ const Secret = z.string().min(1).max(100)
 
 const Bodies = {
   pairing: z.strictObject({
-    pin: Pin,
+    session_id: Id,
+    secret: Secret,
     name: z.string().max(100),
     type: z.string().max(20),
   }),
@@ -38,6 +42,8 @@ const Bodies = {
   session: z.strictObject({ pin: Pin }),
   signIn: z.union([
     z.strictObject({ pin: Pin }),
+    z.strictObject({ email: z.string().max(254), password: z.string().max(200) }),
+    // Only while someone from before ADR-019 still has a username (the hub decides).
     z.strictObject({ user: z.string().max(100), password: z.string().max(200) }),
   ]),
   close: z.strictObject({ session_id: Id, secret: Secret }),
@@ -51,6 +57,12 @@ const Bodies = {
     fingerprint: z.string().max(64),
   }),
   revoke: z.strictObject({ session_id: Id, secret: Secret }),
+  password: z.strictObject({
+    session_id: Id,
+    secret: Secret,
+    current: z.string().max(200),
+    password: z.string().max(200),
+  }),
 }
 
 function sendError(reply: FastifyReply, e: AccessError) {
@@ -69,7 +81,7 @@ function read<T>(schema: z.ZodType<T>, req: FastifyRequest, reply: FastifyReply)
   return null
 }
 
-export async function accessRoutes(app: FastifyInstance, { access }: AccessRoutesOptions) {
+export async function accessRoutes(app: FastifyInstance, { access, members }: AccessRoutesOptions) {
   const fromToken = (req: FastifyRequest): Connection | null => {
     const [schema, token] = (req.headers.authorization ?? '').split(' ')
     return schema === 'Bearer' && token ? access.authenticate(token) : null
@@ -96,9 +108,12 @@ export async function accessRoutes(app: FastifyInstance, { access }: AccessRoute
     if (body.type !== 'kds')
       return reply.code(400).send({
         error: 'invalid_data',
-        message: 'Celulares y cajas no se emparejan: entran con PIN o con usuario y contraseña',
+        message: 'Celulares y cajas no se emparejan: entran con PIN o con correo y contraseña',
       })
-    const r = access.createPairing(body, connection)
+    const r = access.createPairing(
+      { sessionId: body.session_id, secret: body.secret, name: body.name, type: body.type },
+      connection,
+    )
     if (!r.ok) return sendError(reply, r)
     return reply.code(201).send({ code: r.code, expires_at: r.expiresAt })
   })
@@ -121,7 +136,13 @@ export async function accessRoutes(app: FastifyInstance, { access }: AccessRoute
     if (authorization && !connection) return reply
     const body = read(Bodies.signIn, req, reply)
     if (!body) return reply
-    const r = access.signIn(body, connection, req.ip)
+    let r = access.signIn(body, connection, req.ip)
+    // Not what this PC has: maybe the password changed in Faro, or it is the person's first sign-in
+    // with their Faro password (ADR-019). The cloud is asked, and if it brought something, again.
+    if (!r.ok && r.code === 'invalid_credentials' && 'email' in body && members) {
+      if (await members.refresh(body.email, body.password))
+        r = access.signIn(body, connection, req.ip)
+    }
     if (!r.ok) return sendError(reply, r)
     return reply.code(201).send({
       device: r.device && {
@@ -135,6 +156,7 @@ export async function accessRoutes(app: FastifyInstance, { access }: AccessRoute
       secret: r.secret,
       user: r.user,
       permissions: r.permissions,
+      must_change_password: r.mustChangePassword,
     })
   })
 
@@ -182,6 +204,43 @@ export async function accessRoutes(app: FastifyInstance, { access }: AccessRoute
     })
     if (!r.ok) return sendError(reply, r)
     return reply.code(201).send({ authorization_id: r.authorizationId, supervisor: r.supervisor })
+  })
+
+  // «Mi cuenta → Cambiar contraseña» (ADR-019): the Faro password changes in the cloud, and from
+  // then on it is the one that works here too. It needs internet; a password that lives only on
+  // this PC (a username from before, or an account that has not gone up) changes here.
+  app.post('/api/account/password', async (req, reply) => {
+    const connection = device(req, reply)
+    if (!connection) return reply
+    const body = read(Bodies.password, req, reply)
+    if (!body) return reply
+    const who = access.sessionUser(connection, {
+      sessionId: body.session_id,
+      secret: body.secret,
+    })
+    if (!who.ok) return sendError(reply, who)
+    const local =
+      access.emailOf(who.userId) === null ||
+      (!members && access.accountOf(who.userId).link === 'pending')
+    if (local) {
+      const r = access.changeLocalPassword(who.userId, body.current, body.password, body.session_id)
+      if (!r.ok) return sendError(reply, r)
+      return reply.code(204).send()
+    }
+    if (!members)
+      return reply.code(503).send({
+        error: 'offline',
+        message:
+          'Este PC de caja no está conectado a la nube: tu contraseña se cambia desde el panel.',
+      })
+    const r = await members.changePassword({
+      userId: who.userId,
+      current: body.current,
+      password: body.password,
+      sessionId: body.session_id,
+    })
+    if (!r.ok) return reply.code(r.status).send({ error: r.code, message: r.message })
+    return reply.code(204).send()
   })
 
   app.post<{ Params: { id: string } }>('/api/devices/:id/revoke', async (req, reply) => {

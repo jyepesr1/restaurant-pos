@@ -220,14 +220,11 @@ describe('the hub starts after the seed', () => {
         { restaurantId: a.restaurantId, roles: a.roles, menu: readMenu(MENU_TEXT) },
         hubs.clock(),
       )
-      const code = a.access.createPairing(
-        { pin: a.admin.pin as string, name: 'Celular', type: 'waiter' },
-        null,
-      )
-      if (!code.ok) throw new Error(code.message)
-      const paired = a.access.pair(code.code, '10.0.0.9')
-      if (!paired.ok) throw new Error(paired.message)
-      const token = paired.token
+      // A waiter's phone signs in with their PIN: the hub registers it (ADR-013).
+      const waiterPin = r.pins.find((p) => p.name === 'Mesero 1')?.pin as string
+      const paired = a.access.signIn({ pin: waiterPin }, null, '10.0.0.9')
+      if (!paired.ok || !paired.device) throw new Error('did not sign in')
+      const token = paired.device.token
       const products = getRow(a.db, 'SELECT count(*) AS n FROM products').n
       const versions = catalogVersion(a.db)
       hubs.shutDown()
@@ -238,7 +235,7 @@ describe('the hub starts after the seed', () => {
       expect(b.admin).toEqual({ pin: null, user: null, password: null, alerts: [] })
       expect(b.newKey).toBe(false)
       expect(getRow(b.db, 'SELECT count(*) AS n FROM products').n).toBe(products)
-      expect(getRow(b.db, 'SELECT count(*) AS n FROM users WHERE active = 1').n).toBe(6)
+      expect(getRow(b.db, 'SELECT count(*) AS n FROM users WHERE active = 1').n).toBe(7)
       expect(getRow(b.db, 'SELECT name FROM restaurants').name).toBe('La Spritzzería')
       expect(catalogVersion(b.db)).toBe(versions)
 

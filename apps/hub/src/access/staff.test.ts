@@ -4,7 +4,8 @@ import { SYSTEM } from './records'
 import { setupAccess } from './setup'
 import { readStaff, StaffError, saveRole, saveStaffMember } from './staff'
 
-// Staff and roles (task 1.3b): the admin decides the permissions of each role.
+// Staff and roles (task 1.3b, ADR-019): the admin decides the permissions of each role; waiters and
+// supervisors sign in with PIN, everyone else with email.
 
 const setup = () => {
   const m = setupAccess()
@@ -80,7 +81,7 @@ describe('roles', () => {
     expect(() =>
       m.role({
         id: m.roles.admin,
-        name: 'Administrador',
+        name: 'Administrador del sistema',
         permissions: all.filter((p) => p !== 'manage_users'),
       }),
     ).toThrow(/Tiene que quedar al menos una persona/)
@@ -129,7 +130,7 @@ describe('someone who signs in with a PIN cannot have register or admin permissi
 })
 
 describe('reactivating someone', () => {
-  it('if their PIN went to someone else, they get a new one; if their user did, they need another', () => {
+  it('if their PIN went to someone else, they get a new one; if their email did, they need another', () => {
     const m = setup()
     const ana = m.people.waiter
     const data = { id: ana.userId, name: 'Ana', roleId: m.roles.waiter }
@@ -152,21 +153,21 @@ describe('reactivating someone', () => {
     m.person({
       name: 'Otro Carlos',
       roleId: m.roles.cashier,
-      access: { type: 'password', user: 'carlos', password: 'otra-clave-1' },
+      access: { type: 'email', email: 'carlos@spritz.test', password: 'otra-clave-1' },
     })
     expect(() => m.person({ ...carlosData, active: true })).toThrow(/ya lo tiene otra persona/)
     expect(() =>
       m.person({
         ...carlosData,
         active: true,
-        access: { type: 'password', user: 'carlos.b', password: 'nueva-clave-2' },
+        access: { type: 'email', email: 'carlos.b@spritz.test', password: 'nueva-clave-2' },
       }),
     ).not.toThrow()
   })
 })
 
 describe('people', () => {
-  it('a new waiter signs in with their PIN; someone from the register, with user and password', () => {
+  it('a new waiter signs in with their PIN; someone from the register, with email and a temporary password', () => {
     const m = setup()
     const waiter = m.person({ name: 'Pedro', roleId: m.roles.waiter })
     expect(waiter.pin).toMatch(/^\d{4}$/)
@@ -175,38 +176,79 @@ describe('people', () => {
     const register = m.person({
       name: 'Carla',
       roleId: m.roles.cashier,
-      access: { type: 'password', user: 'Carla', password: 'caja-segura-1' },
+      access: { type: 'email', email: ' Carla@Spritz.test ', password: 'caja-segura-1' },
     })
+    // ADR-019: whoever has an email has no PIN.
+    expect(register.pin).toBeNull()
     expect(
-      m.access.signIn({ user: 'carla', password: 'caja-segura-1' }, null, 'ip-2'),
+      m.access.signIn({ email: 'carla@spritz.test', password: 'caja-segura-1' }, null, 'ip-2'),
     ).toMatchObject({
       ok: true,
       user: { name: 'Carla' },
+      // A temporary password: the app asks for her own.
+      mustChangePassword: true,
     })
-    // Their PIN does not open a session: it only authorizes.
-    expect(m.access.signIn({ pin: register.pin as string }, null, 'ip-3')).toMatchObject({
-      ok: false,
+    expect(m.read().people.find((p) => p.id === register.userId)).toMatchObject({
+      email: 'carla@spritz.test',
+      user: null,
+      account: 'pending',
+      mustChangePassword: true,
+      onlyThisPc: false,
     })
-    expect(m.read().people.find((p) => p.id === register.userId)?.user).toBe('carla')
   })
 
-  it('the user is unique in the restaurant and the password has at least 8 characters', () => {
+  it('nobody new gets a username (ADR-019): only an email', () => {
     const m = setup()
-    const withIt = (user: string, password?: string) => () =>
+    expect(() =>
       m.person({
         name: 'X',
         roleId: m.roles.cashier,
-        access: { type: 'password', user, password },
-      })
-    expect(withIt(String(m.people.admin.user), 'larga-12345')).toThrow(/Ya hay alguien/)
-    expect(withIt('nuevo', 'corta')).toThrow(/al menos 8/)
-    expect(withIt('con espacio', 'larga-12345')).toThrow(/de 3 a 40/)
-    expect(withIt('nuevo')).toThrow(/Escribe una contraseña/)
-    // None of those attempts left anyone created.
-    expect(m.read().people.filter((p) => p.name === 'X')).toEqual([])
+        access: { type: 'password', user: 'nuevo', password: 'larga-12345' },
+      }),
+    ).toThrow(/Ahora se entra con correo/)
+    // Nor a PIN person who wants one.
+    expect(() =>
+      m.person({
+        id: m.people.waiter.userId,
+        name: 'Ana',
+        roleId: m.roles.waiter,
+        access: { type: 'password', user: 'ana', password: 'larga-12345' },
+      }),
+    ).toThrow(/Ahora se entra con correo/)
   })
 
-  it('switching someone from PIN to password and back; changing the role closes their session', () => {
+  it('the email is unique in the restaurant and the temporary password has at least 10 characters', () => {
+    const m = setup()
+    const withIt = (email: string, password?: string) => () =>
+      m.person({
+        name: 'X',
+        roleId: m.roles.cashier,
+        access: { type: 'email', email, password },
+      })
+    expect(withIt(String(m.people.admin.email), 'larga-12345')).toThrow(/Ya hay alguien/)
+    expect(withIt('ADMIN@spritz.test', 'larga-12345')).toThrow(/Ya hay alguien/)
+    expect(withIt('nuevo@spritz.test', 'corta-1234')).not.toThrow()
+    expect(withIt('otro@spritz.test', '123456789')).toThrow(/al menos 10/)
+    expect(withIt('sin arroba', 'larga-12345')).toThrow(/correo válido/)
+    expect(withIt('otro@spritz.test')).toThrow(/Escribe una contraseña temporal/)
+    // None of the failed attempts left anyone created.
+    expect(m.read().people.filter((p) => p.name === 'X')).toHaveLength(1)
+  })
+
+  it('a shared register email works for whoever is on shift (ADR-019)', () => {
+    const m = setup()
+    const caja = m.person({
+      name: 'Caja',
+      roleId: m.roles.cashier,
+      access: { type: 'email', email: 'caja@spritz.test', password: 'caja-compartida' },
+    })
+    for (const ip of ['ip-a', 'ip-b'])
+      expect(
+        m.access.signIn({ email: 'caja@spritz.test', password: 'caja-compartida' }, null, ip),
+      ).toMatchObject({ ok: true, user: { id: caja.userId } })
+  })
+
+  it('switching someone from PIN to email and back; changing the role closes their session', () => {
     const m = setup()
     const { connection } = m.pair('waiter')
     const session = m.signIn(connection, 'waiter')
@@ -224,28 +266,38 @@ describe('people', () => {
     m.person({
       ...data,
       roleId: m.roles.cashier,
-      access: { type: 'password', user: 'ana', password: 'ana-clave-99' },
+      access: { type: 'email', email: 'ana@spritz.test', password: 'ana-clave-99' },
     })
     expect(m.access.startSession(connection, m.people.waiter.pin)).toMatchObject({ ok: false })
-    // Same user without a new password: nothing changes.
+    expect(
+      m.db.prepare('SELECT pin_hash FROM user_credentials WHERE user_id = ?').get(data.id)
+        ?.pin_hash,
+    ).toBeNull()
+    // Same email without a new password: nothing changes.
     expect(() =>
       m.person({
         ...data,
         roleId: m.roles.cashier,
-        access: { type: 'password', user: 'ana' },
+        access: { type: 'email', email: 'ANA@spritz.test' },
       }),
     ).not.toThrow()
     expect(() =>
       m.person({
         ...data,
         roleId: m.roles.cashier,
-        access: { type: 'password', user: 'ana2' },
+        access: { type: 'email', email: 'ana2@spritz.test' },
       }),
-    ).toThrow(/escribe también una contraseña/)
+    ).toThrow(/Escribe una contraseña temporal/)
 
-    m.person({ ...data, roleId: m.roles.waiter, access: { type: 'pin' } })
+    // Back to a PIN: a new one, shown once.
+    const back = m.person({ ...data, roleId: m.roles.waiter, access: { type: 'pin' } })
+    expect(back.pin).toMatch(/^\d{4}$/)
     m.advance(61_000)
-    expect(m.access.startSession(connection, m.people.waiter.pin)).toMatchObject({ ok: true })
+    expect(m.access.startSession(connection, back.pin as string)).toMatchObject({ ok: true })
+    expect(m.read().people.find((p) => p.id === data.id)).toMatchObject({
+      email: null,
+      account: 'local',
+    })
   })
 
   it('regenerating the PIN gives a new one and the old one stops working; archiving frees the user', () => {
@@ -270,7 +322,7 @@ describe('people', () => {
     expect(() =>
       m.person({
         id: m.people.admin.userId,
-        name: 'Administrador',
+        name: 'Administrador del sistema',
         roleId: m.roles.admin,
         active: false,
       }),
@@ -279,7 +331,7 @@ describe('people', () => {
       () =>
         m.person({
           id: m.people.admin.userId,
-          name: 'Administrador',
+          name: 'Administrador del sistema',
           roleId: m.roles.admin,
           access: { type: 'pin' },
         }),
@@ -293,13 +345,17 @@ describe('devices on the staff screen', () => {
   it('each device with its last use and by whom; the revoked one last', () => {
     const m = setup()
     const phone = m.access.signIn({ pin: m.people.waiter.pin }, null, 'ip-1')
-    const register = m.access.signIn({ user: 'carlos', password: 'clave-de-carlos' }, null, 'ip-2')
+    const register = m.access.signIn(
+      { email: 'carlos@spritz.test', password: 'clave-de-carlos' },
+      null,
+      'ip-2',
+    )
     if (!phone.ok || !register.ok || !phone.device || !register.device)
       throw new Error('did not sign in')
     m.advance(60_000)
     const admin = m.access.signIn(
       {
-        user: String(m.people.admin.user),
+        email: String(m.people.admin.email),
         password: String(m.people.admin.password),
       },
       null,
@@ -312,7 +368,7 @@ describe('devices on the staff screen', () => {
 
     const devices = m.read().devices
     expect(devices.map((e) => [e.name, e.type, e.lastPerson, e.revokedAt !== null])).toEqual([
-      ['Equipo de Administrador', 'register', 'Administrador', false],
+      ['Equipo de Administrador del sistema', 'register', 'Administrador del sistema', false],
       ['Equipo de Carlos', 'register', 'Carlos', false],
       ['Equipo de Ana', 'waiter', 'Ana', true],
     ])
@@ -347,7 +403,7 @@ describe('staff API', () => {
     const api = setupApi()
     const register = (
       await api.post('/api/sign-in', {
-        user: api.people.admin.user,
+        email: api.people.admin.email,
         password: api.people.admin.password,
       })
     ).json()

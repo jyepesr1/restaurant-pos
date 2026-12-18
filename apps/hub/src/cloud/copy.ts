@@ -39,18 +39,29 @@ export type CopyTable = (typeof COPY_TABLES)[number]
 
 type Row = Record<string, string | number | null>
 
+/**
+ * A person's credential as it travels (format 2, ADR-019): the email of their Faro account and how
+ * it stands with the cloud, and a PIN only for whoever signs in with one. A temporary password set
+ * only for this PC (`local_override`) never travels. A copy of format 1 (from before) has no email
+ * and always a PIN.
+ */
 export interface CopyCredential {
   user_id: string
-  pin_hash: string
-  pin_generated_at: string
+  pin_hash: string | null
+  pin_generated_at: string | null
   current: 0 | 1
   username: string | null
   password_hash: string | null
   password_changed_at: string | null
+  email?: string | null
+  account_link?: 'local' | 'pending' | 'linked' | 'needs_confirmation'
+  must_change_password?: 0 | 1
+  cloud_password_at?: string | null
 }
 
 export interface LocationCopy {
-  format: 1
+  /** 2 since ADR-019 (emails); a new PC still takes 1. */
+  format: 1 | 2
   catalog_version: number
   tables: Partial<Record<CopyTable, Row[]>>
   credentials: CopyCredential[]
@@ -95,32 +106,38 @@ export function buildCopy(db: SqliteDatabase, restaurantId: string): LocationCop
       .all(restaurantId)
       .map(plain)
   }
-  // Only verifiers travel: a PIN still stored the old way (it needs this PC's key) stays behind.
+  // Only verifiers travel: a PIN still stored the old way (it needs this PC's key) stays behind, and
+  // a temporary password of this PC alone (`local_override`) does not go.
+  const text = (v: unknown) => (v === null ? null : String(v))
   const credentials = db
     .prepare(
       `SELECT user_id, pin_hash, pin_generated_at, current, username, password_hash,
-              password_changed_at
-       FROM user_credentials WHERE restaurant_id = ? ORDER BY user_id, pin_generated_at`,
+              password_changed_at, email, account_link, must_change_password, cloud_password_at
+       FROM user_credentials WHERE restaurant_id = ? ORDER BY user_id`,
     )
     .all(restaurantId)
     .map(plain)
     .filter(
       (c) =>
-        isPinVerifier(String(c.pin_hash)) &&
+        (c.pin_hash === null || isPinVerifier(String(c.pin_hash))) &&
         (c.password_hash === null || isPinVerifier(String(c.password_hash))),
     )
     .map(
       (c): CopyCredential => ({
         user_id: String(c.user_id),
-        pin_hash: String(c.pin_hash),
-        pin_generated_at: String(c.pin_generated_at),
+        pin_hash: text(c.pin_hash),
+        pin_generated_at: text(c.pin_generated_at),
         current: c.current === 1 ? 1 : 0,
-        username: c.username === null ? null : String(c.username),
-        password_hash: c.password_hash === null ? null : String(c.password_hash),
-        password_changed_at: c.password_changed_at === null ? null : String(c.password_changed_at),
+        username: text(c.username),
+        password_hash: text(c.password_hash),
+        password_changed_at: text(c.password_changed_at),
+        email: text(c.email),
+        account_link: String(c.account_link) as CopyCredential['account_link'],
+        must_change_password: c.must_change_password === 1 ? 1 : 0,
+        cloud_password_at: text(c.cloud_password_at),
       }),
     )
-  return { format: 1, catalog_version: counter(db, restaurantId, CATALOG), tables, credentials }
+  return { format: 2, catalog_version: counter(db, restaurantId, CATALOG), tables, credentials }
 }
 
 /** What a new hub starts from: the copy, the events and where it goes on in the cloud. */
@@ -179,20 +196,29 @@ export function importCopy(db: SqliteDatabase, data: ImportData): ImportSummary 
     }
     const credential = db.prepare(
       `INSERT INTO user_credentials (user_id, restaurant_id, pin_hash, pin_generated_at, current,
-         username, password_hash, password_changed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+         username, password_hash, password_changed_at, email, account_link, must_change_password,
+         cloud_password_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     for (const c of copy.credentials) {
-      if (!isPinVerifier(c.pin_hash)) throw new Error('A PIN of the copy is not a verifier')
+      if (c.pin_hash !== null && !isPinVerifier(c.pin_hash))
+        throw new Error('A PIN of the copy is not a verifier')
+      const email = c.email ?? null
+      // A copy from before ADR-019: whoever signs in with a password has no PIN (as migration 0004).
+      const withPin = c.pin_hash !== null && email === null && c.username === null
       credential.run(
         c.user_id,
         restaurantId,
-        c.pin_hash,
-        c.pin_generated_at,
+        withPin ? c.pin_hash : null,
+        withPin ? c.pin_generated_at : null,
         c.current,
-        c.username,
+        email === null ? c.username : null,
         c.password_hash,
         c.password_changed_at,
+        email,
+        email === null ? 'local' : (c.account_link ?? 'pending'),
+        c.must_change_password ?? 0,
+        c.cloud_password_at ?? null,
       )
     }
     setCounter(db, restaurantId, CATALOG, copy.catalog_version)

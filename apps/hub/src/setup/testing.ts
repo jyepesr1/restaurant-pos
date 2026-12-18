@@ -466,21 +466,15 @@ export function hubOn(db: SqliteDatabase, restaurantId: string, old: RichOldPc) 
   })
   /** A register of the new PC with the cashier signed in (the same password as on the old one). */
   const register = () => {
-    const code = access.createPairing(
-      { pin: old.m.people.admin.pin, name: 'Caja nueva', type: 'register' },
-      null,
-    )
-    if (!code.ok) throw new Error(code.message)
-    const paired = access.pair(code.code, '10.0.0.9')
-    if (!paired.ok) throw new Error(paired.message)
-    const connection = access.authenticate(paired.token) as Connection
+    // The cashier signs in from a browser of the new PC: the hub registers it as a register.
     const session = access.signIn(
-      { user: 'carlos', password: 'clave-de-carlos' },
-      connection,
+      { email: 'carlos@spritz.test', password: 'clave-de-carlos' },
+      null,
       '10.0.0.9',
     )
-    if (!session.ok) throw new Error(session.message)
-    return { connection, session, token: paired.token }
+    if (!session.ok || !session.device) throw new Error(session.ok ? 'no device' : session.message)
+    const connection = access.authenticate(session.device.token) as Connection
+    return { connection, session, token: session.device.token }
   }
   return { access, store, hub, register, internalErrors }
 }

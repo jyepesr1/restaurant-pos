@@ -36,7 +36,7 @@ interface Installed {
   location: string
   newRestaurant: boolean
   summary: { products: number; tables: number; people: number; printers: number } | null
-  admin: { name: string; username: string; pin: string } | null
+  admin: { name: string; email: string } | null
   historyFrom: string | null
   printersDown: string[]
 }
@@ -613,14 +613,13 @@ function Done({ installed }: { installed: Installed }) {
         <section className="flex flex-col gap-1 rounded-2xl border border-divider bg-surface-2/60 p-4">
           <p>Entras a la caja con:</p>
           <p>
-            Usuario: <strong className="font-mono">{installed.admin.username}</strong>
+            Correo: <strong className="font-mono">{installed.admin.email}</strong>
           </p>
           <p>Contraseña: la misma de tu cuenta de Faro.</p>
-          <p>
-            PIN para autorizar:{' '}
-            <strong className="font-mono text-2xl tracking-widest">{installed.admin.pin}</strong>
+          <p className="text-muted">
+            Para autorizar anulaciones y descuentos en el salón, crea un Supervisor en Personal y
+            roles: él entra con PIN.
           </p>
-          <p className="text-muted">Anota el PIN: no se vuelve a mostrar.</p>
         </section>
       )}
       {installed.printersDown.length > 0 && (

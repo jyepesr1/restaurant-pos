@@ -26,17 +26,20 @@ const COLUMNS = 5
 const STEP = 120
 
 /**
- * Sample staff, by role (the restaurant sets the real names). With `user` they sign in at the
- * register with username and password; without it, with their PIN (ADR-013).
+ * Sample staff, by role (the restaurant sets the real names and emails). With `email` they sign in
+ * at the register with it and a temporary password (ADR-019); without it, with their PIN: the
+ * supervisor, who authorizes in the dining room, and the waiters. The emails are examples
+ * (`.example` is a reserved domain): the restaurant puts the real ones in Personal y roles.
  */
 export const STAFF: readonly {
   key: string
   name: string
   role: RoleKey
-  user?: string
+  email?: string
 }[] = [
-  { key: 'caja', name: 'Caja', role: 'cashier', user: 'caja' },
-  { key: 'reportes', name: 'Reportes', role: 'reports', user: 'reportes' },
+  { key: 'caja', name: 'Caja', role: 'cashier', email: 'caja@laspritzzeria.example' },
+  { key: 'reportes', name: 'Reportes', role: 'reports', email: 'reportes@laspritzzeria.example' },
+  { key: 'supervisor', name: 'Supervisor', role: 'supervisor' },
   { key: 'mesero-1', name: 'Mesero 1', role: 'waiter' },
   { key: 'mesero-2', name: 'Mesero 2', role: 'waiter' },
   { key: 'mesero-3', name: 'Mesero 3', role: 'waiter' },
@@ -64,15 +67,16 @@ export interface Summary {
   /** Per table: how many records were created, changed, left equal, respected or archived. */
   sqlTables: Record<string, Record<Change, number>>
   /**
-   * PINs of the people created in this run (those who already existed keep theirs), and username
-   * and password for whoever signs in with them. Someone who already existed without a username
-   * and now has one (a database from before ADR-013) gets a username and password, no new PIN.
+   * PINs of the people created in this run (those who already existed keep theirs), and email and
+   * temporary password for whoever signs in with them. Someone who already existed with only a PIN
+   * and now has an email (a database from before ADR-013) gets the email and a temporary password.
+   * Someone with a username from before keeps it: the restaurant gives them their email.
    */
   pins: {
     name: string
     role: RoleKey
     pin: string | null
-    user?: string
+    email?: string
     password?: string
   }[]
 }
@@ -238,20 +242,21 @@ export function seed(
       const exists = db
         .prepare('SELECT active FROM users WHERE restaurant_id = ? AND id = ?')
         .get(restaurantId, userId)
-      const password = person.user ? generatePassword() : undefined
+      const password = person.email ? generatePassword() : undefined
       if (exists) {
-        // Whoever was archived does not come back, nor gets a password that would not work.
-        if (exists.active !== 1 || !person.user || access.hasPassword(userId) || !password) {
+        // Whoever was archived does not come back, nor gets a password that would not work; whoever
+        // already signs in with a password (an email, or a username from before) keeps it.
+        if (exists.active !== 1 || !person.email || access.hasPassword(userId) || !password) {
           count('users', 'equal')
           continue
         }
-        access.setPassword(userId, person.user, password)
+        access.assignEmail(userId, person.email, password)
         count('users', 'updated')
         pins.push({
           name: person.name,
           role: person.role,
           pin: null,
-          user: person.user,
+          email: person.email,
           password,
         })
         continue
@@ -260,14 +265,14 @@ export function seed(
         id: userId,
         name: person.name,
         roleId: roles[person.role],
-        ...(person.user && password ? { user: person.user, password } : {}),
+        ...(person.email && password ? { email: person.email, password } : {}),
       })
       count('users', 'created')
       pins.push({
         name: person.name,
         role: person.role,
         pin,
-        ...(person.user ? { user: person.user, password } : {}),
+        ...(person.email ? { email: person.email, password } : {}),
       })
     }
   })

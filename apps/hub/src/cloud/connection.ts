@@ -2,7 +2,9 @@ import { newId } from '@pos/core'
 import type { SqliteDatabase } from '@pos/db'
 import { type CloudStatus, fingerprint } from '@pos/sync'
 import { SqliteStore } from '@pos/sync/sqlite'
+import type { AccessService } from '../access/service'
 import { type CloudLink, readLink, saveLink } from './link'
+import { MembersSync } from './members'
 import {
   readAccepted,
   type Snapshots,
@@ -54,6 +56,13 @@ export interface CloudConnectionOptions {
     SnapshotUploaderOptions,
     'now' | 'routineEveryMs' | 'refusedRetryMs' | 'requestTimeoutMs' | 'maxBytes'
   >
+  /**
+   * The people's Faro accounts (ADR-019): the passwords come down from the cloud and the people
+   * created here go up. Without it, nothing about accounts goes or comes.
+   */
+  access?: AccessService
+  /** For the tests: the cost of the verifiers this PC computes. */
+  passwordCost?: number
 }
 
 /** The cloud did not answer the registration (no internet, timeout). */
@@ -79,6 +88,7 @@ export function checkCloudUrl(url: string): string {
 export class CloudConnection {
   readonly uploader: CloudUploader
   readonly snapshots: SnapshotUploader | null
+  readonly members: MembersSync | null
   private readonly o: CloudConnectionOptions
   private readonly url: string
   private readonly fetch: typeof fetch
@@ -113,6 +123,8 @@ export class CloudConnection {
       onStatus: options.onStatus,
       // Up to date: a routine look at whether a snapshot changed without anyone saying so.
       onUpToDate: () => this.snapshots?.check(),
+      // The cloud says in every answer whether the restaurant's passwords changed (ADR-019).
+      onHeaders: (headers) => this.members?.notice(headers),
       onFailure: options.onFailure,
       fetch: this.fetch,
       clock: options.clock,
@@ -132,23 +144,42 @@ export class CloudConnection {
           ...options.snapshotOptions,
         })
       : null
+    this.members = options.access
+      ? new MembersSync({
+          url: this.url,
+          db,
+          restaurantId,
+          access: options.access,
+          credential: () =>
+            this.uploader.current().state === 'revoked' ? null : (this.link?.credential ?? null),
+          fetch: this.fetch,
+          onFailure: options.onFailure,
+          passwordCost: options.passwordCost,
+        })
+      : null
+    // On startup the whole list is read once, and whatever is pending goes up.
+    this.members?.check()
   }
 
   /** The menu, the staff or the configuration changed: uploads the snapshots that differ. */
   checkSnapshots() {
     this.snapshots?.check({ force: true })
+    // A person may have been created or given an email: their account goes up.
+    this.members?.check()
   }
 
   /** Stops the uploads for good (closing the hub). */
   stop() {
     this.uploader.stop()
     this.snapshots?.stop()
+    this.members?.stop()
   }
 
   /** Resolves once the uploads in progress finish. */
   async idle() {
     await this.uploader.idle()
     await this.snapshots?.idle()
+    await this.members?.idle()
   }
 
   status(): CloudStatus {

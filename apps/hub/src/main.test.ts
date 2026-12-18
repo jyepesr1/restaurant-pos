@@ -123,7 +123,8 @@ describe('hub startup (real process)', () => {
     expect(after.prepare('SELECT name FROM restaurants').all()).toEqual([
       { name: 'Mi restaurante' },
     ])
-    expect(after.prepare('SELECT count(*) AS n FROM roles').get()?.n).toBe(4)
+    // The five built-in roles (ADR-019, with the Supervisor).
+    expect(after.prepare('SELECT count(*) AS n FROM roles').get()?.n).toBe(5)
     ;(after as unknown as { close(): void }).close()
   })
 
@@ -145,7 +146,7 @@ describe('hub startup (real process)', () => {
       user: { role: string }
       device: { token: string; type: string }
     }
-    expect(r.user.role).toBe('Administrador')
+    expect(r.user.role).toBe('Administrador del sistema')
     // The hub registered this browser as a register device and gave it its token.
     expect(r.device.type).toBe('register')
     expect(datum('PIN to authorize')).toMatch(/^\d{4}$/)

@@ -23,9 +23,17 @@ function setupApi() {
  */
 async function pairViaApi(api: ReturnType<typeof setupApi>, type = 'waiter', from?: string) {
   if (type === 'kds') {
+    // The admin approves from that register with their session (ADR-019: no PIN).
+    const admin = (
+      await api.post(
+        '/api/sign-in',
+        { email: api.people.admin.email, password: api.people.admin.password },
+        from,
+      )
+    ).json()
     const code = await api.post(
       '/api/pairings',
-      { pin: api.people.admin.pin, name: 'Cocina', type },
+      { session_id: admin.session_id, secret: admin.secret, name: 'Cocina', type },
       from,
     )
     expect(code.statusCode).toBe(201)
@@ -36,7 +44,7 @@ async function pairViaApi(api: ReturnType<typeof setupApi>, type = 'waiter', fro
   const r = await api.post(
     '/api/sign-in',
     type === 'register'
-      ? { user: api.people.admin.user, password: api.people.admin.password }
+      ? { email: api.people.admin.email, password: api.people.admin.password }
       : { pin: api.people.waiter2.pin },
   )
   expect(r.statusCode).toBe(201)
@@ -93,7 +101,7 @@ describe('access API', () => {
       {
         session_id: waiter.session_id,
         secret: waiter.secret,
-        pin: api.people.manager.pin,
+        pin: api.people.supervisor.pin,
         action: 'void_sent_item',
         aggregate_id: newId(),
         event_id: newId(),
@@ -102,12 +110,12 @@ describe('access API', () => {
       phone.token,
     )
     expect(authorization.statusCode).toBe(201)
-    expect(authorization.json().supervisor.name).toBe('Gloria')
+    expect(authorization.json().supervisor.name).toBe('Sofía')
 
     const admin = (
       await api.post(
         '/api/sign-in',
-        { user: api.people.admin.user, password: api.people.admin.password },
+        { email: api.people.admin.email, password: api.people.admin.password },
         register.token,
       )
     ).json()

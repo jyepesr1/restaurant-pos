@@ -19,15 +19,15 @@ export interface Api extends AccessSetup {
   app: FastifyInstance
   catalogChanges: number[]
   post: (url: string, body: unknown, options?: PostOptions) => Promise<ApiResponse>
-  /** Signs in with username and password and returns what is needed to call the staff API. */
+  /** Signs in with email and password and returns what is needed to call the staff API. */
   signInAdmin: (
     who?: 'admin' | 'cashier',
     // biome-ignore lint/suspicious/noExplicitAny: untyped test JSON response
   ) => Promise<{ token: string; session: Session; body: any }>
   /** Body for `/api/staff/*` with the session included. */
   withSession: (s: Session, extra: object) => object
-  /** Username and password of the default admin. */
-  admin: () => { user: string; password: string }
+  /** Email and password of the default admin. */
+  admin: () => { email: string; password: string }
 }
 
 export interface PostOptions {
@@ -58,7 +58,7 @@ export function setupApi(m: AccessSetup = setupAccess()): Api {
     }) as unknown as Promise<ApiResponse>
   const signInAdmin: Api['signInAdmin'] = async (who = 'admin') => {
     const p = m.people[who]
-    const r = await post('/api/sign-in', { user: p.user, password: p.password })
+    const r = await post('/api/sign-in', { email: p.email, password: p.password })
     if (r.statusCode !== 201) throw new Error(`Sign-in failed: ${r.body}`)
     const body = r.json()
     return {
@@ -75,7 +75,7 @@ export function setupApi(m: AccessSetup = setupAccess()): Api {
     signInAdmin,
     withSession: (s, extra) => ({ ...s, ...extra }),
     admin: () => ({
-      user: m.people.admin.user as string,
+      email: m.people.admin.email as string,
       password: m.people.admin.password as string,
     }),
   }

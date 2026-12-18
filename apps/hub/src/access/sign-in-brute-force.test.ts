@@ -138,14 +138,14 @@ describe('PIN without a token, rotating IPs', () => {
 })
 
 describe('password without a token', () => {
-  const badCredentials = (user: string, i: number) => ({
-    user,
+  const badCredentials = (email: string, i: number) => ({
+    email,
     password: `mala-${i}-xxxxxxxx`,
   })
 
   it('rotating the IP does not escape the account wait: from the 3rd on, every IP waits', async () => {
     const api = setupApi()
-    const user = api.people.admin.user as string
+    const user = api.people.admin.email as string
     for (let i = 0; i < 3; i++)
       await api.post('/api/sign-in', badCredentials(user, i), { ip: ip(i) })
     for (let i = 10; i < 20; i++) {
@@ -158,7 +158,7 @@ describe('password without a token', () => {
 
   it('in an hour of consecutive attempts from always-new IPs, only a few dozen attempts fit', async () => {
     const api = setupApi()
-    const user = api.people.admin.user as string
+    const user = api.people.admin.email as string
     let allowed = 0
     for (let s = 0; s < 3600; s++) {
       const r = await api.post('/api/sign-in', badCredentials(user, s), { ip: ip(s) })
@@ -174,9 +174,9 @@ describe('password without a token', () => {
     const api = setupApi()
     // Different accounts from different IPs: so none waits and the 20 failures fit in 10 minutes.
     for (let i = 0; i < 19; i++)
-      await api.post('/api/sign-in', badCredentials(`persona${i}`, i), { ip: ip(i) })
+      await api.post('/api/sign-in', badCredentials(`persona${i}@spritz.test`, i), { ip: ip(i) })
     expect(api.alerts).toEqual([])
-    await api.post('/api/sign-in', badCredentials('persona19', 19), { ip: ip(19) })
+    await api.post('/api/sign-in', badCredentials('persona19@spritz.test', 19), { ip: ip(19) })
     expect(api.alerts).toHaveLength(1)
     expect(api.alerts[0]).toMatch(/^20 wrong PINs or codes/)
   })
@@ -184,14 +184,18 @@ describe('password without a token', () => {
   it('guessing many different accounts from one IP: the IP waits even if no account repeats', async () => {
     const api = setupApi()
     for (let i = 0; i < 3; i++)
-      await api.post('/api/sign-in', badCredentials(`persona${i}`, i), { ip: '10.4.4.4' })
-    const r = await api.post('/api/sign-in', badCredentials('persona9', 9), { ip: '10.4.4.4' })
+      await api.post('/api/sign-in', badCredentials(`persona${i}@spritz.test`, i), {
+        ip: '10.4.4.4',
+      })
+    const r = await api.post('/api/sign-in', badCredentials('persona9@spritz.test', 9), {
+      ip: '10.4.4.4',
+    })
     expect(r.statusCode).toBe(429)
   })
 
   it('locking the admin account from outside lasts 10 s at most and does not affect the waiters', async () => {
     const api = setupApi()
-    const user = api.people.admin.user as string
+    const user = api.people.admin.email as string
     // An attacker keeps the account wait going for 10 minutes.
     let maxSeen = 0
     for (let s = 0; s < 600; s++) {
@@ -220,7 +224,7 @@ describe('password without a token', () => {
   // attempt.
   it('the per-account wait really does not go past 10 s', async () => {
     const api = setupApi()
-    const user = api.people.admin.user as string
+    const user = api.people.admin.email as string
     for (let s = 0; s < 12; s++) {
       const r = await api.post('/api/sign-in', badCredentials(user, s), { ip: ip(s) })
       if (r.statusCode === 429) api.advance(Number(r.json().wait_ms) + 1)
@@ -232,7 +236,7 @@ describe('password without a token', () => {
 
   it('failures are forgotten after 10 quiet minutes and the account starts from zero', async () => {
     const api = setupApi()
-    const user = api.people.admin.user as string
+    const user = api.people.admin.email as string
     for (let i = 0; i < 3; i++)
       await api.post('/api/sign-in', badCredentials(user, i), { ip: ip(i) })
     api.advance(ALERT_WINDOW_MS + 1)
@@ -244,7 +248,7 @@ describe('password without a token', () => {
 
   it('a success does not clear the failures: alternating the right password with wrong ones does not avoid the wait', async () => {
     const api = setupApi()
-    const user = api.people.admin.user as string
+    const user = api.people.admin.email as string
     // Same IP; between failures it signs in fine. The third failure must still wait.
     const statuses: number[] = []
     for (let i = 0; i < 4; i++) {
@@ -256,14 +260,16 @@ describe('password without a token', () => {
     expect(statuses).toContain(429)
   })
 
-  it('the admin PIN does not work as a password nor as a sign-in PIN, and it spends attempts', async () => {
+  it('the admin has no PIN (ADR-019): a PIN does not work as their password nor an empty one as a sign-in PIN, and both spend attempts', async () => {
     const api = setupApi()
-    const pin = api.people.admin.pin
-    const user = api.people.admin.user as string
+    expect(api.people.admin.pin).toBe('')
+    const pin = api.people.supervisor.pin
+    const user = api.people.admin.email as string
     expect(
-      (await api.post('/api/sign-in', { user, password: pin.repeat(2) }, { ip: ip(1) })).statusCode,
+      (await api.post('/api/sign-in', { email: user, password: pin.repeat(3) }, { ip: ip(1) }))
+        .statusCode,
     ).toBe(401)
-    expect((await api.post('/api/sign-in', { pin }, { ip: ip(2) })).statusCode).toBe(401)
+    expect((await api.post('/api/sign-in', { pin: '' }, { ip: ip(2) })).statusCode).toBe(401)
     // The password above was the account 1st failure (the PIN only counts per IP): with two
     // more, the next attempt, from any IP, waits.
     await api.post('/api/sign-in', badCredentials(user, 1), { ip: ip(3) })

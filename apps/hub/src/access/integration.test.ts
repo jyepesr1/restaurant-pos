@@ -77,7 +77,7 @@ describe('access in the sync hub', () => {
     expect(m.hub.order(order)?.items[itemId]?.status).toBe('sent')
   })
 
-  it("with the manager's PIN it is voided, and who authorized it is recorded", () => {
+  it("with the supervisor's PIN it is voided, and who authorized it is recorded", () => {
     const m = setupHub()
     const { connection, session, order, itemId } = orderWithSentItem(m)
     // The app builds the event, requests the approval with its fingerprint and signs it with the
@@ -92,7 +92,7 @@ describe('access in the sync hub', () => {
     const eventId = draft.id
     const a = m.access.authorize(connection, {
       ...session,
-      pin: m.people.manager.pin,
+      pin: m.people.supervisor.pin,
       action: 'void_sent_item',
       aggregateId: order,
       eventId,
@@ -104,18 +104,18 @@ describe('access in the sync hub', () => {
     const r = m.hub.receiveBatch(connection, [voidItem])
     expect(r.results[0]).toMatchObject({
       status: 'confirmed',
-      acceptance: { authorized_by_id: m.people.manager.userId },
+      acceptance: { authorized_by_id: m.people.supervisor.userId },
     })
     const saved = m.db
       .prepare('SELECT user_id, authorized_by_id FROM events WHERE id = ?')
       .get(eventId)
     expect(saved).toEqual({
       user_id: m.people.waiter.userId,
-      authorized_by_id: m.people.manager.userId,
+      authorized_by_id: m.people.supervisor.userId,
     })
     const approval = m.db.prepare('SELECT supervisor_id, used_at FROM authorizations').get()
     expect(approval).toEqual({
-      supervisor_id: m.people.manager.userId,
+      supervisor_id: m.people.supervisor.userId,
       used_at: m.clock(),
     })
 

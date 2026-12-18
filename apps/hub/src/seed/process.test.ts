@@ -33,7 +33,9 @@ describe('pnpm seed (real process)', { timeout: 60_000 }, () => {
     // One file per run: first the admin one, then the staff one.
     const files = readdirSync(folder).filter((f) => /^pins-.*\.txt$/.test(f))
     const pins = files.map((f) => readFileSync(join(folder, f), 'utf8')).join('')
-    expect(pins).toMatch(/Password:\s+\S+[\s\S]*PIN to authorize:\s+\d{4}/)
+    // The system administrator has no PIN (ADR-019).
+    expect(pins).toMatch(/Username:\s+admin\s+Password:\s+\S+/)
+    expect(pins).not.toMatch(/PIN to authorize/)
     expect(pins).toMatch(/Mesero 3\s+PIN \d{4}/)
 
     const second = seed(folder)

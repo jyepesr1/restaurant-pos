@@ -1,9 +1,11 @@
+import { isValidPassword, PASSWORD_MIN_LENGTH } from '@pos/core'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import type { CatalogOptions } from '../catalog'
+import type { ResetResult } from '../cloud/members'
 import { readStaff, StaffError, saveRole, saveStaffMember } from './staff'
 
-// Staff and roles API (task 1.3b): only with an open session whose role has
+// Staff and roles API (task 1.3b, ADR-019): only with an open session whose role has
 // `manage_users`. Passwords go in the body, which Fastify does not write to the log.
 
 const Session = { session_id: z.string().length(26), secret: z.string().min(1).max(100) }
@@ -31,6 +33,12 @@ const Bodies = {
         .union([
           z.strictObject({ type: z.literal('pin') }),
           z.strictObject({
+            type: z.literal('email'),
+            email: z.string().max(254),
+            password: z.string().max(200).optional(),
+          }),
+          // Only to keep a username from before ADR-019 (or change its password).
+          z.strictObject({
             type: z.literal('password'),
             user: z.string().max(100),
             password: z.string().max(200).optional(),
@@ -40,11 +48,23 @@ const Bodies = {
       regenerate_pin: z.boolean().optional(),
     }),
   }),
+  reset: z.strictObject({
+    ...Session,
+    person_id: Id,
+    password: z.string().max(200),
+  }),
 }
 
 export async function staffRoutes(
   app: FastifyInstance,
-  { db, restaurantId, access, onChange, clock = () => new Date().toISOString() }: CatalogOptions,
+  {
+    db,
+    restaurantId,
+    access,
+    onChange,
+    members,
+    clock = () => new Date().toISOString(),
+  }: CatalogOptions,
 ) {
   /** Who makes the change, or replies with the error. */
   const admin = <T extends z.ZodType<{ session_id: string; secret: string }>>(
@@ -139,4 +159,40 @@ export async function staffRoutes(
       return { id: r.userId, pin: r.pin }
     })
   })
+
+  // A temporary password for whoever forgot theirs (ADR-019). With internet it is their Faro
+  // password from now on (only if their account is in no other restaurant); without it, it works
+  // only on this PC until the cloud is reachable again.
+  app.post('/api/staff/people/password', async (req, reply) => {
+    const a = admin(Bodies.reset, req, reply)
+    if (!a) return reply
+    const person = db
+      .prepare('SELECT 1 FROM users WHERE restaurant_id = ? AND id = ? AND screen = 0')
+      .get(restaurantId, a.data.person_id)
+    if (!person || access.emailOf(a.data.person_id) === null)
+      return reply
+        .code(400)
+        .send({ error: 'invalid_data', message: 'Esa persona no entra con correo' })
+    if (!isValidPassword(a.data.password))
+      return reply.code(400).send({
+        error: 'invalid_data',
+        message: `La contraseña debe tener al menos ${PASSWORD_MIN_LENGTH} caracteres`,
+      })
+    const r = members
+      ? await members.resetPassword(a.data.person_id, a.data.password)
+      : localReset(a.data.person_id, a.data.password)
+    if (!r.ok) return reply.code(r.status).send({ error: r.code, message: r.message })
+    notify()
+    return reply.code(200).send({ scope: r.scope })
+  })
+
+  /** Without the cloud connected: only for this PC (or, before it went up, the same temporary). */
+  const localReset = (userId: string, password: string): ResetResult => {
+    if (access.accountOf(userId).link === 'pending') {
+      access.setEmail(userId, access.emailOf(userId) as string, password)
+      return { ok: true, scope: 'faro' }
+    }
+    access.setLocalOverride(userId, password)
+    return { ok: true, scope: 'this_pc' }
+  }
 }

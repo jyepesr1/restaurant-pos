@@ -1,24 +1,30 @@
-import { isPermission, ORDER_EVENT_TYPES, PERMISSIONS, type Permission } from '@pos/core'
+import {
+  AUTHORIZABLE_PERMISSIONS,
+  isPermission,
+  ORDER_EVENT_TYPES,
+  PERMISSIONS,
+  type Permission,
+} from '@pos/core'
 import { describe, expect, it } from 'vitest'
 import { authorizeEvent } from './hub-setup'
 import { setupAccess } from './setup'
 
 // The matrix from docs/MODELO_DATOS.md#permisos, written here by hand (not read from the code)
 // and checked end to end: roles seeded in the database × each event type, through `verify`.
-// The built-in ones are admin, cashier, reports and waiter (ADR-013); manager and kitchen are
-// custom roles created by the setup, like the ones a restaurant would make.
+// The built-in ones are admin, supervisor, cashier, reports and waiter (ADR-013, ADR-019); manager
+// and kitchen are custom roles created by the setup, like the ones a restaurant would make.
 
-type Role = 'admin' | 'manager' | 'cashier' | 'waiter' | 'kitchen' | 'reports'
-const ROLES: Role[] = ['admin', 'manager', 'cashier', 'waiter', 'kitchen', 'reports']
+type Role = 'admin' | 'manager' | 'supervisor' | 'cashier' | 'waiter' | 'kitchen' | 'reports'
+const ROLES: Role[] = ['admin', 'manager', 'supervisor', 'cashier', 'waiter', 'kitchen', 'reports']
 
 const DOC: Record<Permission, Role[]> = {
-  take_order: ['admin', 'manager', 'cashier', 'waiter'],
-  remove_unsent_item: ['admin', 'manager', 'cashier', 'waiter'],
-  void_sent_item: ['admin', 'manager', 'cashier'],
-  cancel_order: ['admin', 'manager'],
-  apply_discount: ['admin', 'manager', 'cashier'],
-  comp: ['admin', 'manager'],
-  reassign_table: ['admin', 'manager', 'cashier'],
+  take_order: ['admin', 'manager', 'supervisor', 'cashier', 'waiter'],
+  remove_unsent_item: ['admin', 'manager', 'supervisor', 'cashier', 'waiter'],
+  void_sent_item: ['admin', 'manager', 'supervisor', 'cashier'],
+  cancel_order: ['admin', 'manager', 'supervisor', 'cashier'],
+  apply_discount: ['admin', 'manager', 'supervisor', 'cashier'],
+  comp: ['admin', 'manager', 'supervisor', 'cashier'],
+  reassign_table: ['admin', 'manager', 'supervisor', 'cashier'],
   split_check: ['admin', 'manager', 'cashier'],
   record_payment: ['admin', 'manager', 'cashier'],
   void_payment: ['admin', 'manager'],
@@ -28,15 +34,15 @@ const DOC: Record<Permission, Role[]> = {
   close_register_shift: ['admin', 'manager', 'cashier'],
   cash_movement: ['admin', 'manager', 'cashier'],
   open_drawer_no_sale: ['admin', 'manager'],
-  mark_preparation: ['admin', 'manager', 'waiter', 'kitchen'],
+  mark_preparation: ['admin', 'manager', 'supervisor', 'waiter', 'kitchen'],
   mark_product_sold_out: ['admin', 'manager', 'cashier', 'kitchen'],
   edit_catalog: ['admin', 'manager'],
   edit_prices: ['admin', 'manager'],
   manage_users: ['admin'],
   manage_devices: ['admin'],
   view_reports: ['admin', 'manager', 'reports'],
-  view_own_reports: ['cashier', 'waiter'],
-  remote_access: ['admin', 'manager'],
+  view_own_reports: ['supervisor', 'cashier', 'waiter'],
+  remote_access: ['admin', 'manager', 'reports'],
 }
 
 /** Which permission each event requires, per the «Permiso» column of the doc's table. */
@@ -103,24 +109,27 @@ const REGISTER_ONLY_DOC = [
 function setup() {
   const m = setupAccess()
   const kitchen = m.access.createUser({ name: 'Coco', roleId: m.roles.kitchen })
-  // Viewing reports requires a password (ADR-013).
+  // Viewing reports requires an email (ADR-019).
   const reports = m.access.createUser({
     name: 'Repo',
     roleId: m.roles.reports,
-    user: 'repo',
+    email: 'repo@spritz.test',
     password: 'clave-de-repo',
   })
+  // Whoever signs in with email has no PIN: an empty one never matches.
   const pin: Record<Role, string> = {
     admin: m.people.admin.pin,
     manager: m.people.manager.pin,
+    supervisor: m.people.supervisor.pin,
     cashier: m.people.cashier.pin,
     waiter: m.people.waiter.pin,
-    kitchen: kitchen.pin,
-    reports: reports.pin,
+    kitchen: kitchen.pin as string,
+    reports: reports.pin ?? '',
   }
   const users: Record<Role, string> = {
     admin: m.people.admin.userId,
     manager: m.people.manager.userId,
+    supervisor: m.people.supervisor.userId,
     cashier: m.people.cashier.userId,
     waiter: m.people.waiter.userId,
     kitchen: kitchen.userId,
@@ -130,13 +139,17 @@ function setup() {
   /** A device of the given type, with an open session for that role (one per role: no overlap). */
   function sessionOf(role: Role, type: 'register' | 'waiter' | 'kds') {
     const { connection } = m.pair(type, `${type}-${role}`)
-    // Anyone with register or admin permissions signs in with username and password; everyone
-    // else, with their PIN.
+    // Anyone with register, admin or report permissions signs in with email; everyone else
+    // (supervisor, waiter, kitchen), with their PIN.
     const r =
       role === 'admin' || role === 'manager' || role === 'cashier'
         ? m.signIn(connection, role)
         : role === 'reports'
-          ? m.access.signIn({ user: 'repo', password: 'clave-de-repo' }, connection, '10.0.0.9')
+          ? m.access.signIn(
+              { email: 'repo@spritz.test', password: 'clave-de-repo' },
+              connection,
+              '10.0.0.9',
+            )
           : m.access.startSession(connection, pin[role])
     if (!r.ok) throw new Error(r.message)
     return { connection, session: r }
@@ -276,7 +289,7 @@ describe("the doc's permission matrix, by role", () => {
 })
 
 describe('supervisor approval for each event without permission', () => {
-  it('whoever lacks the permission gets it from a supervisor who has it, for every possible event', () => {
+  it('ADR-019: whoever lacks an authorizable permission gets it from the supervisor; the rest cannot be authorized with a PIN', () => {
     const m = setup()
     // The waiter writes on a register: that way payments and closes are tested too.
     const { connection, session } = m.sessionOf('waiter', 'register')
@@ -286,23 +299,39 @@ describe('supervisor approval for each event without permission', () => {
     })
     expect(withoutPermission.length).toBeGreaterThan(10)
 
+    let authorized = 0
     for (const type of withoutPermission) {
       const ev = m.event(connection, session, type, { rule: 'comp' })
       const action = EVENT_DOC[type] as Permission
       // «comp» only applies to DiscountApplied with that rule.
       const required = type === 'DiscountApplied' ? 'comp' : action
-      const { approval, event } = authorizeEvent(m, connection, session, m.pin.admin, ev, required)
+      if (!AUTHORIZABLE_PERMISSIONS.has(required)) {
+        expect(() =>
+          authorizeEvent(m, connection, session, m.pin.supervisor, ev, required),
+        ).toThrow('Esa acción no se autoriza con PIN')
+        continue
+      }
+      const { approval, event } = authorizeEvent(
+        m,
+        connection,
+        session,
+        m.pin.supervisor,
+        ev,
+        required,
+      )
       expect(m.access.verify(connection, event, null), type).toEqual({
         ok: true,
-        authorizedById: m.users.admin,
+        authorizedById: m.users.supervisor,
         authorizationId: approval.authorizationId,
       })
+      authorized++
     }
+    // Voiding, canceling, discounts (and comps), passing the table: the listed actions.
+    expect(authorized).toBeGreaterThanOrEqual(5)
   })
 
-  it('a supervisor without that permission cannot issue the approval, role by role and permission by permission', () => {
+  it('only the supervisor issues approvals, and only for the listed actions, role by role and permission by permission', () => {
     const m = setup()
-    // The admin (with every permission) is on the phone; the others try to authorize.
     const { connection, session } = m.sessionOf('waiter', 'waiter')
     // Back-to-back attempts would hit the wait: each valid PIN (from someone without the
     // permission) counts as a failure. The clock moves forward enough that the wait never gets in
@@ -318,11 +347,14 @@ describe('supervisor approval for each event without permission', () => {
           eventId: `${permission}-${role}`.padEnd(26, 'X').slice(0, 26),
           fingerprint: '0'.repeat(64),
         })
-        if (role === 'waiter') {
+        if (!AUTHORIZABLE_PERMISSIONS.has(permission)) {
+          expect(r, `${role}/${permission}`).toMatchObject({ ok: false, code: 'invalid_data' })
+        } else if (role === 'waiter') {
           expect(r, `waiter/${permission}`).toMatchObject({ ok: false, code: 'self_authorization' })
-        } else if (DOC[permission].includes(role)) {
-          expect(r.ok, `${role}/${permission}`).toBe(true)
+        } else if (role === 'supervisor') {
+          expect(r.ok, `${role}/${permission}`).toBe(DOC[permission].includes(role))
         } else {
+          // The rest sign in with email (no PIN) or do not have the permission (kitchen).
           expect(r, `${role}/${permission}`).toMatchObject({ ok: false, code: 'wrong_pin' })
         }
       }
@@ -333,7 +365,7 @@ describe('supervisor approval for each event without permission', () => {
     const { connection, session } = m.sessionOf('waiter', 'register')
     const tryAction = (issuedFor: Permission, rule: string) => {
       const ev = m.event(connection, session, 'DiscountApplied', { rule })
-      const r = authorizeEvent(m, connection, session, m.pin.manager, ev, issuedFor)
+      const r = authorizeEvent(m, connection, session, m.pin.supervisor, ev, issuedFor)
       return m.access.verify(connection, r.event, null)
     }
 
@@ -349,13 +381,15 @@ describe('supervisor approval for each event without permission', () => {
     expect(tryAction('apply_discount', 'percent').ok).toBe(true)
   })
 
-  it('the approval does not bypass the «register only» rule', () => {
+  it('no PIN approves a payment, and from a phone it is «register only» anyway', () => {
     const m = setup()
     const { connection, session } = m.sessionOf('waiter', 'waiter')
     const ev = m.event(connection, session, 'PaymentRecorded', {})
-    const r = authorizeEvent(m, connection, session, m.pin.admin, ev, 'record_payment')
+    expect(() =>
+      authorizeEvent(m, connection, session, m.pin.supervisor, ev, 'record_payment'),
+    ).toThrow('Esa acción no se autoriza con PIN')
 
-    expect(m.access.verify(connection, r.event, null)).toEqual({
+    expect(m.access.verify(connection, ev, null)).toEqual({
       ok: false,
       reason: 'register_only',
     })
@@ -368,7 +402,7 @@ describe('supervisor approval for each event without permission', () => {
       expect(
         m.access.authorize(connection, {
           ...session,
-          pin: m.pin.admin,
+          pin: m.pin.supervisor,
           action,
           aggregateId: m.restaurantId,
           eventId: `E-${action}`.padEnd(26, 'X').slice(0, 26),

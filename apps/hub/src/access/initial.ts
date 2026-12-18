@@ -1,4 +1,11 @@
-import { DEFAULT_ROLES, newId, RETIRED_ROLES, type RoleKey } from '@pos/core'
+import {
+  DEFAULT_ROLES,
+  LEGACY_ROLE_NAMES,
+  newId,
+  RETIRED_ROLES,
+  ROLE_KEYS,
+  type RoleKey,
+} from '@pos/core'
 import { inTransaction, type SqliteDatabase } from '@pos/db'
 import { insertVersioned, SYSTEM, updateVersioned } from './records'
 import { generatePassword } from './secrets'
@@ -37,9 +44,11 @@ export function ensureRestaurant(db: SqliteDatabase, now: string): string {
 }
 
 /**
- * The default roles (recognized by name among the system roles). A hub from before ADR-013
- * converts its own: Contador becomes Reportes, and Gerente and Cocina remain as the restaurant's
- * own roles, with their permissions and their people.
+ * The default roles, recognized by their key (`roles.system_key`, ADR-019). A hub from before
+ * ADR-013 converts its own: Contador becomes Reportes, and Gerente and Cocina remain as the
+ * restaurant's own roles, with their permissions and their people. A hub from before ADR-019 gets
+ * the key of each built-in role from its old name, its «Administrador» becomes «Administrador del
+ * sistema», and it gets the Supervisor role.
  */
 export function ensureRoles(
   db: SqliteDatabase,
@@ -50,12 +59,16 @@ export function ensureRoles(
     const findSystemRole = (name: string) =>
       db
         .prepare(
-          'SELECT id FROM roles WHERE restaurant_id = ? AND system = 1 AND name = ? ORDER BY created_at LIMIT 1',
+          'SELECT id FROM roles WHERE restaurant_id = ? AND system = 1 AND hidden = 0 AND name = ? ORDER BY created_at LIMIT 1',
         )
         .get(restaurantId, name)
+    const findByKey = (key: RoleKey) =>
+      db
+        .prepare('SELECT id, name FROM roles WHERE restaurant_id = ? AND system_key = ?')
+        .get(restaurantId, key)
     for (const [oldName, fresh] of Object.entries(RETIRED_ROLES.rename)) {
       const role = findSystemRole(oldName)
-      if (role && !findSystemRole(fresh))
+      if (role && !findSystemRole(fresh) && !findByKey('reports'))
         updateVersioned(db, 'roles', restaurantId, String(role.id), { name: fresh }, SYSTEM, now)
     }
     for (const name of RETIRED_ROLES.toCustom) {
@@ -65,16 +78,37 @@ export function ensureRoles(
     }
 
     const roles = {} as Record<RoleKey, string>
-    for (const [key, role] of Object.entries(DEFAULT_ROLES) as [
-      RoleKey,
-      (typeof DEFAULT_ROLES)[RoleKey],
-    ][]) {
-      const existing = db
-        .prepare(
-          'SELECT id FROM roles WHERE restaurant_id = ? AND system = 1 AND name = ? ORDER BY created_at LIMIT 1',
-        )
-        .get(restaurantId, role.name)
+    for (const key of ROLE_KEYS) {
+      const role = DEFAULT_ROLES[key]
+      let existing = findByKey(key)
+      if (!existing) {
+        // A built-in role from before ADR-019, by the name it had (or the current one).
+        const old = findSystemRole(LEGACY_ROLE_NAMES[key]) ?? findSystemRole(role.name)
+        if (old) {
+          updateVersioned(
+            db,
+            'roles',
+            restaurantId,
+            String(old.id),
+            { system_key: key },
+            SYSTEM,
+            now,
+          )
+          existing = findByKey(key)
+        }
+      }
       if (existing) {
+        // ADR-019: «Administrador» is «Administrador del sistema» (once: a later name is kept).
+        if (key === 'admin' && existing.name === LEGACY_ROLE_NAMES.admin)
+          updateVersioned(
+            db,
+            'roles',
+            restaurantId,
+            String(existing.id),
+            { name: role.name },
+            SYSTEM,
+            now,
+          )
         roles[key] = String(existing.id)
         continue
       }
@@ -82,7 +116,7 @@ export function ensureRoles(
         db,
         'roles',
         restaurantId,
-        { name: role.name, system: 1 },
+        { name: role.name, system: 1, system_key: key },
         SYSTEM,
         now,
       )
@@ -143,7 +177,7 @@ function grantRemoteAccessOnce(
 export const ADMIN_USERNAME = 'admin'
 
 export interface Admin {
-  /** New PIN (to authorize), if it was created or regenerated in this startup. */
+  /** Always null since ADR-019: the system administrator has no PIN. Kept for the window's text. */
   pin: string | null
   /** New username and password, if they were created in this startup. */
   user: string | null
@@ -152,10 +186,11 @@ export interface Admin {
 }
 
 /**
- * If no active user can manage users, creates the «Administrador» user with username, password
- * and a PIN to authorize. If the PIN key is new but there were already users (the key was lost),
- * no stored PIN works: regenerates the admin's and alerts that the others must be regenerated.
- * An admin from before ADR-013, who signed in with a PIN, gets a username and password.
+ * If no active user can manage users, creates the «Administrador del sistema» with a username and
+ * password (a hub created without the cloud, as in development: one installed from the cloud gets
+ * its admin with the account's email, `install.ts`). If the PIN key is new but there were already
+ * PINs stored the old way (the key was lost), they no longer work: it alerts that they must be
+ * regenerated. An admin from before ADR-013, who signed in with a PIN, gets a username and password.
  */
 export function ensureAdmin(
   db: SqliteDatabase,
@@ -176,25 +211,23 @@ export function ensureAdmin(
     .get(restaurantId)
   if (!admin) {
     const password = generatePassword()
-    const { pin } = access.createUser({
-      name: 'Administrador',
+    access.createUser({
+      name: 'Administrador del sistema',
       roleId: adminRole,
       user: ADMIN_USERNAME,
       password,
     })
-    return { pin, user: ADMIN_USERNAME, password, alerts: [] }
+    return { pin: null, user: ADMIN_USERNAME, password, alerts: [] }
   }
   const result: Admin = { pin: null, user: null, password: null, alerts: [] }
   const adminId = String(admin.id)
   // Since task 1.12 the PINs are verifiers that do not depend on the key: only those still stored
   // as the old HMAC, which this new key cannot open, are lost.
-  if (newKey && access.unconvertedPins() > 0) {
-    result.pin = access.regeneratePin(adminId)
+  if (newKey && access.unconvertedPins() > 0)
     result.alerts.push(
       'The PIN key is missing (was the database restored without it?). The old PINs no longer work:',
-      "a new one was generated for the admin; use it to regenerate each person's PIN.",
+      "regenerate each person's PIN in «Personal y roles».",
     )
-  }
   if (!access.hasPassword(adminId)) {
     const user = freeUsername(db, restaurantId, ADMIN_USERNAME)
     const password = generatePassword()
@@ -202,7 +235,7 @@ export function ensureAdmin(
     result.user = user
     result.password = password
     result.alerts.push(
-      'From now on the admin signs in at the register with a username and password; their PIN is for authorizing.',
+      'From now on the admin signs in at the register with a username and password; give them their email in «Personal y roles».',
     )
   }
   return result

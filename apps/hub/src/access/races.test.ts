@@ -17,14 +17,14 @@ import { AUTHORIZATION_TTL_MS, AUTHORIZED_DELIVERY_MS } from './service'
 // full sync hub (docs/SYNC.md#seguridad).
 
 interface ApprovalOptions {
-  who?: 'manager' | 'admin'
+  who?: 'supervisor'
   /** Event time relative to when the approval was issued (the device sets it on request). */
   offset?: number
   /** Item being voided (by default, the one that does exist). */
   itemId?: string
 }
 
-/** The waiter has a sent item and asks the manager to authorize voiding it. */
+/** The waiter has a sent item and asks the supervisor to authorize voiding it. */
 function withApproval(m: HubSetup, o: ApprovalOptions = {}) {
   const base = orderWithSentItem(m)
   // A while after the session opens, so events "before" the approval can be tested.
@@ -48,7 +48,7 @@ function withApproval(m: HubSetup, o: ApprovalOptions = {}) {
     m,
     base.connection,
     base.session,
-    m.people[o.who ?? 'manager'].pin,
+    m.people[o.who ?? 'supervisor'].pin,
     withoutApproval,
   )
   /** The authorized event, with tweaks the device should not be able to make (and signed again). */
@@ -212,7 +212,7 @@ describe('the supervisor changes before the event arrives', () => {
   it('if the supervisor is archived after authorizing, the approval is no longer valid', () => {
     const m = setupHub()
     const c = withApproval(m)
-    m.access.archiveUser(m.people.manager.userId)
+    m.access.archiveUser(m.people.supervisor.userId)
 
     const r = m.hub.receiveBatch(c.connection, [c.voidItem()])
     expect(r.results[0]).toMatchObject(approvalRejection)
@@ -222,7 +222,7 @@ describe('the supervisor changes before the event arrives', () => {
   it('if the supervisor is moved to a role without the permission, it stops being valid', () => {
     const m = setupHub()
     const c = withApproval(m)
-    changeRole(m, m.people.manager.userId, m.roles.waiter)
+    changeRole(m, m.people.supervisor.userId, m.roles.waiter)
 
     expect(m.hub.receiveBatch(c.connection, [c.voidItem()]).results[0]).toMatchObject(
       approvalRejection,
@@ -236,7 +236,7 @@ describe('the supervisor changes before the event arrives', () => {
       .prepare(
         "UPDATE role_permissions SET active = 0 WHERE role_id = ? AND permission = 'void_sent_item'",
       )
-      .run(m.roles.manager)
+      .run(m.roles.supervisor)
 
     expect(m.hub.receiveBatch(c.connection, [c.voidItem()]).results[0]).toMatchObject(
       approvalRejection,
@@ -246,7 +246,7 @@ describe('the supervisor changes before the event arrives', () => {
   it('if the whole supervisor role is archived, it stops being valid', () => {
     const m = setupHub()
     const c = withApproval(m)
-    m.db.prepare('UPDATE roles SET active = 0 WHERE id = ?').run(m.roles.manager)
+    m.db.prepare('UPDATE roles SET active = 0 WHERE id = ?').run(m.roles.supervisor)
 
     expect(m.hub.receiveBatch(c.connection, [c.voidItem()]).results[0]).toMatchObject(
       approvalRejection,
@@ -256,18 +256,18 @@ describe('the supervisor changes before the event arrives', () => {
   it('a supervisor who changed PIN is still the same supervisor: the approval is valid', () => {
     const m = setupHub()
     const c = withApproval(m)
-    m.access.regeneratePin(m.people.manager.userId)
+    m.access.regeneratePin(m.people.supervisor.userId)
 
     expect(m.hub.receiveBatch(c.connection, [c.voidItem()]).results[0]).toMatchObject({
       status: 'confirmed',
-      acceptance: { authorized_by_id: m.people.manager.userId },
+      acceptance: { authorized_by_id: m.people.supervisor.userId },
     })
   })
 
   it('if the waiter already has the permission when the event arrives, the approval is not needed', () => {
     const m = setupHub()
     const c = withApproval(m)
-    changeRole(m, m.people.waiter.userId, m.roles.manager)
+    changeRole(m, m.people.waiter.userId, m.roles.supervisor)
 
     const r = m.hub.receiveBatch(c.connection, [c.voidItem()])
     expect(r.results[0]).toMatchObject({
@@ -366,7 +366,7 @@ describe('event that arrives late but was created in time', () => {
     const r = m.hub.receiveBatch(c.connection, [c.voidItem()])
     expect(r.results[0]).toMatchObject({
       status: 'confirmed',
-      acceptance: { authorized_by_id: m.people.manager.userId },
+      acceptance: { authorized_by_id: m.people.supervisor.userId },
     })
   })
 
@@ -567,7 +567,7 @@ describe('sessions and clock', () => {
     const r = m.access.authorize(connection, {
       sessionId: session.sessionId,
       secret: 'x'.repeat(43),
-      pin: m.people.manager.pin,
+      pin: m.people.supervisor.pin,
       action: 'void_sent_item',
       aggregateId: newId(),
       eventId: newId(),
@@ -716,32 +716,43 @@ describe('the permission depends on the content and on the order state', () => {
       m,
       base.connection,
       base.session,
-      m.people.manager.pin,
+      m.people.supervisor.pin,
       patch([]),
     )
 
     expect(m.hub.receiveBatch(base.connection, [event]).results[0]).toMatchObject({
       status: 'confirmed',
-      acceptance: { authorized_by_id: m.people.manager.userId },
+      acceptance: { authorized_by_id: m.people.supervisor.userId },
     })
   })
 
-  it('a «take_order» approval is not enough to make it cheaper', () => {
+  it('an approval for another action is not enough to make it cheaper; «take_order» is not even asked with PIN', () => {
     const { m, base, patch } = withItemWithExtra()
-    // The manager has both permissions; the approval is issued only for the weaker one.
+    // The supervisor has both permissions; the approval is issued only for the other one.
     const { event } = authorizeEvent(
       m,
       base.connection,
       base.session,
-      m.people.manager.pin,
+      m.people.supervisor.pin,
       patch([]),
-      'take_order',
+      'apply_discount',
     )
 
     expect(m.hub.receiveBatch(base.connection, [event]).results[0]).toMatchObject({
       status: 'rejected',
       reason: 'invalid_authorization',
     })
+    // ADR-019: a PIN only authorizes the listed actions.
+    expect(() =>
+      authorizeEvent(
+        m,
+        base.connection,
+        base.session,
+        m.people.supervisor.pin,
+        patch([], { id: newId() }),
+        'take_order',
+      ),
+    ).toThrow('Esa acción no se autoriza con PIN')
   })
 })
 
@@ -857,7 +868,7 @@ describe('revoking a device with pending work', () => {
       c.m,
       c.phone.connection,
       c.session,
-      c.m.people.manager.pin,
+      c.m.people.supervisor.pin,
       withoutApproval,
     )
     c.m.advance(10_000)
@@ -877,7 +888,7 @@ describe('revoking a device with pending work', () => {
     expect(
       c.m.access.authorize(oldConnection, {
         ...c.session,
-        pin: c.m.people.manager.pin,
+        pin: c.m.people.supervisor.pin,
         action: 'void_sent_item',
         aggregateId: newId(),
         eventId: newId(),
@@ -892,14 +903,14 @@ describe('revoking a device with pending work', () => {
     })
   })
 
-  it('a revoked device does not approve pairings even with the admin PIN', () => {
+  it("a revoked device does not approve pairings even with the admin's session", () => {
     const c = withFloor()
     c.revoke()
     const upToDate = c.m.access.authenticate(c.phone.token) as never
 
     expect(
       c.m.access.createPairing(
-        { pin: c.m.people.admin.pin, name: 'Intruso', type: 'register' },
+        { sessionId: c.admin.sessionId, secret: c.admin.secret, name: 'Intruso', type: 'register' },
         upToDate,
       ),
     ).toMatchObject({ ok: false, code: 'revoked_device' })

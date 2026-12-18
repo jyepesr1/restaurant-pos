@@ -12,6 +12,7 @@ import {
   EditRequest,
   pricesOnly,
 } from './catalog-editing'
+import type { MembersCloud } from './cloud/members'
 import { PhotoError, photoUrl, readPhoto, savePhoto } from './photos'
 import { timeZoneOf } from './startup'
 
@@ -198,6 +199,8 @@ export interface CatalogOptions {
   /** Folder for product photos (`data/photos`). Without it they are neither uploaded nor served. */
   photosDir?: string
   clock?: () => string
+  /** The people's Faro accounts in the cloud (ADR-019). Without it, everything stays on this PC. */
+  members?: MembersCloud
 }
 
 const EditSession = z.strictObject({

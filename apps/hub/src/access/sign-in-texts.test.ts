@@ -56,7 +56,7 @@ describe('passwords with Unicode', () => {
       'tab\tinterno\ty\nsalto',
       'nulo\u0000dentro-xx',
       '​cero​ancho​1',
-      'a'.repeat(8),
+      'a'.repeat(10),
     ]
     for (const [i, key] of oddTexts.entries()) {
       const m = setupAccess()
@@ -105,24 +105,28 @@ describe('passwords with Unicode', () => {
   // service.ts `setPassword`). Seven loose «ñ» letters in NFD measure 14 and pass, even though
   // they are 7 characters; the same seven in NFC measure 7 and are rejected. The rule depended on
   // how the keyboard types.
-  it('the 8-character minimum is the same for NFC and NFD', () => {
+  it('the 10-character minimum (ADR-019) is the same for NFC and NFD', () => {
     const m = setupAccess()
-    const seven = 'ñññññññ'
+    const nine = 'ñññññññññ'
     const create = (c: string, user: string) => () =>
       m.access.createUser({ name: 'Rosa', roleId: m.roles.cashier, user, password: c })
-    expect(create(seven, 'rosa1')).toThrow(/al menos 8/)
-    expect(create(seven.normalize('NFD'), 'rosa2')).toThrow(/al menos 8/)
+    expect(create(nine, 'rosa1')).toThrow(/al menos 10/)
+    expect(create(nine.normalize('NFD'), 'rosa2')).toThrow(/al menos 10/)
+    const withEmail = (c: string, email: string) => () =>
+      m.access.createUser({ name: 'Rosa', roleId: m.roles.cashier, email, password: c })
+    expect(withEmail(nine.normalize('NFD'), 'rosa3@spritz.test')).toThrow(/al menos 10/)
+    expect(withEmail(`${nine}ñ`.normalize('NFD'), 'rosa4@spritz.test')).not.toThrow()
   })
 
-  it('the exact minimum and maximum: 7 no, 8 yes; 200 yes, 201 no', () => {
+  it('the exact minimum and maximum: 9 no, 10 yes; 200 yes, 201 no', () => {
     const m = setupAccess()
     const create = (c: string, user: string) => () =>
       m.access.createUser({ name: 'Rosa', roleId: m.roles.cashier, user, password: c })
-    expect(create('1234567', 'uno')).toThrow(/al menos 8/)
-    expect(create('12345678', 'dos')).not.toThrow()
+    expect(create('123456789', 'uno')).toThrow(/al menos 10/)
+    expect(create('1234567890', 'dos')).not.toThrow()
     expect(create('x'.repeat(200), 'tres')).not.toThrow()
-    expect(create('x'.repeat(201), 'cuatro')).toThrow(/al menos 8/)
-    expect(create('', 'cinco')).toThrow(/al menos 8/)
+    expect(create('x'.repeat(201), 'cuatro')).toThrow(/al menos 10/)
+    expect(create('', 'cinco')).toThrow(/al menos 10/)
   })
 
   it('a failure setting the password does not leave the person half created', () => {
@@ -177,7 +181,7 @@ describe('very long or empty passwords when signing in', () => {
     const api = setupApi()
     for (const length of [201, 1000, 100_000]) {
       const r = await api.post('/api/sign-in', {
-        user: api.admin().user,
+        email: api.admin().email,
         password: 'a'.repeat(length),
       })
       expect(r.statusCode).toBe(400)
@@ -311,15 +315,15 @@ describe('username with uppercase, spaces and other disguises', () => {
     ).toThrow(/Ya hay alguien con el usuario «rosa»/)
   })
 
-  it('the per-account delay is the same whether they type «ADMIN», «admin» or « Admin »', () => {
+  it('the per-account delay is the same whether they type the email in uppercase, lowercase or with spaces', () => {
     const m = setupAccess()
-    const user = m.people.admin.user as string
-    const writtenVariants = [user.toUpperCase(), user, ` ${user} `]
-    for (const [i, u] of writtenVariants.entries())
-      expect(signIn(m, u, 'mala-clave-xx', i + 1)).toMatchObject({
-        code: 'invalid_credentials',
-      })
-    expect(signIn(m, user, 'mala-clave-xx', 9)).toMatchObject({ code: 'wait' })
+    const email = m.people.admin.email as string
+    const withEmail = (e: string, n: number) =>
+      m.access.signIn({ email: e, password: 'mala-clave-xx' }, null, `10.0.0.${n}`)
+    const writtenVariants = [email.toUpperCase(), email, ` ${email} `]
+    for (const [i, e] of writtenVariants.entries())
+      expect(withEmail(e, i + 1)).toMatchObject({ code: 'invalid_credentials' })
+    expect(withEmail(email, 9)).toMatchObject({ code: 'wait' })
   })
 
   it('the Kelvin sign (K) folds to «k» when normalizing: signs in the same as the normal letter, without opening another account', () => {
@@ -376,13 +380,13 @@ describe('username with uppercase, spaces and other disguises', () => {
     expect(normalizeUsername('a.b-c_9')).toBe('a.b-c_9')
   })
 
-  it('through the API, the username with uppercase and spaces signs in and the response has the real name', async () => {
+  it('through the API, the email with uppercase and spaces signs in and the response has the real name', async () => {
     const api = setupApi()
     const r = await api.post('/api/sign-in', {
-      user: `  ${(api.people.admin.user as string).toUpperCase()}  `,
+      email: `  ${(api.people.admin.email as string).toUpperCase()}  `,
       password: api.admin().password,
     })
     expect(r.statusCode).toBe(201)
-    expect(r.json().user.name).toBe('Administrador')
+    expect(r.json().user.name).toBe('Administrador del sistema')
   })
 })

@@ -4,82 +4,72 @@ import { describe, expect, it } from 'vitest'
 import { DEVICE_FAILURES_FOR_ALERT, FAILURES_FOR_ALERT, MAX_WAIT_MS } from './attempts'
 import { setupAccess } from './setup'
 
-// Brute force against the PIN and the pairing code (ADR-008, docs/SYNC.md#seguridad).
+// Brute force against the PIN and the pairing code (ADR-008, docs/SYNC.md#seguridad). Since ADR-019
+// a pairing is approved with the admin's session, not a PIN.
 
 // Trivial PINs (all digits the same): the hub never generates them, so no one in the test has one
 // and they always fail. '0001'… could match a random PIN now and then.
 const BAD_VALUES = ['0000', '1111', '2222', '3333', '4444', '5555', '6666', '7777']
 
-describe('pairing: approve with the admin PIN', () => {
-  const request = (m: ReturnType<typeof setupAccess>, connection: Connection | null, pin: string) =>
-    m.access.createPairing({ pin, name: 'Equipo', type: 'waiter' }, connection)
+describe("pairing: approved with the admin's session (ADR-019: the admin has no PIN)", () => {
+  type Session = { sessionId: string; secret: string }
+  const request = (m: ReturnType<typeof setupAccess>, connection: Connection, session: Session) =>
+    m.access.createPairing({ ...session, name: 'Equipo', type: 'waiter' }, connection)
 
-  it('the first device (hub with none) has a single wait for the whole hub, wherever it comes from', () => {
+  it('there is no PIN to guess: a made-up session does not approve and leaves no wait behind', () => {
     const m = setupAccess()
-    for (const pin of BAD_VALUES.slice(0, 3)) request(m, null, pin)
-
-    // Neither by changing IP nor with the right PIN: the freshly installed register waits.
-    expect(request(m, null, m.people.admin.pin)).toMatchObject({ ok: false, code: 'wait' })
-    m.advance(2000)
-    expect(request(m, null, m.people.admin.pin)).toMatchObject({ ok: true })
-  })
-
-  it('with a device already paired, requesting without a device is invalid and does not count as an attempt', () => {
-    const m = setupAccess()
-    const register = m.pair('register').connection
+    const admin = m.adminRegister()
     for (let i = 0; i < 50; i++)
-      expect(request(m, null, BAD_VALUES[i % 8] as string)).toMatchObject({
+      expect(request(m, admin.connection, { sessionId: newId(), secret: `x${i}` })).toMatchObject({
         ok: false,
-        code: 'unpaired_device',
+        code: 'invalid_session',
       })
-
     // Nobody was left waiting because of those attempts.
-    expect(request(m, register, m.people.admin.pin)).toMatchObject({ ok: true })
+    expect(request(m, admin.connection, admin)).toMatchObject({ ok: true })
   })
 
-  it('from a device, guessing the admin PIN makes that device wait and no other', () => {
+  it("the admin's session only approves from the device where it was opened", () => {
     const m = setupAccess()
-    const a = m.pair('register', 'A').connection
+    const admin = m.adminRegister()
     const b = m.pair('waiter', 'B').connection
-    for (const pin of BAD_VALUES.slice(0, 3)) request(m, a, pin)
-
-    expect(request(m, a, m.people.admin.pin)).toMatchObject({ ok: false, code: 'wait' })
-    expect(request(m, b, m.people.admin.pin)).toMatchObject({ ok: true })
-    m.advance(2000)
-    expect(request(m, a, m.people.admin.pin)).toMatchObject({ ok: true })
+    expect(request(m, b, admin)).toMatchObject({ ok: false, code: 'invalid_session' })
+    expect(request(m, admin.connection, admin)).toMatchObject({ ok: true })
   })
 
-  it('revoking devices does not reopen the «first pairing» while any remains unrevoked', () => {
+  it('a revoked device does not approve, not even with the session the admin had open there', () => {
     const m = setupAccess()
-    const register = m.pair('register').connection
-    const phone = m.pair('waiter')
+    const register = m.pair('register')
+    const old = m.signIn(register.connection, 'admin')
     const third = m.pair('register', 'Tercera').connection
     const admin = m.signIn(third, 'admin')
-    for (const d of [register, phone.connection])
-      m.access.revokeDevice(third, { ...admin, deviceId: d.deviceId })
+    m.access.revokeDevice(third, { ...admin, deviceId: register.connection.deviceId })
 
-    expect(request(m, null, m.people.admin.pin)).toMatchObject({ code: 'unpaired_device' })
-    expect(request(m, third, m.people.admin.pin)).toMatchObject({ ok: true })
+    const revoked = m.access.authenticate(register.token) as Connection
+    expect(request(m, revoked, old)).toMatchObject({ code: 'revoked_device' })
+    expect(request(m, third, admin)).toMatchObject({ ok: true })
   })
 
-  it('a waiter PIN does not approve, and uses up device attempts like any failure', () => {
+  it("the waiter's, the supervisor's and the cashier's sessions do not approve", () => {
     const m = setupAccess()
-    const register = m.pair('register').connection
-    const r = [
-      request(m, register, m.people.waiter.pin),
-      request(m, register, m.people.cashier.pin),
-      request(m, register, m.people.manager.pin),
-    ]
-
-    expect(r.map((x) => (x.ok ? 'ok' : x.code))).toEqual(['wrong_pin', 'wrong_pin', 'wrong_pin'])
-    expect(request(m, register, m.people.admin.pin)).toMatchObject({ code: 'wait' })
+    const results = (['waiter', 'supervisor', 'cashier'] as const).map((who) => {
+      const { connection } = m.pair('register', who)
+      return request(m, connection, m.signIn(connection, who))
+    })
+    expect(results.map((x) => (x.ok ? 'ok' : x.code))).toEqual([
+      'no_permission',
+      'no_permission',
+      'no_permission',
+    ])
   })
 })
 
 describe('pairing: redeem the code from an IP', () => {
   const newCode = (m: ReturnType<typeof setupAccess>, name = 'X') => {
-    const register = m.pair('register', `Caja ${name}`).connection
-    const c = m.access.createPairing({ pin: m.people.admin.pin, name, type: 'kds' }, register)
+    const admin = m.adminRegister()
+    const c = m.access.createPairing(
+      { sessionId: admin.sessionId, secret: admin.secret, name, type: 'kds' },
+      admin.connection,
+    )
     if (!c.ok) throw new Error(c.message)
     return c
   }
@@ -98,12 +88,12 @@ describe('pairing: redeem the code from an IP', () => {
 
   it('a success does not clear the failures of the same IP either: alternating to keep guessing does not work', () => {
     const m = setupAccess()
-    const register = m.pair('register').connection
+    const admin = m.adminRegister()
     let delays = 0
     for (let round = 0; round < 30; round++) {
       const c = m.access.createPairing(
-        { pin: m.people.admin.pin, name: 'X', type: 'kds' },
-        register,
+        { sessionId: admin.sessionId, secret: admin.secret, name: 'X', type: 'kds' },
+        admin.connection,
       )
       if (!c.ok) {
         m.advance(60_000)
@@ -290,7 +280,7 @@ describe('PIN on a device', () => {
     expect(m.access.startSession(connection, BAD_VALUES[2] as string)).toMatchObject({
       waitMs: 2000,
     })
-    expect(guess(m.people.manager.pin)).toMatchObject({ code: 'wait' })
+    expect(guess(m.people.supervisor.pin)).toMatchObject({ code: 'wait' })
   })
 
   it('a supervisor PIN of someone without the permission counts as a failure, same as a nonexistent one', () => {
@@ -299,23 +289,24 @@ describe('PIN on a device', () => {
     const session = m.signIn(connection, 'waiter')
     const data = () => ({
       ...session,
-      // The cashier can authorize voids (ADR-013), not comps.
+      // A waiter does not give comps; only the supervisor (ADR-019).
       action: 'comp',
       aggregateId: newId(),
       eventId: newId(),
       fingerprint: '0'.repeat(64),
     })
+    const leo = m.access.createUser({ name: 'Leo', roleId: m.roles.waiter }).pin as string
     const r = [
-      m.access.authorize(connection, { ...data(), pin: m.people.cashier.pin }),
+      m.access.authorize(connection, { ...data(), pin: leo }),
       m.access.authorize(connection, { ...data(), pin: '0001' }),
       m.access.authorize(connection, { ...data(), pin: m.people.waiter2.pin }),
     ]
 
     expect(r.map((x) => (x.ok ? 'ok' : x.code))).toEqual(['wrong_pin', 'wrong_pin', 'wrong_pin'])
     expect((r[2] as { waitMs: number }).waitMs).toBe(2000)
-    expect(m.access.authorize(connection, { ...data(), pin: m.people.manager.pin })).toMatchObject({
-      code: 'wait',
-    })
+    expect(
+      m.access.authorize(connection, { ...data(), pin: m.people.supervisor.pin }),
+    ).toMatchObject({ code: 'wait' })
   })
 
   it('typing your own PIN between attempts is not a free pass to keep guessing', () => {

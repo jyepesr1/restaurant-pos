@@ -37,12 +37,12 @@ function announce(whoCan: string, lines: readonly string[]) {
   })
 }
 
-/** One person per line: name, PIN and, if they sign in at the register, username and password. */
-const lineOf = (p: { name: string; pin: string | null; user?: string; password?: string }) =>
+/** One person per line: name, and their PIN or their email and temporary password. */
+const lineOf = (p: { name: string; pin: string | null; email?: string; password?: string }) =>
   [
     `  ${p.name.padEnd(14)}`,
-    p.user ? `username ${p.user}  password ${p.password}` : '',
-    p.pin ? (p.user ? `PIN to authorize ${p.pin}` : `PIN ${p.pin}`) : '',
+    p.email ? `email ${p.email}  temporary password ${p.password}` : '',
+    p.pin ? `PIN ${p.pin}` : '',
   ]
     .filter(Boolean)
     .join('  ')

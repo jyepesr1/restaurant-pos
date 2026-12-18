@@ -543,7 +543,9 @@ describe('retire a screen', () => {
       admin.sessionBody,
       admin.token,
     )
-    expect(t.db.prepare("SELECT active FROM users WHERE name = 'Administrador'").get()).toEqual({
+    expect(
+      t.db.prepare("SELECT active FROM users WHERE name = 'Administrador del sistema'").get(),
+    ).toEqual({
       active: 1,
     })
     expect(t.db.prepare('SELECT active FROM users WHERE id = ?').get(p.userId)).toEqual({

@@ -29,19 +29,36 @@ describe('hub restarts and crashes', () => {
     rmSync(folder, { recursive: true, force: true })
   })
 
-  /** First startup: admin, a paired register device and its admin session. */
+  /**
+   * First startup: the admin (a hub created without the cloud: a username, no PIN, ADR-019) signs in
+   * from the register's browser, which approves the following devices with that session.
+   */
   function firstStartup() {
     const h = hubs.spinUp()
-    const adminPin = h.admin.pin as string
-    let firstToken: string | null = null
+    const credentials = {
+      user: h.admin.user as string,
+      password: h.admin.password as string,
+    }
+    const signedIn = h.access.signIn(credentials, null, '10.0.0.8')
+    if (!signedIn.ok || !signedIn.device) throw new Error('the admin did not sign in')
+    const approver = {
+      token: signedIn.device.token,
+      sessionId: signedIn.sessionId,
+      secret: signedIn.secret,
+    }
+    /** Approves a pairing with the admin's session, on that hub (after a restart, the new one). */
+    const approve = (on: RunningHub, name: string, type: 'waiter' | 'register' | 'kds') =>
+      on.access.createPairing(
+        { sessionId: approver.sessionId, secret: approver.secret, name, type },
+        on.access.authenticate(approver.token) as NonNullable<
+          ReturnType<AccessService['authenticate']>
+        >,
+      )
     const fresh = (type: 'waiter' | 'register', name: string) => {
-      // The first device is approved without a device; the following ones, from that one.
-      const approver = firstToken ? h.access.authenticate(firstToken) : null
-      const c = h.access.createPairing({ pin: adminPin, name, type }, approver)
+      const c = approve(h, name, type)
       if (!c.ok) throw new Error(c.message)
       const r = h.access.pair(c.code, '10.0.0.9')
       if (!r.ok) throw new Error(r.message)
-      firstToken ??= r.token
       return {
         token: r.token,
         connection: h.access.authenticate(r.token) as NonNullable<
@@ -49,12 +66,7 @@ describe('hub restarts and crashes', () => {
         >,
       }
     }
-    // The admin signs in with username and password (ADR-013); their PIN only authorizes.
-    const credentials = {
-      user: h.admin.user as string,
-      password: h.admin.password as string,
-    }
-    return { h, adminPin, fresh, credentials }
+    return { h, approve, fresh, credentials }
   }
 
   const adminSession = (
@@ -107,7 +119,7 @@ describe('hub restarts and crashes', () => {
 
   describe('with the same folder', () => {
     it('the key and the PINs still work, and no new admin is shown', () => {
-      const { h, adminPin, fresh } = firstStartup()
+      const { h, approve, fresh } = firstStartup()
       const waiter = h.access.createUser({ name: 'Ana', roleId: h.roles.waiter })
       const phone = fresh('waiter', 'Celular')
       expect(h.newKey).toBe(true)
@@ -117,22 +129,21 @@ describe('hub restarts and crashes', () => {
       expect(after.newKey).toBe(false)
       expect(after.admin).toEqual(NO_CHANGE)
       expect(after.restaurantId).toBe(h.restaurantId)
-      // The device token, the waiter PIN and the admin PIN are just as valid.
+      // The device tokens, the waiter PIN and the admin's session are just as valid.
       const connection = after.access.authenticate(phone.token)
       expect(connection).toMatchObject({
         deviceId: phone.connection.deviceId,
         revokedAt: null,
       })
-      expect(session(after, connection as never, waiter.pin).user.name).toBe('Ana')
-      const c = after.access.createPairing({ pin: adminPin, name: 'Otro', type: 'kds' }, connection)
-      expect(c).toMatchObject({ ok: true })
+      expect(session(after, connection as never, waiter.pin as string).user.name).toBe('Ana')
+      expect(approve(after, 'Otro', 'kds')).toMatchObject({ ok: true })
     })
 
     it('a session opened before the restart is still valid, with its secret', () => {
       const { h, fresh } = firstStartup()
       const waiter = h.access.createUser({ name: 'Ana', roleId: h.roles.waiter })
       const { connection, token } = fresh('waiter', 'Celular')
-      const s = session(h, connection, waiter.pin)
+      const s = session(h, connection, waiter.pin as string)
       const opened = event(h, connection, s, 'OrderOpened', OPEN_ORDER)
       hubs.shutDown()
       hubs.advance(30_000)
@@ -148,7 +159,8 @@ describe('hub restarts and crashes', () => {
     })
 
     it('a revoked device stays revoked after the restart', () => {
-      const { h, adminPin, fresh, credentials } = firstStartup()
+      const { h, fresh, credentials } = firstStartup()
+      const ana = h.access.createUser({ name: 'Ana', roleId: h.roles.waiter })
       const register = fresh('register', 'Caja')
       const phone = fresh('waiter', 'Celular')
       const admin = adminSession(h, register.connection, credentials)
@@ -162,7 +174,10 @@ describe('hub restarts and crashes', () => {
       const after = hubs.spinUp()
       expect(after.access.authenticate(phone.token)?.revokedAt).toBe(r.revokedAt)
       expect(
-        after.access.startSession(after.access.authenticate(phone.token) as never, adminPin),
+        after.access.startSession(
+          after.access.authenticate(phone.token) as never,
+          ana.pin as string,
+        ),
       ).toMatchObject({ code: 'revoked_device' })
     })
 
@@ -175,25 +190,32 @@ describe('hub restarts and crashes', () => {
 
       const after = hubs.spinUp()
       expect(
-        after.access.startSession(after.access.authenticate(phone.token) as never, luis.pin),
+        after.access.startSession(
+          after.access.authenticate(phone.token) as never,
+          luis.pin as string,
+        ),
       ).toMatchObject({ code: 'wrong_pin' })
     })
 
     it('pending pairing codes are lost, and failure waits start from zero', () => {
-      const { h, adminPin, fresh } = firstStartup()
+      const { h, approve, fresh } = firstStartup()
       const ana = h.access.createUser({ name: 'Ana', roleId: h.roles.waiter })
       const phone = fresh('waiter', 'Celular')
-      const c = h.access.createPairing({ pin: adminPin, name: 'X', type: 'kds' }, phone.connection)
+      const c = approve(h, 'X', 'kds')
       if (!c.ok) throw new Error(c.message)
       for (const pin of ['0001', '0002', '0003']) h.access.startSession(phone.connection, pin)
-      expect(h.access.startSession(phone.connection, ana.pin)).toMatchObject({ code: 'wait' })
+      expect(h.access.startSession(phone.connection, ana.pin as string)).toMatchObject({
+        code: 'wait',
+      })
       hubs.shutDown()
 
       const after = hubs.spinUp()
       expect(after.access.pair(c.code, '10.0.0.1')).toMatchObject({
         code: 'invalid_code',
       })
-      expect(after.access.startSession(phone.connection, ana.pin)).toMatchObject({ ok: true })
+      expect(after.access.startSession(phone.connection, ana.pin as string)).toMatchObject({
+        ok: true,
+      })
     })
 
     it('restarting several times does not duplicate the restaurant, roles or admin', () => {
@@ -210,16 +232,17 @@ describe('hub restarts and crashes', () => {
         check('roles'),
         check('users'),
         check('user_credentials'),
-      ]).toEqual([1, 4, 1, 1])
+        // The five built-in roles (ADR-019, with the Supervisor), and the admin.
+      ]).toEqual([1, 5, 1, 1])
     })
   })
 
   describe('with the key deleted', () => {
     it('the PINs do not depend on the key (task 1.12): they still work, with no alert; devices stay paired', () => {
-      const { h, adminPin, fresh, credentials } = firstStartup()
+      const { h, fresh, credentials } = firstStartup()
       const ana = h.access.createUser({ name: 'Ana', roleId: h.roles.waiter })
       const phone = fresh('waiter', 'Celular')
-      const opened = session(h, phone.connection, ana.pin)
+      const opened = session(h, phone.connection, ana.pin as string)
       hubs.shutDown()
       rmSync(join(folder, 'data', KEY_FILE))
 
@@ -234,18 +257,19 @@ describe('hub restarts and crashes', () => {
 
       // Ana's PIN of always signs in; the admin still signs in with the password.
       hubs.advance(60_000)
-      expect(after.access.startSession(connection, ana.pin)).toMatchObject({
+      expect(after.access.startSession(connection, ana.pin as string)).toMatchObject({
         ok: true,
         user: { name: 'Ana' },
       })
       hubs.advance(60_000)
       expect(after.access.signIn(credentials, connection, '10.0.0.9')).toMatchObject({
         ok: true,
-        user: { name: 'Administrador' },
+        user: { name: 'Administrador del sistema' },
       })
       // The session Ana had open was signed with the old key: it closed when someone signed in.
       expect(after.access.closeSession(connection, opened)).toMatchObject({ ok: false })
-      expect(adminPin).toMatch(/^\d{4}$/)
+      // The system administrator has no PIN (ADR-019).
+      expect(h.admin.pin).toBeNull()
     })
 
     it('a PIN still stored as the old HMAC is converted on startup and keeps working', () => {
@@ -256,7 +280,7 @@ describe('hub restarts and crashes', () => {
       const key = readFileSync(join(folder, 'data', KEY_FILE))
       h.db
         .prepare('UPDATE user_credentials SET pin_hash = ? WHERE user_id = ?')
-        .run(pinHash(key, h.access.restaurant, ana.pin), ana.userId)
+        .run(pinHash(key, h.access.restaurant, ana.pin as string), ana.userId)
       hubs.shutDown()
       const after = hubs.spinUp()
       const stored = after.db
@@ -264,27 +288,31 @@ describe('hub restarts and crashes', () => {
         .get(ana.userId)
       expect(String(stored?.pin_hash)).toMatch(/^scrypt\$/)
       hubs.advance(60_000)
-      expect(after.access.startSession(phone.connection, ana.pin)).toMatchObject({ ok: true })
+      expect(after.access.startSession(phone.connection, ana.pin as string)).toMatchObject({
+        ok: true,
+      })
     })
 
-    it('an old HMAC PIN with the key lost cannot be converted: the admin gets a new PIN and an alert', () => {
+    it('an old HMAC PIN with the key lost cannot be converted: an alert says to regenerate the PINs', () => {
       const { h } = firstStartup()
       const ana = h.access.createUser({ name: 'Ana', roleId: h.roles.waiter })
       h.db
         .prepare('UPDATE user_credentials SET pin_hash = ? WHERE user_id = ?')
-        .run(pinHash(Buffer.alloc(32, 9), h.access.restaurant, ana.pin), ana.userId)
+        .run(pinHash(Buffer.alloc(32, 9), h.access.restaurant, ana.pin as string), ana.userId)
       hubs.shutDown()
       rmSync(join(folder, 'data', KEY_FILE))
       const after = hubs.spinUp()
-      expect(after.admin.pin).toMatch(/^\d{4}$/)
+      // ADR-019: the admin has no PIN to regenerate; the alert says to regenerate each one.
+      expect(after.admin.pin).toBeNull()
       expect(after.admin.alerts.join(' ')).toMatch(/PIN key/)
+      expect(after.admin.alerts.join(' ')).toMatch(/regenerate/)
     })
 
     it('what a phone signed with the session from before the key was lost goes to quarantine: neither accepted nor lost', () => {
       const { h, fresh } = firstStartup()
       const ana = h.access.createUser({ name: 'Ana', roleId: h.roles.waiter })
       const phone = fresh('waiter', 'Celular')
-      const s = session(h, phone.connection, ana.pin)
+      const s = session(h, phone.connection, ana.pin as string)
       const pending = event(h, phone.connection, s, 'OrderOpened', OPEN_ORDER)
       hubs.shutDown()
       rmSync(join(folder, 'data', KEY_FILE))
@@ -300,7 +328,8 @@ describe('hub restarts and crashes', () => {
     })
 
     it('the new key stays in the folder: on restarting again nothing changes and the PINs work', () => {
-      const { fresh, adminPin } = firstStartup()
+      const { fresh, approve, h } = firstStartup()
+      const ana = h.access.createUser({ name: 'Ana', roleId: h.roles.waiter })
       const register = fresh('register', 'Caja')
       hubs.shutDown()
       rmSync(join(folder, 'data', KEY_FILE))
@@ -310,20 +339,21 @@ describe('hub restarts and crashes', () => {
       const another = hubs.spinUp()
       expect(another.newKey).toBe(false)
       expect(another.admin).toEqual(NO_CHANGE)
+      expect(approve(another, 'X', 'register')).toMatchObject({ ok: true })
       expect(
-        another.access.createPairing(
-          { pin: adminPin, name: 'X', type: 'register' },
-          another.access.authenticate(register.token),
+        another.access.startSession(
+          another.access.authenticate(register.token) as never,
+          ana.pin as string,
         ),
-      ).toMatchObject({
-        ok: true,
-      })
+      ).toMatchObject({ ok: true })
     })
 
     it('a new hub (empty folder) creates its admin without the lost-key alert', () => {
       const h = hubs.spinUp()
       expect(h.newKey).toBe(true)
-      expect(h.admin.pin).toMatch(/^\d{4}$/)
+      // Without the cloud the admin is born with a username and password, and no PIN (ADR-019).
+      expect(h.admin).toMatchObject({ pin: null, user: 'admin' })
+      expect(h.admin.password?.length).toBeGreaterThanOrEqual(10)
       expect(h.admin.alerts).toEqual([])
     })
 
@@ -340,14 +370,14 @@ describe('hub restarts and crashes', () => {
   })
 
   describe('crash between authorizing and receiving the event', () => {
-    /** The waiter has a sent item and the manager authorizes voiding it. */
+    /** The waiter has a sent item and the supervisor authorizes voiding it. */
     function withAuthorization() {
       const { h, fresh } = firstStartup()
-      // By default, the cashier can authorize voids (ADR-013).
-      const manager = h.access.createUser({ name: 'Gloria', roleId: h.roles.cashier })
+      // Only the supervisor authorizes with a PIN (ADR-019).
+      const manager = h.access.createUser({ name: 'Gloria', roleId: h.roles.supervisor })
       const ana = h.access.createUser({ name: 'Ana', roleId: h.roles.waiter })
       const { connection, token } = fresh('waiter', 'Celular')
-      const s = session(h, connection, ana.pin)
+      const s = session(h, connection, ana.pin as string)
       const order = newId()
       const it = item()
       const en = { aggregate_id: order }
@@ -377,7 +407,7 @@ describe('hub restarts and crashes', () => {
         h,
         connection,
         s,
-        manager.pin,
+        manager.pin as string,
         withoutApproval as never,
       )
       return {

@@ -1,13 +1,15 @@
 import {
+  AUTHORIZABLE_PERMISSIONS,
   authorizableFingerprint,
   CHECKOUT_PERMISSIONS,
   constantTimeEqual,
+  EMAIL_PERMISSIONS,
   isPermission,
   type NewEvent,
   newId,
+  normalizeEmail,
   ONLY_FROM_REGISTER,
   type OrderState,
-  PASSWORD_PERMISSIONS,
   type Permission,
   permissionFor,
   SCREEN_PERMISSIONS,
@@ -27,6 +29,7 @@ import {
   normalizeUsername,
   PASSWORD_COST,
   PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
   passwordHash,
   passwordMatches,
   pinFromLegacyHash,
@@ -36,9 +39,14 @@ import {
   sessionSecretFor,
 } from './secrets'
 
-// Sign-in (with PIN or with username and password), sessions, supervisor approvals, revocation and
-// the code pairing that remains for the kitchen screen (ADR-008 and ADR-013,
-// docs/SYNC.md#seguridad). All of this lives only in the hub.
+// Sign-in (with PIN, or with the email and password of a Faro account), sessions, supervisor
+// approvals, revocation and the code pairing that remains for the kitchen screen (ADR-008, ADR-013
+// and ADR-019, docs/SYNC.md#seguridad). All of this lives only in the hub.
+//
+// ADR-019: everyone but the waiters and the supervisor signs in with email and password, also
+// without internet (this PC keeps each person's verifier). Whoever has an email has no PIN, and only
+// a supervisor's PIN authorizes, and only `AUTHORIZABLE_PERMISSIONS`. While someone active from
+// before ADR-019 has a username and no email, the register still takes username and password.
 
 /** The QR pairing code expires after 5 minutes and works once. */
 export const CODE_TTL_MS = 5 * 60_000
@@ -102,7 +110,14 @@ export interface NewDevice {
   type: DeviceType
 }
 
-export type InputData = { pin: string } | { user: string; password: string }
+export type InputData =
+  | { pin: string }
+  | { email: string; password: string }
+  /** Only while someone active from before ADR-019 still has a username and no email. */
+  | { user: string; password: string }
+
+/** How a person's Faro account stands (`user_credentials.account_link`). */
+export type AccountLink = 'local' | 'pending' | 'linked' | 'needs_confirmation'
 
 export type SignInResult = {
   ok: true
@@ -114,6 +129,8 @@ export type SignInResult = {
   secret: string
   user: SessionUser
   permissions: Permission[]
+  /** A temporary password (or one set only for this PC): the app asks for a new one. */
+  mustChangePassword: boolean
 }
 
 const error = (code: AccessCode, message: string, waitMs?: number): AccessError => ({
@@ -124,18 +141,16 @@ const error = (code: AccessCode, message: string, waitMs?: number): AccessError 
 })
 
 const WRONG_PIN = 'PIN incorrecto'
-const INVALID_CREDENTIALS = 'Usuario o contraseña incorrectos'
+const INVALID_CREDENTIALS = 'Correo o contraseña incorrectos'
 /** Cap on the per-username wait: guessing someone's password locks nobody out longer than this. */
 const MAX_USERNAME_WAIT_MS = 10_000
 const PIN_WITHOUT_PERMISSION = 'PIN incorrecto o sin permiso para esto'
+const SESSION_WITHOUT_DEVICES = 'Solo un administrador puede aprobar equipos'
 
 const wait = (ms: number) =>
   error('wait', `Demasiados intentos. Espera ${Math.ceil(ms / 1000)} s.`, ms)
 
 const DEVICE_TYPES: readonly DeviceType[] = ['waiter', 'register', 'kds']
-
-/** While the hub has no devices, anyone on the network can try to pair the register. */
-const FIRST_PAIRING = 'global:first_pairing'
 
 interface Pairing {
   name: string
@@ -151,9 +166,21 @@ export interface UserData {
   name: string
   roleId: string
   id?: string
-  /** With username and password they sign in to the register; otherwise, by PIN (ADR-013). */
+  /**
+   * With an email they sign in with their Faro account (ADR-019); `password` is then a temporary
+   * one the person changes. Without email nor username, by PIN.
+   */
+  email?: string
+  /** Only from before ADR-019 (and a hub created without the cloud): a username at the register. */
   user?: string
   password?: string
+}
+
+/** What the cloud says of a person's account: their password's verifier and since when. */
+export interface CloudPassword {
+  verifier: string
+  changedAt: string
+  mustChange: boolean
 }
 
 export class AccessService implements AccessControl {
@@ -281,31 +308,23 @@ export class AccessService implements AccessControl {
   }
 
   /**
-   * An admin approves pairing a new device with their PIN: returns the single-use code that goes
-   * in the QR. It is requested from an already paired device (the register), so only a paired
-   * device can try PINs. The only exception is the first one, when the hub has none: then there is
-   * a single wait for the whole hub, because an IP is easy to change.
+   * An admin approves pairing a new device (the kitchen screen) from the register, with their open
+   * session (ADR-019: the system administrator has no PIN). Returns the single-use code for the QR.
    */
   createPairing(
-    data: { pin: string; name: string; type: string },
-    connection: Connection | null,
+    data: { sessionId: string; secret: string; name: string; type: string },
+    connection: Connection,
   ): { ok: true; code: string; expiresAt: string } | AccessError {
     const name = data.name.trim()
     if (name.length === 0 || name.length > 60)
       return error('invalid_data', 'El nombre del equipo debe tener entre 1 y 60 letras')
     if (!DEVICE_TYPES.includes(data.type as DeviceType))
       return error('invalid_data', 'Tipo de equipo desconocido')
-    if (connection?.revokedAt) return error('revoked_device', 'Este equipo fue retirado')
-    if (!connection && this.hasDevices())
-      return error('unpaired_device', 'Aprueba el emparejamiento desde la caja')
-
-    const admin = this.withPin(
-      connection ? `device:${connection.deviceId}` : FIRST_PAIRING,
-      data.pin,
-      (u) => this.hasPermission(u.id, 'manage_devices'),
-      PIN_WITHOUT_PERMISSION,
-    )
-    if (!admin.ok) return admin
+    const admin = this.userWithPermission(connection, data, 'manage_devices')
+    if (!admin.ok)
+      return admin.code === 'no_permission'
+        ? error('no_permission', SESSION_WITHOUT_DEVICES)
+        : admin
 
     const now = Date.parse(this.clock())
     for (const [code, e] of this.pairings) if (e.expiresAt <= now) this.pairings.delete(code)
@@ -315,7 +334,7 @@ export class AccessService implements AccessControl {
       name,
       type: data.type as DeviceType,
       expiresAt,
-      approvedBy: admin.user.id,
+      approvedBy: admin.userId,
     })
     return { ok: true, code, expiresAt: new Date(expiresAt).toISOString() }
   }
@@ -535,11 +554,12 @@ export class AccessService implements AccessControl {
   // ── Sign in (ADR-013) ────────────────────────────────────────────────
 
   /**
-   * Sign in from any browser on the network, without pairing it first. Those without a username
-   * (waiters) sign in with PIN; everyone else with username and password, and their PIN only
-   * authorizes. Without a token (`connection` null), on success the hub registers the browser as a
-   * device and gives it its token; the attempt wait then goes by IP (`source`). With a password
-   * the device becomes a register device: it can charge from there if the role allows it.
+   * Sign in from any browser on the network, without pairing it first. Waiters and supervisors
+   * sign in with PIN; everyone else with the email and password of their Faro account (ADR-019), or
+   * with their username while they still have one from before. Without a token (`connection` null),
+   * on success the hub registers the browser as a device and gives it its token; the attempt wait
+   * then goes by IP (`source`). With a password the device becomes a register device: it can charge
+   * from there if the role allows it.
    */
   signIn(
     data: InputData,
@@ -551,8 +571,11 @@ export class AccessService implements AccessControl {
     const r =
       'pin' in data
         ? this.withPin(who, data.pin, (u) => this.signsInWithPin(u.id), WRONG_PIN)
-        : this.withPassword(who, data.user, data.password)
+        : 'email' in data
+          ? this.withEmail(who, data.email, data.password)
+          : this.withPassword(who, data.user, data.password)
     if (!r.ok) return r
+    const mustChangePassword = 'mustChange' in r && r.mustChange === true
 
     // Only someone who can charge makes the device a register: payments and closes come from there.
     const permissions = this.permissionsOf(r.user.id)
@@ -592,18 +615,18 @@ export class AccessService implements AccessControl {
         ...session,
         user: r.user,
         permissions,
+        mustChangePassword,
       }
     })
   }
 
   /**
-   * Whether that person can sign in with just their PIN: they have no username and their role has
-   * no permission that requires a password (`PASSWORD_PERMISSIONS`).
+   * Whether that person can sign in with just their PIN: they have neither email nor username and
+   * their role has no permission that requires an email (`EMAIL_PERMISSIONS`).
    */
   signsInWithPin(userId: string): boolean {
     return (
-      !this.hasPassword(userId) &&
-      !this.permissionsOf(userId).some((p) => PASSWORD_PERMISSIONS.has(p))
+      !this.hasPassword(userId) && !this.permissionsOf(userId).some((p) => EMAIL_PERMISSIONS.has(p))
     )
   }
 
@@ -665,7 +688,8 @@ export class AccessService implements AccessControl {
    * The supervisor types their PIN on the waiter's device, without closing the waiter's session.
    * The hub issues a single-use approval for the exact event being authorized: the device sends
    * its `fingerprint` (`authorizableFingerprint`) and the approval is only valid for that content,
-   * from that session.
+   * from that session. ADR-019: only a PIN of someone who signs in with PIN (the supervisor), and
+   * only for `AUTHORIZABLE_PERMISSIONS`; whoever has an email acts from their own session instead.
    */
   authorize(
     connection: Connection,
@@ -683,6 +707,8 @@ export class AccessService implements AccessControl {
     if (!session.ok) return session
     const action = data.action
     if (!isPermission(action)) return error('invalid_data', 'Acción desconocida')
+    if (!AUTHORIZABLE_PERMISSIONS.has(action))
+      return error('invalid_data', 'Esa acción no se autoriza con PIN')
     if (!/^[0-9a-f]{64}$/.test(data.fingerprint))
       return error('invalid_data', 'Falta la huella del evento')
 
@@ -691,7 +717,8 @@ export class AccessService implements AccessControl {
     const r = this.withPin(
       `device:${connection.deviceId}`,
       data.pin,
-      (u) => u.id !== session.userId && this.hasPermission(u.id, action),
+      (u) =>
+        u.id !== session.userId && this.signsInWithPin(u.id) && this.hasPermission(u.id, action),
       PIN_WITHOUT_PERMISSION,
     )
     if (!r.ok) {
@@ -802,13 +829,16 @@ export class AccessService implements AccessControl {
 
   // ── Users ────────────────────────────────────────────────────────────
 
-  /** Creates a user with a new PIN. It is returned only this time: it is not stored in clear. */
-  createUser(data: UserData, author: Author = SYSTEM): { userId: string; pin: string } {
+  /**
+   * Creates a person. Without email nor username they get a new PIN, returned only this time (it
+   * is not stored in clear); with an email (ADR-019), no PIN: `password` is their temporary one.
+   */
+  createUser(data: UserData, author: Author = SYSTEM): { userId: string; pin: string | null } {
     return inTransaction(this.db, () => this.insertUser(data, author))
   }
 
   /** Like `createUser`, inside a transaction the caller already opened. */
-  insertUser(data: UserData, author: Author = SYSTEM): { userId: string; pin: string } {
+  insertUser(data: UserData, author: Author = SYSTEM): { userId: string; pin: string | null } {
     const name = data.name.trim()
     if (name.length === 0 || name.length > 60)
       throw new DataError('El nombre debe tener entre 1 y 60 letras')
@@ -827,6 +857,22 @@ export class AccessService implements AccessControl {
       now,
       data.id,
     )
+    if (data.email !== undefined) {
+      this.insertEmailCredential(userId, data.email, data.password ?? '', now)
+      return { userId, pin: null }
+    }
+    if (data.user !== undefined && data.password !== undefined) {
+      // A username from before ADR-019 (or a hub created without the cloud): no PIN.
+      const user = this.validUsername(userId, data.user)
+      this.requirePassword(data.password)
+      this.db
+        .prepare(
+          `INSERT INTO user_credentials (user_id, restaurant_id, username, password_hash,
+             password_changed_at) VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(userId, this.restaurantId, user, passwordHash(data.password, this.passwordCost), now)
+      return { userId, pin: null }
+    }
     const pin = this.freePin()
     this.db
       .prepare(
@@ -834,30 +880,40 @@ export class AccessService implements AccessControl {
          VALUES (?, ?, ?, ?)`,
       )
       .run(userId, this.restaurantId, this.pinOf(pin), now)
-    if (data.user !== undefined && data.password !== undefined)
-      this.setPassword(userId, data.user, data.password)
     return { userId, pin }
   }
 
-  /**
-   * Sets or changes the username and password (from then on they sign in with them and their PIN
-   * only authorizes). Closes their sessions: whoever knew the old password must not stay signed in.
-   * Throws an error with an on-screen message if the username is invalid or taken, or the password
-   * is too short.
-   */
-  assignPassword(userId: string, user: string, password: string) {
-    inTransaction(this.db, () => this.setPassword(userId, user, password))
+  private insertEmailCredential(userId: string, email: string, password: string, now: string) {
+    const address = this.validEmail(userId, email)
+    this.requirePassword(password)
+    this.db
+      .prepare(
+        `INSERT INTO user_credentials (user_id, restaurant_id, email, account_link, password_hash,
+           password_changed_at, must_change_password) VALUES (?, ?, ?, 'pending', ?, ?, 1)`,
+      )
+      .run(userId, this.restaurantId, address, passwordHash(password, this.passwordCost), now)
   }
 
-  /** Like `assignPassword`, inside a transaction the caller already opened. */
-  setPassword(userId: string, user: string, password: string) {
+  /** The email as stored, if it is one and nobody else current in this restaurant has it. */
+  private validEmail(userId: string, email: string): string {
+    const address = normalizeEmail(email)
+    if (!address) throw new DataError('Escribe un correo válido, como ana@turestaurante.co')
+    const taken = this.db
+      .prepare(
+        `SELECT 1 FROM user_credentials WHERE restaurant_id = ? AND email = ?
+           AND current = 1 AND user_id <> ?`,
+      )
+      .get(this.restaurantId, address, userId)
+    if (taken) throw new DataError(`Ya hay alguien con el correo «${address}»`)
+    return address
+  }
+
+  private validUsername(userId: string, user: string): string {
     const name = normalizeUsername(user)
     if (!name)
       throw new DataError(
         'El usuario lleva de 3 a 40 letras (sin tildes ni espacios), números, punto o guion',
       )
-    if (!isValidPassword(password))
-      throw new DataError('La contraseña debe tener al menos 8 caracteres')
     const taken = this.db
       .prepare(
         `SELECT 1 FROM user_credentials WHERE restaurant_id = ? AND username = ?
@@ -865,32 +921,98 @@ export class AccessService implements AccessControl {
       )
       .get(this.restaurantId, name, userId)
     if (taken) throw new DataError(`Ya hay alguien con el usuario «${name}»`)
+    return name
+  }
+
+  private requirePassword(password: string) {
+    if (!isValidPassword(password))
+      throw new DataError(`La contraseña debe tener al menos ${PASSWORD_MIN_LENGTH} caracteres`)
+  }
+
+  /**
+   * Gives the person an email and a temporary password (ADR-019): from then on they sign in with
+   * them, with no PIN and no username, and must change the password. Their account goes up to the
+   * cloud (`pending`). Closes their sessions.
+   */
+  setEmail(userId: string, email: string, temporaryPassword: string) {
+    inTransaction(this.db, () => this.assignEmail(userId, email, temporaryPassword))
+  }
+
+  /** Like `setEmail`, inside a transaction the caller already opened. */
+  assignEmail(userId: string, email: string, temporaryPassword: string) {
+    const address = this.validEmail(userId, email)
+    this.requirePassword(temporaryPassword)
     const now = this.clock()
     const change = this.db
       .prepare(
-        `UPDATE user_credentials SET username = ?, password_hash = ?,
-           password_changed_at = ? WHERE restaurant_id = ? AND user_id = ?`,
+        `UPDATE user_credentials SET email = ?, account_link = 'pending', username = NULL,
+           pin_hash = NULL, pin_generated_at = NULL, password_hash = ?, password_changed_at = ?,
+           must_change_password = 1, local_override = NULL, cloud_password_at = NULL
+         WHERE restaurant_id = ? AND user_id = ?`,
+      )
+      .run(
+        address,
+        passwordHash(temporaryPassword, this.passwordCost),
+        now,
+        this.restaurantId,
+        userId,
+      )
+    if (Number(change.changes) === 0) {
+      // Someone from before without a credential row (a technical user cannot get here).
+      this.insertEmailCredential(userId, address, temporaryPassword, now)
+    }
+    this.closeSessions('user_id = ?', userId, now)
+  }
+
+  /**
+   * Sets or changes the username and password of someone from before ADR-019 (from then on they
+   * sign in with them and have no PIN). Closes their sessions: whoever knew the old password must
+   * not stay signed in. Throws an error with an on-screen message if the username is invalid or
+   * taken, or the password is too short.
+   */
+  assignPassword(userId: string, user: string, password: string) {
+    inTransaction(this.db, () => this.setPassword(userId, user, password))
+  }
+
+  /** Like `assignPassword`, inside a transaction the caller already opened. */
+  setPassword(userId: string, user: string, password: string) {
+    const name = this.validUsername(userId, user)
+    this.requirePassword(password)
+    if (this.emailOf(userId) !== null)
+      throw new DataError('Esta persona entra con su correo: cámbiale la contraseña desde Faro')
+    const now = this.clock()
+    const change = this.db
+      .prepare(
+        `UPDATE user_credentials SET username = ?, password_hash = ?, password_changed_at = ?,
+           pin_hash = NULL, pin_generated_at = NULL WHERE restaurant_id = ? AND user_id = ?`,
       )
       .run(name, passwordHash(password, this.passwordCost), now, this.restaurantId, userId)
     if (Number(change.changes) === 0) throw new Error('Ese usuario no tiene credencial')
     this.closeSessions('user_id = ?', userId, now)
   }
 
-  /** Removes username and password: from then on they sign in with their PIN. Closes sessions. */
-  removePassword(userId: string) {
+  /**
+   * Removes email, username and password: from then on they sign in with a new PIN, returned only
+   * this time. Closes their sessions.
+   */
+  removePassword(userId: string): string {
     const now = this.clock()
-    inTransaction(this.db, () => {
+    return inTransaction(this.db, () => {
+      const pin = this.freePin()
       this.db
         .prepare(
-          `UPDATE user_credentials SET username = NULL, password_hash = NULL,
-             password_changed_at = ? WHERE restaurant_id = ? AND user_id = ?`,
+          `UPDATE user_credentials SET pin_hash = ?, pin_generated_at = ?, username = NULL,
+             email = NULL, account_link = 'local', password_hash = NULL, password_changed_at = ?,
+             must_change_password = 0, local_override = NULL, cloud_password_at = NULL
+           WHERE restaurant_id = ? AND user_id = ?`,
         )
-        .run(now, this.restaurantId, userId)
+        .run(this.pinOf(pin), now, now, this.restaurantId, userId)
       this.closeSessions('user_id = ?', userId, now)
+      return pin
     })
   }
 
-  /** The username that person signs in with, or `null` if they sign in with their PIN. */
+  /** The username that person signs in with (from before ADR-019), or `null`. */
   userOf(userId: string): string | null {
     const f = this.db
       .prepare('SELECT username FROM user_credentials WHERE restaurant_id = ? AND user_id = ?')
@@ -898,17 +1020,209 @@ export class AccessService implements AccessControl {
     return f?.username == null ? null : String(f.username)
   }
 
+  /** The email that person signs in with, or `null` (they sign in with PIN or username). */
+  emailOf(userId: string): string | null {
+    const f = this.db
+      .prepare('SELECT email FROM user_credentials WHERE restaurant_id = ? AND user_id = ?')
+      .get(this.restaurantId, userId)
+    return f?.email == null ? null : String(f.email)
+  }
+
+  /** How that person's account stands, for the staff screen. */
+  accountOf(userId: string): {
+    link: AccountLink
+    mustChange: boolean
+    onlyThisPc: boolean
+  } {
+    const f = this.db
+      .prepare(
+        `SELECT account_link, must_change_password, local_override FROM user_credentials
+         WHERE restaurant_id = ? AND user_id = ?`,
+      )
+      .get(this.restaurantId, userId)
+    return {
+      link: (f?.account_link ?? 'local') as AccountLink,
+      mustChange: f?.must_change_password === 1,
+      onlyThisPc: f?.local_override != null,
+    }
+  }
+
+  /** Whether that person signs in with a password (email, or a username from before). */
   hasPassword(userId: string): boolean {
-    return this.userOf(userId) !== null
+    return this.userOf(userId) !== null || this.emailOf(userId) !== null
+  }
+
+  /**
+   * Whether the register still takes username and password (ADR-019): while someone active has a
+   * username and no email. Once everyone has an email, it stops.
+   */
+  takesUsernames(): boolean {
+    return (
+      this.db
+        .prepare(
+          `SELECT 1 FROM user_credentials c JOIN users u ON u.id = c.user_id AND u.active = 1
+           WHERE c.restaurant_id = ? AND c.current = 1 AND c.username IS NOT NULL LIMIT 1`,
+        )
+        .get(this.restaurantId) !== undefined
+    )
+  }
+
+  /**
+   * A temporary password set without internet (ADR-019): it works only on this PC, until the cloud
+   * is reachable again, and the person is asked to change it. Their other password keeps working.
+   * Closes their sessions.
+   */
+  setLocalOverride(userId: string, temporaryPassword: string) {
+    this.requirePassword(temporaryPassword)
+    if (this.emailOf(userId) === null) throw new DataError('Esta persona no entra con correo')
+    const now = this.clock()
+    inTransaction(this.db, () => {
+      this.db
+        .prepare(
+          'UPDATE user_credentials SET local_override = ? WHERE restaurant_id = ? AND user_id = ?',
+        )
+        .run(passwordHash(temporaryPassword, this.passwordCost), this.restaurantId, userId)
+      this.closeSessions('user_id = ?', userId, now)
+    })
+  }
+
+  /**
+   * The cloud's password for that person's account (ADR-019): from then on it is the one that
+   * works here, also without internet. Only a newer one replaces what this PC has; if the verifier
+   * changed, their sessions are closed (whoever knew the old one must not stay signed in).
+   * Returns whether something changed.
+   */
+  applyCloudPassword(userId: string, cloud: CloudPassword, options: { keepSession?: string } = {}) {
+    const now = this.clock()
+    return inTransaction(this.db, () => {
+      const f = this.db
+        .prepare(
+          `SELECT email, password_hash, cloud_password_at, account_link, must_change_password
+           FROM user_credentials WHERE restaurant_id = ? AND user_id = ?`,
+        )
+        .get(this.restaurantId, userId)
+      if (!f || f.email === null) return false
+      const known = f.cloud_password_at === null ? 0 : Date.parse(String(f.cloud_password_at))
+      if (f.account_link === 'linked' && Date.parse(cloud.changedAt) < known) return false
+      const changed = f.password_hash !== cloud.verifier
+      if (
+        !changed &&
+        f.account_link === 'linked' &&
+        (f.must_change_password === 1) === cloud.mustChange &&
+        f.cloud_password_at === cloud.changedAt
+      )
+        return false
+      this.db
+        .prepare(
+          `UPDATE user_credentials SET account_link = 'linked', password_hash = ?,
+             password_changed_at = ?, cloud_password_at = ?, must_change_password = ?,
+             local_override = NULL
+           WHERE restaurant_id = ? AND user_id = ?`,
+        )
+        .run(
+          cloud.verifier,
+          now,
+          cloud.changedAt,
+          cloud.mustChange ? 1 : 0,
+          this.restaurantId,
+          userId,
+        )
+      if (changed)
+        this.db
+          .prepare(
+            `UPDATE sessions SET closed_at = ? WHERE restaurant_id = ? AND user_id = ?
+               AND closed_at IS NULL AND id IS NOT ?`,
+          )
+          .run(now, this.restaurantId, userId, options.keepSession ?? null)
+      return true
+    })
+  }
+
+  /** Who has that open session on this device (for their own account's actions). */
+  sessionUser(
+    connection: Connection,
+    data: { sessionId: string; secret: string },
+  ): { ok: true; userId: string } | AccessError {
+    return this.activeSession(connection, data.sessionId, data.secret)
+  }
+
+  /**
+   * Changes a password that lives only on this PC: a username from before ADR-019, or an account
+   * that has not gone up to the cloud yet (this PC is not connected). The current one must match
+   * (also the one set only for this PC). Closes their other sessions.
+   */
+  changeLocalPassword(
+    userId: string,
+    current: string,
+    password: string,
+    keepSession: string,
+  ): { ok: true } | AccessError {
+    const f = this.db
+      .prepare(
+        `SELECT username, email, account_link, password_hash, local_override FROM user_credentials
+         WHERE restaurant_id = ? AND user_id = ? AND current = 1`,
+      )
+      .get(this.restaurantId, userId)
+    if (!f || (f.username === null && f.account_link !== 'pending'))
+      return error('invalid_data', 'Cambiar esta contraseña necesita internet')
+    const typed = current.slice(0, PASSWORD_MAX_LENGTH)
+    const matches =
+      current.length <= PASSWORD_MAX_LENGTH &&
+      (passwordMatches(typed, String(f.password_hash)) ||
+        (f.local_override != null && passwordMatches(typed, String(f.local_override))))
+    if (!matches) return error('invalid_credentials', 'La contraseña actual no es esa')
+    if (!isValidPassword(password))
+      return error(
+        'invalid_data',
+        `La contraseña debe tener al menos ${PASSWORD_MIN_LENGTH} caracteres`,
+      )
+    const now = this.clock()
+    inTransaction(this.db, () => {
+      this.db
+        .prepare(
+          `UPDATE user_credentials SET password_hash = ?, password_changed_at = ?,
+             must_change_password = 0, local_override = NULL
+           WHERE restaurant_id = ? AND user_id = ?`,
+        )
+        .run(passwordHash(password, this.passwordCost), now, this.restaurantId, userId)
+      this.db
+        .prepare(
+          `UPDATE sessions SET closed_at = ? WHERE restaurant_id = ? AND user_id = ?
+             AND closed_at IS NULL AND id <> ?`,
+        )
+        .run(now, this.restaurantId, userId, keepSession)
+    })
+    return { ok: true }
+  }
+
+  /** The email already had a Faro account: the person must sign in once with its password. */
+  markNeedsConfirmation(userId: string) {
+    this.db
+      .prepare(
+        `UPDATE user_credentials SET account_link = 'needs_confirmation'
+         WHERE restaurant_id = ? AND user_id = ? AND account_link = 'pending'`,
+      )
+      .run(this.restaurantId, userId)
+  }
+
+  /** Forgets the passwords set only for this PC (the cloud is reachable again). */
+  clearLocalOverride(userId: string) {
+    this.db
+      .prepare(
+        'UPDATE user_credentials SET local_override = NULL WHERE restaurant_id = ? AND user_id = ?',
+      )
+      .run(this.restaurantId, userId)
   }
 
   /**
    * For someone who forgot their PIN, if it leaked, or after losing the hub key. Closes their
-   * sessions: whoever knew the old PIN must not stay signed in.
+   * sessions: whoever knew the old PIN must not stay signed in. Only for whoever signs in with PIN.
    */
   regeneratePin(userId: string): string {
     const now = this.clock()
     return inTransaction(this.db, () => {
+      if (this.hasPassword(userId))
+        throw new DataError('Esta persona entra con correo: no tiene PIN')
       const pin = this.freePin()
       const change = this.db
         .prepare(
@@ -1007,6 +1321,69 @@ export class AccessService implements AccessControl {
       return error('invalid_credentials', INVALID_CREDENTIALS, ms)
     }
     return { ok: true, user: { id: String(f.id), name: String(f.name), role: String(f.role) } }
+  }
+
+  /**
+   * Looks up whoever signs in with email and password (ADR-019), like `withPassword`: the wait goes
+   * by the attempter and by the email, and a missing email and a wrong password give the same
+   * answer in the same time. Besides their password, a temporary one set only for this PC
+   * (`local_override`) also lets them in, and asks them to change it.
+   */
+  private withEmail(
+    who: string,
+    email: string,
+    password: string,
+  ): { ok: true; user: SessionUser; mustChange: boolean } | AccessError {
+    const address = normalizeEmail(email)
+    const check = `email:${address ?? 'invalid'}`
+    const delay = Math.max(this.attempts.waitMs(who), this.attempts.waitMs(check))
+    if (delay > 0) return wait(delay)
+    const f = address
+      ? this.db
+          .prepare(
+            `SELECT u.id, u.name, u.active, r.name AS role, c.password_hash, c.local_override,
+               c.must_change_password
+             FROM user_credentials c
+             JOIN users u ON u.id = c.user_id
+             JOIN roles r ON r.id = u.role_id
+             WHERE c.restaurant_id = ? AND c.email = ? AND c.current = 1`,
+          )
+          .get(this.restaurantId, address)
+      : undefined
+    const typed = password.slice(0, PASSWORD_MAX_LENGTH)
+    const fits = password.length <= PASSWORD_MAX_LENGTH
+    const saved = f ? String(f.password_hash) : this.padding()
+    let matches = passwordMatches(typed, saved) && fits
+    let override = false
+    if (!matches && f?.local_override != null) {
+      override = passwordMatches(typed, String(f.local_override)) && fits
+      matches = override
+    }
+    if (f?.active !== 1 || !matches) {
+      const ms = Math.max(
+        this.attempts.failure(who),
+        this.attempts.failure(check, { count: false, cap: MAX_USERNAME_WAIT_MS }),
+      )
+      return error('invalid_credentials', INVALID_CREDENTIALS, ms)
+    }
+    return {
+      ok: true,
+      user: { id: String(f.id), name: String(f.name), role: String(f.role) },
+      mustChange: override || f.must_change_password === 1,
+    }
+  }
+
+  /** The person with that email here (active or not), for the cloud's confirmation. */
+  userByEmail(email: string): { id: string; link: AccountLink } | null {
+    const address = normalizeEmail(email)
+    if (!address) return null
+    const f = this.db
+      .prepare(
+        `SELECT c.user_id, c.account_link FROM user_credentials c JOIN users u ON u.id = c.user_id
+         WHERE c.restaurant_id = ? AND c.email = ? AND c.current = 1 AND u.active = 1`,
+      )
+      .get(this.restaurantId, address)
+    return f ? { id: String(f.user_id), link: String(f.account_link) as AccountLink } : null
   }
 
   private padding(): string {
@@ -1137,16 +1514,6 @@ export class AccessService implements AccessControl {
       .prepare('SELECT type FROM devices WHERE restaurant_id = ? AND id = ?')
       .get(this.restaurantId, connection.deviceId)
     return f ? (String(f.type) as DeviceType) : connection.type
-  }
-
-  private hasDevices(): boolean {
-    return (
-      this.db
-        .prepare(
-          'SELECT 1 FROM devices WHERE restaurant_id = ? AND active = 1 AND revoked_at IS NULL LIMIT 1',
-        )
-        .get(this.restaurantId) !== undefined
-    )
   }
 
   private mainLocation(): string {

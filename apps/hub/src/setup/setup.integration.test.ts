@@ -237,18 +237,24 @@ describe('installing a register PC with the Faro account', () => {
 
     // The same PINs and passwords work on the new PC (they are verifiers, not this PC's key).
     const access = accessOf(pc.db, old.m.restaurantId)
-    const code = access.createPairing(
-      { pin: old.m.people.admin.pin, name: 'Caja', type: 'register' },
+    // The admin signs in with their email from the new PC's browser: the hub registers it.
+    const paired = access.signIn(
+      {
+        email: old.m.people.admin.email as string,
+        password: old.m.people.admin.password as string,
+      },
       null,
+      '10.0.0.9',
     )
-    expect(code.ok).toBe(true)
-    if (!code.ok) return
-    const paired = access.pair(code.code, '10.0.0.9')
-    if (!paired.ok) throw new Error(paired.message)
-    const connection = access.authenticate(paired.token) as Connection
+    if (!paired.ok || !paired.device) throw new Error(paired.ok ? 'no device' : paired.message)
+    const connection = access.authenticate(paired.device.token) as Connection
     expect(access.startSession(connection, old.m.people.waiter.pin).ok).toBe(true)
     expect(
-      access.signIn({ user: 'carlos', password: 'clave-de-carlos' }, connection, '10.0.0.9').ok,
+      access.signIn(
+        { email: 'carlos@spritz.test', password: 'clave-de-carlos' },
+        connection,
+        '10.0.0.9',
+      ).ok,
     ).toBe(true)
 
     // The open orders were rebuilt from the cloud's events.
@@ -265,7 +271,7 @@ describe('installing a register PC with the Faro account', () => {
     expect(old.connection.status().state).toBe('revoked')
     const floor = prepareSync(pc.db, pc.dir, old.m.restaurantId, access)
     const session = access.signIn(
-      { user: 'carlos', password: 'clave-de-carlos' },
+      { email: 'carlos@spritz.test', password: 'clave-de-carlos' },
       connection,
       '10.0.0.9',
     )

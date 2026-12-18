@@ -10,7 +10,8 @@ import { saveRole } from './staff'
 
 // Setup for the access tests: a hub with an in-memory database, a manual clock and one user
 // per role. Besides the built-in ones, a custom «Gerente» role (what was built-in before
-// ADR-013) and «Cocina». Tests only.
+// ADR-013) and «Cocina». The admin, the manager and the cashier sign in with email; the supervisor
+// and the waiters with PIN (ADR-019). Tests only.
 
 export const START = Date.parse('2026-10-24T20:00:00.000Z')
 
@@ -70,67 +71,85 @@ export function setupAccess() {
     ),
   }
   const allRoles = { ...roles, ...customRoles }
+  const adminId = String(
+    db.prepare("SELECT id FROM users WHERE name = 'Administrador del sistema'").get()?.id,
+  )
+  // The system administrator signs in with the email of their Faro account (ADR-019).
+  access.setEmail(adminId, 'admin@spritz.test', admin.password as string)
+  const withEmail = (name: string, roleId: string, email: string, password: string) => ({
+    ...access.createUser({ name, roleId, email, password }),
+    pin: '',
+    email,
+    password,
+  })
+  const withPin = (name: string, roleId: string) => {
+    const r = access.createUser({ name, roleId })
+    return { userId: r.userId, pin: r.pin as string }
+  }
   const people: Record<
-    'admin' | 'manager' | 'cashier' | 'waiter' | 'waiter2',
-    { userId: string; pin: string; user?: string; password?: string }
+    'admin' | 'manager' | 'cashier' | 'supervisor' | 'waiter' | 'waiter2',
+    { userId: string; pin: string; email?: string; password?: string }
   > = {
     admin: {
-      userId: '',
-      pin: admin.pin as string,
-      user: admin.user as string,
+      userId: adminId,
+      pin: '',
+      email: 'admin@spritz.test',
       password: admin.password as string,
     },
-    // With register or admin permissions you sign in with a password (ADR-013).
-    manager: {
-      ...access.createUser({
-        name: 'Gloria',
-        roleId: customRoles.manager,
-        user: 'gloria',
-        password: 'clave-de-gloria',
-      }),
-      user: 'gloria',
-      password: 'clave-de-gloria',
-    },
-    cashier: {
-      ...access.createUser({
-        name: 'Carlos',
-        roleId: roles.cashier,
-        user: 'carlos',
-        password: 'clave-de-carlos',
-      }),
-      user: 'carlos',
-      password: 'clave-de-carlos',
-    },
-    waiter: access.createUser({ name: 'Ana', roleId: roles.waiter }),
-    waiter2: access.createUser({ name: 'Luis', roleId: roles.waiter }),
+    // With register or admin permissions you sign in with email (ADR-019).
+    manager: withEmail('Gloria', customRoles.manager, 'gloria@spritz.test', 'clave-de-gloria'),
+    cashier: withEmail('Carlos', roles.cashier, 'carlos@spritz.test', 'clave-de-carlos'),
+    // The supervisor signs in with PIN and is the only one who authorizes with it.
+    supervisor: withPin('Sofía', roles.supervisor),
+    waiter: withPin('Ana', roles.waiter),
+    waiter2: withPin('Luis', roles.waiter),
   }
-  people.admin.userId = String(
-    db.prepare("SELECT id FROM users WHERE name = 'Administrador'").get()?.id,
-  )
 
-  let approver: Connection | null = null
+  let approver: { connection: Connection; sessionId: string; secret: string } | null = null
 
-  /** Pairs a device of that type (approved by the admin) and returns its connection. */
+  /**
+   * Pairs a device of that type and returns its connection. The admin approves it from the
+   * register, with their session (ADR-019: no PIN); the first call signs them in there.
+   */
+  function adminRegister() {
+    if (!approver) {
+      const a = access.signIn(
+        { email: people.admin.email as string, password: people.admin.password as string },
+        null,
+        '10.0.0.8',
+      )
+      if (!a.ok || !a.device) throw new Error(a.ok ? 'no device' : a.message)
+      approver = {
+        connection: access.authenticate(a.device.token) as Connection,
+        sessionId: a.sessionId,
+        secret: a.secret,
+      }
+    }
+    return approver
+  }
+
   function pair(type: 'waiter' | 'register' | 'kds' = 'waiter', name = `Equipo ${type}`) {
-    // The first is approved without a device (the freshly installed register); the rest, from it.
-    const code = access.createPairing({ pin: people.admin.pin, name, type }, approver)
+    const approver = adminRegister()
+    const code = access.createPairing(
+      { sessionId: approver.sessionId, secret: approver.secret, name, type },
+      approver.connection,
+    )
     if (!code.ok) throw new Error(code.message)
     const r = access.pair(code.code, '10.0.0.9')
     if (!r.ok) throw new Error(r.message)
     const connection = access.authenticate(r.token) as Connection
-    approver ??= connection
     return { token: r.token, connection }
   }
 
   /**
-   * Opens a session on that device: with their PIN, or with user and password if they have them
-   * (the admin). Signing in with a password turns the device into a register (ADR-013).
+   * Opens a session on that device: with their PIN, or with email and password if they have them.
+   * Signing in with a password turns the device into a register (ADR-013).
    */
   function signIn(connection: Connection, who: keyof typeof people) {
     const p = people[who]
     const r =
-      p.user && p.password
-        ? access.signIn({ user: p.user, password: p.password }, connection, '10.0.0.9')
+      p.email && p.password
+        ? access.signIn({ email: p.email, password: p.password }, connection, '10.0.0.9')
         : access.startSession(connection, p.pin)
     if (!r.ok) throw new Error(r.message)
     return r
@@ -178,6 +197,8 @@ export function setupAccess() {
       ms += n
     },
     pair,
+    /** The admin's register (signed in with email): it approves the pairings. */
+    adminRegister,
     signIn,
     event,
   }

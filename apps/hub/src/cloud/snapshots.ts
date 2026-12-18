@@ -24,15 +24,19 @@ import { REQUEST_TIMEOUT_MS } from './uploader'
 // accepted, kept in `cloud-snapshots.json` next to `cloud-link.json`.
 //
 // `remote_users` carries the scrypt hash of each password (ADR-013, amendment of 29-oct-2026): its
-// content never goes to the log, not even in an error.
+// content never goes to the log, not even in an error. Since ADR-019 it only carries whoever still
+// signs in with a username from before (it empties as each one gets their email); `members` says
+// who has a Faro account in the restaurant (email and permissions, never a verifier): the panel
+// checks the account's own password.
 
 /**
- * In upload order: `remote_users` first, because it is the one that takes access away (a person
- * archived, a permission removed, a password changed); `copy`, the location's full copy for a new
- * register PC (task 1.12), last: it is the largest and the panel does not use it.
+ * In upload order: `remote_users` and `members` first, because they are the ones that take access
+ * away (a person archived, a permission removed, a password changed); `copy`, the location's full
+ * copy for a new register PC (task 1.12), last: it is the largest and the panel does not use it.
  */
 export const SNAPSHOT_KINDS = [
   'remote_users',
+  'members',
   'roles',
   'people',
   'config',
@@ -103,7 +107,7 @@ export function readSnapshots(db: SqliteDatabase, restaurantId: string): Snapsho
       permissions: permissionsOf.get(String(f.id)) ?? [],
       active: f.active === 1,
     }))
-  // Only active people with username and password whose active role can enter from outside.
+  // Only active people with a username from before ADR-019 whose active role can enter from outside.
   const remoteUsers = db
     .prepare(
       `SELECT u.id, u.name, u.role_id, c.username, c.password_hash
@@ -123,6 +127,23 @@ export function readSnapshots(db: SqliteDatabase, restaurantId: string): Snapsho
       permissions: permissionsOf.get(String(f.role_id)) ?? [],
     }))
     .filter((u) => u.permissions.includes('remote_access'))
+  // Active people with a Faro account (ADR-019), with the permissions of their active role.
+  const members = db
+    .prepare(
+      `SELECT u.id, u.name, u.role_id, r.active AS role_active, c.email
+       FROM users u
+       JOIN user_credentials c ON c.user_id = u.id AND c.current = 1
+       JOIN roles r ON r.id = u.role_id
+       WHERE u.restaurant_id = ? AND u.active = 1 AND c.email IS NOT NULL
+       ORDER BY u.id`,
+    )
+    .all(restaurantId)
+    .map((f) => ({
+      user_id: String(f.id),
+      email: String(f.email),
+      name: String(f.name),
+      permissions: f.role_active === 1 ? (permissionsOf.get(String(f.role_id)) ?? []) : [],
+    }))
   return {
     catalog: readCatalog(db, restaurantId),
     config: {
@@ -132,6 +153,7 @@ export function readSnapshots(db: SqliteDatabase, restaurantId: string): Snapsho
     people,
     roles,
     remote_users: remoteUsers,
+    members,
     // Everything a new register PC of the location starts from (task 1.12, ADR-018).
     copy: buildCopy(db, restaurantId),
   }

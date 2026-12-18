@@ -151,7 +151,9 @@ describe('occupied table through the real hub path (main.ts)', () => {
           password: access.admin.password as string,
         }
       const p = pins.find((x) => x.name === name)
-      return p?.user ? { user: p.user, password: p.password as string } : { pin: p?.pin as string }
+      return p?.email
+        ? { email: p.email, password: p.password as string }
+        : { pin: p?.pin as string }
     }
     return { dataDir, credentialsOf }
   }

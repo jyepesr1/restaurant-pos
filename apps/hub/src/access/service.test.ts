@@ -23,7 +23,8 @@ describe('startup', () => {
       Number(m.db.prepare(`SELECT count(*) AS n FROM ${tableName}`).get()?.n)
     expect(check('restaurants')).toBe(1)
     expect(check('locations')).toBe(1)
-    expect(check('roles')).toBe(6)
+    // The five built-in roles (ADR-019, with the Supervisor) and the custom Gerente and Cocina.
+    expect(check('roles')).toBe(7)
     expect(m.access.permissionsOf(m.people.waiter.userId)).toEqual([
       'mark_preparation',
       'remove_unsent_item',
@@ -35,7 +36,7 @@ describe('startup', () => {
     expect(new Set(versions.map((f) => f.version)).size).toBe(versions.length)
   })
 
-  it("if the PIN key was lost and a PIN is still the old HMAC, it regenerates the admin's PIN and alerts", () => {
+  it('if the PIN key was lost and a PIN is still the old HMAC, it alerts to regenerate them (the admin has no PIN, ADR-019)', () => {
     const m = setupAccess()
     // A hash no key opens: as an old PIN whose key was lost.
     m.db
@@ -43,10 +44,16 @@ describe('startup', () => {
       .run('f'.repeat(64), m.people.waiter.userId)
     const r = ensureAdmin(m.db, m.access, m.roles.admin, true)
 
-    expect(r.pin).toMatch(/^\d{4}$/)
+    expect(r.pin).toBeNull()
     expect(r.alerts.join(' ')).toMatch(/PIN key/)
+    expect(r.alerts.join(' ')).toMatch(/regenerate/)
+    // The admin still approves with their session.
+    const admin = m.adminRegister()
     expect(
-      m.access.createPairing({ pin: r.pin as string, name: 'X', type: 'register' }, null),
+      m.access.createPairing(
+        { sessionId: admin.sessionId, secret: admin.secret, name: 'X', type: 'register' },
+        admin.connection,
+      ),
     ).toMatchObject({ ok: true })
   })
 
@@ -58,11 +65,12 @@ describe('startup', () => {
 })
 
 describe('pairing a device', () => {
-  it('with an admin PIN it gives a code; the code is exchanged for a token only once', () => {
+  it("with the admin's session it gives a code; the code is exchanged for a token only once", () => {
     const m = setupAccess()
+    const admin = m.adminRegister()
     const code = m.access.createPairing(
-      { pin: m.people.admin.pin, name: 'Celular Ana', type: 'waiter' },
-      null,
+      { sessionId: admin.sessionId, secret: admin.secret, name: 'Celular Ana', type: 'waiter' },
+      admin.connection,
     )
     if (!code.ok) throw new Error(code.message)
     const r = m.access.pair(code.code.toLowerCase(), '10.0.0.6')
@@ -78,26 +86,54 @@ describe('pairing a device', () => {
       code: 'invalid_code',
     })
     // The database keeps the token's fingerprint, not the token.
-    const credential = m.db.prepare('SELECT token_hash FROM device_credentials').get()
+    const credential = m.db
+      .prepare('SELECT token_hash FROM device_credentials WHERE device_id = ?')
+      .get(r.deviceId)
     expect(credential?.token_hash).not.toBe(r.token)
     expect(m.access.authenticate('other')).toBeNull()
   })
 
-  it("a waiter's PIN does not approve, with the same message as a PIN that does not exist", () => {
+  it("a waiter's or the cashier's session does not approve; a closed or foreign session neither", () => {
     const m = setupAccess()
+    const { connection } = m.pair('waiter')
+    const waiter = m.signIn(connection, 'waiter')
     const withWaiter = m.access.createPairing(
-      { pin: m.people.waiter.pin, name: 'X', type: 'waiter' },
-      null,
+      { sessionId: waiter.sessionId, secret: waiter.secret, name: 'X', type: 'waiter' },
+      connection,
     )
-    expect(withWaiter).toMatchObject({ ok: false, code: 'wrong_pin' })
-    const nonexistent = m.access.createPairing({ pin: '0001', name: 'X', type: 'waiter' }, null)
-    expect(nonexistent).toMatchObject({ ok: false, code: 'wrong_pin' })
-    expect(withWaiter).toEqual(nonexistent)
+    expect(withWaiter).toMatchObject({ ok: false, code: 'no_permission' })
+    const register = m.pair('register').connection
+    const cashier = m.signIn(register, 'cashier')
+    expect(
+      m.access.createPairing(
+        { sessionId: cashier.sessionId, secret: cashier.secret, name: 'X', type: 'kds' },
+        register,
+      ),
+    ).toMatchObject({ ok: false, code: 'no_permission' })
+    // The admin's session, but from another device: it is not theirs there.
+    const admin = m.adminRegister()
+    expect(
+      m.access.createPairing(
+        { sessionId: admin.sessionId, secret: admin.secret, name: 'X', type: 'kds' },
+        register,
+      ),
+    ).toMatchObject({ ok: false, code: 'invalid_session' })
+    m.access.closeSession(admin.connection, admin)
+    expect(
+      m.access.createPairing(
+        { sessionId: admin.sessionId, secret: admin.secret, name: 'X', type: 'kds' },
+        admin.connection,
+      ),
+    ).toMatchObject({ ok: false, code: 'invalid_session' })
   })
 
   it('the code expires after 5 minutes', () => {
     const m = setupAccess()
-    const code = m.access.createPairing({ pin: m.people.admin.pin, name: 'X', type: 'kds' }, null)
+    const admin = m.adminRegister()
+    const code = m.access.createPairing(
+      { sessionId: admin.sessionId, secret: admin.secret, name: 'X', type: 'kds' },
+      admin.connection,
+    )
     if (!code.ok) throw new Error(code.message)
     m.advance(CODE_TTL_MS)
     expect(m.access.pair(code.code, 'ip')).toMatchObject({ code: 'invalid_code' })
@@ -105,13 +141,13 @@ describe('pairing a device', () => {
 
   it('rejects an empty name or an unknown type', () => {
     const m = setupAccess()
-    const pin = m.people.admin.pin
-    expect(m.access.createPairing({ pin, name: '  ', type: 'register' }, null)).toMatchObject({
-      code: 'invalid_data',
-    })
-    expect(m.access.createPairing({ pin, name: 'X', type: 'tostadora' }, null)).toMatchObject({
-      code: 'invalid_data',
-    })
+    const { connection, ...session } = m.adminRegister()
+    expect(
+      m.access.createPairing({ ...session, name: '  ', type: 'register' }, connection),
+    ).toMatchObject({ code: 'invalid_data' })
+    expect(
+      m.access.createPairing({ ...session, name: 'X', type: 'tostadora' }, connection),
+    ).toMatchObject({ code: 'invalid_data' })
   })
 
   it('trying random codes from an IP makes it wait', () => {
@@ -173,7 +209,7 @@ describe('PIN sessions', () => {
     const m = setupAccess()
     const pins = new Set<string>()
     for (let i = 0; i < 300; i++)
-      pins.add(m.access.createUser({ name: `U${i}`, roleId: m.roles.waiter }).pin)
+      pins.add(m.access.createUser({ name: `U${i}`, roleId: m.roles.waiter }).pin as string)
     expect(pins.size).toBe(300)
 
     const { connection } = m.pair()
@@ -212,27 +248,27 @@ describe('which events each person can create', () => {
     ).toEqual({ ok: false, reason: 'no_permission' })
   })
 
-  it("with the manager's PIN, the approval is valid for that event, once", () => {
+  it("with the supervisor's PIN, the approval is valid for that event, once", () => {
     const m = setupAccess()
     const { connection } = m.pair()
     const s = m.signIn(connection, 'waiter')
     const voidItem = m.event(connection, s, 'ItemVoided', {}, { reason: 'Se equivocó' })
     const a = m.access.authorize(connection, {
       ...s,
-      pin: m.people.manager.pin,
+      pin: m.people.supervisor.pin,
       action: 'void_sent_item',
       aggregateId: voidItem.aggregate_id,
       eventId: voidItem.id,
       fingerprint: authorizableFingerprint(voidItem),
     })
     if (!a.ok) throw new Error(a.message)
-    expect(a.supervisor.name).toBe('Gloria')
+    expect(a.supervisor.name).toBe('Sofía')
     const withApproval = signed(s, { ...voidItem, authorization_id: a.authorizationId })
 
     const v = m.access.verify(connection, withApproval, null)
     expect(v).toEqual({
       ok: true,
-      authorizedById: m.people.manager.userId,
+      authorizedById: m.people.supervisor.userId,
       authorizationId: a.authorizationId,
     })
     if (v.ok) m.access.recordUse(withApproval, v)
@@ -251,7 +287,7 @@ describe('which events each person can create', () => {
     const voidItem = m.event(connection, s, 'ItemVoided', {}, { reason: 'x' })
     const a = m.access.authorize(connection, {
       ...s,
-      pin: m.people.manager.pin,
+      pin: m.people.supervisor.pin,
       action: 'void_sent_item',
       aggregateId: voidItem.aggregate_id,
       eventId: voidItem.id,
@@ -277,28 +313,65 @@ describe('which events each person can create', () => {
   it('nobody authorizes themselves, and a PIN without the permission does not authorize', () => {
     const m = setupAccess()
     const { connection } = m.pair()
-    const s = m.signIn(connection, 'manager')
+    const s = m.signIn(connection, 'supervisor')
+    const other = m.access.createUser({ name: 'Marta', roleId: m.roles.supervisor })
     const data = {
       ...s,
-      // The cashier can authorize voids (ADR-013), not comps.
       action: 'comp',
       aggregateId: newId(),
       eventId: newId(),
       fingerprint: 'a'.repeat(64),
     }
 
-    expect(m.access.authorize(connection, { ...data, pin: m.people.manager.pin })).toMatchObject({
-      code: 'self_authorization',
-    })
-    expect(m.access.authorize(connection, { ...data, pin: m.people.cashier.pin })).toMatchObject({
+    expect(m.access.authorize(connection, { ...data, pin: m.people.supervisor.pin })).toMatchObject(
+      { code: 'self_authorization' },
+    )
+    // A waiter does not give comps.
+    expect(m.access.authorize(connection, { ...data, pin: m.people.waiter.pin })).toMatchObject({
       code: 'wrong_pin',
     })
-    expect(m.access.authorize(connection, { ...data, pin: m.people.admin.pin })).toMatchObject({
+    expect(m.access.authorize(connection, { ...data, pin: other.pin as string })).toMatchObject({
       ok: true,
     })
-    expect(m.access.authorize(connection, { ...data, pin: m.people.admin.pin })).toMatchObject({
+    expect(m.access.authorize(connection, { ...data, pin: other.pin as string })).toMatchObject({
       code: 'already_authorized',
     })
+  })
+
+  it('ADR-019: a PIN only authorizes the listed actions, and only a PIN of someone who signs in with it', () => {
+    const m = setupAccess()
+    const { connection } = m.pair()
+    const s = m.signIn(connection, 'waiter')
+    const data = (action: string) => ({
+      ...s,
+      action,
+      aggregateId: newId(),
+      eventId: newId(),
+      fingerprint: 'a'.repeat(64),
+    })
+    for (const action of ['record_payment', 'close_register_shift', 'edit_catalog', 'split_check'])
+      expect(
+        m.access.authorize(connection, { ...data(action), pin: m.people.supervisor.pin }),
+      ).toMatchObject({ code: 'invalid_data', message: 'Esa acción no se autoriza con PIN' })
+    for (const action of [
+      'void_sent_item',
+      'cancel_order',
+      'apply_discount',
+      'comp',
+      'reassign_table',
+    ])
+      expect(
+        m.access.authorize(connection, { ...data(action), pin: m.people.supervisor.pin }),
+      ).toMatchObject({ ok: true })
+    // A PIN person whose role gained a register permission no longer signs in nor authorizes with it.
+    m.db
+      .prepare(
+        "INSERT INTO role_permissions (id, restaurant_id, created_at, updated_at, version, role_id, permission) VALUES (?, ?, ?, ?, 999, ?, 'record_payment')",
+      )
+      .run(newId(), m.restaurantId, m.clock(), m.clock(), m.roles.supervisor)
+    expect(
+      m.access.authorize(connection, { ...data('comp'), pin: m.people.supervisor.pin }),
+    ).toMatchObject({ code: 'wrong_pin' })
   })
 
   it('payments and closes only from the register, even if the user is a cashier (not from the kitchen screen)', () => {

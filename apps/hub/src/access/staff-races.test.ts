@@ -43,13 +43,13 @@ async function withTwoAdmins() {
   const boss = m.access.createUser({
     name: 'Jefa',
     roleId: bosses,
-    user: 'jefa',
+    email: 'jefa@spritz.test',
     password: 'clave-de-la-jefa',
   })
   const x = await api.signInAdmin()
   const r = await api.post(
     '/api/sign-in',
-    { user: 'jefa', password: 'clave-de-la-jefa' },
+    { email: 'jefa@spritz.test', password: 'clave-de-la-jefa' },
     { ip: '10.0.0.77' },
   )
   const y = {
@@ -70,14 +70,16 @@ describe('two requests at the same time', () => {
     const carlaBody = (n: string) => ({
       name: `Carla ${n}`,
       role_id: m.roles.cashier,
-      access: { type: 'password', user: 'carla', password: `clave-de-carla-${n}` },
+      access: { type: 'email', email: 'carla@spritz.test', password: `clave-de-carla-${n}` },
     })
     const [a, b] = await Promise.all([person(x, carlaBody('uno')), person(y, carlaBody('dos'))])
     expect([a.statusCode, b.statusCode].sort()).toEqual([200, 400])
     const bad = a.statusCode === 400 ? a : b
-    expect(bad.json().message).toMatch(/Ya hay alguien con el usuario «carla»/)
+    expect(bad.json().message).toMatch(/Ya hay alguien con el correo «carla@spritz.test»/)
     expect(count(m, 'SELECT count(*) AS n FROM users')).toBe(before + 1)
-    expect(count(m, "SELECT count(*) AS n FROM user_credentials WHERE username = 'carla'")).toBe(1)
+    expect(
+      count(m, "SELECT count(*) AS n FROM user_credentials WHERE email = 'carla@spritz.test'"),
+    ).toBe(1)
     // And no orphans: every active user has a credential.
     expect(
       count(
@@ -127,7 +129,11 @@ describe('two requests at the same time', () => {
         .map((f) => f.permission)
         .filter((p) => p !== 'manage_users')
     const [a, b] = await Promise.all([
-      role(y, { id: m.roles.admin, name: 'Administrador', permissions: without(m.roles.admin) }),
+      role(y, {
+        id: m.roles.admin,
+        name: 'Administrador del sistema',
+        permissions: without(m.roles.admin),
+      }),
       role(x, { id: bosses, name: 'Jefes', permissions: without(bosses) }),
     ])
     expect([a.statusCode, b.statusCode].sort()).toEqual([200, 403])
@@ -179,7 +185,7 @@ describe('two requests at the same time', () => {
           access: { type: 'pin' },
         }),
       remove_permission_from_role: () =>
-        role({ id: m.roles.admin, name: 'Administrador', permissions: ['take_order'] }),
+        role({ id: m.roles.admin, name: 'Administrador del sistema', permissions: ['take_order'] }),
     }
     for (const [path, act] of Object.entries(paths)) {
       const r = await act()
@@ -199,7 +205,7 @@ describe('failures midway through an operation (nested transactions)', () => {
       m.access.createUser({
         name: 'Rosa',
         roleId: m.roles.cashier,
-        user: 'x',
+        email: 'x',
         password: 'clave-correcta-1',
       }),
     ).toThrow()
@@ -207,7 +213,7 @@ describe('failures midway through an operation (nested transactions)', () => {
       m.access.createUser({
         name: 'Rosa',
         roleId: m.roles.cashier,
-        user: 'rosa',
+        email: 'rosa@spritz.test',
         password: 'corta',
       }),
     ).toThrow()
@@ -219,7 +225,7 @@ describe('failures midway through an operation (nested transactions)', () => {
     const api = setupApi(m)
     const { token, session } = await api.signInAdmin()
     const atRegister = m.access.signIn(
-      { user: 'carlos', password: 'clave-de-carlos' },
+      { email: 'carlos@spritz.test', password: 'clave-de-carlos' },
       null,
       '10.0.0.5',
     )
@@ -234,8 +240,8 @@ describe('failures midway through an operation (nested transactions)', () => {
           name: 'Carlos Cambiado',
           role_id: m.roles.reports,
           access: {
-            type: 'password',
-            user: m.people.admin.user,
+            type: 'email',
+            email: m.people.admin.email,
             password: 'otra-clave-larga',
           },
         },
@@ -254,7 +260,11 @@ describe('failures midway through an operation (nested transactions)', () => {
         m.db,
         m.restaurantId,
         m.access,
-        { id: m.roles.admin, name: 'Administrador', permissions: ['take_order', 'comp'] },
+        {
+          id: m.roles.admin,
+          name: 'Administrador del sistema',
+          permissions: ['take_order', 'comp'],
+        },
         SYSTEM,
         m.clock(),
       ),
@@ -291,7 +301,11 @@ describe('failures midway through an operation (nested transactions)', () => {
     )
     const before = photo(m)
     expect(() =>
-      m.access.signIn({ user: 'carlos', password: 'clave-de-carlos' }, connection, '10.0.0.9'),
+      m.access.signIn(
+        { email: 'carlos@spritz.test', password: 'clave-de-carlos' },
+        connection,
+        '10.0.0.9',
+      ),
     ).toThrow(/fails/)
     expect(photo(m)).toBe(before)
     expect(m.db.prepare('SELECT type FROM devices WHERE id = ?').get(connection.deviceId)).toEqual({
@@ -340,7 +354,7 @@ describe('self-registered device and revocation', () => {
     if (!connection) throw new Error('no connection')
     const register = m.access.signIn(
       {
-        user: m.people.admin.user as string,
+        email: m.people.admin.email as string,
         password: m.people.admin.password as string,
       },
       null,
@@ -505,8 +519,8 @@ describe("open session while its role's permissions change", () => {
   })
 })
 
-describe('a waiter who switches to a password with their session open', () => {
-  it('their session closes, their PIN no longer signs in but still authorizes, and they sign in with the password', async () => {
+describe('a waiter who switches to email with their session open', () => {
+  it('their session closes, their PIN no longer signs in nor authorizes, and they sign in with the email', async () => {
     const { m, api, x } = await withTwoAdmins()
     // Ana (PIN) with an open session on her phone and an event made offline.
     const e = m.access.signIn({ pin: m.people.waiter.pin }, null, '10.0.7.1')
@@ -522,7 +536,7 @@ describe('a waiter who switches to a password with their session open', () => {
           id: m.people.waiter.userId,
           name: 'Ana',
           role_id: m.roles.cashier,
-          access: { type: 'password', user: 'ana', password: 'clave-de-ana-1' },
+          access: { type: 'email', email: 'ana@spritz.test', password: 'clave-de-ana-1' },
         },
       },
       { token: x.token },
@@ -540,7 +554,7 @@ describe('a waiter who switches to a password with their session open', () => {
     })
     // The password does, and the phone becomes a register (her role charges).
     const later = m.access.signIn(
-      { user: 'ANA', password: 'clave-de-ana-1' },
+      { email: 'ANA@spritz.test', password: 'clave-de-ana-1' },
       connection,
       '10.0.7.3',
     )
@@ -562,7 +576,7 @@ describe('a waiter who switches to a password with their session open', () => {
           id: m.people.waiter.userId,
           name: 'Ana',
           role_id: m.roles.waiter,
-          access: { type: 'password', user: 'ana', password: 'clave-de-ana-1' },
+          access: { type: 'email', email: 'ana@spritz.test', password: 'clave-de-ana-1' },
         },
       },
       { token: x.token },
@@ -575,21 +589,31 @@ describe('a waiter who switches to a password with their session open', () => {
     })
   })
 
-  it("the authorization PIN of someone with a password still authorizes on the waiter's phone", () => {
+  it("ADR-019: someone with email has no PIN; on the waiter's phone the supervisor's PIN authorizes", () => {
     const m = setupHub()
     const e = m.access.signIn({ pin: m.people.waiter.pin }, null, '10.0.7.5')
     if (!e.ok || !e.device) throw new Error('did not sign in')
     const connection = m.access.authenticate(e.device.token) as never
-    const r = m.access.authorize(connection, {
-      sessionId: e.sessionId,
-      secret: e.secret,
-      pin: m.people.cashier.pin,
-      action: 'void_sent_item',
-      aggregateId: '0'.repeat(26),
-      eventId: '1'.repeat(26),
-      fingerprint: 'a'.repeat(64),
+    const request = (pin: string) =>
+      m.access.authorize(connection, {
+        sessionId: e.sessionId,
+        secret: e.secret,
+        pin,
+        action: 'void_sent_item',
+        aggregateId: '0'.repeat(26),
+        eventId: '1'.repeat(26),
+        fingerprint: 'a'.repeat(64),
+      })
+    expect(
+      m.db
+        .prepare('SELECT pin_hash FROM user_credentials WHERE user_id = ?')
+        .get(m.people.cashier.userId)?.pin_hash,
+    ).toBeNull()
+    expect(request(m.people.cashier.pin)).toMatchObject({ ok: false, code: 'wrong_pin' })
+    expect(request(m.people.supervisor.pin)).toMatchObject({
+      ok: true,
+      supervisor: { name: 'Sofía' },
     })
-    expect(r).toMatchObject({ ok: true, supervisor: { name: 'Carlos' } })
   })
 })
 
@@ -600,14 +624,14 @@ describe('reactivating someone who was archived', () => {
       await person(x, {
         name: 'Carla',
         role_id: m.roles.cashier,
-        access: { type: 'password', user: 'carla', password: 'clave-de-carla-1' },
+        access: { type: 'email', email: 'carla@spritz.test', password: 'clave-de-carla-1' },
       })
     ).json()
     await person(x, { id: carla.id, name: 'Carla', role_id: m.roles.cashier, active: false })
     await person(x, {
       name: 'Carla II',
       role_id: m.roles.cashier,
-      access: { type: 'password', user: 'carla', password: 'clave-de-carla-2' },
+      access: { type: 'email', email: 'carla@spritz.test', password: 'clave-de-carla-2' },
     })
     const before = photo(m)
     const r = await person(x, {
@@ -625,7 +649,7 @@ describe('reactivating someone who was archived', () => {
       name: 'Carla',
       role_id: m.roles.cashier,
       active: true,
-      access: { type: 'password', user: 'carla.vieja', password: 'clave-de-carla-3' },
+      access: { type: 'email', email: 'carla.vieja@spritz.test', password: 'clave-de-carla-3' },
     })
     expect(fine.statusCode).toBe(200)
     void api

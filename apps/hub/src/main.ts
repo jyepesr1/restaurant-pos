@@ -98,6 +98,8 @@ function prepareAll(db: SqliteDatabase) {
       onFailure: (error) => console.error('Uploading to the cloud failed:', error),
       // The menu, the configuration and the staff for the owner's panel (docs/PANEL.md).
       snapshots: () => readSnapshots(db, access.restaurantId),
+      // The people's Faro accounts and their passwords (ADR-019).
+      access: access.access,
     })
     floor = prepareSync(
       db,
@@ -198,6 +200,7 @@ const app = createAppServer({
     },
     occupiedTable: (tableId) => floor.hasOpenOrder(tableId),
     photosDir: join(dataDir, 'photos'),
+    members: cloud.members ?? undefined,
   },
   printOptions: {
     db,

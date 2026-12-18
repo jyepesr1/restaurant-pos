@@ -18,13 +18,13 @@ const bodyOf = (r: {
 describe('no hints about which users exist', () => {
   it('a whole sequence of attempts on a real account and a made-up one gives identical responses', async () => {
     const api = setupApi()
-    const real = api.people.admin.user as string
+    const real = api.people.admin.email as string
     const sequence: unknown[][] = [[], []]
-    for (const [i, user] of [real, 'fantasma'].entries()) {
+    for (const [i, email] of [real, 'fantasma@spritz.test'].entries()) {
       for (let n = 0; n < 8; n++) {
         const r = await api.post(
           '/api/sign-in',
-          { user, password: 'no-es-la-clave' },
+          { email, password: 'no-es-la-clave' },
           { ip: '10.0.0.40' },
         )
         sequence[i]?.push(bodyOf(r))
@@ -36,14 +36,15 @@ describe('no hints about which users exist', () => {
     expect(sequence[0]).toEqual(sequence[1])
     expect(sequence[0]?.[0]).toEqual({
       status: 401,
-      body: { error: 'invalid_credentials', message: 'Usuario o contraseña incorrectos' },
+      body: { error: 'invalid_credentials', message: 'Correo o contraseña incorrectos' },
       retry: null,
     })
   })
 
   it('every form of «does not exist» responds the same as a wrong password', async () => {
     const api = setupApi()
-    // An archived person, one who signs in with a PIN (no username) and names that are not users.
+    // Archived people (with email, and with a username from before), one who signs in with a PIN,
+    // and emails and names that are not anyone's.
     const archivedUser = api.access.createUser({
       name: 'Archivada',
       roleId: api.roles.cashier,
@@ -51,8 +52,21 @@ describe('no hints about which users exist', () => {
       password: 'clave-correcta-1',
     })
     api.access.archiveUser(archivedUser.userId)
-    const cases: { user: string; password: string }[] = [
-      { user: api.people.admin.user as string, password: 'clave-equivocada' },
+    const archivedEmail = api.access.createUser({
+      name: 'Archivado',
+      roleId: api.roles.cashier,
+      email: 'archivado@spritz.test',
+      password: 'clave-correcta-2',
+    })
+    api.access.archiveUser(archivedEmail.userId)
+    const cases: object[] = [
+      { email: 'nadie@spritz.test', password: 'clave-equivocada' },
+      { email: 'archivado@spritz.test', password: 'clave-correcta-2' },
+      { email: 'ana', password: 'clave-equivocada' },
+      { email: '', password: '' },
+      { email: `${'x'.repeat(240)}@spritz.test`, password: 'clave-equivocada' },
+      { email: "' OR 1=1 --@x.co", password: 'clave-equivocada' },
+      { email: api.people.admin.email as string, password: 'clave-equivocada' },
       { user: 'nadie', password: 'clave-equivocada' },
       { user: 'archivada', password: 'clave-correcta-1' },
       { user: 'Ana', password: 'clave-equivocada' },
@@ -76,12 +90,12 @@ describe('no hints about which users exist', () => {
   it('a person who signs in with a PIN is not exposed: their name as username fails like any other', async () => {
     const api = setupApi()
     const toName = await api.post('/api/sign-in', {
-      user: 'ana',
-      password: api.people.waiter.pin.repeat(2),
+      email: 'ana@spritz.test',
+      password: api.people.waiter.pin.repeat(3),
     })
     const toNobody = await api.post(
       '/api/sign-in',
-      { user: 'nadie', password: api.people.waiter.pin.repeat(2) },
+      { email: 'nadie@spritz.test', password: api.people.waiter.pin.repeat(3) },
       { ip: '10.0.0.41' },
     )
     expect(bodyOf(toName)).toEqual(bodyOf(toNobody))
@@ -90,14 +104,14 @@ describe('no hints about which users exist', () => {
   it('errors do not echo the typed username or password', async () => {
     const api = setupApi()
     const r = await api.post('/api/sign-in', {
-      user: 'quien-sea',
+      email: 'quien-sea@spritz.test',
       password: 'la-clave-que-escribi-1',
     })
     expect(r.body).not.toContain('quien-sea')
     expect(r.body).not.toContain('la-clave-que-escribi-1')
   })
 
-  it('the PIN of someone with a password and a nonexistent PIN fail the same', async () => {
+  it('the (empty) PIN of someone with email and a nonexistent PIN fail the same', async () => {
     const api = setupApi()
     const withUser = await api.post(
       '/api/sign-in',
@@ -110,15 +124,15 @@ describe('no hints about which users exist', () => {
 
   it('the wait for a nonexistent account is recorded the same as for a real one: both lock on the 3rd', async () => {
     const api = setupApi()
-    for (const user of [api.people.admin.user as string, 'inventado']) {
+    for (const email of [api.people.admin.email as string, 'inventado@spritz.test']) {
       const statuses: number[] = []
       for (let i = 0; i < 4; i++)
         statuses.push(
           (
             await api.post(
               '/api/sign-in',
-              { user, password: 'incorrecta-xx' },
-              { ip: `10.0.${user.length}.${i}` },
+              { email, password: 'incorrecta-xx' },
+              { ip: `10.0.${email.length}.${i}` },
             )
           ).statusCode,
         )

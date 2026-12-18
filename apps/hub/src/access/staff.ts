@@ -1,20 +1,22 @@
 import {
+  EMAIL_PERMISSIONS,
   isPermission,
-  PASSWORD_PERMISSIONS,
+  normalizeEmail,
   PERMISSION_DESCRIPTIONS,
   PERMISSIONS,
   type Permission,
 } from '@pos/core'
 import { inTransaction, type SqliteDatabase } from '@pos/db'
 import { type Author, insertVersioned, updateVersioned } from './records'
-import { type AccessService, DataError } from './service'
+import { type AccessService, type AccountLink, DataError } from './service'
 
-// Staff and roles (task 1.3b, ADR-013): the admin creates roles, decides which permissions each
-// one has and adds each person. Everything is per restaurant. Two rules protect the location:
-// - there is always at least one active person who can manage staff (otherwise nobody could
-//   get back into this screen);
-// - default roles are not renamed or archived (the hub recognizes them by name),
-//   but their permissions can be changed.
+// Staff and roles (task 1.3b, ADR-013, ADR-019): the admin creates roles, decides which permissions
+// each one has and adds each person: waiters and supervisors with a PIN, everyone else with the
+// email of their Faro account and a temporary password. Everything is per restaurant. Two rules
+// protect the location:
+// - there is always at least one active person who can manage staff, with email (or a username
+//   from before), otherwise nobody could get back into this screen;
+// - default roles are not renamed or archived, but their permissions can be changed.
 
 export class StaffError extends Error {}
 
@@ -34,8 +36,16 @@ export interface StaffMember {
   name: string
   roleId: string
   active: boolean
-  /** The username they sign in to the register with; `null` if they sign in with their PIN. */
+  /** The username they sign in to the register with (from before ADR-019); usually `null`. */
   user: string | null
+  /** The email of their Faro account; `null` if they sign in with their PIN (or a username). */
+  email: string | null
+  /** How their Faro account stands with the cloud (`local` without email). */
+  account: AccountLink
+  /** They have a temporary password and must put their own. */
+  mustChangePassword: boolean
+  /** They have a temporary password that works only on this PC (set without internet). */
+  onlyThisPc: boolean
 }
 
 export interface StaffDevice {
@@ -86,13 +96,21 @@ export function readStaff(
       'SELECT id, name, role_id, active FROM users WHERE restaurant_id = ? AND screen = 0 ORDER BY active DESC, name, id',
     )
     .all(restaurantId)
-    .map((f) => ({
-      id: String(f.id),
-      name: String(f.name),
-      roleId: String(f.role_id),
-      active: f.active === 1,
-      user: access.userOf(String(f.id)),
-    }))
+    .map((f) => {
+      const id = String(f.id)
+      const account = access.accountOf(id)
+      return {
+        id,
+        name: String(f.name),
+        roleId: String(f.role_id),
+        active: f.active === 1,
+        user: access.userOf(id),
+        email: access.emailOf(id),
+        account: account.link,
+        mustChangePassword: account.mustChange,
+        onlyThisPc: account.onlyThisPc,
+      }
+    })
   // Devices, most recently used first: the lost one is usually one that is not in use.
   const devices = db
     .prepare(
@@ -224,16 +242,23 @@ export function saveRole(
       .prepare('SELECT id FROM users WHERE role_id = ? AND active = 1')
       .all(roleId)
       .map((f) => String(f.id))
-    requirePassword(db, restaurantId, access, roleUsers)
+    requireEmail(db, restaurantId, access, roleUsers)
     requireAdmin(db, restaurantId)
     return roleId
   })
 }
 
-/** How a person signs in: with their PIN, or with username and password (PIN only authorizes). */
+/**
+ * How a person signs in: with their PIN (waiters and supervisors), or with the email of their Faro
+ * account (ADR-019) and a temporary password the admin gives them. `password` keeps a username
+ * from before ADR-019 as it is (or changes its password): nobody new gets one.
+ */
 export type StaffMemberAccess =
   | { type: 'pin' }
+  | { type: 'email'; email: string; password?: string }
   | { type: 'password'; user: string; password?: string }
+
+const NO_NEW_USERNAMES = 'Ahora se entra con correo: ponle a esta persona su correo'
 
 /**
  * Creates a person or changes their name, role, how they sign in or whether they are active.
@@ -272,7 +297,7 @@ export function saveStaffMember(
     const active = data.active ?? (current ? current.active === 1 : true)
     if (active && role.active !== 1) throw new StaffError('Ese rol está archivado')
 
-    // Only data errors (username taken, short password) are shown as is.
+    // Only data errors (email taken, short password) are shown as is.
     const withError = <T>(job: () => T): T => {
       try {
         return job()
@@ -283,21 +308,22 @@ export function saveStaffMember(
 
     if (!current) {
       const signInMethod = data.access ?? { type: 'pin' }
-      if (signInMethod.type === 'password' && !signInMethod.password)
-        throw new StaffError('Escribe una contraseña para esta persona')
+      if (signInMethod.type === 'password') throw new StaffError(NO_NEW_USERNAMES)
+      if (signInMethod.type === 'email' && !signInMethod.password)
+        throw new StaffError('Escribe una contraseña temporal para esta persona')
       const { userId, pin } = withError(() =>
         access.insertUser(
           {
             name,
             roleId: data.roleId,
-            ...(signInMethod.type === 'password'
-              ? { user: signInMethod.user, password: signInMethod.password }
+            ...(signInMethod.type === 'email'
+              ? { email: signInMethod.email, password: signInMethod.password }
               : {}),
           },
           author,
         ),
       )
-      requirePassword(db, restaurantId, access, [userId])
+      requireEmail(db, restaurantId, access, [userId])
       requireAdmin(db, restaurantId)
       return { userId, pin }
     }
@@ -305,27 +331,46 @@ export function saveStaffMember(
     const userId = String(current.id)
     const changesRole = data.roleId !== current.role_id
 
-    // How they sign in goes first: so when reactivating them, their username no longer clashes
-    // with someone else's.
+    // How they sign in goes first: so when reactivating them, their email or username no longer
+    // clashes with someone else's.
+    let newPin: string | null = null
     const signInMethod = data.access
-    if (signInMethod?.type === 'pin' && access.hasPassword(userId)) access.removePassword(userId)
+    if (signInMethod?.type === 'pin' && access.hasPassword(userId))
+      newPin = access.removePassword(userId)
+    if (signInMethod?.type === 'email') {
+      const currentEmail = access.emailOf(userId)
+      const sameEmail = currentEmail !== null && normalizeEmail(signInMethod.email) === currentEmail
+      if (!sameEmail) {
+        if (!signInMethod.password)
+          throw new StaffError('Escribe una contraseña temporal para esta persona')
+        withError(() =>
+          access.assignEmail(userId, signInMethod.email, signInMethod.password as string),
+        )
+      } else if (signInMethod.password) {
+        // A new temporary password before the account went up: only on this PC so far.
+        if (access.accountOf(userId).link !== 'pending')
+          throw new StaffError(
+            'Su cuenta ya está en Faro: para darle una contraseña temporal usa «Restablecer contraseña»',
+          )
+        withError(() =>
+          access.assignEmail(userId, currentEmail as string, signInMethod.password as string),
+        )
+      }
+    }
     if (signInMethod?.type === 'password') {
       const currentUser = access.userOf(userId)
+      if (currentUser === null || signInMethod.user.trim().toLowerCase() !== currentUser)
+        throw new StaffError(NO_NEW_USERNAMES)
       if (signInMethod.password)
         withError(() =>
           access.setPassword(userId, signInMethod.user, signInMethod.password as string),
         )
-      else if (currentUser === null)
-        throw new StaffError('Escribe una contraseña para esta persona')
-      else if (signInMethod.user.trim().toLowerCase() !== currentUser)
-        throw new StaffError('Para cambiar el usuario, escribe también una contraseña')
     }
 
-    // While they were archived, their PIN or username may have gone to someone else: the PIN is
-    // swapped for a free one; the username must be changed by whoever reactivates them.
-    let newPin: string | null = null
+    // While they were archived, their PIN, email or username may have gone to someone else: the PIN
+    // is swapped for a free one; the email or username must be changed by whoever reactivates them.
     if (active && current.active !== 1) {
-      const clashes = (column: 'pin_hash' | 'username') =>
+      const clashes = (column: 'pin_hash' | 'username' | 'email') =>
         db
           .prepare(
             `SELECT 1 FROM user_credentials esta JOIN user_credentials otra
@@ -333,9 +378,13 @@ export function saveStaffMember(
              WHERE esta.user_id = ? AND otra.current = 1 AND otra.user_id <> esta.user_id`,
           )
           .get(userId) !== undefined
+      if (clashes('email'))
+        throw new StaffError(
+          `Su correo «${access.emailOf(userId)}» ya lo tiene otra persona: ponle otro, con una contraseña temporal`,
+        )
       if (clashes('username'))
         throw new StaffError(
-          `Su usuario «${access.userOf(userId)}» ya lo tiene otra persona: ponle otro, con una contraseña`,
+          `Su usuario «${access.userOf(userId)}» ya lo tiene otra persona: ponle su correo, con una contraseña temporal`,
         )
       if (clashes('pin_hash')) newPin = access.regeneratePin(userId)
     }
@@ -352,8 +401,10 @@ export function saveStaffMember(
       )
     if (changesRole || !active) closeSessionsOf(db, restaurantId, userId, now)
 
+    if (data.regeneratePin && access.hasPassword(userId))
+      throw new StaffError('Esta persona entra con correo: no tiene PIN')
     const pin = data.regeneratePin ? access.regeneratePin(userId) : newPin
-    requirePassword(db, restaurantId, access, [userId])
+    requireEmail(db, restaurantId, access, [userId])
     requireAdmin(db, restaurantId)
     return { userId, pin }
   })
@@ -370,11 +421,12 @@ const PERMISSION_NAME = new Map(
 )
 
 /**
- * Someone who signs in with a PIN cannot have permissions that require a password
- * (`PASSWORD_PERMISSIONS`): a 4-digit PIN is easier to guess. It is checked at the end of the
+ * Someone who signs in with a PIN cannot have permissions that require an email
+ * (`EMAIL_PERMISSIONS`, ADR-019): a 4-digit PIN is easier to guess, and configuring and the
+ * register are the system administrator's and the cashier's. It is checked at the end of the
  * change, inside the transaction.
  */
-function requirePassword(
+function requireEmail(
   db: SqliteDatabase,
   restaurantId: string,
   access: AccessService,
@@ -385,17 +437,17 @@ function requirePassword(
       .prepare('SELECT name, active FROM users WHERE restaurant_id = ? AND id = ?')
       .get(restaurantId, id)
     if (f?.active !== 1 || access.hasPassword(id)) continue
-    const sensitive = access.permissionsOf(id).find((p) => PASSWORD_PERMISSIONS.has(p))
+    const sensitive = access.permissionsOf(id).find((p) => EMAIL_PERMISSIONS.has(p))
     if (sensitive)
       throw new StaffError(
-        `${f.name} entra con PIN y su rol permite «${PERMISSION_NAME.get(sensitive) ?? sensitive}»: dale usuario y contraseña, o quita ese permiso`,
+        `${f.name} entra con PIN y su rol permite «${PERMISSION_NAME.get(sensitive) ?? sensitive}»: ponle su correo, o quita ese permiso`,
       )
   }
 }
 
 /**
- * The active people, with username and password, who can manage that restaurant's staff, from
- * oldest to newest. Used by startup, `reset-admin` and the rule against running out of admins:
+ * The active people, with email (or a username from before), who can manage that restaurant's
+ * staff, from oldest to newest. Used by startup, `reset-admin` and the rule against running out of admins:
  * so all three count the same people.
  */
 export function admins(db: SqliteDatabase, restaurantId: string): string[] {
@@ -404,7 +456,8 @@ export function admins(db: SqliteDatabase, restaurantId: string): string[] {
       `SELECT u.id FROM users u
        JOIN roles r ON r.id = u.role_id AND r.active = 1
        JOIN role_permissions rp ON rp.role_id = r.id AND rp.active = 1 AND rp.permission = 'manage_users'
-       JOIN user_credentials c ON c.user_id = u.id AND c.username IS NOT NULL
+       JOIN user_credentials c ON c.user_id = u.id
+         AND (c.email IS NOT NULL OR c.username IS NOT NULL)
        WHERE u.restaurant_id = ? AND u.active = 1 ORDER BY u.created_at, u.id`,
     )
     .all(restaurantId)
@@ -415,6 +468,6 @@ export function admins(db: SqliteDatabase, restaurantId: string): string[] {
 function requireAdmin(db: SqliteDatabase, restaurantId: string) {
   if (admins(db, restaurantId).length === 0)
     throw new StaffError(
-      'Tiene que quedar al menos una persona que pueda administrar el personal con usuario y contraseña',
+      'Tiene que quedar al menos una persona que pueda administrar el personal, con su correo',
     )
 }

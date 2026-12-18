@@ -42,13 +42,23 @@ describe('people with odd data', () => {
       { ...validBody(api.roles.waiter), access: { type: 'pin', user: 'x' } },
       { ...validBody(api.roles.waiter), access: { type: 'password' } },
       { ...validBody(api.roles.waiter), access: { type: 'password', user: 5 } },
+      { ...validBody(api.roles.waiter), access: { type: 'email' } },
+      { ...validBody(api.roles.waiter), access: { type: 'email', email: 5 } },
+      {
+        ...validBody(api.roles.waiter),
+        access: { type: 'email', email: `${'e'.repeat(250)}@x.co`, password: 'clave-larga-1' },
+      },
+      {
+        ...validBody(api.roles.waiter),
+        access: { type: 'email', email: 'ana@x.co', user: 'ana', password: 'clave-larga-1' },
+      },
       {
         ...validBody(api.roles.waiter),
         access: { type: 'password', user: 'u'.repeat(101), password: 'clave-larga-1' },
       },
       {
         ...validBody(api.roles.waiter),
-        access: { type: 'password', user: 'bruno', password: 'c'.repeat(201) },
+        access: { type: 'email', email: 'bruno@spritz.test', password: 'c'.repeat(201) },
       },
       { ...validBody(api.roles.waiter), name: 'n'.repeat(101) },
     ]
@@ -115,21 +125,21 @@ describe('people with odd data', () => {
     const withoutKey = await person({
       name: 'Carla',
       role_id: api.roles.cashier,
-      access: { type: 'password', user: 'carla' },
+      access: { type: 'email', email: 'carla@spritz.test' },
     })
     expect(withoutKey.statusCode).toBe(400)
     expect(withoutKey.json().message).toMatch(/contraseña/)
     const short = await person({
       name: 'Carla',
       role_id: api.roles.cashier,
-      access: { type: 'password', user: 'carla', password: 'corta' },
+      access: { type: 'email', email: 'carla@spritz.test', password: 'corta' },
     })
     expect(short.statusCode).toBe(400)
     expect(short.body).not.toContain('"corta"')
     const ok = await person({
       name: 'Carla',
       role_id: api.roles.cashier,
-      access: { type: 'password', user: 'carla', password: 'esta-es-la-clave-1' },
+      access: { type: 'email', email: 'carla@spritz.test', password: 'esta-es-la-clave-1' },
     })
     expect(ok.statusCode).toBe(200)
     expect(ok.body).not.toContain('esta-es-la-clave-1')
@@ -244,7 +254,7 @@ describe("without permission, without a session or with someone else's credentia
     await person({
       name: 'Rita',
       role_id: api.roles.reports,
-      access: { type: 'password', user: 'rita', password: 'clave-de-rita-1' },
+      access: { type: 'email', email: 'rita@spritz.test', password: 'clave-de-rita-1' },
     })
     const signIn = async (body: object, ip: string) => {
       const r = (await api.post('/api/sign-in', body, { ip })).json()
@@ -255,8 +265,11 @@ describe("without permission, without a session or with someone else's credentia
     }
     return {
       ...a,
-      cashier: await signIn({ user: 'carlos', password: 'clave-de-carlos' }, '10.0.9.1'),
-      reports: await signIn({ user: 'rita', password: 'clave-de-rita-1' }, '10.0.9.2'),
+      cashier: await signIn(
+        { email: 'carlos@spritz.test', password: 'clave-de-carlos' },
+        '10.0.9.1',
+      ),
+      reports: await signIn({ email: 'rita@spritz.test', password: 'clave-de-rita-1' }, '10.0.9.2'),
       waiter: await signIn({ pin: api.people.waiter.pin }, '10.0.9.3'),
     }
   }
@@ -328,7 +341,7 @@ describe("without permission, without a session or with someone else's credentia
     const t = await withRegisterAndReports()
     const removed = await t.api.post(
       '/api/sign-in',
-      { user: 'rita', password: 'clave-de-rita-1' },
+      { email: 'rita@spritz.test', password: 'clave-de-rita-1' },
       { ip: '10.0.9.9' },
     )
     expect(removed.statusCode).toBe(201)
@@ -350,12 +363,12 @@ describe("without permission, without a session or with someone else's credentia
     const boss = await t.person({
       name: 'Jefa',
       role_id: t.api.roles.admin,
-      access: { type: 'password', user: 'jefa', password: 'clave-de-la-jefa' },
+      access: { type: 'email', email: 'jefa@spritz.test', password: 'clave-de-la-jefa' },
     })
     const e = (
       await t.api.post(
         '/api/sign-in',
-        { user: 'jefa', password: 'clave-de-la-jefa' },
+        { email: 'jefa@spritz.test', password: 'clave-de-la-jefa' },
         { ip: '10.0.9.10' },
       )
     ).json()

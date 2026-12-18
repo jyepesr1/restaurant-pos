@@ -13,10 +13,15 @@ import { saveRole } from './staff'
 const NOW = '2026-10-29T15:00:00.000Z'
 const LATER = '2026-10-30T15:00:00.000Z'
 
+/**
+ * The rows of «Entrar desde fuera del local», apart from the built-in Reportes role's (since
+ * ADR-019 it is born with it: the accountant enters the panel).
+ */
 const remoteRows = (db: SqliteDatabase) =>
   db
     .prepare(
-      "SELECT role_id, active, version FROM role_permissions WHERE permission = 'remote_access' ORDER BY role_id",
+      `SELECT role_id, active, version FROM role_permissions WHERE permission = 'remote_access'
+         AND role_id NOT IN (SELECT id FROM roles WHERE system_key = 'reports') ORDER BY role_id`,
     )
     .all()
 const catalogCounter = (db: SqliteDatabase) =>
@@ -85,6 +90,14 @@ describe('remote_access for the Administrador role', () => {
     const roles = ensureRoles(db, restaurantId, NOW)
     expect(remoteRows(db)).toEqual([expect.objectContaining({ role_id: roles.admin, active: 1 })])
     expect(granted(db)).toEqual({ value: 1 })
+    // ADR-019: Reportes too, by default.
+    expect(
+      db
+        .prepare(
+          "SELECT active FROM role_permissions WHERE role_id = ? AND permission = 'remote_access'",
+        )
+        .get(roles.reports),
+    ).toEqual({ active: 1 })
   })
 
   it('a hub from before: only the Administrador gets it, once, and the version moves once', () => {
@@ -107,7 +120,7 @@ describe('remote_access for the Administrador role', () => {
     const admin = h.access.createUser({
       name: 'Dueña',
       roleId: roles.admin,
-      user: 'duena',
+      email: 'duena@spritz.test',
       password: 'clave-de-la-duena',
     })
     const permissions = h.access
@@ -117,7 +130,7 @@ describe('remote_access for the Administrador role', () => {
       h.db,
       h.restaurantId,
       h.access,
-      { id: roles.admin, name: 'Administrador', permissions },
+      { id: roles.admin, name: 'Administrador del sistema', permissions },
       { userId: admin.userId, deviceId: null },
       LATER,
     )

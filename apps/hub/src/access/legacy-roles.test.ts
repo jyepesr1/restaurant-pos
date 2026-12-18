@@ -46,7 +46,7 @@ function oldDatabase() {
     clock: () => NOW,
     passwordCost: 1,
   })
-  const people: Record<string, { userId: string; pin: string }[]> = {}
+  const people: Record<string, { userId: string; pin: string | null }[]> = {}
   for (const [name, roleId] of Object.entries(roles))
     people[name] = [1, 2].map((n) => access.createUser({ name: `${name} ${n}`, roleId }))
   return { db, restaurantId, roles, access, people }
@@ -76,15 +76,32 @@ describe('conversion of the old roles', () => {
     expect(newer.admin).toBe(b.roles.Administrador as string)
     expect(newer.cashier).toBe(b.roles.Cajero as string)
     expect(newer.waiter).toBe(b.roles.Mesero as string)
+    // ADR-019: the Administrador is now «Administrador del sistema», and the Supervisor appears.
+    expect(row(b.roles.Administrador as string)).toEqual({
+      name: 'Administrador del sistema',
+      system: 1,
+      active: 1,
+    })
+    expect(row(newer.supervisor)).toEqual({ name: 'Supervisor', system: 1, active: 1 })
     // Nobody loses their role or permissions: the conversion does not rewrite permissions. The
-    // only new row is the one-time «Entrar desde fuera del local» for the Administrador (ADR-017).
+    // only new rows are the one-time «Entrar desde fuera del local» for the Administrador
+    // (ADR-017) and those of the new Supervisor role.
     const after = permissions(b.db)
     const isNew = (p: (typeof after)[number]) =>
       !before.some((q) => q.role_id === p.role_id && q.permission === p.permission)
     expect(after.filter((p) => !isNew(p))).toEqual(before)
-    expect(after.filter(isNew).map((p) => [p.role_id, p.permission, p.active])).toEqual([
-      [b.roles.Administrador, 'remote_access', 1],
-    ])
+    expect(
+      after
+        .filter(isNew)
+        .filter((p) => p.role_id !== newer.supervisor)
+        .map((p) => [p.role_id, p.permission, p.active]),
+    ).toEqual([[b.roles.Administrador, 'remote_access', 1]])
+    expect(
+      after
+        .filter((p) => p.role_id === newer.supervisor)
+        .map((p) => p.permission)
+        .sort(),
+    ).toEqual([...DEFAULT_ROLES.supervisor.permissions].sort())
     for (const name of ['Gerente', 'Cocina', 'Contador'])
       for (const g of b.people[name] ?? [])
         expect(b.access.permissionsOf(g.userId)).toEqual([...(OLD_ROLES[name] ?? [])].sort())
@@ -98,10 +115,10 @@ describe('conversion of the old roles', () => {
     for (let i = 0; i < 5; i++) ensureRoles(b.db, b.restaurantId, '2026-10-26T00:00:00.000Z')
     expect(roles(b.db)).toEqual(rolesOnce)
     expect(b.db.prepare("SELECT value FROM counters WHERE name = 'catalog'").get()).toEqual(counter)
-    expect(Number(b.db.prepare('SELECT count(*) AS n FROM roles').get()?.n)).toBe(6)
+    expect(Number(b.db.prepare('SELECT count(*) AS n FROM roles').get()?.n)).toBe(7)
   })
 
-  it('the four new default roles exist only once and Reportes is not duplicated', () => {
+  it('the five default roles exist only once and Reportes is not duplicated', () => {
     const b = oldDatabase()
     ensureRoles(b.db, b.restaurantId, LATER)
     for (const role of Object.values(DEFAULT_ROLES))
@@ -149,7 +166,7 @@ describe('conversion of the old roles', () => {
     const photo = roles(freshDb)
     ensureRoles(freshDb, id, LATER)
     expect(roles(freshDb)).toEqual(photo)
-    expect(photo).toHaveLength(4)
+    expect(photo).toHaveLength(5)
   })
 
   it('two restaurants with old roles: each one is converted separately', () => {
@@ -189,11 +206,13 @@ describe('conversion of the old roles', () => {
     if (!gloria) throw new Error('no manager')
     // Gerente people here have no password (PIN): the ADR-013 rule applies when editing, not at
     // startup. They sign in with their PIN if their permissions allow it; if not, it is rejected.
-    const r = b.access.signIn({ pin: gloria.pin }, null, '10.0.0.1')
+    const r = b.access.signIn({ pin: gloria.pin as string }, null, '10.0.0.1')
     ensureRoles(b.db, b.restaurantId, LATER)
     const kitchen = b.people.Cocina?.[0]
     if (!kitchen) throw new Error('no kitchen user')
-    expect(b.access.signIn({ pin: kitchen.pin }, null, '10.0.0.2')).toMatchObject({ ok: true })
+    expect(b.access.signIn({ pin: kitchen.pin as string }, null, '10.0.0.2')).toMatchObject({
+      ok: true,
+    })
     if (r.ok) {
       const connection = b.access.authenticate(r.device?.token as string)
       expect(connection).not.toBeNull()

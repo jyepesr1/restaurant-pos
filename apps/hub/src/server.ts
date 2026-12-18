@@ -54,7 +54,7 @@ export function createAppServer({
     app.register(diagnosticsRoutes, diagnostics)
   }
   if (access) {
-    app.register(accessRoutes, { access })
+    app.register(accessRoutes, { access, members: catalog?.members })
   }
   if (sync) {
     app.register(syncRoutes, sync)

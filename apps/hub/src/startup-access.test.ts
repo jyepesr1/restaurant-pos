@@ -163,7 +163,9 @@ describe('access with the real hub process', () => {
     expect(existsSync(pinPath())).toBe(false)
     const another = await signIn(hub, { user: initial.user, password: initial.password }, token)
     expect(another.status).toBe(201)
-    expect(((await another.json()) as { user: { role: string } }).user.role).toBe('Administrador')
+    expect(((await another.json()) as { user: { role: string } }).user.role).toBe(
+      'Administrador del sistema',
+    )
     expect(hub.output()).not.toMatch(/The PIN key is missing/)
   })
 
@@ -192,7 +194,8 @@ describe('access with the real hub process', () => {
     expect(output).not.toMatch(/Password:\s+\S|PIN to authorize:\s+\d/)
     expect(output).toContain(ADMIN_PIN_FILE)
     if (process.platform !== 'win32') expect(statSync(pinPath()).mode & 0o777).toBe(0o600)
-    expect(pin).toMatch(/^\d{4}$/)
+    // The system administrator has no PIN (ADR-019).
+    expect(pin).toBeUndefined()
     expect(output).not.toContain(token)
     expect(output).not.toContain(password)
     expect(output).not.toMatch(/"pin"|pin=|"0001"|otra-cualquiera|"password"/)

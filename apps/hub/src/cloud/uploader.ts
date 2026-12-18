@@ -41,6 +41,8 @@ export interface UploaderOptions {
   onUpToDate?: () => void
   /** Something unexpected (not a network failure): goes to the hub's log. */
   onFailure?: (error: unknown) => void
+  /** The headers of each answer the cloud gave (`x-faro-members`, ADR-019). */
+  onHeaders?: (headers: Headers) => void
   fetch?: typeof fetch
   clock?: () => Date
   timers?: {
@@ -357,6 +359,7 @@ export class CloudUploader {
       } catch {
         throw new NoAnswer('network')
       }
+      if (r.status < 400) this.o.onHeaders?.(r.headers)
       if (r.status === 401) throw new Unauthorized()
       if (r.status === 413) throw new TooLarge()
       if (r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429)

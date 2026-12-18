@@ -5,8 +5,9 @@ import { ensureAdmin, ensureRoles } from './initial'
 import { insertVersioned, SYSTEM } from './records'
 import { setupAccess } from './setup'
 
-// Sign in without pairing (task 1.3b, ADR-013): waiters with a PIN from any browser; whoever
-// has a user, with user and password. The old roles are converted at startup.
+// Sign in without pairing (task 1.3b, ADR-013, ADR-019): waiters and supervisors with a PIN from
+// any browser; everyone else with email and password (or a username from before, while it lasts).
+// The old roles are converted at startup.
 
 function setupApi() {
   const m = setupAccess()
@@ -22,7 +23,7 @@ function setupApi() {
       remoteAddress: ip,
       headers: token ? { authorization: `Bearer ${token}` } : {},
     })
-  const admin = { user: m.people.admin.user, password: m.people.admin.password }
+  const admin = { email: m.people.admin.email, password: m.people.admin.password }
   return { ...m, app, post, admin }
 }
 
@@ -58,7 +59,7 @@ describe('sign in without pairing', () => {
     expect(close.statusCode).toBe(401)
   })
 
-  it('the PIN of someone with a user does not open a session: it only authorizes', async () => {
+  it('whoever has an email has no PIN (ADR-019): an empty one opens nothing', async () => {
     const api = setupApi()
     const r = await api.post('/api/sign-in', { pin: api.people.admin.pin })
     expect(r.statusCode).toBe(401)
@@ -66,33 +67,71 @@ describe('sign in without pairing', () => {
     expect(Number(api.db.prepare('SELECT count(*) AS n FROM devices').get()?.n)).toBe(0)
   })
 
-  it('with user and password: register device, regardless of case or spaces in the user', async () => {
+  it('with email and password: register device, regardless of case or spaces in the email', async () => {
     const api = setupApi()
     const r = await api.post('/api/sign-in', {
-      user: `  ${String(api.admin.user).toUpperCase()} `,
+      email: `  ${String(api.admin.email).toUpperCase()} `,
       password: api.admin.password,
     })
     expect(r.statusCode).toBe(201)
     expect(r.json()).toMatchObject({
       type: 'register',
-      user: { role: 'Administrador' },
+      user: { role: 'Administrador del sistema' },
       device: { type: 'register' },
+      // The setup gave the admin a temporary password.
+      must_change_password: true,
     })
     expect(r.json().permissions).toContain('manage_users')
+  })
+
+  it('a username from before ADR-019 still signs in while someone active has one; then it is not taken', async () => {
+    const api = setupApi()
+    expect(api.access.takesUsernames()).toBe(false)
+    const caja = api.access.createUser({
+      name: 'Caja',
+      roleId: api.roles.cashier,
+      user: 'caja',
+      password: 'clave-de-la-caja',
+    })
+    expect(api.access.takesUsernames()).toBe(true)
+    const r = await api.post('/api/sign-in', { user: ' CAJA ', password: 'clave-de-la-caja' })
+    expect(r.statusCode).toBe(201)
+    expect(r.json()).toMatchObject({ type: 'register', must_change_password: false })
+    // The admin gives them their email: from then on, only with it.
+    api.access.setEmail(caja.userId, 'caja@spritz.test', 'temporal-de-caja')
+    expect(api.access.takesUsernames()).toBe(false)
+    const old = await api.post(
+      '/api/sign-in',
+      { user: 'caja', password: 'clave-de-la-caja' },
+      undefined,
+      '10.0.0.61',
+    )
+    expect(old.statusCode).toBe(401)
+    const fresh = await api.post(
+      '/api/sign-in',
+      { email: 'caja@spritz.test', password: 'temporal-de-caja' },
+      undefined,
+      '10.0.0.62',
+    )
+    expect(fresh.statusCode).toBe(201)
   })
 
   it('wrong password and nonexistent user give the same response, without registering devices', async () => {
     const api = setupApi()
     const bad = await api.post('/api/sign-in', {
-      user: api.admin.user,
+      email: api.admin.email,
       password: 'no-es-esta',
     })
-    const nobody = await api.post('/api/sign-in', { user: 'nadie', password: 'no-es-esta' })
-    for (const r of [bad, nobody]) {
+    const nobody = await api.post('/api/sign-in', {
+      email: 'nadie@spritz.test',
+      password: 'no-es-esta',
+    })
+    const notAnEmail = await api.post('/api/sign-in', { email: 'nadie', password: 'no-es-esta' })
+    for (const r of [bad, nobody, notAnEmail]) {
       expect(r.statusCode).toBe(401)
       expect(r.json()).toMatchObject({
         error: 'invalid_credentials',
-        message: 'Usuario o contraseña incorrectos',
+        message: 'Correo o contraseña incorrectos',
       })
     }
     expect(Number(api.db.prepare('SELECT count(*) AS n FROM devices').get()?.n)).toBe(0)
@@ -103,7 +142,7 @@ describe('sign in without pairing', () => {
     for (const [i, ip] of ['10.0.0.31', '10.0.0.32', '10.0.0.33'].entries())
       await api.post(
         '/api/sign-in',
-        { user: api.admin.user, password: `mala-${i}-xxx` },
+        { email: api.admin.email, password: `mala-${i}-xxx` },
         undefined,
         ip,
       )
@@ -177,7 +216,9 @@ describe('startup of a hub from before ADR-013', () => {
     const legacyRole = (name: string) =>
       insertVersioned(m.db, 'roles', m.restaurantId, { name, system: 1 }, SYSTEM, m.clock())
     // An old database: without Reportes and with the three old ones.
-    m.db.prepare("UPDATE roles SET name = 'Contador' WHERE id = ?").run(m.roles.reports)
+    m.db
+      .prepare("UPDATE roles SET name = 'Contador', system_key = NULL WHERE id = ?")
+      .run(m.roles.reports)
     const manager = legacyRole('Gerente')
     const kitchen = legacyRole('Cocina')
     const gloria = m.access.createUser({ name: 'Gloria V', roleId: manager })
@@ -203,19 +244,24 @@ describe('startup of a hub from before ADR-013', () => {
     expect(r.pin).toBeNull()
     expect(r.alerts.join(' ')).toMatch(/username and password/)
     const register = m.access.signIn({ user: 'admin', password: r.password as string }, null, 'ip')
-    expect(register).toMatchObject({ ok: true, user: { name: 'Administrador' } })
+    expect(register).toMatchObject({ ok: true, user: { name: 'Administrador del sistema' } })
   })
 
   it('if someone else already has «admin», it gives «admin2»', () => {
     const m = setupAccess()
     m.access.removePassword(m.people.admin.userId)
-    m.access.assignPassword(m.people.cashier.userId, 'admin', 'otra-clave-123')
+    m.access.createUser({
+      name: 'Otra',
+      roleId: m.roles.cashier,
+      user: 'admin',
+      password: 'otra-clave-123',
+    })
     expect(ensureAdmin(m.db, m.access, m.roles.admin, false).user).toBe('admin2')
   })
 })
 
 describe('all permissions exist on the roles screen', () => {
-  it('the built-in Administrador role has everything except «sus propias ventas»', () => {
+  it('the built-in «Administrador del sistema» role has everything except «sus propias ventas»', () => {
     const m = setupAccess()
     expect(m.access.permissionsOf(m.people.admin.userId)).toEqual(
       PERMISSIONS.filter((p) => p !== 'view_own_reports').sort(),

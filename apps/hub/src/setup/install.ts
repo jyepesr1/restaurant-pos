@@ -9,7 +9,7 @@ import { ensureRoles } from '../access/initial'
 import { insertVersioned, SYSTEM } from '../access/records'
 import { generatePassword, loadKey } from '../access/secrets'
 import { AccessService } from '../access/service'
-import { type ImportSummary, importCopy, type LocationCopy, usernameFromEmail } from '../cloud/copy'
+import { type ImportSummary, importCopy, type LocationCopy } from '../cloud/copy'
 import { readLink, saveLink } from '../cloud/link'
 import { REQUEST_TIMEOUT_MS } from '../cloud/uploader'
 
@@ -121,7 +121,14 @@ interface Claimed {
   location_id: string
   start_sequence: number
   new_restaurant: boolean
-  admin: { name: string; email: string; verifier: string } | null
+  /** The id the cloud linked the account to in this restaurant (ADR-019; a cloud from before: none). */
+  admin: {
+    name: string
+    email: string
+    verifier: string
+    user_id?: string
+    password_changed_at?: string
+  } | null
 }
 
 /** What the person chose on the screen. */
@@ -141,8 +148,11 @@ export interface Installed {
   location: string
   newRestaurant: boolean
   summary: ImportSummary | null
-  /** The first admin of a new restaurant: their username and the PIN to authorize, shown once. */
-  admin: { name: string; username: string; pin: string } | null
+  /**
+   * The first admin of a new restaurant: they sign in at the register with the email and password
+   * of their Faro account (ADR-019), with no PIN.
+   */
+  admin: { name: string; email: string } | null
   /** From this business day on the reports are whole on this PC (the rest, in the panel). */
   historyFrom: string | null
   /** The downloaded network printers that did not answer from this PC (names). */
@@ -404,9 +414,9 @@ export function previousDay(day: string): string {
 
 /**
  * A restaurant with no data: created here with the cloud's id, its first location, the default
- * roles and the person who signed in as admin, with their account's password (decision of
- * 13-dec-2026: in a new restaurant, the register's admin is born with the account's email and
- * password). Their PIN to authorize is new and shown once.
+ * roles and the person who signed in as its system administrator, with their Faro account: the same
+ * email and password, and no username nor PIN (ADR-019). The hub never sees the password, only the
+ * account's scrypt verifier, and the account is already linked (it proved its password to install).
  */
 function startEmpty(o: InstallOptions, claimed: Claimed, locationName?: string): Installed {
   const { db } = o
@@ -447,20 +457,21 @@ function startEmpty(o: InstallOptions, claimed: Claimed, locationName?: string):
         attempts: new Attempts(Date.now, () => {}),
         keyFrom: createdAt,
       })
-      const username = usernameFromEmail(claimed.admin.email)
-      const name = claimed.admin.name.trim().slice(0, 60) || 'Administrador'
-      // A throwaway password, replaced right away by the account's verifier: the hub never sees the
-      // account's password, only its scrypt verifier.
-      const { userId, pin } = access.createUser({
+      const name = claimed.admin.name.trim().slice(0, 60) || 'Administrador del sistema'
+      // A throwaway temporary password, replaced right away by the account's verifier.
+      const { userId } = access.createUser({
+        id: claimed.admin.user_id,
         name,
         roleId: roles.admin,
-        user: username,
+        email: claimed.admin.email,
         password: generatePassword(),
       })
-      db.prepare(
-        'UPDATE user_credentials SET password_hash = ? WHERE user_id = ? AND current = 1',
-      ).run(claimed.admin.verifier, userId)
-      admin = { name, username, pin }
+      access.applyCloudPassword(userId, {
+        verifier: claimed.admin.verifier,
+        changedAt: claimed.admin.password_changed_at ?? now,
+        mustChange: false,
+      })
+      admin = { name, email: claimed.admin.email }
     }
     return {
       restaurant: claimed.restaurant.name,

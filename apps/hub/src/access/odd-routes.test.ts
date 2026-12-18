@@ -38,7 +38,18 @@ async function withPairedDevice() {
   const api = setupApi()
   const s = await api.send('/api/sign-in', { payload: { pin: api.people.waiter.pin } })
   const r = s.json() as { device: { token: string }; session_id: string; secret: string }
-  return { ...api, token: r.device.token, session: { session_id: r.session_id, secret: r.secret } }
+  // The admin's register: it approves pairings with its session (ADR-019: the admin has no PIN).
+  const a = await api.send('/api/sign-in', {
+    payload: { email: api.people.admin.email, password: api.people.admin.password },
+  })
+  const admin = a.json() as { device: { token: string }; session_id: string; secret: string }
+  return {
+    ...api,
+    token: r.device.token,
+    session: { session_id: r.session_id, secret: r.secret },
+    adminToken: admin.device.token,
+    adminSession: { session_id: admin.session_id, secret: admin.secret },
+  }
 }
 
 const ROUTES_WITH_TOKEN = ['/api/sessions', '/api/sessions/close', '/api/authorizations'] as const
@@ -177,7 +188,7 @@ describe('access API with odd bodies', () => {
     expect(length.statusCode).toBe(400)
     const name = await api.raw(
       '/api/pairings',
-      JSON.stringify({ pin: api.people.admin.pin, name: 'N'.repeat(500_000), type: 'register' }),
+      JSON.stringify({ ...api.adminSession, name: 'N'.repeat(500_000), type: 'register' }),
     )
     expect(name.statusCode).toBe(400)
     await stillAlive(api)
@@ -220,11 +231,11 @@ describe('access API with odd bodies', () => {
       '‮oculto',
       '  espacios  ',
     ]
-    // Only a kitchen screen is paired, from an already registered device (ADR-013).
-    const token = api.token
+    // Only a kitchen screen is paired, from the admin's register with their session (ADR-019).
+    const token = api.adminToken
     for (const name of oddNames) {
       const c = await api.send('/api/pairings', {
-        payload: { pin: api.people.admin.pin, name, type: 'kds' },
+        payload: { ...api.adminSession, name, type: 'kds' },
         token,
       })
       expect(c.statusCode, name).toBe(201)
@@ -232,14 +243,14 @@ describe('access API with odd bodies', () => {
       expect(e.statusCode, name).toBe(201)
       expect(e.json().name).toBe(name.trim())
     }
-    // Plus the phone from the setup.
+    // Plus the phone and the admin's register from the setup.
     expect(Number(api.db.prepare('SELECT count(*) AS n FROM devices').get()?.n)).toBe(
-      oddNames.length + 1,
+      oddNames.length + 2,
     )
     // Spaces-only and names longer than 60 characters fail the service rule.
     for (const name of ['   ', 'x'.repeat(61)]) {
       const r = await api.send('/api/pairings', {
-        payload: { pin: api.people.admin.pin, name, type: 'kds' },
+        payload: { ...api.adminSession, name, type: 'kds' },
         token,
       })
       expect(r.statusCode, name).toBe(400)
@@ -264,8 +275,8 @@ describe('access API with odd bodies', () => {
       expect(
         (
           await api.send('/api/pairings', {
-            payload: { pin: api.people.admin.pin, name: 'X', type },
-            token: api.token,
+            payload: { ...api.adminSession, name: 'X', type },
+            token: api.adminToken,
           })
         ).statusCode,
         type,
@@ -313,7 +324,7 @@ describe('access API with odd bodies', () => {
     // The register signs in with the admin password and the hub registers it.
     const admin = (
       await api.send('/api/sign-in', {
-        payload: { user: api.people.admin.user, password: api.people.admin.password },
+        payload: { email: api.people.admin.email, password: api.people.admin.password },
       })
     ).json()
     const token = admin.device.token as string
@@ -409,17 +420,24 @@ describe('access API with odd bodies', () => {
     for (const token of [undefined, 'inventado', 'x'.repeat(2000)]) {
       for (let i = 0; i < 5; i++) {
         const r = await api.send('/api/pairings', {
-          payload: { pin: '0001', name: 'X', type: 'kds' },
+          payload: { ...api.adminSession, name: 'X', type: 'kds' },
           token,
         })
         expect(r.statusCode).toBe(401)
         expect(r.json()).toMatchObject({ error: 'invalid_token' })
       }
     }
-    // Someone who does have a device, with the right PIN, did not wait because of any of that.
-    const fine = await api.send('/api/pairings', {
-      payload: { pin: api.people.admin.pin, name: 'Cocina', type: 'kds' },
+    // The admin's session from the waiter's phone (not where it was opened) does not approve.
+    const foreign = await api.send('/api/pairings', {
+      payload: { ...api.adminSession, name: 'X', type: 'kds' },
       token: api.token,
+    })
+    expect(foreign.statusCode).toBe(401)
+    expect(foreign.json()).toMatchObject({ error: 'invalid_session' })
+    // The admin from their register did not wait because of any of that.
+    const fine = await api.send('/api/pairings', {
+      payload: { ...api.adminSession, name: 'Cocina', type: 'kds' },
+      token: api.adminToken,
     })
     expect(fine.statusCode).toBe(201)
   })
@@ -429,7 +447,7 @@ describe('access API with odd bodies', () => {
     const body = (fingerprint: unknown) => ({
       session_id: api.session.session_id,
       secret: api.session.secret,
-      pin: api.people.manager.pin,
+      pin: api.people.supervisor.pin,
       action: 'void_sent_item',
       aggregate_id: newId(),
       event_id: newId(),

@@ -149,7 +149,7 @@ describe('what each snapshot carries', () => {
     })
     expect(people).toContainEqual({
       id: m.people.admin.userId,
-      name: 'Administrador',
+      name: 'Administrador del sistema',
       role_id: m.roles.admin,
       active: true,
     })
@@ -166,7 +166,7 @@ describe('what each snapshot carries', () => {
     const admin = roles.find((r) => r.id === m.roles.admin)
     expect(admin).toEqual({
       id: m.roles.admin,
-      name: 'Administrador',
+      name: 'Administrador del sistema',
       active: true,
       permissions: PERMISSIONS.filter((p) => p !== 'view_own_reports').sort(),
     })
@@ -176,8 +176,26 @@ describe('what each snapshot carries', () => {
     ])
   })
 
-  it('remote_users: only active people with a password whose role has remote_access, with the stored hash', () => {
+  /** Two people from before ADR-019, with a username: Rita (Reportes) and Caja (cashier). */
+  const withUsernames = () => {
     const m = setupAccess()
+    const rita = m.access.createUser({
+      name: 'Rita',
+      roleId: m.roles.reports,
+      user: 'rita',
+      password: 'clave-de-rita-1',
+    })
+    const caja = m.access.createUser({
+      name: 'Caja',
+      roleId: m.roles.cashier,
+      user: 'caja',
+      password: 'clave-de-la-caja',
+    })
+    return { m, rita, caja }
+  }
+
+  it('remote_users: only active people with a username from before ADR-019 whose role has remote_access, with the stored hash', () => {
+    const { m, rita } = withUsernames()
     const users = readSnapshots(m.db, m.restaurantId).remote_users as {
       user_id: string
       username: string
@@ -185,25 +203,24 @@ describe('what each snapshot carries', () => {
       verifier: string
       permissions: string[]
     }[]
-    // Administrador and Gloria (Gerente, a custom role with everything but staff and devices).
-    // Not Carlos (cashier, without remote_access) nor the waiters (PIN only).
-    expect(users.map((u) => u.username).sort()).toEqual(['admin', 'gloria'])
+    // Rita (Reportes enters the panel by default). Not Caja (cashier, without remote_access), nor
+    // whoever signs in with email (admin, Gloria, Carlos: they go in `members`), nor the waiters.
+    expect(users.map((u) => u.username).sort()).toEqual(['rita'])
     const stored = m.db
       .prepare('SELECT password_hash FROM user_credentials WHERE user_id = ?')
-      .get(m.people.manager.userId)?.password_hash
-    const gloria = users.find((u) => u.username === 'gloria')
-    expect(gloria).toEqual({
-      user_id: m.people.manager.userId,
-      username: 'gloria',
-      name: 'Gloria',
+      .get(rita.userId)?.password_hash
+    expect(users[0]).toEqual({
+      user_id: rita.userId,
+      username: 'rita',
+      name: 'Rita',
       verifier: stored,
-      permissions: expect.arrayContaining(['remote_access', 'view_reports']),
+      permissions: ['remote_access', 'view_reports'],
     })
-    expect(gloria?.verifier).toMatch(/^scrypt\$\d+\$8\$1\$[\w-]+\$[\w-]+$/)
+    expect(users[0]?.verifier).toMatch(/^scrypt\$\d+\$8\$1\$[\w-]+\$[\w-]+$/)
   })
 
-  it('remote_users follows the changes: permission removed, person archived, password changed', () => {
-    const m = setupAccess()
+  it('remote_users follows the changes: password changed, permission given, person archived, email given', () => {
+    const { m, rita, caja } = withUsernames()
     const usernames = () =>
       (readSnapshots(m.db, m.restaurantId).remote_users as { username: string }[])
         .map((u) => u.username)
@@ -215,29 +232,16 @@ describe('what each snapshot carries', () => {
           verifier: string
         }[]
       ).find((u) => u.username === username)?.verifier
-    const before = verifierOf('admin')
-    m.access.assignPassword(m.people.admin.userId, 'admin', 'otra-clave-del-admin')
-    expect(verifierOf('admin')).not.toBe(before)
+    const before = verifierOf('rita')
+    m.access.assignPassword(rita.userId, 'rita', 'otra-clave-de-rita')
+    expect(verifierOf('rita')).not.toBe(before)
 
-    const managerPermissions = PERMISSIONS.filter(
-      (p) => !['manage_users', 'manage_devices', 'view_own_reports', 'remote_access'].includes(p),
-    )
-    saveRole(
-      m.db,
-      m.restaurantId,
-      m.access,
-      { id: m.roles.manager, name: 'Gerente', permissions: managerPermissions },
-      ADMIN,
-      NOW,
-    )
-    expect(usernames()).toEqual(['admin'])
-
-    // Given to the cashier's role: Carlos can enter now; archived, he cannot.
-    const cashier = readSnapshots(m.db, m.restaurantId).roles as {
+    // Given to the cashier's role: Caja can enter now; archived, it cannot.
+    const roles = readSnapshots(m.db, m.restaurantId).roles as {
       id: string
       permissions: string[]
     }[]
-    const cashierPermissions = cashier.find((r) => r.id === m.roles.cashier)?.permissions ?? []
+    const cashierPermissions = roles.find((r) => r.id === m.roles.cashier)?.permissions ?? []
     saveRole(
       m.db,
       m.restaurantId,
@@ -250,7 +254,45 @@ describe('what each snapshot carries', () => {
       ADMIN,
       NOW,
     )
-    expect(usernames()).toEqual(['admin', 'carlos'])
+    expect(usernames()).toEqual(['caja', 'rita'])
+    saveStaffMember(
+      m.db,
+      m.restaurantId,
+      m.access,
+      { id: caja.userId, name: 'Caja', roleId: m.roles.cashier, active: false },
+      ADMIN,
+      NOW,
+    )
+    expect(usernames()).toEqual(['rita'])
+    // With her email, Rita leaves remote_users and enters the panel with her Faro account.
+    m.access.setEmail(rita.userId, 'rita@spritz.test', 'temporal-de-rita')
+    expect(usernames()).toEqual([])
+  })
+
+  it('members (ADR-019): everyone active with an email, with their permissions and nothing secret', () => {
+    const m = setupAccess()
+    const members = () =>
+      readSnapshots(m.db, m.restaurantId).members as {
+        user_id: string
+        email: string
+        name: string
+        permissions: string[]
+      }[]
+    expect(
+      members()
+        .map((x) => x.email)
+        .sort(),
+    ).toEqual(['admin@spritz.test', 'carlos@spritz.test', 'gloria@spritz.test'])
+    for (const x of members())
+      expect(Object.keys(x).sort()).toEqual(['email', 'name', 'permissions', 'user_id'])
+    expect(members().find((x) => x.email === 'admin@spritz.test')).toEqual({
+      user_id: m.people.admin.userId,
+      email: 'admin@spritz.test',
+      name: 'Administrador del sistema',
+      permissions: PERMISSIONS.filter((p) => p !== 'view_own_reports').sort(),
+    })
+    expect(JSON.stringify(members())).not.toMatch(/scrypt/)
+    // Archived, they leave; with an archived role, they stay without permissions.
     saveStaffMember(
       m.db,
       m.restaurantId,
@@ -259,7 +301,9 @@ describe('what each snapshot carries', () => {
       ADMIN,
       NOW,
     )
-    expect(usernames()).toEqual(['admin'])
+    expect(members().map((x) => x.email)).not.toContain('carlos@spritz.test')
+    m.db.prepare('UPDATE roles SET active = 0 WHERE id = ?').run(m.roles.manager)
+    expect(members().find((x) => x.email === 'gloria@spritz.test')?.permissions).toEqual([])
   })
 
   it('the same data gives the same fingerprint', () => {
@@ -286,7 +330,10 @@ function contents(): Snapshots {
         permissions: ['remote_access'],
       },
     ],
-    copy: { format: 1, catalog_version: 1, tables: {}, credentials: [] },
+    members: [
+      { user_id: 'U1', email: 'ana@spritz.test', name: 'Ana', permissions: ['remote_access'] },
+    ],
+    copy: { format: 2, catalog_version: 1, tables: {}, credentials: [] },
   }
 }
 
@@ -345,9 +392,9 @@ describe('uploading the snapshots', () => {
     const h = setup()
     await h.check()
     await h.check()
-    expect(h.cloud.puts()).toHaveLength(6)
+    expect(h.cloud.puts()).toHaveLength(7)
     await h.check(true, h.make())
-    expect(h.cloud.puts()).toHaveLength(6)
+    expect(h.cloud.puts()).toHaveLength(7)
   })
 
   it('only what changed goes up', async () => {
@@ -355,11 +402,11 @@ describe('uploading the snapshots', () => {
     await h.check()
     h.change('roles', [{ id: 'R1', name: 'Dueña', permissions: ['remote_access'], active: true }])
     await h.check()
-    expect(h.putKinds().slice(6)).toEqual(['roles'])
+    expect(h.putKinds().slice(7)).toEqual(['roles'])
     // The order of the keys does not change the fingerprint.
     h.change('config', { time_zone: 'America/Bogota', config: { business_day_start: '06:00' } })
     await h.check()
-    expect(h.putKinds().slice(6)).toEqual(['roles'])
+    expect(h.putKinds().slice(7)).toEqual(['roles'])
   })
 
   it('a new registration (another hub id) gets everything again', async () => {
@@ -367,7 +414,7 @@ describe('uploading the snapshots', () => {
     await h.check()
     h.state.hubId = '01JBHUB0000000000000000001'
     await h.check()
-    expect(h.cloud.puts()).toHaveLength(12)
+    expect(h.cloud.puts()).toHaveLength(14)
   })
 
   it('a damaged file only means uploading everything again', async () => {
@@ -375,7 +422,7 @@ describe('uploading the snapshots', () => {
     await h.check()
     writeFileSync(join(h.dir, SNAPSHOTS_FILE), '{ roto')
     await h.check()
-    expect(h.cloud.puts()).toHaveLength(12)
+    expect(h.cloud.puts()).toHaveLength(14)
     expect(JSON.parse(readFileSync(join(h.dir, SNAPSHOTS_FILE), 'utf8')).hub_id).toBe(HUB)
   })
 
@@ -395,22 +442,34 @@ describe('uploading the snapshots', () => {
 
   it('one kind without an answer does not hold back the others; it waits and is tried again', async () => {
     const h = setup({ retryDelaysMs: [5000, 15_000] })
-    // remote_users goes up, roles finds no internet, the rest go up.
-    h.cloud.plan.push(() => undefined, new TypeError('no internet'))
+    // remote_users and members go up, roles finds no internet, the rest go up.
+    h.cloud.plan.push(
+      () => undefined,
+      () => undefined,
+      new TypeError('no internet'),
+    )
     await h.check()
-    expect(h.putKinds()).toEqual(['remote_users', 'roles', 'people', 'config', 'catalog', 'copy'])
+    expect(h.putKinds()).toEqual([
+      'remote_users',
+      'members',
+      'roles',
+      'people',
+      'config',
+      'catalog',
+      'copy',
+    ])
     expect(h.cloud.snapshots.has('roles')).toBe(false)
-    expect(h.cloud.snapshots.size).toBe(5)
+    expect(h.cloud.snapshots.size).toBe(6)
     expect(h.failures).toEqual([])
     // Before its wait, neither a routine nor a forced check sends it again.
     h.clock.ms += 4999
     await h.check(false)
     await h.check(true)
-    expect(h.cloud.puts()).toHaveLength(6)
+    expect(h.cloud.puts()).toHaveLength(7)
     h.clock.ms += 1
     await h.check(false)
-    expect(h.putKinds().slice(6)).toEqual(['roles'])
-    expect(h.cloud.snapshots.size).toBe(6)
+    expect(h.putKinds().slice(7)).toEqual(['roles'])
+    expect(h.cloud.snapshots.size).toBe(7)
   })
 
   it('a server error or «wait» from the cloud: the wait grows with each failure in a row', async () => {
@@ -420,9 +479,9 @@ describe('uploading the snapshots', () => {
         h.cloud.plan.push((call) =>
           call.route.endsWith('/catalog') ? jsonResponse({ error: 'x' }, status) : undefined,
         )
-      for (let i = 0; i < 5; i++) fail()
+      for (let i = 0; i < 6; i++) fail()
       await h.check()
-      expect(h.cloud.snapshots.size, String(status)).toBe(5)
+      expect(h.cloud.snapshots.size, String(status)).toBe(6)
       const catalogPuts = () => h.putKinds().filter((k) => k === 'catalog').length
       expect(catalogPuts()).toBe(1)
       h.clock.ms += 5000
@@ -516,15 +575,15 @@ describe('uploading the snapshots', () => {
     const answer404 = () => jsonResponse({ error: 'not_found' }, 404)
     for (let i = 0; i < SNAPSHOT_KINDS.length; i++) h.cloud.plan.push(answer404())
     await h.check()
-    expect(h.putKinds()).toHaveLength(6)
-    expect(h.failures).toHaveLength(6)
+    expect(h.putKinds()).toHaveLength(7)
+    expect(h.failures).toHaveLength(7)
     await h.check()
-    expect(h.putKinds()).toHaveLength(6)
+    expect(h.putKinds()).toHaveLength(7)
     h.clock.ms += 60_000
     await h.check()
-    expect(h.putKinds()).toHaveLength(12)
-    expect(h.cloud.snapshots.size).toBe(6)
-    expect(h.failures).toHaveLength(6)
+    expect(h.putKinds()).toHaveLength(14)
+    expect(h.cloud.snapshots.size).toBe(7)
+    expect(h.failures).toHaveLength(7)
   })
 
   it('too big: not even sent, and logged', async () => {
@@ -532,7 +591,7 @@ describe('uploading the snapshots', () => {
     h.change('catalog', { products: 'x'.repeat(400) })
     await h.check()
     expect(h.putKinds()).not.toContain('catalog')
-    expect(h.putKinds()).toHaveLength(5)
+    expect(h.putKinds()).toHaveLength(6)
     expect(String(h.failures[0])).toContain('catalog')
   })
 
@@ -557,7 +616,7 @@ describe('uploading the snapshots', () => {
     await h.uploader.idle()
     expect(h.cloud.state.maxInFlight).toBe(1)
     expect(h.state.builds).toBe(2)
-    expect(h.cloud.puts()).toHaveLength(6)
+    expect(h.cloud.puts()).toHaveLength(7)
   })
 
   it('a failure building them goes to the log and does not take anything down', async () => {
@@ -619,11 +678,17 @@ describe('with the cloud connection', () => {
     await h.settle()
     expect(h.connection.status().state).toBe('up_to_date')
     expect([...h.cloud.snapshots.keys()].sort()).toEqual([...SNAPSHOT_KINDS].sort())
-    const users = h.cloud.snapshots.get('remote_users')?.content as { username: string }[]
-    expect(users.map((u) => u.username).sort()).toEqual(['admin', 'gloria'])
+    // ADR-019: everyone at the register has an email here, so nobody goes in remote_users.
+    expect(h.cloud.snapshots.get('remote_users')?.content).toEqual([])
+    const members = h.cloud.snapshots.get('members')?.content as { email: string }[]
+    expect(members.map((u) => u.email).sort()).toEqual([
+      'admin@spritz.test',
+      'carlos@spritz.test',
+      'gloria@spritz.test',
+    ])
   })
 
-  it('a role saved afterwards: only roles, remote_users and the copy go up again', async () => {
+  it('a role saved afterwards: only roles, members and the copy go up again', async () => {
     const h = connected()
     h.connection.uploader.wake()
     await h.settle()
@@ -646,7 +711,7 @@ describe('with the cloud connection', () => {
         .slice(before)
         .map((c) => c.route.replace('/v1/snapshots/', ''))
         .sort(),
-    ).toEqual(['catalog', 'copy', 'remote_users', 'roles'])
+    ).toEqual(['catalog', 'copy', 'members', 'roles'])
   })
 
   it('right after registering the PC, they go up', async () => {

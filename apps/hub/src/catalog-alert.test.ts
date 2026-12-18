@@ -67,7 +67,17 @@ async function setup() {
    */
   async function device(type: 'waiter' | 'register' | 'kds', name: string) {
     if (type === 'kds') {
-      const { code } = await post('/api/pairings', { pin: access.admin.pin, name, type }, register)
+      // The admin approves it from the register with their session (ADR-019: no PIN).
+      const admin = await post(
+        '/api/sign-in',
+        { user: access.admin.user, password: access.admin.password },
+        register,
+      )
+      const { code } = await post(
+        '/api/pairings',
+        { session_id: admin.session_id, secret: admin.secret, name, type },
+        register,
+      )
       return (await post('/api/pair', { code })) as { token: string; device_id: string }
     }
     const r = await post(

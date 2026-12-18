@@ -95,20 +95,15 @@ export function sameHash(a: string, b: string): boolean {
 
 // ── Username and password (ADR-013) ───────────────────────────────────
 
-export const PASSWORD_MIN_LENGTH = 8
-export const PASSWORD_MAX_LENGTH = 200
+// The minimum and maximum are Faro's (ADR-019: 10 characters, the same one opens the register,
+// the panel and the installation). A password stored before keeps working; only new ones are checked.
+export { isValidPassword, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '@pos/core'
 
 /**
  * scrypt cost (N = 2^cost). 15 takes about 50 ms on a register PC: it slows down anyone who has
  * the database and tries passwords, without making sign-in feel slow. Tests use less.
  */
 export const PASSWORD_COST = 15
-
-/** Length is counted as stored (NFC): «ñ» is one letter even if it arrives as n + tilde. */
-export const isValidPassword = (c: string) => {
-  const n = c.normalize('NFC').length
-  return n >= PASSWORD_MIN_LENGTH && n <= PASSWORD_MAX_LENGTH
-}
 
 /**
  * The username as stored: trimmed, lowercase and without accents («María» is «maria»); only

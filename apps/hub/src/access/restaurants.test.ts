@@ -137,7 +137,16 @@ describe('the same user in two restaurants', () => {
 
   it("each restaurant's admin «admin» is independent: changing one's password does not touch the other", () => {
     const m = withRegisterInBoth()
-    const adminA = m.a.people.admin
+    // A's «admin» from before ADR-019 (A's system administrator already signs in with email).
+    const adminA = {
+      ...m.accessA.createUser({
+        name: 'Admin A',
+        roleId: m.a.roles.admin,
+        user: 'admin',
+        password: 'clave-del-admin-a',
+      }),
+      password: 'clave-del-admin-a',
+    }
     m.accessA.assignPassword(adminA.userId, 'admin', 'nueva-clave-de-a-1')
     expect(
       m.accessB.signIn({ user: 'admin', password: 'clave-del-admin-b' }, null, '10.0.0.5'),
@@ -278,10 +287,11 @@ describe('the same PIN in two restaurants', () => {
     })
   })
 
-  it('the authorization PIN of an admin in B does not authorize in A', () => {
+  it('the authorization PIN of a supervisor in B does not authorize in A', () => {
     const m = samePin()
     const adminPin = unusedPin(m)
-    setPin(m, m.idB, m.adminB.userId, adminPin)
+    const supervisorB = m.accessB.createUser({ name: 'Supervisora B', roleId: m.rolesB.supervisor })
+    setPin(m, m.idB, supervisorB.userId, adminPin)
     const entry = m.accessA.signIn({ pin: m.pin }, null, '10.0.1.7')
     if (!entry.ok || !entry.device) throw new Error('did not sign in')
     const connection = m.accessA.authenticate(entry.device.token)
@@ -313,7 +323,7 @@ describe('sessions, devices and permissions do not cross over', () => {
   it("through the API: A's token and session on B's server get 401 on everything", async () => {
     const m = withRegisterInBoth()
     const r = await m.postA('/api/sign-in', {
-      user: m.a.people.admin.user,
+      email: m.a.people.admin.email,
       password: m.a.people.admin.password,
     })
     const body = r.json()
@@ -333,7 +343,7 @@ describe('sessions, devices and permissions do not cross over', () => {
     const m = withRegisterInBoth()
     const inA = m.accessA.signIn(
       {
-        user: m.a.people.admin.user as string,
+        email: m.a.people.admin.email as string,
         password: m.a.people.admin.password as string,
       },
       null,
@@ -390,7 +400,7 @@ describe('sessions, devices and permissions do not cross over', () => {
     const m = withRegisterInBoth()
     const a = m.accessA.signIn(
       {
-        user: m.a.people.admin.user as string,
+        email: m.a.people.admin.email as string,
         password: m.a.people.admin.password as string,
       },
       null,
@@ -458,7 +468,7 @@ describe("one restaurant's staff API does not touch the other", () => {
         m.db,
         m.idA,
         m.accessA,
-        { id: m.rolesB.admin, name: 'Administrador', permissions: [] },
+        { id: m.rolesB.admin, name: 'Administrador del sistema', permissions: [] },
         SYSTEM,
         m.a.clock(),
       ),
@@ -519,7 +529,7 @@ describe("one restaurant's staff API does not touch the other", () => {
         m.accessA,
         {
           id: m.a.people.admin.userId,
-          name: 'Administrador',
+          name: 'Administrador del sistema',
           roleId: m.a.roles.admin,
           active: false,
         },
@@ -530,7 +540,7 @@ describe("one restaurant's staff API does not touch the other", () => {
     expect(
       m.accessA.signIn(
         {
-          user: m.a.people.admin.user as string,
+          email: m.a.people.admin.email as string,
           password: m.a.people.admin.password as string,
         },
         null,
@@ -546,7 +556,7 @@ describe("one restaurant's staff API does not touch the other", () => {
         m.db,
         m.idB,
         m.accessB,
-        { id: m.rolesB.admin, name: 'Administrador', permissions: ['take_order'] },
+        { id: m.rolesB.admin, name: 'Administrador del sistema', permissions: ['take_order'] },
         SYSTEM,
         m.a.clock(),
       ),
@@ -566,7 +576,7 @@ describe("one restaurant's staff API does not touch the other", () => {
         m.accessA,
         {
           id: m.a.people.admin.userId,
-          name: 'Administrador',
+          name: 'Administrador del sistema',
           roleId: m.a.roles.admin,
           active: false,
         },

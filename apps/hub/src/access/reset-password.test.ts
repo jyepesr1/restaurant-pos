@@ -26,9 +26,10 @@ describe('passwords after restarting the hub or losing the PIN key', () => {
     const cashier = h.access.createUser({
       name: 'Carlos',
       roleId: h.roles.cashier,
-      user: 'carlos',
+      email: 'carlos@spritz.test',
       password: 'clave-de-carlos',
     })
+    // Rita still has her username from before ADR-019.
     const reports = h.access.createUser({
       name: 'Rita',
       roleId: h.roles.reports,
@@ -36,11 +37,17 @@ describe('passwords after restarting the hub or losing the PIN key', () => {
       password: 'clave-de-rita-1',
     })
     const ana = h.access.createUser({ name: 'Ana', roleId: h.roles.waiter })
-    return { h, cashier, reports, ana }
+    const supervisor = h.access.createUser({ name: 'Sofía', roleId: h.roles.supervisor })
+    return { h, cashier, reports, ana, supervisor }
   }
 
+  /** With an email, or with a username from before. */
   const signInMethod = (h: ReturnType<typeof hubs.spinUp>, user: string, password: string, n = 1) =>
-    h.access.signIn({ user, password }, null, `10.0.0.${n}`)
+    h.access.signIn(
+      user.includes('@') ? { email: user, password } : { user, password },
+      null,
+      `10.0.0.${n}`,
+    )
 
   it('with the key lost, everyone who signs in with a password still signs in (admin, cashier and reports)', () => {
     const { h } = withPeople()
@@ -51,7 +58,7 @@ describe('passwords after restarting the hub or losing the PIN key', () => {
     const d = hubs.spinUp()
     expect(d.newKey).toBe(true)
     expect(signInMethod(d, admin.user, admin.password, 1)).toMatchObject({ ok: true })
-    expect(signInMethod(d, 'carlos', 'clave-de-carlos', 2)).toMatchObject({
+    expect(signInMethod(d, 'carlos@spritz.test', 'clave-de-carlos', 2)).toMatchObject({
       ok: true,
       user: { name: 'Carlos' },
     })
@@ -65,24 +72,24 @@ describe('passwords after restarting the hub or losing the PIN key', () => {
     expect(d.admin.alerts).toEqual([])
   })
 
-  it('with the key lost, the waiter PIN and the cashier authorize PIN still work (task 1.12)', () => {
-    const { cashier, ana } = withPeople()
+  it("with the key lost, the waiter PIN and the supervisor's authorize PIN still work (task 1.12)", () => {
+    const { supervisor, ana } = withPeople()
     hubs.shutDown()
     rmSync(join(folder, 'data', KEY_FILE))
     const d = hubs.spinUp()
-    const anaSession = d.access.signIn({ pin: ana.pin }, null, '10.0.1.1')
+    const anaSession = d.access.signIn({ pin: ana.pin as string }, null, '10.0.1.1')
     if (!anaSession.ok || !anaSession.device) throw new Error('Ana did not sign in')
     const connection = d.access.authenticate(anaSession.device.token) as never
     const authorized = d.access.authorize(connection, {
       sessionId: anaSession.sessionId,
       secret: anaSession.secret,
-      pin: cashier.pin,
+      pin: supervisor.pin as string,
       action: 'void_sent_item',
       aggregateId: '0'.repeat(26),
       eventId: '1'.repeat(26),
       fingerprint: 'a'.repeat(64),
     })
-    expect(authorized).toMatchObject({ ok: true, supervisor: { name: 'Carlos' } })
+    expect(authorized).toMatchObject({ ok: true, supervisor: { name: 'Sofía' } })
   })
 
   it('the lost key changes nothing in the stored passwords: the fingerprints stay identical', () => {
@@ -113,11 +120,17 @@ describe('passwords after restarting the hub or losing the PIN key', () => {
       const d = hubs.spinUp()
       expect(d.newKey).toBe(false)
       expect(d.admin).toEqual({ pin: null, user: null, password: null, alerts: [] })
-      expect(signInMethod(d, 'carlos', 'clave-de-carlos', i + 1)).toMatchObject({ ok: true })
+      expect(signInMethod(d, 'carlos@spritz.test', 'clave-de-carlos', i + 1)).toMatchObject({
+        ok: true,
+      })
     }
     const d = hubs.spinUp()
     expect(
-      Number(d.db.prepare("SELECT count(*) AS n FROM users WHERE name = 'Administrador'").get()?.n),
+      Number(
+        d.db
+          .prepare("SELECT count(*) AS n FROM users WHERE name = 'Administrador del sistema'")
+          .get()?.n,
+      ),
     ).toBe(1)
   })
 
@@ -131,7 +144,11 @@ describe('passwords after restarting the hub or losing the PIN key', () => {
       passwordCost: 6,
     })
     expect(
-      more_expensive.signIn({ user: 'carlos', password: 'clave-de-carlos' }, null, '10.0.2.1'),
+      more_expensive.signIn(
+        { email: 'carlos@spritz.test', password: 'clave-de-carlos' },
+        null,
+        '10.0.2.1',
+      ),
     ).toMatchObject({ ok: true })
     // New ones are stored with the new cost, and coexist with the old ones.
     const newUser = more_expensive.createUser({
@@ -155,13 +172,13 @@ describe('passwords after restarting the hub or losing the PIN key', () => {
 
   it('password failures are forgotten on restart (the wait lives in memory): the alert to the admin is not', () => {
     const { h } = withPeople()
-    for (let i = 0; i < 4; i++) signInMethod(h, 'carlos', `mala-clave-${i}`, i + 1)
-    expect(signInMethod(h, 'carlos', 'clave-de-carlos', 9)).toMatchObject({
+    for (let i = 0; i < 4; i++) signInMethod(h, 'carlos@spritz.test', `mala-clave-${i}`, i + 1)
+    expect(signInMethod(h, 'carlos@spritz.test', 'clave-de-carlos', 9)).toMatchObject({
       ok: false,
       code: 'wait',
     })
     hubs.shutDown()
     const d = hubs.spinUp()
-    expect(signInMethod(d, 'carlos', 'clave-de-carlos', 9)).toMatchObject({ ok: true })
+    expect(signInMethod(d, 'carlos@spritz.test', 'clave-de-carlos', 9)).toMatchObject({ ok: true })
   })
 })

@@ -114,18 +114,18 @@ describe('seed as a real process, with other cases', { timeout: 90_000 }, () => 
 
     const r = seed()
     expect(r.code).toBe(0)
-    expect(r.output).toMatch(/users\s+5 new/)
+    expect(r.output).toMatch(/users\s+6 new/)
     expect(r.output).toMatch(/products\s+98 new, 0 changed, 0 unchanged/)
     expect(check(folder, 'products')).toBe(98)
-    expect(check(folder, 'users')).toBe(6)
-    // All 5 reached the staff file: nobody is left without a known PIN or password.
+    expect(check(folder, 'users')).toBe(7)
+    // All 6 reached the staff file: nobody is left without a known PIN or password.
     const staff = readdirSync(folder).filter((f) => /^pins-.*-staff\.txt$/.test(f))
     expect(staff).toHaveLength(1)
     const pins = readFileSync(join(folder, staff[0] as string), 'utf8')
-    for (const name of ['Mesero 1', 'Mesero 2', 'Mesero 3'])
+    for (const name of ['Supervisor', 'Mesero 1', 'Mesero 2', 'Mesero 3'])
       expect(pins).toMatch(new RegExp(`${name}\\s+PIN \\d{4}`))
     for (const name of ['Caja', 'Reportes'])
-      expect(pins).toMatch(new RegExp(`${name}\\s+username \\S+\\s+password \\S+`))
+      expect(pins).toMatch(new RegExp(`${name}\\s+email \\S+@\\S+\\s+temporary password \\S+`))
   })
 
   it('with --no-staff it loads the menu without creating sample accounts; they can be added later', () => {
@@ -137,8 +137,8 @@ describe('seed as a real process, with other cases', { timeout: 90_000 }, () => 
 
     const second = seed()
     expect(second.code).toBe(0)
-    expect(second.output).toMatch(/users\s+5 new/)
-    expect(check(folder, 'users')).toBe(6)
+    expect(second.output).toMatch(/users\s+6 new/)
+    expect(check(folder, 'users')).toBe(7)
   })
 
   it('if the menu no longer has a dish with a rule (Té Hatsu, Tagliata) it warns but does not fail', () => {
@@ -221,7 +221,7 @@ describe('seed as a real process, with other cases', { timeout: 90_000 }, () => 
     expect(files).toHaveLength(2)
     expect(
       readFileSync(join(folder, files.find((f) => f.endsWith('-admin.txt')) as string), 'utf8'),
-    ).toMatch(/Password:\s+\S+[\s\S]*PIN to authorize:\s+\d{4}/)
+    ).toMatch(/Username:\s+admin\s+Password:\s+\S+/)
     for (const f of files) {
       // On Windows the mode does not apply; on macOS and Linux it does.
       if (process.platform !== 'win32') expect(statSync(join(folder, f)).mode & 0o777).toBe(0o600)
