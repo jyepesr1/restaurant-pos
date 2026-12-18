@@ -1,4 +1,4 @@
-import type { AuthorizationRequest, CommandResult } from '@pos/core'
+import { AuthorizationRequest, CommandResult } from '@pos/core'
 
 // What this register PC tells the cloud about the panel's actions (task 1.11d, ADR-020): how each
 // command ended and the waiters' remote authorization requests, each time they change. Over HTTP
@@ -7,6 +7,8 @@ import type { AuthorizationRequest, CommandResult } from '@pos/core'
 export const REPORT_RETRY_DELAYS_MS = [2000, 5000, 15_000, 30_000, 60_000]
 export const REPORT_TIMEOUT_MS = 15_000
 const CHUNK = 100
+/** Rounds of one upload at most: a backlog larger than one read goes in several. */
+const MAX_ROUNDS = 50
 
 /** Where the reporter reads what is pending and marks what the cloud took. */
 export interface RemoteSource {
@@ -89,23 +91,32 @@ export class RemoteReporter {
     const credential = this.o.credential()
     if (!credential) return
     try {
-      const results = this.o.source.unreportedResults()
-      for (let i = 0; i < results.length; i += CHUNK) {
-        const chunk = results.slice(i, i + CHUNK)
-        if (await this.post(credential, '/v1/hubs/commands/results', { results: chunk }))
-          this.o.source.markResultsReported(chunk.map((r) => r.id))
-      }
-      const requests = this.o.source.unreportedRequests()
-      for (let i = 0; i < requests.length; i += CHUNK) {
-        const chunk = requests.slice(i, i + CHUNK)
-        if (
-          await this.post(credential, '/v1/hubs/authorization-requests', {
-            requests: chunk.map((r) => r.request),
-          })
-        )
-          this.o.source.markRequestsReported(
-            chunk.map((r) => ({ id: r.request.id, updatedAt: r.updatedAt })),
-          )
+      // Until nothing is left (each read brings at most a few hundred), or nothing moves.
+      for (let round = 0; round < MAX_ROUNDS; round++) {
+        const results = this.o.source.unreportedResults()
+        const requests = this.o.source.unreportedRequests()
+        if (results.length === 0 && requests.length === 0) break
+        const moved =
+          (await this.send(
+            credential,
+            '/v1/hubs/commands/results',
+            results,
+            (r) => CommandResult.safeParse(r).success,
+            (chunk) => ({ results: chunk }),
+            (chunk) => this.o.source.markResultsReported(chunk.map((r) => r.id)),
+          )) +
+          (await this.send(
+            credential,
+            '/v1/hubs/authorization-requests',
+            requests,
+            (r) => AuthorizationRequest.safeParse(r.request).success,
+            (chunk) => ({ requests: chunk.map((r) => r.request) }),
+            (chunk) =>
+              this.o.source.markRequestsReported(
+                chunk.map((r) => ({ id: r.request.id, updatedAt: r.updatedAt })),
+              ),
+          ))
+        if (moved === 0) break
       }
       this.failures = 0
     } catch (error) {
@@ -121,8 +132,50 @@ export class RemoteReporter {
   }
 
   /**
-   * True when the cloud took it; false when it refused it for good (400: a version the cloud does
-   * not understand; it is marked so it does not block what comes after). Throws `Retry` without
+   * Sends in chunks and marks what the cloud took. What does not pass the shared schema is never
+   * sent (it is marked and logged: it would be refused forever). A chunk the cloud refuses is
+   * split in halves, so one bad record does not take the good ones with it. Returns how many
+   * were marked.
+   */
+  private async send<T>(
+    credential: string,
+    route: string,
+    items: readonly T[],
+    valid: (item: T) => boolean,
+    body: (chunk: readonly T[]) => unknown,
+    mark: (chunk: readonly T[]) => void,
+  ): Promise<number> {
+    const bad = items.filter((i) => !valid(i))
+    if (bad.length > 0) {
+      this.o.onFailure?.(new Error(`${bad.length} records for ${route} do not pass the schema`))
+      mark(bad)
+    }
+    let moved = bad.length
+    const good = items.filter(valid)
+    const deliver = async (chunk: readonly T[]): Promise<void> => {
+      if (await this.post(credential, route, body(chunk))) {
+        mark(chunk)
+        moved += chunk.length
+        return
+      }
+      if (chunk.length === 1) {
+        // Refused for good: marked so it does not block what comes after.
+        this.o.onFailure?.(new Error(`The cloud refused one record for ${route}`))
+        mark(chunk)
+        moved += 1
+        return
+      }
+      const half = Math.ceil(chunk.length / 2)
+      await deliver(chunk.slice(0, half))
+      await deliver(chunk.slice(half))
+    }
+    for (let i = 0; i < good.length; i += CHUNK) await deliver(good.slice(i, i + CHUNK))
+    return moved
+  }
+
+  /**
+   * True when the cloud took it; false when it refused it (400 or 413: `send` splits it until the
+   * bad record is alone). Throws `Retry` without
    * an answer, with a server error or 429, and when the credential no longer works (401: the
    * uploader says the PC was revoked; a new registration wakes it).
    */
@@ -139,10 +192,7 @@ export class RemoteReporter {
       throw new Retry()
     }
     if (r.status === 204 || r.ok) return true
-    if (r.status === 400 || r.status === 413) {
-      this.o.onFailure?.(new Error(`The cloud refused ${route}: ${r.status}`))
-      return true
-    }
+    if (r.status === 400 || r.status === 413) return false
     throw new Retry()
   }
 }

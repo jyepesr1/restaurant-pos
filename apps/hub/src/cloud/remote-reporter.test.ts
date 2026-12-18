@@ -53,26 +53,40 @@ const request = (): AuthorizationRequest => ({
   reason: null,
 })
 
-function reporter(answer: () => Response | Promise<Response>) {
+function reporter(first: () => Response | Promise<Response>) {
   const t = manualTimers()
   const src = source()
   const calls: { route: string; body: unknown; auth: string | null }[] = []
+  const failures: unknown[] = []
+  let answer: (body: unknown) => Response | Promise<Response> = () => first()
   const r = new RemoteReporter({
     url: 'https://cloud.faro.test',
     credential: () => 'credencial',
     source: src.s,
     timers: t.timers,
+    onFailure: (e) => failures.push(e),
     fetch: async (input, init) => {
+      const body = JSON.parse(String(init?.body))
       calls.push({
         route: String(input).replace('https://cloud.faro.test', ''),
-        body: JSON.parse(String(init?.body)),
+        body,
         auth: new Headers(init?.headers).get('authorization'),
       })
-      return answer()
+      return answer(body)
     },
   })
-  return { t, r, calls, ...src }
+  const setAnswer = (a: typeof answer) => {
+    answer = a
+  }
+  return { t, r, calls, failures, setAnswer, ...src }
 }
+
+const result = (): CommandResult => ({
+  id: newId(),
+  status: 'applied',
+  reason: null,
+  message: 'Agotado',
+})
 
 describe('RemoteReporter', () => {
   it('uploads results and requests, and marks them once the cloud took them', async () => {
@@ -146,6 +160,47 @@ describe('RemoteReporter', () => {
     }
     w.r.wake()
     await w.r.idle()
-    expect(w.s.unreportedRequests().map((r) => r.request.status)).toEqual(['canceled'])
+    // The same upload goes on until nothing is left: the canceled one went right after.
+    const sent = w.calls
+      .filter((c) => c.route === '/v1/hubs/authorization-requests')
+      .map((c) => (c.body as { requests: AuthorizationRequest[] }).requests[0]?.status)
+    expect(sent).toEqual(['pending', 'canceled'])
+    expect(w.s.unreportedRequests()).toEqual([])
+  })
+
+  it('a backlog larger than one read goes in several reads, in the same upload', async () => {
+    const w = reporter(() => new Response(null, { status: 204 }))
+    for (let i = 0; i < 250; i++) w.results.push({ ...result(), reported: false })
+    // The source gives at most 100 at a time, as the hub gives 500.
+    const all = w.s.unreportedResults
+    w.s.unreportedResults = () => all().slice(0, 100)
+    w.r.wake()
+    await w.r.idle()
+    expect(w.s.unreportedResults()).toEqual([])
+    expect(w.calls.filter((c) => c.route === '/v1/hubs/commands/results')).toHaveLength(3)
+  })
+
+  it('one record the cloud refuses does not take the good ones with it', async () => {
+    let bad = ''
+    const w = reporter(() => new Response(null, { status: 204 }))
+    w.setAnswer((body) => {
+      const ids = ((body as { results: CommandResult[] }).results ?? []).map((r) => r.id)
+      return new Response(null, { status: ids.includes(bad) ? 400 : 204 })
+    })
+    for (let i = 0; i < 4; i++) w.results.push({ ...result(), reported: false })
+    bad = (w.results[2] as CommandResult).id
+    w.r.wake()
+    await w.r.idle()
+    expect(w.s.unreportedResults()).toEqual([])
+    expect(w.failures.length).toBeGreaterThan(0)
+  })
+
+  it('what does not pass the shared schema is never sent', async () => {
+    const w = reporter(() => new Response(null, { status: 204 }))
+    w.results.push({ ...result(), id: 'no', reported: false })
+    w.r.wake()
+    await w.r.idle()
+    expect(w.calls).toHaveLength(0)
+    expect(w.s.unreportedResults()).toEqual([])
   })
 })

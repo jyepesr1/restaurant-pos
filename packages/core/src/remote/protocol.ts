@@ -122,6 +122,8 @@ export const AuthorizationSummary = z.strictObject({
   /** In pesos: what is voided, discounted or the order's total. */
   amount: z.int().min(0).max(1_000_000_000).nullable(),
   reason: z.string().max(200).nullable(),
+  /** Anything else worth reading before deciding («Pasa a Luis» when passing a table). */
+  detail: z.string().max(160).nullable().optional(),
 })
 export type AuthorizationSummary = z.infer<typeof AuthorizationSummary>
 

@@ -1,5 +1,4 @@
 import {
-  authorizableFingerprint,
   COMMAND_TTL_MS,
   type CommandKind,
   type NewEvent,
@@ -9,7 +8,7 @@ import {
 } from '@pos/core'
 import { FloorSync, type HubMessage } from '@pos/sync'
 import { describe, expect, it } from 'vitest'
-import { orderWithSentItem, setupHub, voidData } from '../access/hub-setup'
+import { item, orderWithSentItem, setupHub, voidData } from '../access/hub-setup'
 import { insertVersioned, SYSTEM } from '../access/records'
 import { BLOCKED } from '../access/service'
 import { blockStaffMember, readStaff, StaffError, unblockStaffMember } from '../access/staff'
@@ -433,6 +432,72 @@ describe('commands from the panel', () => {
     expect(w.outcome(ghost.id)).toMatchObject({ status: 'rejected', reason: 'no_user' })
   })
 
+  it('a command left halfway is finished when resent, or ends as interrupted once its time is over', () => {
+    const w = world()
+    const { m } = w
+    const halfway = (c: RemoteCommand) =>
+      m.db
+        .prepare(
+          `INSERT INTO remote_commands (id, restaurant_id, kind, data, requested_by,
+             requested_by_name, issued_at, expires_at, received_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          c.id,
+          m.restaurantId,
+          c.kind,
+          JSON.stringify(c.data),
+          c.by.user_id,
+          c.by.name,
+          c.issued_at,
+          c.expires_at,
+          m.clock(),
+        )
+    const resent = w.command(
+      'unblock_user',
+      { user_id: m.people.waiter.userId },
+      { userId: m.people.admin.userId },
+    )
+    halfway(resent)
+    expect(w.remote.receive(resent)).toBe(true)
+    expect(w.outcome(resent.id)).toMatchObject({ status: 'applied' })
+    const lost = w.command(
+      'unblock_user',
+      { user_id: m.people.waiter.userId },
+      { userId: m.people.admin.userId },
+    )
+    halfway(lost)
+    w.remote.recover()
+    expect(w.outcome(lost.id)).toMatchObject({ status: 'received' })
+    m.advance(COMMAND_TTL_MS + 1)
+    w.remote.recover()
+    expect(w.outcome(lost.id)).toMatchObject({ status: 'rejected', reason: 'interrupted' })
+    expect(w.remote.unreportedResults().map((r) => r.id)).toContain(lost.id)
+  })
+
+  it('a command without the panel’s access is refused even with the action’s permission', () => {
+    const w = world()
+    const { m } = w
+    const supervisorRole = m.db
+      .prepare('SELECT role_id FROM users WHERE id = ?')
+      .get(m.people.supervisor.userId)?.role_id
+    insertVersioned(
+      m.db,
+      'role_permissions',
+      m.restaurantId,
+      { role_id: String(supervisorRole), permission: 'manage_users' },
+      SYSTEM,
+      m.clock(),
+    )
+    const c = w.command(
+      'close_sessions',
+      { user_id: m.people.waiter.userId },
+      { userId: m.people.supervisor.userId },
+    )
+    w.remote.receive(c)
+    expect(w.outcome(c.id)).toMatchObject({ status: 'rejected', reason: 'no_permission' })
+  })
+
   it('results are reported once: marked when the cloud has them', () => {
     const w = world()
     const c = w.command(
@@ -451,9 +516,9 @@ describe('commands from the panel', () => {
 })
 
 describe('remote authorization', () => {
+  // What the hub takes from its own order (the device does not describe it).
   const SUMMARY = {
-    table: 'Mesa 4',
-    order_number: 7,
+    table: null,
     product: 'Aperol Spritz',
     quantity: 1,
     amount: 32_000,
@@ -474,11 +539,7 @@ describe('remote authorization', () => {
     const input = {
       sessionId: p.session.sessionId,
       secret: p.session.secret,
-      action: 'void_sent_item',
-      aggregateId: p.order,
-      eventId: event.id,
-      fingerprint: authorizableFingerprint(unsigned as NewEvent),
-      summary: SUMMARY,
+      event: unsigned as NewEvent,
     }
     const decide = (by: string, approve = true, reason: string | null = null) => {
       const c = w.command(
@@ -574,6 +635,19 @@ describe('remote authorization', () => {
       SYSTEM,
       a.m.clock(),
     )
+    // Without the panel's access the hub still says no (the cloud's copy may be late).
+    expect(a.decide(a.m.people.waiter2.userId)).toMatchObject({
+      status: 'rejected',
+      reason: 'no_permission',
+    })
+    insertVersioned(
+      a.m.db,
+      'role_permissions',
+      a.m.restaurantId,
+      { role_id: a.m.roles.waiter, permission: 'remote_access' },
+      SYSTEM,
+      a.m.clock(),
+    )
     expect(a.decide(a.m.people.waiter.userId)).toMatchObject({ status: 'rejected', reason: 'self' })
     expect(a.decide(a.m.people.waiter2.userId)).toMatchObject({ status: 'applied' })
   })
@@ -598,6 +672,54 @@ describe('remote authorization', () => {
     ).toMatchObject({
       status: 'rejected',
       reason: 'invalid_authorization',
+    })
+  })
+
+  it('the approval is for the order as it was when asked: a change in between voids it', () => {
+    const a = asked()
+    a.ask()
+    expect(a.decide(a.m.people.admin.userId)).toMatchObject({ status: 'applied' })
+    const state = a.remote.state(a.p.connection, { ...a.input, id: a.requestId() })
+    const authorizationId = (state as { state: { authorization_id: string } }).state
+      .authorization_id
+    // Someone adds to the order meanwhile: what the panel approved is not what would apply.
+    const base = Number(a.m.db.prepare('SELECT max(sequence) AS s FROM events').get()?.s)
+    const added = a.m.hub.receiveBatch(a.p.connection, [
+      a.m.event(a.p.connection, a.p.session, 'ItemAdded', item(), {
+        aggregate_id: a.p.order,
+        base_sequence: base,
+      }),
+    ]).results[0]
+    expect(added?.status).toBe('confirmed')
+    expect(
+      a.m.hub.receiveBatch(a.p.connection, [a.withApproval(authorizationId)]).results[0],
+    ).toMatchObject({ status: 'rejected', reason: 'invalid_authorization' })
+  })
+
+  it('the panel sees what the hub has: canceling shows the order’s net', () => {
+    const w = world()
+    const p = orderWithSentItem(w.m)
+    const base = Number(w.m.db.prepare('SELECT max(sequence) AS s FROM events').get()?.s)
+    const { signature: _s, ...event } = w.m.event(
+      p.connection,
+      p.session,
+      'OrderCanceled',
+      {},
+      {
+        aggregate_id: p.order,
+        base_sequence: base,
+        reason: 'Se fueron',
+      },
+    )
+    const r = w.remote.request(p.connection, {
+      sessionId: p.session.sessionId,
+      secret: p.session.secret,
+      event,
+    })
+    expect(r.ok).toBe(true)
+    expect(w.remote.unreportedRequests()[0]?.request).toMatchObject({
+      action: 'cancel_order',
+      summary: { product: null, quantity: null, amount: 32_000, reason: 'Se fueron' },
     })
   })
 
@@ -649,16 +771,36 @@ describe('remote authorization', () => {
     expect(a.m.db.prepare('SELECT count(*) AS n FROM remote_authorizations').get()?.n).toBe(0)
   })
 
-  it('only the 5 authorizable actions, with a valid summary, from an open session', () => {
+  it('only the 5 authorizable actions, of an event of this session, from an open session', () => {
     const a = asked()
-    expect(a.remote.request(a.p.connection, { ...a.input, action: 'void_payment' })).toMatchObject({
+    const note = { ...a.input.event, type: 'OrderNoteChanged', data: { notes: 'x' } }
+    expect(a.remote.request(a.p.connection, { ...a.input, event: note })).toMatchObject({
       ok: false,
       code: 'invalid_data',
     })
-    expect(a.remote.request(a.p.connection, { ...a.input, summary: { table: 5 } })).toMatchObject({
-      ok: false,
-      code: 'invalid_data',
-    })
+    expect(
+      a.remote.request(a.p.connection, { ...a.input, event: { ...a.input.event, data: {} } }),
+    ).toMatchObject({ ok: false, code: 'invalid_data' })
+    // Signed already, or someone else's.
+    expect(
+      a.remote.request(a.p.connection, {
+        ...a.input,
+        event: { ...a.input.event, signature: 'x'.repeat(64) },
+      }),
+    ).toMatchObject({ ok: false, code: 'invalid_data' })
+    expect(
+      a.remote.request(a.p.connection, {
+        ...a.input,
+        event: { ...a.input.event, user_id: a.m.people.admin.userId },
+      }),
+    ).toMatchObject({ ok: false, code: 'invalid_data' })
+    // An order the hub does not have.
+    expect(
+      a.remote.request(a.p.connection, {
+        ...a.input,
+        event: { ...a.input.event, aggregate_id: newId() },
+      }),
+    ).toMatchObject({ ok: false, code: 'invalid_data' })
     expect(a.remote.request(a.p.connection, { ...a.input, secret: 'otro' })).toMatchObject({
       ok: false,
       code: 'invalid_session',

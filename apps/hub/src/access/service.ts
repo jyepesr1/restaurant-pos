@@ -916,7 +916,7 @@ export class AccessService implements AccessControl {
       !a ||
       !(a.remote_request_id === null
         ? this.approvalIsValid(a, event, permission, time)
-        : this.remoteApprovalIsValid(a, event, permission, time))
+        : this.remoteApprovalIsValid(a, event, permission, time, order))
     )
       return deny('invalid_authorization')
     return { ok: true, authorizedById: String(a.supervisor_id), authorizationId: String(a.id) }
@@ -1601,10 +1601,12 @@ export class AccessService implements AccessControl {
     event: NewEvent,
     permission: Permission,
     time: number,
+    order: OrderState | null,
   ): boolean {
     const r = this.db
       .prepare(
-        'SELECT created_at, expires_at, status FROM remote_authorizations WHERE restaurant_id = ? AND id = ?',
+        `SELECT created_at, expires_at, status, order_sequence FROM remote_authorizations
+         WHERE restaurant_id = ? AND id = ?`,
       )
       .get(this.restaurantId, String(a.remote_request_id))
     if (r?.status !== 'approved') return false
@@ -1619,6 +1621,8 @@ export class AccessService implements AccessControl {
       a.content_hash === authorizableFingerprint(event) &&
       a.used_at === null &&
       a.supervisor_id !== event.user_id &&
+      // The order as it was when asked: what the panel showed is what is applied.
+      (order?.lastSequence ?? 0) === Number(r.order_sequence) &&
       time >= created - CLOCK_TOLERANCE_MS &&
       time <= expires &&
       issued <= expires &&
@@ -1638,6 +1642,17 @@ export class AccessService implements AccessControl {
       .prepare('SELECT blocked_at FROM users WHERE restaurant_id = ? AND id = ?')
       .get(this.restaurantId, userId)
     return f?.blocked_at == null ? null : Date.parse(String(f.blocked_at))
+  }
+
+  /**
+   * Whether the session the device keeps is still open (task 1.11d): a device that was offline
+   * when it was closed from the panel, or its person blocked, learns it on reconnecting.
+   */
+  checkSession(
+    connection: Connection,
+    data: { sessionId: string; secret: string },
+  ): { ok: true; userId: string } | AccessError {
+    return this.activeSession(connection, data.sessionId, data.secret, { allowMustChange: true })
   }
 
   /** The open session of that device and its person, or why not (for routes that are not events). */

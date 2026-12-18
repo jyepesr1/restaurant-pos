@@ -43,6 +43,9 @@ CREATE TABLE remote_authorizations (
   aggregate_id TEXT NOT NULL,
   event_id TEXT NOT NULL,
   content_hash TEXT NOT NULL,
+  -- The order's last sequence when asked: if it changes before the event arrives, the approval
+  -- no longer counts (what the panel showed is not what would be applied).
+  order_sequence INTEGER NOT NULL DEFAULT 0 CHECK (order_sequence >= 0),
   summary TEXT NOT NULL,
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL,

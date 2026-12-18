@@ -1,4 +1,4 @@
-import type { OrderEvent } from '@pos/core'
+import type { OrderEvent, OrderState } from '@pos/core'
 import {
   type CloudStatus,
   DeviceMessage,
@@ -110,6 +110,11 @@ export class FloorSync {
     const { results, acceptedEvents } = this.hub.receiveBatch(connection, events)
     this.broadcast(acceptedEvents)
     return results
+  }
+
+  /** The order as the hub has it now (task 1.11d: a remote request is described from it). */
+  order(id: string): OrderState | null {
+    return this.hub.order(id)
   }
 
   /** Sessions were closed: the devices that have one of them leave it now (task 1.11d). */

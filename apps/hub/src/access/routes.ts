@@ -194,6 +194,17 @@ export async function accessRoutes(app: FastifyInstance, { access, members }: Ac
     return reply.code(204).send()
   })
 
+  // The device asks, on reconnecting, whether its session is still open (task 1.11d).
+  app.post('/api/sessions/check', async (req, reply) => {
+    const connection = device(req, reply)
+    if (!connection) return reply
+    const body = read(Bodies.close, req, reply)
+    if (!body) return reply
+    const r = access.checkSession(connection, { sessionId: body.session_id, secret: body.secret })
+    if (!r.ok) return sendError(reply, r)
+    return reply.code(204).send()
+  })
+
   app.post('/api/authorizations', async (req, reply) => {
     const connection = device(req, reply)
     if (!connection) return reply

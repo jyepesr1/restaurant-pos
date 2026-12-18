@@ -109,6 +109,8 @@ function prepareAll(db: SqliteDatabase) {
       },
       onFailure: (error) => console.error('A remote action failed:', error),
     })
+    // A command left halfway by a stop whose time is over: it ends as interrupted.
+    remote.recover()
     // Each event the hub saves goes up to the cloud right away; without internet it waits in the
     // hub and goes up when it comes back (ADR-016).
     cloud = new CloudConnection({

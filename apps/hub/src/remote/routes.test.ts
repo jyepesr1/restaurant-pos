@@ -1,4 +1,4 @@
-import { authorizableFingerprint, type NewEvent, newId } from '@pos/core'
+import { newId } from '@pos/core'
 import { describe, expect, it } from 'vitest'
 import { orderWithSentItem, setupHub, voidData } from '../access/hub-setup'
 import { createAppServer } from '../server'
@@ -16,6 +16,7 @@ function server(options: { connected?: boolean } = {}) {
     restaurantId: m.restaurantId,
     access: m.access,
     floor: () => null,
+    order: (id) => m.hub.order(id),
     connected: () => options.connected ?? true,
     clock: m.clock,
     timers: { set: () => 0, clear: () => {} },
@@ -120,21 +121,8 @@ describe('asking for a remote authorization from the device', () => {
     })
     const { signature: _s, ...unsigned } = event
     const session = { session_id: p.session.sessionId, secret: p.session.secret }
-    const body = {
-      ...session,
-      action: 'void_sent_item',
-      aggregate_id: p.order,
-      event_id: event.id,
-      fingerprint: authorizableFingerprint(unsigned as NewEvent),
-      summary: {
-        table: 'Mesa 1',
-        order_number: 3,
-        product: 'Aperol',
-        quantity: 1,
-        amount: 32000,
-        reason: 'Error',
-      },
-    }
+    // The event to authorize, unsigned: the hub describes it from its own order.
+    const body = { ...session, event: unsigned }
     return { p, session, body }
   }
 
@@ -178,5 +166,28 @@ describe('asking for a remote authorization from the device', () => {
     expect(
       (await s.post('/api/authorizations/remote/state', { id: newId() }, p.token)).statusCode,
     ).toBe(400)
+  })
+})
+
+describe('the device checks its session on reconnecting', () => {
+  it('open: 204; closed from the panel or blocked: 401 invalid_session', async () => {
+    const s = server()
+    const phone = s.m.pair('waiter')
+    const session = s.m.signIn(phone.connection, 'waiter')
+    const body = { session_id: session.sessionId, secret: session.secret }
+    expect((await s.post('/api/sessions/check', body, phone.token)).statusCode).toBe(204)
+    expect((await s.post('/api/sessions/check', body)).statusCode).toBe(401)
+    expect(
+      (await s.post('/api/sessions/check', { ...body, secret: 'otro' }, phone.token)).json(),
+    ).toMatchObject({ error: 'invalid_session' })
+    const a = await s.admin()
+    await s.post(
+      '/api/staff/people/block',
+      { ...a.session, person_id: s.m.people.waiter.userId, reason: 'Se fue' },
+      a.token,
+    )
+    const r = await s.post('/api/sessions/check', body, phone.token)
+    expect(r.statusCode).toBe(401)
+    expect(r.json()).toMatchObject({ error: 'invalid_session' })
   })
 })

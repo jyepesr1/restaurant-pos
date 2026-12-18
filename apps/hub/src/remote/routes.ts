@@ -21,11 +21,8 @@ const Bodies = {
   request: z.strictObject({
     session_id: Id,
     secret: Secret,
-    action: z.string().max(50),
-    aggregate_id: Id,
-    event_id: Id,
-    fingerprint: z.string().max(64),
-    summary: z.unknown(),
+    /** The event to authorize, not signed yet: the hub describes it from its own order. */
+    event: z.unknown(),
   }),
   one: z.strictObject({ session_id: Id, secret: Secret, id: Id }),
 }
@@ -56,11 +53,7 @@ export async function remoteRoutes(app: FastifyInstance, { access, remote }: Rem
     const r = remote.request(connection, {
       sessionId: body.session_id,
       secret: body.secret,
-      action: body.action,
-      aggregateId: body.aggregate_id,
-      eventId: body.event_id,
-      fingerprint: body.fingerprint,
-      summary: body.summary,
+      event: body.event,
     })
     if (!r.ok) return sendError(reply, r)
     return reply.code(201).send(r.state)

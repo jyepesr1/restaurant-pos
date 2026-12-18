@@ -3,16 +3,21 @@ import {
   type AuthorizationRequest,
   type AuthorizationStatus,
   AuthorizationSummary,
+  authorizableFingerprint,
   COMMAND_DATA,
   COMMAND_PERMISSION,
   type CommandData,
   type CommandResult,
-  isPermission,
   type NewEvent,
   newId,
+  type OrderState,
+  orderTotals,
+  permissionFor,
+  pricePerUnit,
   REMOTE_AUTHORIZATION_TTL_MS,
   RemoteCommand,
   signEvent,
+  validateNewEvent,
 } from '@pos/core'
 import { inTransaction, type SqliteDatabase } from '@pos/db'
 import type { Connection, FloorSync } from '@pos/sync'
@@ -47,6 +52,7 @@ const REASONS: Record<string, string> = {
   already_authorized: 'Esa acción ya tiene una autorización',
   event_rejected: 'El local no aceptó el cambio',
   internal_error: 'Algo falló en la caja del local',
+  interrupted: 'La caja se apagó mientras lo aplicaba: revisa en el local si quedó hecho',
 }
 
 export interface RemoteActionsOptions {
@@ -55,6 +61,8 @@ export interface RemoteActionsOptions {
   access: AccessService
   /** The floor, to submit the panel's events and tell the devices (null while starting). */
   floor: () => FloorSync | null
+  /** The order as the hub has it now; by default the floor's (`FloorSync.order`). */
+  order?: (id: string) => OrderState | null
   /** Whether the cloud's channel is open now: without it a remote authorization is not asked. */
   connected?: () => boolean
   /** Something changed that the cloud must hear (a result, a request): the reporter goes. */
@@ -73,11 +81,11 @@ const rejected = (reason: string, message?: string): Rejection => ({ reason, mes
 export interface RemoteRequestInput {
   sessionId: string
   secret: string
-  action: string
-  aggregateId: string
-  eventId: string
-  fingerprint: string
-  summary: unknown
+  /**
+   * The event to authorize, not signed yet. The hub takes from it the action and the fingerprint,
+   * and describes it for the panel from its own order: the device does not say what it is.
+   */
+  event: unknown
 }
 
 export interface RemoteRequestState {
@@ -127,56 +135,104 @@ export class RemoteActions implements RemoteSource {
 
   /**
    * A command arrived through the channel: it is stored once (a resent one changes nothing) and
-   * applied. Returns true once stored, so the channel acknowledges it.
+   * applied. Returns true once stored and finished, so the channel acknowledges it. If the PC
+   * stopped halfway, the cloud resends it (it was not acknowledged) and it is finished then.
    */
   receive(raw: RemoteCommand): boolean {
     const parsed = RemoteCommand.safeParse(raw)
     if (!parsed.success) return true
     const c = parsed.data as RemoteCommand
-    const inserted = this.db
-      .prepare(
-        `INSERT INTO remote_commands (id, restaurant_id, kind, data, requested_by, requested_by_name,
-           issued_at, expires_at, received_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
-      )
-      .run(
-        c.id,
-        this.restaurantId,
-        c.kind,
-        JSON.stringify(c.data),
-        c.by.user_id,
-        c.by.name,
-        c.issued_at,
-        c.expires_at,
-        this.clock(),
-      )
-    if (Number(inserted.changes) === 0) return true
-    let outcome: Rejection | { message: string } | null
-    try {
-      outcome = this.apply(c)
-    } catch (error) {
-      this.o.onFailure?.(error)
-      outcome = rejected('internal_error')
-    }
-    const now = this.clock()
-    const isRejection = outcome !== null && 'reason' in outcome
-    this.db
-      .prepare(
-        `UPDATE remote_commands SET status = ?, reason = ?, message = ?, finished_at = ?
-         WHERE restaurant_id = ? AND id = ?`,
-      )
-      .run(
-        isRejection ? 'rejected' : 'applied',
-        isRejection ? (outcome as Rejection).reason : null,
-        isRejection
-          ? ((outcome as Rejection).message ?? REASONS[(outcome as Rejection).reason] ?? null)
-          : ((outcome as { message: string } | null)?.message ?? null),
-        now,
-        this.restaurantId,
-        c.id,
-      )
+    const known = this.db
+      .prepare('SELECT status FROM remote_commands WHERE restaurant_id = ? AND id = ?')
+      .get(this.restaurantId, c.id)
+    if (known && known.status !== 'received') return true
+    if (!known)
+      this.db
+        .prepare(
+          `INSERT INTO remote_commands (id, restaurant_id, kind, data, requested_by,
+             requested_by_name, issued_at, expires_at, received_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          c.id,
+          this.restaurantId,
+          c.kind,
+          JSON.stringify(c.data),
+          c.by.user_id,
+          c.by.name,
+          c.issued_at,
+          c.expires_at,
+          this.clock(),
+        )
+    this.finish(c)
     this.o.onReport?.()
     return true
+  }
+
+  /**
+   * Applies a stored command and records how it ended. Everything but sold out is only database
+   * work: it goes in one transaction with its outcome, and a rejection leaves nothing behind (a
+   * savepoint undoes what was done before refusing). Sold out goes through `receiveBatch`, which
+   * has its own transaction and the floor's memory: repeating it after a stop is harmless.
+   */
+  private finish(c: RemoteCommand) {
+    const save = (outcome: Rejection | { message: string } | null) => {
+      const isRejection = outcome !== null && 'reason' in outcome
+      this.db
+        .prepare(
+          `UPDATE remote_commands SET status = ?, reason = ?, message = ?, finished_at = ?
+           WHERE restaurant_id = ? AND id = ?`,
+        )
+        .run(
+          isRejection ? 'rejected' : 'applied',
+          isRejection ? (outcome as Rejection).reason : null,
+          isRejection
+            ? ((outcome as Rejection).message ?? REASONS[(outcome as Rejection).reason] ?? null)
+            : ((outcome as { message: string } | null)?.message ?? null),
+          this.clock(),
+          this.restaurantId,
+          c.id,
+        )
+    }
+    try {
+      if (c.kind === 'product_availability') {
+        save(this.apply(c))
+        return
+      }
+      inTransaction(this.db, () => {
+        this.db.exec('SAVEPOINT remote_command')
+        let outcome: Rejection | { message: string } | null
+        try {
+          outcome = this.apply(c)
+        } catch (error) {
+          this.db.exec('ROLLBACK TO remote_command')
+          this.db.exec('RELEASE remote_command')
+          throw error
+        }
+        if (outcome !== null && 'reason' in outcome) this.db.exec('ROLLBACK TO remote_command')
+        this.db.exec('RELEASE remote_command')
+        save(outcome)
+      })
+    } catch (error) {
+      this.o.onFailure?.(error)
+      save(rejected('internal_error'))
+    }
+  }
+
+  /**
+   * At start: a command left halfway whose time is over will not be resent, so it ends as
+   * interrupted (it may or may not have been applied: the panel says to check).
+   */
+  recover() {
+    const now = this.clock()
+    const changed = this.db
+      .prepare(
+        `UPDATE remote_commands SET status = 'rejected', reason = 'interrupted', message = ?,
+           finished_at = ?
+         WHERE restaurant_id = ? AND status = 'received' AND expires_at <= ?`,
+      )
+      .run(REASONS.interrupted ?? null, now, this.restaurantId, now)
+    if (Number(changed.changes) > 0) this.o.onReport?.()
   }
 
   /** Applies the command; a rejection says why. `null` or a message: applied. */
@@ -185,7 +241,13 @@ export class RemoteActions implements RemoteSource {
     if (!(Date.parse(c.expires_at) > Date.parse(now))) return rejected('expired')
     const author = c.by.user_id
     if (!this.o.access.canAct(author)) return rejected('no_author')
-    if (!this.o.access.can(author, COMMAND_PERMISSION[c.kind])) return rejected('no_permission')
+    // The hub is the authority: the panel's access too, not only the command's permission (the
+    // cloud's copy of the permissions may be late).
+    if (
+      !this.o.access.can(author, 'remote_access') ||
+      !this.o.access.can(author, COMMAND_PERMISSION[c.kind])
+    )
+      return rejected('no_permission')
     const data = COMMAND_DATA[c.kind].parse(c.data)
     const by: Author = { userId: author, deviceId: this.o.access.panelDevice(now).deviceId }
     try {
@@ -331,12 +393,24 @@ export class RemoteActions implements RemoteSource {
   ): { ok: true; state: RemoteRequestState } | AccessError {
     const session = this.o.access.actingUser(connection, data)
     if (!session.ok) return session
-    if (!isPermission(data.action) || !AUTHORIZABLE_PERMISSIONS.has(data.action))
+    const valid = validateNewEvent(data.event)
+    if (!valid.ok) return err('invalid_data', 'Datos con formato inesperado')
+    const event = valid.event
+    if (event.signature !== undefined || event.authorization_id !== null)
+      return err('invalid_data', 'Datos con formato inesperado')
+    if (
+      event.session_id !== data.sessionId ||
+      event.user_id !== session.userId ||
+      event.device_id !== connection.deviceId
+    )
+      return err('invalid_data', 'Esa acción no es de tu sesión')
+    const order = (this.o.order ?? ((id) => this.o.floor()?.order(id) ?? null))(event.aggregate_id)
+    if (!order) return err('invalid_data', 'La caja todavía no tiene ese pedido: espera un momento')
+    const action = permissionFor(event, order)
+    if (!action || !AUTHORIZABLE_PERMISSIONS.has(action))
       return err('invalid_data', 'Esa acción no se autoriza a distancia')
-    if (!/^[0-9a-f]{64}$/.test(data.fingerprint))
-      return err('invalid_data', 'Falta la huella del evento')
-    const summary = AuthorizationSummary.safeParse(data.summary)
-    if (!summary.success) return err('invalid_data', 'Datos con formato inesperado')
+    const fingerprint = authorizableFingerprint(event)
+    const summary = this.summarize(event, order)
     this.expire()
     const existing = this.db
       .prepare(
@@ -344,12 +418,16 @@ export class RemoteActions implements RemoteSource {
            AND session_id = ? AND status IN ('pending', 'approved')
          ORDER BY created_at DESC LIMIT 1`,
       )
-      .get(this.restaurantId, data.eventId, data.sessionId)
-    if (existing && existing.content_hash === data.fingerprint)
+      .get(this.restaurantId, event.id, data.sessionId)
+    if (
+      existing &&
+      existing.content_hash === fingerprint &&
+      Number(existing.order_sequence) === order.lastSequence
+    )
       return { ok: true, state: this.stateOf(existing) }
     const authorized = this.db
       .prepare('SELECT 1 FROM authorizations WHERE restaurant_id = ? AND event_id = ?')
-      .get(this.restaurantId, data.eventId)
+      .get(this.restaurantId, event.id)
     if (authorized) return err('already_authorized', 'Esa acción ya tiene una autorización')
     if (!(this.o.connected?.() ?? false))
       return err('offline', 'La caja no tiene conexión con la nube: pide el PIN de un supervisor')
@@ -359,8 +437,9 @@ export class RemoteActions implements RemoteSource {
     this.db
       .prepare(
         `INSERT INTO remote_authorizations (id, restaurant_id, session_id, requested_by, device_id,
-           action, aggregate_id, event_id, content_hash, summary, created_at, expires_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           action, aggregate_id, event_id, content_hash, order_sequence, summary, created_at,
+           expires_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -368,11 +447,12 @@ export class RemoteActions implements RemoteSource {
         data.sessionId,
         session.userId,
         connection.deviceId,
-        data.action,
-        data.aggregateId,
-        data.eventId,
-        data.fingerprint,
-        JSON.stringify(summary.data),
+        action,
+        event.aggregate_id,
+        event.id,
+        fingerprint,
+        order.lastSequence,
+        JSON.stringify(summary),
         now,
         expiresAt,
         now,
@@ -387,6 +467,62 @@ export class RemoteActions implements RemoteSource {
     )
     this.o.onReport?.()
     return { ok: true, state: this.stateOf(this.row(id)) }
+  }
+
+  /**
+   * What the panel shows before deciding, taken from the hub's own order (never from the device):
+   * the table, the order's number, the product, how many and how much (docs/DINERO.md: the
+   * line's price per unit with its modifiers; the order's net when canceling).
+   */
+  private summarize(event: NewEvent, order: OrderState): AuthorizationSummary {
+    const tables = [order.tableId, ...order.mergedTables]
+      .filter((t): t is string => t !== null)
+      .map(
+        (t) =>
+          this.db
+            .prepare('SELECT name FROM dining_tables WHERE restaurant_id = ? AND id = ?')
+            .get(this.restaurantId, t)?.name,
+      )
+      .filter((n) => n !== undefined && n !== null)
+      .map(String)
+    const base = {
+      table: tables.length > 0 ? `Mesa ${tables.join(' + ')}`.slice(0, 80) : null,
+      order_number: order.dayNumber,
+      product: null as string | null,
+      quantity: null as number | null,
+      amount: null as number | null,
+      reason: event.reason?.slice(0, 200) ?? null,
+      detail: null as string | null,
+    }
+    const itemName = (id: string) => order.items[id]?.name.slice(0, 160) ?? null
+    switch (event.type) {
+      case 'ItemVoided': {
+        const item = order.items[event.data.item_id]
+        return {
+          ...base,
+          product: itemName(event.data.item_id),
+          quantity: event.data.quantity,
+          amount: item ? event.data.quantity * pricePerUnit(item) : null,
+        }
+      }
+      case 'OrderCanceled':
+        return { ...base, amount: orderTotals(order).net }
+      case 'DiscountApplied': {
+        const only = event.data.amounts.length === 1 ? event.data.amounts[0] : undefined
+        return {
+          ...base,
+          product: event.data.scope === 'item' && only ? itemName(only.item_id) : null,
+          quantity: event.data.unit_count,
+          amount: event.data.amounts.reduce((a, m) => a + m.amount, 0),
+        }
+      }
+      case 'WaiterAssigned': {
+        const to = this.o.access.nameOf(event.data.waiter_id)
+        return { ...base, detail: to ? `Pasa a ${to}`.slice(0, 160) : null }
+      }
+      default:
+        return base
+    }
   }
 
   /** The request as the device that asked sees it (only from its session). */

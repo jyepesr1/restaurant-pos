@@ -176,6 +176,8 @@ export class CloudChannel {
     } catch {
       return
     }
+    // `null`, a number, a list: junk like any other.
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return
     const m = parsed as { type?: unknown; command?: unknown }
     if (m.type === 'welcome') {
       this.failures = 0
