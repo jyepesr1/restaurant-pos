@@ -101,7 +101,9 @@ export class SqliteStore implements HubStore {
 
   conflictOf(eventId: string): Conflict | undefined {
     const f = this.db
-      .prepare('SELECT * FROM conflicts WHERE restaurant_id = ? AND event_id = ?')
+      .prepare(
+        'SELECT * FROM conflicts WHERE restaurant_id = ? AND event_id = ? ORDER BY rowid LIMIT 1',
+      )
       .get(this.restaurantId, eventId)
     return f ? this.toConflict(f) : undefined
   }
@@ -282,7 +284,9 @@ export class SqliteStore implements HubStore {
 
   conflicts(): Conflict[] {
     return this.db
-      .prepare('SELECT * FROM conflicts WHERE restaurant_id = ? ORDER BY detected_at, event_id')
+      .prepare(
+        'SELECT * FROM conflicts WHERE restaurant_id = ? ORDER BY detected_at, event_id, rowid',
+      )
       .all(this.restaurantId)
       .map((f) => this.toConflict(f))
   }

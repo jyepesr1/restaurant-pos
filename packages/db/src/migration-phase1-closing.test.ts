@@ -87,3 +87,35 @@ describe('migration 0011: sessions from before 0005', () => {
     expect(applyMigrations(db)).toEqual([])
   })
 })
+
+describe('migration 0011: several conflicts per event, one of each type', () => {
+  it('keeps the conflicts there were; an event takes one of each type, sold_out included', () => {
+    const { db } = version4()
+    applyMigrations(
+      db,
+      MIGRATIONS.filter((m) => m.version <= 9),
+    )
+    const restaurant = String(db.prepare('SELECT id FROM restaurants').get()?.id)
+    const event = newId()
+    const add = (type: string, id = newId()) =>
+      db
+        .prepare(
+          `INSERT INTO conflicts (id, restaurant_id, type, event_id, aggregate_id, description, detected_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(id, restaurant, type, event, newId(), 'algo', NOW)
+    const old = newId()
+    add('table_locked', old)
+    expect(() => add('price_mismatch')).toThrow(/UNIQUE/)
+    applyMigrations(db)
+    expect(db.prepare('SELECT id, type FROM conflicts').all()).toEqual([
+      { id: old, type: 'table_locked' },
+    ])
+    add('price_mismatch')
+    add('sold_out')
+    expect(() => add('price_mismatch')).toThrow(/UNIQUE/)
+    expect(() => add('otro')).toThrow(/CHECK/)
+    expect(db.prepare('SELECT count(*) AS n FROM conflicts').get()?.n).toBe(3)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+  })
+})

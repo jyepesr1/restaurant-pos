@@ -285,6 +285,12 @@ export function OrderEntry() {
    * was added with: the price was that menu's price.
    */
   const currentCopy = async (item: OrderItem) => {
+    // The line knows the menu version it was added with: no need to look for its event.
+    if (item.catalogVersion !== undefined)
+      return {
+        ...copyOf(item, item.catalogVersion),
+        quantity: item.quantity - item.voidedQuantity,
+      }
     const original = (await floor.sync?.locals())?.find(
       (l) => l.event.type === 'ItemAdded' && l.event.data.item_id === item.id,
     )?.event

@@ -428,13 +428,15 @@ describe('schema constraints', () => {
       expect(() => insertConflict(db, base.restaurant, { type })).toThrow(/CHECK/)
     })
 
-    it('stores a single conflict per event in a restaurant', () => {
+    it('stores one conflict of each type per event in a restaurant (migration 0011)', () => {
       const event_id = newId()
-      insertConflict(db, base.restaurant, { event_id })
-
-      expect(() => insertConflict(db, base.restaurant, { event_id, type: 'table_locked' })).toThrow(
-        /UNIQUE/,
-      )
+      insertConflict(db, base.restaurant, { event_id, type: 'price_mismatch' })
+      expect(() =>
+        insertConflict(db, base.restaurant, { event_id, type: 'table_locked' }),
+      ).not.toThrow()
+      expect(() =>
+        insertConflict(db, base.restaurant, { event_id, type: 'price_mismatch' }),
+      ).toThrow(/UNIQUE/)
     })
 
     it('the same event_id can have a conflict in another restaurant', () => {

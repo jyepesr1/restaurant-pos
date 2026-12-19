@@ -104,9 +104,12 @@ export interface OrderChange {
   after: OrderState | null
 }
 
-/** Returns what does not match the catalog, or `null` if everything matches. */
+/**
+ * Returns what does not match the catalog, or `null` if everything matches. `order`: the order as
+ * the hub has it before the event (a change of options is checked against its line).
+ */
 export interface PriceChecker {
-  review(event: NewEvent): string | null
+  review(event: NewEvent, order?: OrderState | null): string | null
 }
 
 /** What the hub knows about a connection's device (given by its token). */
@@ -300,6 +303,11 @@ export class HubSync {
    * refunds, tip payouts and their voids. A payout cannot leave the pool below 0.
    */
   private readonly tipPoolEvents: OrderEvent[] = []
+  /**
+   * What is sold out now (`ProductSoldOut` not followed by `ProductAvailable`): the whole product
+   * (`product:`) or one of its variants (`product:variant`), folded as the devices fold it.
+   */
+  private readonly soldOut = new Set<string>()
   private readonly store: HubStore
   private readonly config: ConfigHub
 
@@ -479,6 +487,7 @@ export class HubSync {
       const page = this.store.eventsSince(from, PAGE_SIZE)
       for (const event of page) {
         this.applyToShifts(event)
+        this.applyToSoldOut(event)
         if (event.aggregate_type !== 'order') continue
         for (const id of ordersOf(event)) {
           const r = applyEvent(all.get(id) ?? null, event)
@@ -712,8 +721,27 @@ export class HubSync {
     return null
   }
 
+  /** A product event the hub applied changes what is sold out. */
+  private applyToSoldOut(event: OrderEvent) {
+    if (event.unapplied) return
+    if (event.type !== 'ProductSoldOut' && event.type !== 'ProductAvailable') return
+    const key = `${event.data.product_id}:${event.data.variant_id ?? ''}`
+    if (event.type === 'ProductSoldOut') this.soldOut.add(key)
+    else this.soldOut.delete(key)
+  }
+
+  /** Why an added line was sold out, or null: the whole product, or the variant it was ordered in. */
+  private soldOutNotice(event: Extract<NewEvent, { type: 'ItemAdded' }>): string | null {
+    const { product_id, variant_id, name } = event.data
+    if (this.soldOut.has(`${product_id}:`)) return `«${name}» estaba agotado cuando se pidió`
+    if (variant_id && this.soldOut.has(`${product_id}:${variant_id}`))
+      return `«${name}» estaba agotado en ese tamaño cuando se pidió`
+    return null
+  }
+
   private applyToProjections(event: OrderEvent) {
     this.applyToShifts(event)
+    this.applyToSoldOut(event)
     if (event.aggregate_type !== 'order') return
     for (const id of ordersOf(event)) {
       const r = applyEvent(this.order(id), event)
@@ -834,23 +862,24 @@ export class HubSync {
     const upToDate =
       this.store.lastSequenceOf(aggregates, connection.deviceId) <= event.base_sequence
 
-    let conflict: { type: ConflictType; description: string; aggregateId: string } | null = null
+    // Everything the register should review about this event, one of each type (migration 0011).
+    const conflicts: { type: ConflictType; description: string; aggregateId: string }[] = []
     // 6a. The table lock (ADR-011): someone else's order is not changed by another waiter. If they
     // knew it was someone else's, it is rejected; if not (offline), it is accepted and flagged.
     if (!issue && isOrder && this.lockedFor(event, before)) {
       if (upToDate) return this.reject(connection, data, 'table_locked', receivedAt)
-      conflict = {
+      conflicts.push({
         type: 'table_locked',
         description: 'Un mesero cambió la mesa de otro sin estar al día',
         aggregateId: event.aggregate_id,
-      }
+      })
     }
     if (issue) {
       const type = CONFLICTS[issue.type]
       if (!type || upToDate || ALWAYS_ONLINE.has(event.type)) {
         return this.reject(connection, data, issue.type, receivedAt)
       }
-      conflict = { type, description: issue.description, aggregateId: event.aggregate_id }
+      conflicts.push({ type, description: issue.description, aggregateId: event.aggregate_id })
       // Saved, but its order does not apply it: the verdict goes with the event (task 1.7b), so its
       // money counts nowhere and every node skips it the same way.
       candidate.unapplied = true
@@ -863,39 +892,31 @@ export class HubSync {
           before.flatMap((order, i) => tablesItTakes(order, results[i]?.status ?? null)),
         )
     if (table === 'reject') return this.reject(connection, data, 'table_occupied', receivedAt)
+    if (table) conflicts.push(table)
     // A price that does not match the catalog is accepted (the item was already ordered, maybe
-    // offline) and the register reviews it (docs/SYNC.md#rechazos-cuarentena-y-conflictos). An
-    // event stores a single conflict: if there are also two orders on the table, it goes in the
-    // same description.
-    const variance = !issue && event.type === 'ItemAdded' ? this.config.prices?.review(event) : null
-    if (conflict?.type === 'table_locked') {
-      // The lock goes first; the rest of what the register should review goes in its words.
-      const also = [table?.description, variance && `Revisa también el precio: ${variance}`]
-        .filter(Boolean)
-        .join('. ')
-      if (also) conflict = { ...conflict, description: `${conflict.description}. ${also}` }
-    } else if (table)
-      conflict = variance
-        ? { ...table, description: `${table.description}. Revisa también el precio: ${variance}` }
-        : table
-    else if (variance && !conflict)
-      conflict = {
+    // offline) and the register reviews it (docs/SYNC.md#rechazos-cuarentena-y-conflictos): the
+    // price of a new line, and the options changed on a line already sent.
+    const variance =
+      !issue && (event.type === 'ItemAdded' || event.type === 'ItemModifiedAfterSend')
+        ? (this.config.prices?.review(event, before[0] ?? null) ?? null)
+        : null
+    if (variance)
+      conflicts.push({
         type: 'price_mismatch',
         description: variance,
         aggregateId: event.aggregate_id,
-      }
+      })
+    // A product sold out when it was added: accepted (it may already be on the table) and flagged,
+    // so the register sees it (it was only a notice on the waiter's screen).
+    const soldOut = !issue && event.type === 'ItemAdded' ? this.soldOutNotice(event) : null
+    if (soldOut)
+      conflicts.push({ type: 'sold_out', description: soldOut, aggregateId: event.aggregate_id })
 
     // 7. Save.
     this.store.saveEvent(candidate, content, aggregates)
     this.config.access.recordUse(event, access)
-    if (conflict) {
-      this.store.saveConflict({
-        id: newId(),
-        eventId: id,
-        detectedAt: receivedAt,
-        ...conflict,
-      })
-    }
+    for (const conflict of conflicts)
+      this.store.saveConflict({ id: newId(), eventId: id, detectedAt: receivedAt, ...conflict })
     if (this.config.onSave) {
       try {
         this.config.onSave(

@@ -1,4 +1,4 @@
-import type { NewEvent } from '@pos/core'
+import type { NewEvent, OrderState } from '@pos/core'
 import type { Row, SqliteDatabase } from '@pos/db'
 import type { PriceChecker } from '@pos/sync'
 
@@ -8,6 +8,7 @@ import type { PriceChecker } from '@pos/sync'
 // mismatch does not reject the item: it stays as a `price_mismatch` conflict for the register.
 
 type ItemAdded = Extract<NewEvent, { type: 'ItemAdded' }>
+type ItemModifiedAfterSend = Extract<NewEvent, { type: 'ItemModifiedAfterSend' }>
 
 const pesos = (n: number) => `$${n.toLocaleString('es-CO')}`
 
@@ -120,11 +121,58 @@ export class CatalogHistory {
     }
     return null
   }
+
+  /**
+   * The options changed on a line already sent (`ItemModifiedAfterSend`, pending from 1.3): each
+   * one must be of the line's product and cost what the catalog says, in the version the line was
+   * added with or in the current one (the device may have the newer menu). `null` if all matches,
+   * or if the line is unknown (the reducer already makes that a conflict or a rejection).
+   */
+  modifiedVariance({ data: d }: ItemModifiedAfterSend, order: OrderState | null): string | null {
+    if (d.modifiers === undefined) return null
+    const item = order?.items[d.item_id]
+    if (!item) return null
+    const current = this.currentVersion()
+    const versions = [...new Set([item.catalogVersion ?? current, current])]
+    let first: string | null = null
+    for (const v of versions) {
+      const problem = this.modifiersVariance(item.productId, item.name, d.modifiers, v)
+      if (problem === null) return null
+      first ??= problem
+    }
+    return first
+  }
+
+  /** What does not match of a line's options in that catalog version; `null` if all matches. */
+  private modifiersVariance(
+    productId: string,
+    name: string,
+    modifiers: readonly { modifier_id: string; name: string; extra_price: number }[],
+    v: number,
+  ): string | null {
+    const seen = new Set<string>()
+    for (const m of modifiers) {
+      if (seen.has(m.modifier_id)) return `La opción «${m.name}» viene dos veces`
+      seen.add(m.modifier_id)
+      const modifier = this.stateIn('modifiers', m.modifier_id, v)
+      if (modifier?.active !== 1) return `La opción «${m.name}» no estaba en la carta`
+      if (!this.groupOfProduct(productId, String(modifier.group_id), v))
+        return `La opción «${m.name}» no es de «${name}»`
+      if (Number(modifier.extra_price) !== m.extra_price)
+        return `La opción «${m.name}» se cobró a ${pesos(m.extra_price)} y la carta decía ${pesos(Number(modifier.extra_price))}`
+    }
+    return null
+  }
 }
 
 export function priceChecker(db: SqliteDatabase, restaurantId: string): PriceChecker {
   const history = new CatalogHistory(db, restaurantId)
   return {
-    review: (event) => (event.type === 'ItemAdded' ? history.variance(event) : null),
+    review: (event, order) =>
+      event.type === 'ItemAdded'
+        ? history.variance(event)
+        : event.type === 'ItemModifiedAfterSend'
+          ? history.modifiedVariance(event, order ?? null)
+          : null,
   }
 }

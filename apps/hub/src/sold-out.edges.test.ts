@@ -273,9 +273,55 @@ describe('an item of a sold-out product', () => {
     ])
 
     expect(r.results.map((x) => x.status)).toEqual(['confirmed', 'confirmed'])
-    expect(r.results[1]).toMatchObject({ conflict: null })
+    // The register sees it (it was only a notice on the waiter's screen): closing of phase 1.
+    expect(r.results[1]).toMatchObject({ conflict: 'sold_out' })
     expect(Object.keys(m.hub.order(order)?.items ?? {})).toEqual([it1.item_id])
-    expect(m.hub.conflicts()).toEqual([])
+    expect(m.hub.conflicts()).toEqual([
+      expect.objectContaining({
+        type: 'sold_out',
+        aggregateId: order,
+        description: expect.stringMatching(/agotado/),
+      }),
+    ])
+  })
+
+  it('available again, or another size sold out: no conflict; that size sold out: a conflict', () => {
+    const m = setupHub()
+    const register = m.pair('register')
+    const cashier = m.signIn(register.connection, 'cashier')
+    const order = newId()
+    const product = newId()
+    const bottle = newId()
+    const glass = newId()
+    const mark = (type: 'ProductSoldOut' | 'ProductAvailable', variant: string | null = null) =>
+      m.hub.receiveBatch(register.connection, [
+        m.event(
+          register.connection,
+          cashier,
+          type,
+          { product_id: product, variant_id: variant },
+          FOR_PRODUCT(product),
+        ),
+      ])
+    m.hub.receiveBatch(register.connection, [
+      m.event(register.connection, cashier, 'OrderOpened', OPEN_ORDER, { aggregate_id: order }),
+    ])
+    const add = (variant: string | null) =>
+      m.hub.receiveBatch(register.connection, [
+        m.event(
+          register.connection,
+          cashier,
+          'ItemAdded',
+          { ...item(), product_id: product, variant_id: variant },
+          { aggregate_id: order },
+        ),
+      ]).results[0]
+    mark('ProductSoldOut')
+    mark('ProductAvailable')
+    expect(add(null)).toMatchObject({ status: 'confirmed', conflict: null })
+    mark('ProductSoldOut', bottle)
+    expect(add(glass)).toMatchObject({ status: 'confirmed', conflict: null })
+    expect(add(bottle)).toMatchObject({ status: 'confirmed', conflict: 'sold_out' })
   })
 
   it('it is not rejected either when the sold-out event arrives later in the same batch', () => {

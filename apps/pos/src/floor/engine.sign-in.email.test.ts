@@ -34,7 +34,9 @@ const answer = (over: Record<string, unknown> = {}) => ({
 type Call = { url: string; body: Record<string, unknown> | null; token: string | null }
 
 /** The fake hub: records each call; the menu always answers, the rest says `respond`. */
-function fakeHub(respond: (url: string, body: Record<string, unknown> | null) => Response) {
+function fakeHub(
+  respond: (url: string, body: Record<string, unknown> | null) => Response | Promise<Response>,
+) {
   const calls: Call[] = []
   vi.stubGlobal(
     'fetch',

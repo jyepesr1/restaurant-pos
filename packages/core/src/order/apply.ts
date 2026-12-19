@@ -211,7 +211,12 @@ export function unappliedEvents(
   return unapplied
 }
 
-function newItem(copy: ItemCopy, addedBy: string, position: number, status: ItemStatus): OrderItem {
+function newItem(
+  copy: ItemCopy & { catalog_version?: number },
+  addedBy: string,
+  position: number,
+  status: ItemStatus,
+): OrderItem {
   return {
     id: copy.item_id,
     productId: copy.product_id,
@@ -233,6 +238,7 @@ function newItem(copy: ItemCopy, addedBy: string, position: number, status: Item
       extraPrice: m.extra_price,
     })),
     position,
+    ...(copy.catalog_version === undefined ? {} : { catalogVersion: copy.catalog_version }),
   }
 }
 

@@ -33,6 +33,11 @@ export interface OrderItem {
   modifiers: ItemModifier[]
   /** Order in which it was added: breaks ties in allocations. */
   position: number
+  /**
+   * The catalog version it was added with (`ItemAdded`): Duplicate and Undo copy it, and the hub
+   * checks a later change of options against it. Not known for a line moved from another order.
+   */
+  catalogVersion?: number
 }
 
 export interface OrderDiscount {
