@@ -59,6 +59,8 @@ export const LOCAL_TABLES = [
   'remote_authorizations',
   // The cloud's version of each record this PC downloaded (task 1.11b, ADR-021).
   'cloud_records',
+  // What each earlier day had pending in the tip pool when this PC was installed from the cloud.
+  'tip_pool_carried',
 ] as const
 
 export const COMMON_COLUMNS = [

@@ -359,6 +359,22 @@ export function Register() {
             statusFailed={statusFailed}
             onRetryStatus={() => setStatusTry((n) => n + 1)}
             held={status?.held_payments ?? []}
+            onResolveHeld={async (h, action, reason) => {
+              const r = await floor.resolveHeldPayment(
+                reconciliation.shiftId,
+                h.event_id,
+                action,
+                reason,
+              )
+              setStatusTry((n) => n + 1)
+              notify(
+                r.status === 'discarded'
+                  ? 'Quedó descartado, con el motivo.'
+                  : r.conflict
+                    ? 'Quedó registrado, pero como conflicto: sale en lo no aplicado.'
+                    : `Quedó registrado en la caja: ${pesos(h.amount + h.tip)}`,
+              )
+            }}
             earlier={earlierOfToday(status?.earlier_closes_today ?? [], new Date().toISOString())}
             onBack={() => setClosing(false)}
             onClose={(c) => {
@@ -438,6 +454,8 @@ export function Register() {
               prefill={prefill}
               reconciliation={reconciliation}
               tipPool={status?.tip_pool ?? null}
+              tipDays={status?.tip_days ?? null}
+              today={dayOf(new Date().toISOString(), rules)}
               taken={taken}
               onClose={() => {
                 setMoving(null)
@@ -445,11 +463,7 @@ export function Register() {
               }}
               onSave={(data) =>
                 act(async () => {
-                  await floor.recordConfirmed('CashMovementRecorded', shift.id, {
-                    ...data,
-                    days:
-                      data.type === 'tip_payout' ? [dayOf(new Date().toISOString(), rules)] : [],
-                  })
+                  await floor.recordConfirmed('CashMovementRecorded', shift.id, data)
                   setMoving(null)
                   setPrefill(null)
                   notify(`Quedó registrado: ${MOVEMENT_NAME[data.type]} de ${pesos(data.amount)}`)
@@ -779,7 +793,21 @@ interface MovementData {
   amount: number
   description: string
   to_whom: string | null
+  /** For a tip payout, the business days it pays (DINERO.md#fondo-de-propinas); else none. */
+  days: string[]
 }
+
+/** At most this many days in one tip payout (the event's limit). */
+const MAX_PAYOUT_DAYS = 31
+
+/** «lun 24 oct» for a business day (YYYY-MM-DD), whatever the device's time zone. */
+const shortDay = (day: string) =>
+  new Intl.DateTimeFormat('es-CO', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC',
+  }).format(new Date(`${day}T12:00:00Z`))
 
 /** What a movement given again starts with (the one voided because it was wrong). */
 export interface MovementPrefill {
@@ -794,6 +822,8 @@ export function MovementPanel({
   prefill = null,
   reconciliation,
   tipPool = null,
+  tipDays = null,
+  today,
   taken,
   onClose,
   onSave,
@@ -803,6 +833,10 @@ export function MovementPanel({
   reconciliation: ShiftReconciliation
   /** The tip pool carried from day to day (from the hub); null: not known. */
   tipPool?: number | null
+  /** The days with tips to pay out, oldest first (from the hub); null: not known (older hub). */
+  tipDays?: { day: string; pending: number }[] | null
+  /** Today's business day: what a payout pays when the hub does not say the days. */
+  today: string
   taken: boolean
   onClose: () => void
   onSave: (data: MovementData) => void
@@ -818,15 +852,38 @@ export function MovementPanel({
   const [other, setOther] = useState(fromPrefill && !known.includes(fromPrefill) ? fromPrefill : '')
   const [toWhom, setToWhom] = useState(prefill?.toWhom ?? '')
   const [confirming, setConfirming] = useState(false)
+  // The days the payout comes from: all of them to start (the oldest, up to the event's limit).
+  const [chosenDays, setChosenDays] = useState<string[]>(() =>
+    (tipDays ?? []).slice(0, MAX_PAYOUT_DAYS).map((d) => d.day),
+  )
   const tips = reconciliation.byMethod.reduce((a, m) => a + m.tip, 0)
   const isCashOut = type === 'cash_out' || type === 'tip_payout' || type === 'withdrawal'
   const overPool = type === 'tip_payout' && tipPool !== null && amount > tipPool
+  const knowsDays = type === 'tip_payout' && tipDays !== null
+  const ofChosen = (tipDays ?? [])
+    .filter((d) => chosenDays.includes(d.day))
+    .reduce((a, d) => a + d.pending, 0)
+  // What can be paid: what the chosen days have, and never more than the pool.
+  const payable = Math.max(0, Math.min(ofChosen, tipPool ?? ofChosen))
+  const overDays = knowsDays && !overPool && amount > ofChosen
+  const toggleDay = (day: string) => {
+    setChosenDays((now) =>
+      now.includes(day)
+        ? now.filter((d) => d !== day)
+        : now.length < MAX_PAYOUT_DAYS
+          ? [...now, day]
+          : now,
+    )
+    setConfirming(false)
+  }
   const description =
     type === 'tip_payout' ? 'Pago de propinas' : reason === 'other' ? other.trim() : (reason ?? '')
   const ready =
     type !== null &&
     amount > 0 &&
     !overPool &&
+    !overDays &&
+    (type !== 'tip_payout' || !knowsDays || chosenDays.length > 0) &&
     (type === 'tip_payout' ? toWhom.trim().length > 0 : description.length > 0)
   const save = () =>
     type &&
@@ -836,6 +893,13 @@ export function MovementPanel({
       amount,
       description,
       to_whom: type === 'tip_payout' ? toWhom.trim() : null,
+      days:
+        type !== 'tip_payout'
+          ? []
+          : knowsDays
+            ? [...chosenDays].sort()
+            : // An older hub: the payout is today's, as before.
+              [today],
     })
   return (
     <SidePanel
@@ -904,9 +968,54 @@ export function MovementPanel({
             {tipPool !== null && (
               <p className="font-semibold">{`En el fondo de propinas hay ${pesos(tipPool)} (acumulado de todos los días).`}</p>
             )}
+            {tipPool !== null && tipPool < 0 && (
+              <p role="alert" className="rounded-xl bg-alert-soft p-3 text-alert-text">
+                El fondo quedó en negativo: se devolvió una propina que ya se había repartido. No se
+                puede pagar más hasta que entren propinas que lo cubran.
+              </p>
+            )}
+            {knowsDays && (tipDays?.length ?? 0) > 0 && (
+              <div className="flex flex-col gap-2">
+                <span className="font-semibold">¿De qué días son?</span>
+                <Group label="¿De qué días son?" className="flex flex-wrap gap-2">
+                  {(tipDays ?? []).map((d) => (
+                    <Option
+                      key={d.day}
+                      selected={chosenDays.includes(d.day)}
+                      onChoose={() => toggleDay(d.day)}
+                    >
+                      {`${shortDay(d.day)} · ${pesos(d.pending)}`}
+                    </Option>
+                  ))}
+                </Group>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="figures">{`De esos días falta pagar ${pesos(ofChosen)}.`}</span>
+                  {payable > 0 && amount !== payable && (
+                    <Button
+                      onClick={() => {
+                        setAmount(payable)
+                        setConfirming(false)
+                      }}
+                    >
+                      {`Pagar ${pesos(payable)}`}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+            {knowsDays && tipDays?.length === 0 && (tipPool ?? 0) <= 0 && (
+              <p className="text-muted">No hay propinas pendientes de pagar.</p>
+            )}
             {overPool && (
               <p role="alert" className="rounded-xl bg-alert-soft p-3 text-alert-text">
                 Es más de lo que hay en el fondo de propinas: no se puede pagar.
+              </p>
+            )}
+            {overDays && (
+              <p role="alert" className="rounded-xl bg-alert-soft p-3 text-alert-text">
+                {chosenDays.length === 0
+                  ? 'Elige de qué días son las propinas.'
+                  : `Es más de lo que falta pagar de los días elegidos (${pesos(ofChosen)}): elige más días.`}
               </p>
             )}
             <p className="text-sm text-muted">{`Propinas de este turno: ${pesos(tips)} (de todos los medios).`}</p>
@@ -1126,6 +1235,7 @@ export function Closeout({
   online,
   pendingMoney,
   held = [],
+  onResolveHeld,
   earlier = [],
   statusReady = true,
   statusFailed = false,
@@ -1148,6 +1258,8 @@ export function Closeout({
   pendingMoney: number
   /** The shift's money events the hub holds in quarantine or refused (`/api/register/status`). */
   held?: readonly HeldPayment[]
+  /** Records again or discards a held payment, with a reason; without it, they are only listed. */
+  onResolveHeld?: ResolveHeld
   /** The day's earlier register closes: the card terminal close is of the whole day. */
   earlier?: readonly EarlierClose[]
   /** Whether the status above was read for this shift: the count is not saved without it. */
@@ -1342,7 +1454,7 @@ export function Closeout({
           </ul>
         </div>
       )}
-      <HeldPayments list={held} />
+      <HeldPayments list={held} onResolve={cashCountId === null ? onResolveHeld : undefined} />
       <OrphanVoids list={orphans} />
       {cashCountId === null ? (
         <section
@@ -1795,22 +1907,111 @@ function Unapplied({
   )
 }
 
+/** Records again (`record`) or discards a held payment, with the reason; throws the hub's words. */
+export type ResolveHeld = (
+  held: HeldPayment,
+  action: 'record' | 'discard',
+  reason: string,
+) => Promise<void>
+
 /**
  * The shift's money events the hub holds in quarantine or refused: they are not in «Debería haber»,
- * and the close asks to explain them.
+ * and the close asks to explain them. Before counting, each one can be rescued: «Registrar» (the
+ * money did come in: it is recorded again as this cashier's) or «Descartar», both with a reason.
  */
-export function HeldPayments({ list }: { list: readonly HeldPayment[] }) {
+export function HeldPayments({
+  list,
+  onResolve,
+}: {
+  list: readonly HeldPayment[]
+  onResolve?: ResolveHeld
+}) {
+  const [open, setOpen] = useState<{ id: string; action: 'record' | 'discard' } | null>(null)
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   if (list.length === 0) return null
+  const choose = (id: string, action: 'record' | 'discard') => {
+    setOpen({ id, action })
+    setReason('')
+    setError(null)
+  }
+  const confirm = async (h: HeldPayment, action: 'record' | 'discard') => {
+    if (!onResolve) return
+    setBusy(true)
+    setError(null)
+    try {
+      await onResolve(h, action, reason.trim())
+      setOpen(null)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo: vuelve a intentarlo.')
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
     <div className="rounded-xl bg-alert-soft p-3 text-alert-text">
       <h3 className="font-semibold">Pagos retenidos por el PC de caja</h3>
       <p className="text-sm">
-        No entraron en la caja: no van en «Debería haber». Los de cuarentena los revisa el dueño.
+        {onResolve
+          ? 'No entraron en la caja: no van en «Debería haber». Si el dinero sí entró, regístralo; si no, descártalo. Las dos cosas piden el motivo.'
+          : 'No entraron en la caja: no van en «Debería haber». Explícalos al cerrar.'}
       </p>
-      <ul className="figures mt-2 flex flex-col gap-1">
-        {list.map((h) => (
-          <li key={h.event_id}>{heldPaymentText(h, pesos)}</li>
-        ))}
+      <ul className="figures mt-2 flex flex-col gap-2">
+        {list.map((h) => {
+          const here = open?.id === h.event_id ? open : null
+          return (
+            <li key={h.event_id} className="flex flex-col gap-2">
+              <span>{heldPaymentText(h, pesos)}</span>
+              {onResolve && !here && (
+                <div className="flex flex-wrap gap-2">
+                  <Button onClick={() => choose(h.event_id, 'record')}>Registrar</Button>
+                  <Button onClick={() => choose(h.event_id, 'discard')}>Descartar</Button>
+                </div>
+              )}
+              {onResolve && here && (
+                <div className="flex flex-col gap-2 rounded-xl bg-surface p-3 text-foreground">
+                  <label>
+                    <span className="font-semibold">
+                      {here.action === 'record'
+                        ? '¿Por qué se registra? (por ejemplo: el cliente sí pagó)'
+                        : '¿Por qué se descarta?'}
+                    </span>
+                    <input
+                      className={`${fieldClass} mt-1`}
+                      maxLength={200}
+                      value={reason}
+                      // biome-ignore lint/a11y/noAutofocus: the reason is what comes next
+                      autoFocus
+                      onChange={(e) => setReason(e.target.value)}
+                    />
+                  </label>
+                  {error && (
+                    <p role="alert" className="text-alert-text">
+                      {error}
+                    </p>
+                  )}
+                  <div className="grid grid-cols-[2fr_3fr] gap-2">
+                    <Button disabled={busy} onClick={() => setOpen(null)}>
+                      Volver
+                    </Button>
+                    <Button
+                      variant={here.action === 'record' ? 'main' : 'danger'}
+                      disabled={busy || reason.trim().length < 3}
+                      onClick={() => confirm(h, here.action)}
+                    >
+                      {busy
+                        ? 'Guardando…'
+                        : here.action === 'record'
+                          ? `Registrar ${pesos(h.amount + h.tip)}`
+                          : 'Sí, descartar'}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </li>
+          )
+        })}
       </ul>
     </div>
   )

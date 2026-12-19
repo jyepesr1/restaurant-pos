@@ -118,7 +118,7 @@ describe('the merged menu', () => {
     })
     const { fixes } = reviewMenu(new RecordSet([...records, link(second), link(first)]))
     expect(fixes).toEqual([
-      expect.objectContaining({ id: second < first ? first : second, fields: { active: 0 } }),
+      expect.objectContaining({ id: [first, second].sort()[1], fields: { active: 0 } }),
     ])
   })
 

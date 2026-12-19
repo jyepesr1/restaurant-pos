@@ -16,7 +16,7 @@ interface Body {
   earlier: string | null
   history_from: string | null
   today: string
-  report: { sales: { net: number } }
+  report: { sales: { net: number }; tipPool: { opening: number; tips: number; balance: number } }
   closings: unknown[]
 }
 
@@ -186,6 +186,29 @@ describe('the frontier of history_from', () => {
     const before = await w.reports(dayPlus(d0, -3), d2)
     expect(before.body.earlier).toBe('cloud')
     expect(w.asked).toEqual([[dayPlus(d0, -3), dayPlus(d0, -1)]])
+  })
+
+  it('the tip pool before a period that starts before the frontier is the cloud’s', async () => {
+    const w = await threeDays()
+    const [d0, d1, d2] = w.days
+    setHistoryFrom(w.t.db, w.t.restaurantId, d1)
+    w.setAnswer(async (from, until) => ({
+      status: 'ready',
+      config: w.config(),
+      summary: w.summaryOf(from, until),
+      tipPoolOpening: 12_345,
+    }))
+    const r = await w.reports(d0, d2)
+    expect(r.body.earlier).toBe('cloud')
+    expect(r.body.report.tipPool.opening).toBe(12_345)
+    expect(r.body.report.tipPool.balance).toBe(12_345 + r.body.report.tipPool.tips)
+    // A cloud that does not say it (an older Worker): what this PC knows, the days it carried.
+    w.setAnswer(async (from, until) => ({
+      status: 'ready',
+      config: w.config(),
+      summary: w.summaryOf(from, until),
+    }))
+    expect((await w.reports(d0, d2)).body.report.tipPool.opening).toBe(0)
   })
 
   it('a period that is only before the frontier is exactly the cloud’s sum, nothing local', async () => {

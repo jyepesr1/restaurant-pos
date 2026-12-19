@@ -1,4 +1,4 @@
-import type { OrderEvent } from '@pos/core'
+import type { OrderEvent, TipDaysCarried } from '@pos/core'
 import { inTransaction, type Row, type SqliteDatabase } from '@pos/db'
 import {
   CHARGE_TYPES,
@@ -56,6 +56,25 @@ export class SqliteStore implements HubStore {
 
   transaction<T>(job: () => T): T {
     return inTransaction(this.db, job)
+  }
+
+  /**
+   * The tip pool's days carried from the cloud (migration 0010) and from when this hub has every
+   * event (`hub_settings.history_from`, task 1.12). A hub installed before 0010 has the day but no
+   * rows: its pool starts at 0 there, as it did.
+   */
+  tipPoolCarried(): TipDaysCarried | null {
+    const since = this.db
+      .prepare("SELECT value FROM hub_settings WHERE restaurant_id = ? AND name = 'history_from'")
+      .get(this.restaurantId)?.value
+    if (typeof since !== 'string') return null
+    const rows = this.db
+      .prepare('SELECT business_day, pending FROM tip_pool_carried WHERE restaurant_id = ?')
+      .all(this.restaurantId)
+    return {
+      since,
+      days: Object.fromEntries(rows.map((r) => [String(r.business_day), Number(r.pending)])),
+    }
   }
 
   /**

@@ -8,7 +8,8 @@ import {
   shiftReconciliation,
   summarize,
   sumSummaries,
-  tipPoolBalance,
+  type TipDays,
+  tipDays,
   tipPoolMovements,
 } from '@pos/core'
 import type { HubStore } from './store'
@@ -47,21 +48,44 @@ export function dayBefore(day: string): string {
 /**
  * The tip pool's balance at the start of `day`: every tip recorded minus every payout before it
  * (DINERO.md#fondo-de-propinas). It reads every earlier money event: the hub has years at most of
- * them, and they go through the `events_by_type_and_day` index.
+ * them, and they go through the `events_by_type_and_day` index. A hub installed from the cloud
+ * starts from what the cloud gave it for the days before its history (`tipPoolCarried`) and adds
+ * its own days from there; before that day it only knows that balance (the cloud's reports give
+ * their own opening).
  */
 export function tipPoolBefore(store: HubStore, day: string): number {
+  const carried = store.tipPoolCarried?.() ?? null
   const until = dayBefore(day)
+  const start = carried ? Object.values(carried.days).reduce((a, n) => a + n, 0) : 0
+  if (carried && day <= carried.since) return start
   // With the payments and payouts their voids take out, even from a later day: the balance is then
   // exactly what the earlier days' reports moved, day by day.
   const events = withOriginalMovements(
     store,
-    withOriginalPayments(store, store.periodEvents(TIP_POOL_EVENT_TYPES, '0000-01-01', until)),
+    withOriginalPayments(
+      store,
+      store.periodEvents(TIP_POOL_EVENT_TYPES, carried?.since ?? '0000-01-01', until),
+    ),
   )
   const { tips, paidOut } = tipPoolMovements(
     events,
-    (e) => e.business_day !== undefined && e.business_day <= until,
+    (e) =>
+      e.business_day !== undefined &&
+      e.business_day <= until &&
+      (!carried || e.business_day >= carried.since),
   )
-  return tips - paidOut
+  return start + tips - paidOut
+}
+
+/**
+ * The tips each business day still has to pay out, now (`tipDays` of @pos/core): what a payout
+ * chooses from. Over every stored money event, from the cloud's days if the hub was installed from
+ * there.
+ */
+export function tipPoolDays(store: HubStore): TipDays {
+  return tipDays(store.periodEvents(TIP_POOL_EVENT_TYPES, '0000-01-01', '9999-12-31'), {
+    carried: store.tipPoolCarried?.() ?? null,
+  })
 }
 
 /** A closed shift, with its reconciliation and who opened and closed it. */

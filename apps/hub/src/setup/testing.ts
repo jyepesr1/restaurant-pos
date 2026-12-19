@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { handle } from '@pos/cloud/api'
 import { ADMIN, type World } from '@pos/cloud/testing'
-import type { NewEvent } from '@pos/core'
+import { type NewEvent, otherMethodsReconciliation } from '@pos/core'
 import { applyMigrations, type SqliteDatabase } from '@pos/db'
 import { openDatabase } from '@pos/db/node'
 import { type Connection, HubSync } from '@pos/sync'
@@ -212,6 +212,11 @@ export interface RichOptions {
   ancientOrder?: boolean
   /** A last event on a day long gone (not downloaded): the new hub still goes on after it. */
   lateOldEvent?: boolean
+  /**
+   * Ten days before everything else, a shift that charged $9.000 and $6.000 of tips on two days,
+   * paid $4.000 of the first one out and closed: the tip pool the new PC must bring ($11.000).
+   */
+  ancientTips?: boolean
 }
 
 /**
@@ -325,6 +330,92 @@ export async function richOldPc(world: World, net: Net, options: RichOptions = {
     open(ancientOrder, null)
     send('OrderClosed', ancientOrder, {})
     m.advance(10 * DAY)
+    cashier = m.signIn(register.connection, 'cashier')
+  }
+
+  if (options.ancientTips) {
+    m.advance(-10 * DAY)
+    cashier = m.signIn(register.connection, 'cashier')
+    const shift = newOrderId()
+    send(
+      'ShiftOpened',
+      shift,
+      { register_id: ids.register, base: 50_000 },
+      { aggregate_type: 'register_shift' },
+    )
+    const tipped = (tip: number) => {
+      const order = newOrderId()
+      open(order, null)
+      dish(order, 20_000)
+      send('PaymentRecorded', order, {
+        payment_id: newOrderId(),
+        check_id: null,
+        register_shift_id: shift,
+        method: 'nequi',
+        amount: 20_000,
+        tip,
+        tendered: null,
+        change: null,
+        rounding_adjustment: 0,
+        rounding: null,
+        cardTerminal: null,
+        charge_reference: null,
+      })
+      send('OrderClosed', order, {})
+    }
+    tipped(9_000)
+    const firstDay = String(store.eventsSince(0, 100_000).at(-1)?.business_day)
+    m.advance(DAY)
+    cashier = m.signIn(register.connection, 'cashier')
+    tipped(6_000)
+    send(
+      'CashMovementRecorded',
+      shift,
+      {
+        movement_id: newOrderId(),
+        type: 'tip_payout',
+        amount: 4_000,
+        description: 'Pago de propinas',
+        to_whom: 'Equipo',
+        days: [firstDay],
+      },
+      { aggregate_type: 'register_shift' },
+    )
+    const cashCount = newOrderId()
+    send(
+      'CashCountRecorded',
+      shift,
+      {
+        cash_count_id: cashCount,
+        tally: [{ value: 1_000, quantity: 46 }],
+        counted_cash: 46_000,
+        others: [{ method: 'nequi', custom_method_id: null, reported: 55_000 }],
+      },
+      { aggregate_type: 'register_shift' },
+    )
+    const reconciliation = m.hub.reconciliation(shift)
+    const tally = reconciliation?.cashCounts.find((c) => c.id === cashCount)
+    if (!reconciliation || !tally) throw new Error('no count')
+    send(
+      'ShiftClosed',
+      shift,
+      {
+        cash_count_id: cashCount,
+        expected_cash: 46_000,
+        counted_cash: 46_000,
+        variance: 0,
+        justification: null,
+        other_methods: otherMethodsReconciliation(reconciliation, tally).map((o) => ({
+          method: o.method,
+          custom_method_id: o.customMethodId,
+          expected: o.expected,
+          reported: o.reported,
+          variance: o.variance,
+        })),
+      },
+      { aggregate_type: 'register_shift' },
+    )
+    m.advance(9 * DAY)
     cashier = m.signIn(register.connection, 'cashier')
   }
 

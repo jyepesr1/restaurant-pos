@@ -1,6 +1,7 @@
 import { aggregateOf, newId, otherMethodsReconciliation } from '@pos/core'
 import { describe, expect, it } from 'vitest'
 import { HubSync } from './hub/hub'
+import { tipPoolBefore } from './hub/report'
 import { SqliteStore } from './hub/store-sqlite'
 import { PAGE_SIZE } from './protocol'
 import { openAccess } from './testing/access'
@@ -1519,6 +1520,58 @@ describe('withdrawals, voided movements, drawer and tip pool on the hub', () => 
     // The pool is carried across shifts and survives a restart.
     t.status.hub = t.newHub()
     expect(t.status.hub.tipPool()).toBe(2_000)
+  })
+
+  it('a tip payout cannot exceed what the days it names have pending (tip_days_exceeded)', () => {
+    const t = charged()
+    const payout = (amount: number, days: string[], id = newId()) =>
+      t.one(
+        t.register,
+        t.raw(t.register, 'CashMovementRecorded', t.shift, {
+          movement_id: id,
+          type: 'tip_payout',
+          amount,
+          description: 'Pago de propinas',
+          to_whom: 'Equipo',
+          days,
+        }),
+      )
+    // The $2.000 of tip are today's (2026-10-24): another day has nothing pending.
+    expect(reason(payout(1, ['2026-10-23']))).toBe('tip_days_exceeded')
+    expect([...t.status.hub.tipPoolDays()]).toEqual([['2026-10-24', 2_000]])
+    expect(reason(payout(1_500, ['2026-10-23', '2026-10-24']))).toBe('confirmed')
+    expect([...t.status.hub.tipPoolDays()]).toEqual([['2026-10-24', 500]])
+    expect(reason(payout(501, ['2026-10-24']))).toBe('tip_pool_exceeded')
+  })
+
+  it('a hub installed from the cloud starts from the days it carried, without counting twice', () => {
+    const t = charged()
+    // As if the cloud had given, at installation, $5.000 pending of the 20th and the history from
+    // the 24th: the payment of today counts on top, older events would not.
+    const store = t.status.hub as unknown as { store: { tipPoolCarried?: () => unknown } }
+    store.store.tipPoolCarried = () => ({ since: '2026-10-24', days: { '2026-10-20': 5_000 } })
+    expect(t.status.hub.tipPool()).toBe(7_000)
+    expect(reason(t.move('tip_payout', 7_001))).toBe('tip_pool_exceeded')
+    const pay = (amount: number, days: string[]) =>
+      t.one(
+        t.register,
+        t.raw(t.register, 'CashMovementRecorded', t.shift, {
+          movement_id: newId(),
+          type: 'tip_payout',
+          amount,
+          description: 'Pago de propinas',
+          to_whom: 'Ana',
+          days,
+        }),
+      )
+    expect(reason(pay(4_000, ['2026-10-20']))).toBe('confirmed')
+    expect([...t.status.hub.tipPoolDays()].sort()).toEqual([
+      ['2026-10-20', 1_000],
+      ['2026-10-24', 2_000],
+    ])
+    // The opening of a later day is the carried days plus what moved from the 24th on.
+    expect(tipPoolBefore(store.store as never, '2026-10-25')).toBe(3_000)
+    expect(tipPoolBefore(store.store as never, '2026-10-24')).toBe(5_000)
   })
 
   it('a percentage discount must carry the amounts of its rule (discount_mismatch)', () => {

@@ -52,7 +52,7 @@ import {
   staleAllDays,
   summarizePeriod,
 } from './report-days'
-import { locationScopes } from './reports'
+import { locationScopes, tipDaysBefore, tipPoolBefore } from './reports'
 import { SIGN_IN_FAILURE_PERMISSIONS, saveSignInFailures } from './sign-in-failures'
 import { isSnapshotKind, MAX_SNAPSHOT_BYTES, readConfig, saveSnapshot } from './snapshots'
 import type { Sql } from './sql'
@@ -449,6 +449,7 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
       route === 'GET /v1/hubs/photos' ||
       /^(GET|PUT) \/v1\/hubs\/photos\/[^/]+$/.test(route) ||
       route === 'GET /v1/hubs/report-summary' ||
+      route === 'GET /v1/hubs/tip-pool' ||
       snapshotKind
     ) {
       // The channel's upgrade says what is wrong before the credential (as the panel's live).
@@ -536,6 +537,21 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
       }
       if (route === 'GET /v1/hubs/report-summary')
         return await hubReportSummary(req, hub, environment, clock())
+      if (route === 'GET /v1/hubs/tip-pool') {
+        // What a new register PC starts its tip pool with: each day before what it downloads.
+        const before = new URL(req.url).searchParams.get('before') ?? ''
+        if (!isDay(before)) return error(400, 'invalid_data', 'Falta el día o no es válido')
+        const days = await inRestaurant(
+          environment.sql,
+          hub.restaurantId,
+          async (tx) => {
+            const { live } = await locationScopes(tx, hub.restaurantId, hub.locationId)
+            return tipDaysBefore(tx, live, before)
+          },
+          { readOnly: true },
+        )
+        return json(200, { days })
+      }
       if (route === 'GET /v1/hubs/events') {
         const query = new URL(req.url).searchParams
         const fromDay = query.get('from_day') ?? ''
@@ -668,7 +684,9 @@ async function hubReportSummary(
       const period = await summarizePeriod(tx, all, hub.locationId, from, until, config, {
         budget: environment.reportBudget ?? HUB_REPORT_BUDGET,
       })
-      return { period, config }
+      // The tip pool's balance before the period: the hub adds it at the end, as the panel does.
+      const tipPoolOpening = period.status === 'ready' ? await tipPoolBefore(tx, all, from) : 0
+      return { period, config, tipPoolOpening }
     },
     { readOnly: true },
   )
@@ -681,7 +699,11 @@ async function hubReportSummary(
     })
   const p = answer.period
   if (p.status === 'preparing') return json(202, { preparing: { ready: p.ready, total: p.total } })
-  return json(200, { config: answer.config, summary: p.summary })
+  return json(200, {
+    config: answer.config,
+    summary: p.summary,
+    tip_pool_opening: answer.tipPoolOpening,
+  })
 }
 
 const dayCount = (from: string, until: string) =>

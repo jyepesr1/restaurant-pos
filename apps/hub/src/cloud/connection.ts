@@ -107,6 +107,8 @@ export type EarlierReport =
       status: 'ready'
       config: PeriodSummary['report']['config']
       summary: PeriodSummary
+      /** The tip pool's balance before `from`, as the cloud computes it; null if it did not say. */
+      tipPoolOpening?: number | null
     }
   | { status: 'preparing'; ready: number; total: number }
   | null
@@ -404,7 +406,13 @@ export class CloudConnection {
       )
         return null
       // Compared with this PC's own configuration before adding anything up.
-      return { status: 'ready', config: config as PeriodSummary['report']['config'], summary }
+      const opening = data.tip_pool_opening
+      return {
+        status: 'ready',
+        config: config as PeriodSummary['report']['config'],
+        summary,
+        tipPoolOpening: Number.isSafeInteger(opening) ? (opening as number) : null,
+      }
     }
     return last
   }

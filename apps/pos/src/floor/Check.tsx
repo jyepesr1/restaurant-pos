@@ -96,6 +96,24 @@ export function Check() {
   const [removing, setRemoving] = useState<OrderDiscount | null>(null)
   const [reopening, setReopening] = useState(false)
   const [refunding, setRefunding] = useState<{ paymentId: string; refundId: string } | null>(null)
+  // The tip pool, to warn before giving back a tip already paid out (DINERO.md#fondo-de-propinas).
+  const [refundPool, setRefundPool] = useState<number | null>(null)
+  const refundingId = refunding?.refundId ?? null
+  const refundShift = view?.shift?.id ?? null
+  useEffect(() => {
+    setRefundPool(null)
+    if (!refundingId) return
+    let live = true
+    floor
+      .registerStatus(refundShift)
+      .then((s) => {
+        if (live) setRefundPool(s.tip_pool)
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [refundingId, refundShift])
   // A closed order is not among the open ones: it is read from what is saved here, to reopen it.
   const [closedOrder, setClosedOrder] = useState<OrderState | null>(null)
   const isOpenHere = view?.orders.some((p) => p.status.id === orderId) ?? false
@@ -1057,6 +1075,7 @@ export function Check() {
             order.payments[refunding.paymentId]?.customMethodId,
             rules,
           )}
+          tipPool={refundPool}
           taken={taken}
           onClose={() => setRefunding(null)}
           onRefund={(d) => refund(refunding.paymentId, refunding.refundId, d)}

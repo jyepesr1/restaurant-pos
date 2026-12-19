@@ -95,6 +95,7 @@ propina = redondeo( Σ_líneas neto_linea × 10000 / (10000 + t_linea) × tasa /
 
 - En cuentas divididas se calcula la propina **sobre el saldo que se divide** (sin la cuenta `general` ya pagada) y se reparte por mayor residuo en proporción al `amount` de cada cuenta; cada precuenta guarda el monto impreso (`PreBillPrinted` con `check_id`). Ejemplo: pedido de $100.000 al 8 % con $40.000 ya pagados y el saldo de $60.000 en 2 cuentas → propina de las dos cuentas 5.556 → 2.778 + 2.778.
 - La propina va fuera de la base gravable y fuera del documento como venta. Tope legal y si aparece en el documento: **(validar)**.
+- El tope (10 %) y las opciones de la propina sugerida están una sola vez en `@pos/core` (`MAX_SUGGESTED_TIP`, `SUGGESTED_TIP_OPTIONS`); el porcentaje se escribe con coma decimal («7,5 %», `percentText`).
 - **En efectivo**, la propina se sugiere redondeada al múltiplo del efectivo (`cash_rounding`, con `cash_rounding_mode`): $23.843 → **$23.800**, para que el total se pueda pagar con billetes. El cajero la puede cambiar, y si el cliente deja el cambio, ese cambio pasa a `tip`. Con tarjeta va exacta. Es un redondeo de la propina, no de la venta: no toca `rounding_adjustment` ni el documento DIAN (decisión del dueño, 24-oct-2026).
 
 ## División de la cuenta
@@ -174,7 +175,7 @@ monto_no_aplicado = + (amount + rounding_adjustment + tip)   un pago
 ## Fondo de propinas
 
 - Todas las propinas del día, de todos los medios, van a un fondo común (decisión del dueño).
-- Cada `tip_payout` indica de qué días del fondo sale y a quién se pagó (texto libre). Hoy la caja manda siempre el día de hoy en `days`: el control es contra el saldo total, no por día.
+- Cada `tip_payout` indica de qué días del fondo sale (`days`, de 1 a 31) y a quién se pagó (texto libre). La caja muestra los días con propinas por pagar y empiezan todos elegidos; el cajero puede quitar días.
 - El fondo lleva **saldo acumulado** entre días:
 
 ```
@@ -184,9 +185,28 @@ pagadas     = Σ tip_payout − Σ tip_payout anulados (CashMovementVoided)
 ```
 
   `saldo_anterior` es el saldo de todos los días antes del período (la nube lo calcula en Postgres; el hub con sus eventos). Lo no aplicado (`unapplied`) no cuenta. Es exactamente lo que movieron los informes de esos días, uno por uno: una anulación cuenta el día de la anulación aunque su pago o su pago de propinas sea de otro día (en una caja real nunca es posterior, pero la prueba de propiedades mezcla los días). El informe que suma días por partes (1.11c-3) no guarda el saldo: el hub y el panel se lo pasan al final.
-- **El pago de propinas se controla contra el fondo**: un `tip_payout` mayor que el saldo del fondo en ese momento se rechaza (`tip_pool_exceeded`); igual al saldo, se acepta.
+- **El pago de propinas se controla contra el fondo y contra sus días**: un `tip_payout` mayor que el saldo del fondo en ese momento se rechaza (`tip_pool_exceeded`); mayor que lo que tienen pendiente los días que nombra, también (`tip_days_exceeded`). Igual a cualquiera de los dos, se acepta.
 - La propina de un pago anulado sale del fondo del día de la anulación; un pago de propinas anulado vuelve al fondo el día de la anulación (en el informe de ese día, `pagadas` puede quedar negativo: se muestra como «Pagos anulados +$X»).
-- **Pendiente**: una devolución de propina posterior a un pago de propinas puede dejar el fondo negativo (el hub no la frena), y un PC de caja instalado desde la nube empieza con el fondo en 0 porque solo baja los eventos desde ayer (ver ROADMAP).
+
+### Lo pendiente de cada día (cierre de pendientes de la Fase 1)
+
+Además del saldo, el hub lleva **cuánto falta pagar de las propinas de cada día** (`tipDays` en `@pos/core`). Se recorre la historia en el orden del hub (`sequence`), sin lo no aplicado:
+
+```
+pendiente[día del pago]   += tip                     un pago
+pendiente[día del pago]   −= tip                     una anulación de ese pago
+pendiente[día del pago]   −= tip_amount              una devolución (sin el pago a mano: su propio día)
+pago de propinas de X:    se toma de los días que nombra, del más viejo al más nuevo, hasta lo
+                          pendiente de cada uno (lo que sea > 0); lo que sobre (pagos de antes de
+                          esta regla, que nombraban «hoy»), de los días más viejos con pendiente
+                          hasta el día del pago; y lo que aún sobre, en negativo el día del pago
+pago de propinas anulado: devuelve a cada día lo que le había tomado
+```
+
+- **`Σ pendiente de todos los días = saldo_fondo`** siempre (prueba de propiedades en `packages/core/src/reports/tip-days.test.ts`, con anulaciones y devoluciones de otros días y pagos que nombran días sin propinas). El reparto por días no cambia ningún total ni informe: solo dice de qué días son las propinas que faltan.
+- Ejemplo: propinas de $5.000 el lunes y $9.000 el martes (fondo $14.000). El miércoles, pagar $6.000 nombrando solo el lunes se rechaza (`tip_days_exceeded`: el lunes tiene $5.000), aunque el fondo alcance. Pagar $11.000 nombrando lunes y martes se acepta → lunes 0, martes 3.000, fondo 3.000.
+- **Devolución de una propina ya repartida** (decisión, **(validar con contador)**): se permite, porque el dinero es del cliente. El día de ese pago queda en negativo y el fondo puede quedar en negativo; mientras el fondo no sea positivo no se puede pagar más propina (el control contra el saldo). La app lo avisa antes de devolver: «Esa propina ya se repartió: el fondo de propinas quedará en −$X…», y en «Pago de propinas»: «El fondo quedó en negativo…». Quién repone ese dinero (el restaurante o los meseros) es una regla del local, no del sistema.
+- **PC de caja instalado desde la nube** (ADR-018): baja los eventos desde ayer (`history_from`) y, además, lo pendiente de cada día anterior (`GET /v1/hubs/tip-pool?before=<history_from>`: la nube aplica el mismo `tipDays` a sus eventos de antes, con el mismo alcance que la bajada). El hub lo guarda tal cual en `tip_pool_carried` (migración 0010, nunca se edita) y suma encima solo sus eventos desde `history_from`: el fondo y sus días quedan iguales a los del PC viejo (prueba `apps/hub/src/setup/setup.rebuild.test.ts`). `saldo_anterior` de un informe que empieza antes de `history_from` lo da la nube (`tip_pool_opening` del resumen); desde `history_from`, el hub: `Σ tip_pool_carried + lo movido desde history_from hasta el día anterior`. La nube y el hub dan lo mismo (prueba de propiedades `apps/cloud/src/tip-days.properties.test.ts`).
 
 ## Día operativo e informes
 
@@ -206,7 +226,7 @@ pagadas     = Σ tip_payout − Σ tip_payout anulados (CashMovementVoided)
 - **Cada cambio del catálogo deja su `CatalogChanged`** en el historial: el editor y el seed escriben por el mismo camino (`apps/hub/src/access/records.ts`).
 - Lo que se revisa: el producto activo; la variante obligatoria si tiene, y de ese producto; el precio de la variante o del producto; el impuesto activo con su tipo y tarifa; cada opción activa, una sola vez, de un grupo activo enlazado al producto, con su precio extra. Un `price_channel_id` todavía no es válido (los precios por canal llegan después).
 - El historial es parte del esquema de la migración 1 (`history_since`, agregado cuando se creó el historial): para una versión anterior solo se conoce el estado de cada registro en ese momento, y se compara contra él.
-- **Con la carta en la nube (tarea 1.11b):** cada registro que baja de la nube deja su fila en el historial del hub con la versión que toma ahí, así que un precio nuevo se revisa desde la versión en que llegó. Un PC nuevo instalado desde la nube empieza con la numeración de la nube (`history_since` = su contador + 1): un equipo que traiga en su cola un pedido con la `catalog_version` del PC viejo puede marcarse `price_mismatch` sin motivo, o pasar sin revisión si su precio coincide con el de hoy. Los equipos no viajan de un PC a otro, así que el riesgo es bajo; queda anotado en el ROADMAP de la 1.11b.
+- **Con la carta en la nube (tarea 1.11b):** cada registro que baja de la nube deja su fila en el historial del hub con la versión que toma ahí, así que un precio nuevo se revisa desde la versión en que llegó. Un PC nuevo instalado desde la nube empieza con la numeración de la nube (`history_since` = su contador + 1): un equipo que traiga en su cola un pedido con la `catalog_version` del PC viejo podría marcarse `price_mismatch` sin motivo, o pasar sin revisión si su precio coincide con el de hoy. Ese caso no llega a pasar: los equipos del PC viejo no pueden entregar su cola al nuevo (su token es del PC viejo y sus sesiones van a cuarentena). No se cambia (cierre de pendientes de la Fase 1).
 - **Pendiente:** `ItemModifiedAfterSend` también trae precios extra y no se revisa todavía (llega con la toma de pedido de la 1.3). Un evento guarda un solo conflicto: si ya tenía otro (p. ej. `order_closed`), el de precio no se anota.
 
 ## Datáfonos

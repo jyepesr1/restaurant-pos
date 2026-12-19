@@ -206,4 +206,12 @@ export {
   type VoidEntry,
   type WaiterSales,
 } from './reports/report'
+export {
+  pendingOfDays,
+  pendingTipDays,
+  type TipDays,
+  type TipDaysCarried,
+  type TipDaysOptions,
+  tipDays,
+} from './reports/tip-days'
 export { businessDay } from './time'

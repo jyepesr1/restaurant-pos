@@ -154,6 +154,11 @@ export interface ImportData {
   startSequence: number
   /** From this business day on the hub has every event (its reports are whole from it). */
   historyFrom: string
+  /**
+   * What each business day before `historyFrom` had pending in the tip pool, from the cloud
+   * (DINERO.md#fondo-de-propinas). Absent: nothing (an empty pool).
+   */
+  tipPoolDays?: Readonly<Record<string, number>>
 }
 
 /** Local setting (`hub_settings`): the first business day this hub has every event of. */
@@ -240,6 +245,11 @@ export function importCopy(db: SqliteDatabase, data: ImportData): ImportSummary 
     setCounter(db, restaurantId, SEQUENCE_START, data.startSequence)
     setCounter(db, restaurantId, CLOUD_CONFIRMED, data.startSequence)
     setHistoryFrom(db, restaurantId, data.historyFrom)
+    const carried = db.prepare(
+      'INSERT INTO tip_pool_carried (restaurant_id, business_day, pending) VALUES (?, ?, ?)',
+    )
+    for (const [day, pending] of Object.entries(data.tipPoolDays ?? {}))
+      if (pending !== 0) carried.run(restaurantId, day, pending)
     return imported
   })
   const count = (table: string) =>

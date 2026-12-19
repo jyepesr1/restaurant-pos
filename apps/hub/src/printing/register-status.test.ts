@@ -75,7 +75,10 @@ describe('POST /api/register/status', () => {
         asShift,
       ).status,
     ).toBe('confirmed')
-    expect((await w.status()).json().tip_pool).toBe(2_000)
+    const body = (await w.status()).json()
+    expect(body.tip_pool).toBe(2_000)
+    // What the payout can choose from: today, with what it has left.
+    expect(body.tip_days).toEqual([{ day: '2026-10-24', pending: 2_000 }])
   })
 
   it('the money of the shift the hub did not take: rejected and in quarantine', async () => {
@@ -265,5 +268,151 @@ describe('POST /api/register/checkout-order', () => {
     expect((await save(['bitcoin'])).statusCode).toBe(400)
     expect((await save([newId()])).statusCode).toBe(400)
     expect((await save(['cash'], w.register)).statusCode).toBe(403)
+  })
+})
+
+describe('POST /api/register/held-payments/resolve', () => {
+  /** A payment of a revoked device on this shift, in quarantine as the hub leaves it. */
+  const quarantine = (w: ReturnType<typeof world>, amount: number, tip = 0) => {
+    const held = {
+      id: newId(),
+      type: 'PaymentRecorded',
+      aggregate_id: w.order,
+      related: [],
+      data: w.payment('nequi', amount, tip),
+    }
+    w.t.db
+      .prepare(
+        `INSERT INTO quarantined_events (restaurant_id, event_id, device_id, reason, content, received_at)
+         VALUES (?, ?, ?, 'revoked_device', ?, ?)`,
+      )
+      .run(
+        w.t.restaurantId,
+        held.id,
+        w.register.connection.deviceId,
+        JSON.stringify(held),
+        w.t.clock(),
+      )
+    return held
+  }
+  const resolve = (
+    w: ReturnType<typeof world>,
+    eventId: string,
+    action: 'record' | 'discard',
+    reason = 'Lo confirmé con el cliente',
+    e: Device = w.register,
+  ) =>
+    w.t.post(
+      '/api/register/held-payments/resolve',
+      { ...e.sessionBody, shift_id: w.shift, event_id: eventId, action, reason },
+      e.token,
+    )
+  const resolution = (w: ReturnType<typeof world>, id: string) =>
+    w.t.db
+      .prepare('SELECT resolution, resolved_by FROM quarantined_events WHERE event_id = ?')
+      .get(id)
+  const paymentsOf = (w: ReturnType<typeof world>) =>
+    w.t.db
+      .prepare(
+        "SELECT id, user_id, json_extract(data, '$.amount') AS amount FROM events WHERE type = 'PaymentRecorded'",
+      )
+      .all()
+
+  it('«record» makes it again as the cashier’s event: it counts, is no longer held, and is audited', async () => {
+    const w = world()
+    const held = quarantine(w, 7_000, 700)
+    const r = await resolve(w, held.id, 'record')
+    expect(r.statusCode).toBe(200)
+    const body = r.json()
+    expect(body).toMatchObject({ status: 'recorded', conflict: null })
+    // A new event, of whoever closes; the held copy stays where it was.
+    expect(body.event_id).not.toBe(held.id)
+    expect(paymentsOf(w)).toEqual([
+      expect.objectContaining({
+        id: body.event_id,
+        amount: 7_000,
+        user_id: w.register.session.user.id,
+      }),
+    ])
+    expect((await w.status()).json().held_payments).toEqual([])
+    expect((await w.status()).json().tip_pool).toBe(700)
+    expect(resolution(w, held.id)).toMatchObject({ resolution: 'accepted' })
+    expect(w.t.audits().at(-1)).toMatchObject({
+      data: {
+        action: 'held_payment_recorded',
+        target_id: held.id,
+        detail: 'PaymentRecorded · 7700 · Lo confirmé con el cliente',
+      },
+    })
+    // Asking again: it is no longer held (not recorded twice).
+    expect((await resolve(w, held.id, 'record')).statusCode).toBe(404)
+    expect(paymentsOf(w)).toHaveLength(1)
+  })
+
+  it('a rejected payment (another register charged on this shift) is recorded from this one', async () => {
+    const w = world()
+    const rejected = w.register2.submit(w.order, 'PaymentRecorded', w.payment('cash', 5_000))
+    expect(rejected.status).toBe('rejected')
+    const id = (rejected.result as { id: string }).id
+    const r = await resolve(w, id, 'record')
+    expect(r.statusCode).toBe(200)
+    expect(paymentsOf(w)).toEqual([expect.objectContaining({ amount: 5_000 })])
+    expect((await w.status()).json().held_payments).toEqual([])
+  })
+
+  it('«discard» leaves it out with its reason: nothing is charged and nothing is erased', async () => {
+    const w = world()
+    const held = quarantine(w, 7_000)
+    const r = await resolve(w, held.id, 'discard', 'Era una prueba del equipo viejo')
+    expect(r.statusCode).toBe(200)
+    expect(r.json()).toMatchObject({ status: 'discarded', event_id: null })
+    expect(paymentsOf(w)).toEqual([])
+    expect((await w.status()).json().held_payments).toEqual([])
+    expect(resolution(w, held.id)).toMatchObject({ resolution: 'discarded' })
+    expect(w.t.db.prepare('SELECT count(*) AS n FROM quarantined_events').get()?.n).toBe(1)
+    expect(w.t.audits().at(-1)).toMatchObject({
+      data: { action: 'held_payment_discarded', target_id: held.id },
+    })
+  })
+
+  it('what the hub would refuse is refused with words, and stays held', async () => {
+    const w = world()
+    // More than the check owes (40.000).
+    const held = quarantine(w, 50_000)
+    const r = await resolve(w, held.id, 'record')
+    expect(r.statusCode).toBe(409)
+    expect(r.json()).toMatchObject({ error: 'payment_exceeds_balance' })
+    expect(r.json().message).toContain('Es más de lo que falta por cobrar')
+    expect((await w.status()).json().held_payments).toHaveLength(1)
+    expect(w.t.audits()).toEqual([])
+    // The refused attempt is kept as rejected, but it is the same payment: listed once.
+    expect((await w.status()).json().held_payments[0].event_id).toBe(held.id)
+    // It can still be discarded, and then neither copy is held.
+    expect((await resolve(w, held.id, 'discard')).statusCode).toBe(200)
+    expect((await w.status()).json().held_payments).toEqual([])
+  })
+
+  it('only whoever closes the register, with a reason, and only what is held on that shift', async () => {
+    const w = world()
+    const held = quarantine(w, 7_000)
+    expect((await resolve(w, held.id, 'record', 'Lo confirmé', w.waiter)).statusCode).toBe(403)
+    expect((await resolve(w, held.id, 'record', ' ')).statusCode).toBe(400)
+    expect((await resolve(w, newId(), 'record')).statusCode).toBe(404)
+    expect(
+      (
+        await w.t.post(
+          '/api/register/held-payments/resolve',
+          {
+            ...w.register.sessionBody,
+            shift_id: newId(),
+            event_id: held.id,
+            action: 'discard',
+            reason: 'Prueba',
+          },
+          w.register.token,
+        )
+      ).statusCode,
+    ).toBe(404)
+    expect((await w.status()).json().held_payments).toHaveLength(1)
   })
 })

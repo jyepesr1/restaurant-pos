@@ -256,7 +256,8 @@ const app = createAppServer({
     drawer,
     // The drawer tested, a ticket discarded, a Z report reprinted (`ActionAudited`).
     audit: (event) => floor.audit(event),
-    tipPool: () => floor.tipPool(),
+    tipPoolDays: () => floor.tipPoolDays(),
+    submit: (connection, events) => floor.submit(connection, events),
     allowLocal: process.env.TEST_PRINTER === '1',
     records: cloud.records ?? undefined,
     isHubDevice: (ip) => ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1',

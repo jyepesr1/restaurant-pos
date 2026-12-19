@@ -348,12 +348,28 @@ async function download(
     if (page.next_after === null) break
     after = page.next_after
   }
+  // The tip pool of the days before what came down (closing of the Phase 1 money items): without
+  // it this PC would start the pool at 0.
+  const pool = await o.cloud.request<{ days?: unknown }>(
+    'GET',
+    `/v1/hubs/tip-pool?before=${historyFrom}`,
+    undefined,
+    credential,
+  )
+  const tipPoolDays = carriedDays(pool.days)
+  if (!tipPoolDays)
+    throw new SetupError(
+      502,
+      'invalid_copy',
+      'La nube no mandó el fondo de propinas. Avísale a Faro.',
+    )
   const summary = importCopy(o.db, {
     restaurantId: pending.restaurant.id,
     copy: copy.content,
     events,
     startSequence: pending.start_sequence,
     historyFrom,
+    tipPoolDays,
   })
   rmSync(join(o.dataDir, PENDING_FILE), { force: true })
   return {
@@ -403,6 +419,17 @@ async function printersDown(
     })),
   )
   return answers.filter((a) => !a.ok).map((a) => a.name)
+}
+
+/** The cloud's tip pool days, if they are what they must be: real days and whole pesos. */
+function carriedDays(raw: unknown): Record<string, number> | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
+  const days: Record<string, number> = {}
+  for (const [day, n] of Object.entries(raw)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isSafeInteger(n)) return null
+    if (n !== 0) days[day] = n as number
+  }
+  return days
 }
 
 /** The business day before `day` (YYYY-MM-DD). */

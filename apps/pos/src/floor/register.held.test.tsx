@@ -1,0 +1,84 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { HeldPayment } from './engine'
+import { byText, hooks, mount, textOf, walk } from './hook-runtime'
+
+// Rescuing at the close a payment the hub held (closing of the Phase 1 money items): «Registrar»
+// or «Descartar», each with a reason; the hub's words when it does not take it; nothing to tap
+// once the count is saved (the list is only read then).
+
+vi.mock('react', async () => ({ ...(await vi.importActual<object>('react')), ...hooks }))
+vi.mock('./context', () => ({ useFloor: () => ({}), floor: {} }))
+vi.mock('../ui/route', () => ({ navigate: () => {} }))
+vi.mock('../ui/toasts', () => ({ useNotify: () => () => {} }))
+
+const { HeldPayments } = await import('./Register')
+
+const held: HeldPayment = {
+  event_id: 'H1',
+  kind: 'quarantined',
+  type: 'PaymentRecorded',
+  order_id: 'O1',
+  method: 'nequi',
+  amount: 40_000,
+  tip: 4_000,
+  reason: 'revoked_device',
+  received_at: '2026-10-26T20:00:00.000Z',
+}
+
+function list(onResolve?: (h: HeldPayment, a: 'record' | 'discard', r: string) => Promise<void>) {
+  const m = mount(() => HeldPayments({ list: [held], onResolve }))
+  const tap = (label: string) => {
+    const b = byText(m.tree, label)
+    if (!b) throw new Error(`No button «${label}»`)
+    if (b.props.disabled) throw new Error(`«${label}» is disabled`)
+    return m.act(() => (b.props.onClick as () => unknown)())
+  }
+  const type = (text: string) => {
+    const input = [...walk(m.tree)].find((e) => e.type === 'input')
+    return m.act(() =>
+      ((input as { props: Record<string, unknown> }).props.onChange as (e: unknown) => void)({
+        target: { value: text },
+      }),
+    )
+  }
+  const text = () => textOf(m.tree)
+  return { m, tap, type, text }
+}
+
+describe('a held payment rescued at the close', () => {
+  it('«Registrar» asks the reason and sends it', async () => {
+    const calls: unknown[] = []
+    const l = list(async (h, a, r) => {
+      calls.push([h.event_id, a, r])
+    })
+    await l.tap('Registrar')
+    expect(l.text()).toContain('¿Por qué se registra?')
+    expect(byText(l.m.tree, 'Registrar $44.000')?.props.disabled).toBe(true)
+    await l.type('  El cliente sí pagó  ')
+    await l.tap('Registrar $44.000')
+    expect(calls).toEqual([['H1', 'record', 'El cliente sí pagó']])
+    // Done: back to the two buttons (the list rereads from the hub).
+    expect(byText(l.m.tree, 'Descartar')).toBeDefined()
+  })
+
+  it('«Descartar» with its reason; what the hub refuses is shown and the form stays', async () => {
+    const l = list(async () => {
+      throw new Error('Ese pago ya está registrado: descártalo.')
+    })
+    await l.tap('Descartar')
+    expect(l.text()).toContain('¿Por qué se descarta?')
+    await l.type('Prueba del equipo viejo')
+    await l.tap('Sí, descartar')
+    expect(l.text()).toContain('Ese pago ya está registrado: descártalo.')
+    expect(byText(l.m.tree, 'Sí, descartar')).toBeDefined()
+    await l.tap('Volver')
+    expect(byText(l.m.tree, 'Registrar')).toBeDefined()
+  })
+
+  it('without the rescue (the count is saved), only the list and what to do', () => {
+    const l = list()
+    expect(l.text()).toContain('Pago · Nequi · $44.000 · en revisión')
+    expect(l.text()).toContain('Explícalos al cerrar.')
+    expect(byText(l.m.tree, 'Registrar')).toBeUndefined()
+  })
+})

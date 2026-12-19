@@ -1,6 +1,6 @@
 import { createWorld, type World } from '@pos/cloud/testing'
 import { newId } from '@pos/core'
-import { savedReconciliation } from '@pos/sync'
+import { savedReconciliation, tipPoolBefore } from '@pos/sync'
 import { IMPORTED_FINGERPRINT } from '@pos/sync/sqlite'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { item } from '../access/hub-setup'
@@ -192,6 +192,26 @@ describe('a new register PC takes over an old one with history', () => {
     for (const id of [old.ids.A, old.ids.B, old.ids.D, old.ids.E])
       expect(fresh.hub.order(id), `order ${id}`).toEqual(old.m.hub.order(id))
     expect(fresh.store.maxSequence()).toBe(old.store.maxSequence())
+  })
+
+  it('the tip pool of the days it did not download comes with it, day by day (closing of the Phase 1 money items)', async () => {
+    const { net, old, owner } = await scenario({ ancientTips: true })
+    expect(old.m.hub.tipPool()).toBe(11_000)
+    const pc = await reinstall(old, net, owner)
+    const fresh = hubOn(pc.db, old.m.restaurantId, old)
+    // Those days are not on the new PC: what they had pending is.
+    expect(fresh.store.periodEvents(['CashMovementRecorded'], '0000-01-01', '9999-12-31')).toEqual(
+      [],
+    )
+    expect(fresh.hub.tipPool()).toBe(11_000)
+    expect([...fresh.hub.tipPoolDays()].sort()).toEqual([...old.m.hub.tipPoolDays()].sort())
+    expect(fresh.hub.tipPoolDays().size).toBe(2)
+    // A report from the day it brought gives the old PC's opening.
+    const since = fresh.store.tipPoolCarried()?.since as string
+    expect(tipPoolBefore(fresh.store, since)).toBe(tipPoolBefore(old.store, since))
+    expect(tipPoolBefore(fresh.store, '2026-10-27')).toBe(tipPoolBefore(old.store, '2026-10-27'))
+    // What the cloud gave is kept as it came.
+    expect(() => pc.db.prepare('DELETE FROM tip_pool_carried').run()).toThrow()
   })
 
   it('a phone that sends again an event the PC imported gets the confirmation of the stored one', async () => {

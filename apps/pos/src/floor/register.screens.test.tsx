@@ -211,6 +211,7 @@ describe('cash movements: voided ones and the drawer without a sale', () => {
         type="withdrawal"
         prefill={{ amount: 150_000, description: 'Banco', toWhom: null }}
         reconciliation={reconciliation({ cash: { ...reconciliation().cash, expected: 500_000 } })}
+        today="2026-10-26"
         taken={false}
         onClose={() => {}}
         onSave={() => {}}
@@ -230,6 +231,7 @@ describe('the tip payout and the pool carried from day to day', () => {
         type="tip_payout"
         prefill={{ amount, description: 'Pago de propinas', toWhom: 'Todo el equipo' }}
         reconciliation={reconciliation({ cash: { ...reconciliation().cash, expected: 900_000 } })}
+        today="2026-10-26"
         tipPool={tipPool}
         taken={false}
         onClose={() => {}}

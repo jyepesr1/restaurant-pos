@@ -1,4 +1,11 @@
-import { type OrderEvent, type RestaurantConfig, report, summaryReport } from '@pos/core'
+import {
+  type ApplicableEvent,
+  type OrderEvent,
+  type RestaurantConfig,
+  report,
+  summaryReport,
+  tipDays,
+} from '@pos/core'
 import {
   CHARGE_TYPES,
   type Conflict,
@@ -448,6 +455,68 @@ export async function tipPoolBefore(tx: Sql, scope: Scope, day: string): Promise
     [scope.restaurantId, scope.hubIds, TIP_POOL_EVENT_TYPES, day, ...f.params],
   )
   return Number(row?.balance ?? 0)
+}
+
+/**
+ * What each business day before `day` still has to pay out of the tip pool (`tipDays` of @pos/core,
+ * DINERO.md#fondo-de-propinas): what a register PC installed from the cloud starts its pool with
+ * (closing of the Phase 1 money items). The fold needs the events in order, so they come to the
+ * Worker, but only what moves the pool and only the fields it reads: payments with a tip, their
+ * voids, refunds of a tip, payouts and their voids. The payments that a void or refund before `day`
+ * reverses come from any day, as `tipPoolBefore` looks them up, so the days add up to it.
+ */
+export async function tipDaysBefore(
+  tx: Sql,
+  scope: Scope,
+  day: string,
+): Promise<Record<string, number>> {
+  if (scope.hubIds.length === 0) return {}
+  const f = scopeFilter(scope, 4)
+  const rows = await tx.query<{ type: string; day: string; seq: string | number; data: unknown }>(
+    `WITH pool AS (
+       SELECT e.type, e.business_day, e.hub_sequence, e.content -> 'data' AS d FROM events e
+       WHERE e.restaurant_id = $1 AND e.hub_id = ANY($2::text[])
+         AND e.type IN ('PaymentRecorded', 'PaymentVoided', 'RefundRecorded', 'CashMovementRecorded',
+                        'CashMovementVoided')
+         AND coalesce((e.content ->> 'unapplied')::boolean, false) = false${f.sql}
+     ),
+     before AS (SELECT * FROM pool WHERE business_day < $3::date)
+     SELECT type, business_day::text AS day, hub_sequence AS seq,
+       CASE type
+         WHEN 'PaymentRecorded' THEN jsonb_build_object('payment_id', d ->> 'payment_id',
+           'tip', (d ->> 'tip')::bigint)
+         WHEN 'PaymentVoided' THEN jsonb_build_object('payment_id', d ->> 'payment_id')
+         WHEN 'RefundRecorded' THEN jsonb_build_object('payment_id', d ->> 'payment_id',
+           'tip_amount', (d ->> 'tip_amount')::bigint)
+         WHEN 'CashMovementRecorded' THEN jsonb_build_object('movement_id', d ->> 'movement_id',
+           'type', d ->> 'type', 'amount', (d ->> 'amount')::bigint, 'days', d -> 'days')
+         ELSE jsonb_build_object('movement_id', d ->> 'movement_id')
+       END AS data
+     FROM (
+       SELECT * FROM before
+       WHERE NOT (type = 'PaymentRecorded' AND coalesce((d ->> 'tip')::bigint, 0) = 0)
+         AND NOT (type = 'RefundRecorded' AND coalesce((d ->> 'tip_amount')::bigint, 0) = 0)
+         AND NOT (type = 'CashMovementRecorded' AND d ->> 'type' IS DISTINCT FROM 'tip_payout')
+       UNION
+       SELECT * FROM pool
+       WHERE business_day >= $3::date AND type = 'PaymentRecorded'
+         AND coalesce((d ->> 'tip')::bigint, 0) > 0
+         AND d ->> 'payment_id' IN (SELECT d ->> 'payment_id' FROM before
+                                    WHERE type IN ('PaymentVoided', 'RefundRecorded'))
+     ) x
+     ORDER BY hub_sequence`,
+    [scope.restaurantId, scope.hubIds, day, ...f.params],
+  )
+  const events = rows.map(
+    (r) =>
+      ({
+        type: r.type,
+        business_day: r.day,
+        sequence: Number(r.seq),
+        data: r.data,
+      }) as unknown as ApplicableEvent,
+  )
+  return Object.fromEntries(tipDays(events, { before: day }))
 }
 
 /**
