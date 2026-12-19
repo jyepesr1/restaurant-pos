@@ -677,6 +677,8 @@ describe('photos', () => {
 
 describe('a new register PC installed from the cloud', () => {
   async function installed(w: CloudWorld, a: Hub) {
+    // It replaces the old PC: a location has one active register PC (task 1.11c-3).
+    expect(await w.cloud.cloud.revokeHub(a.hubId)).toBe(true)
     const registered = await w.cloud.newHub(a.restaurantId, a.location)
     const r = await w.fetchCloud(`${CLOUD}/v1/hubs/copy`, {
       method: 'GET',

@@ -193,10 +193,12 @@ describe('orders that are not simply one table', () => {
     expect(summaries.get(TABLE_1)?.delay).toBe('very_late')
   })
 
-  it('it never changes what it was given: the plain summaries keep no delay', () => {
+  it('it never changes what it was given: the plain summaries stay on time', () => {
     const data = withTicketAge(40)
     const { plain, summaries } = summarize(data)
-    expect(plain.get(TABLE_1)?.delay).toBeUndefined()
+    // Without the kitchen's tickets the plan has nothing late («Salón y cocina» made it required).
+    expect(plain.get(TABLE_1)?.delay).toBe('on_time')
+    expect(summaries.get(TABLE_1)?.delay).toBe('very_late')
     expect(summaries.get(TABLE_1)).not.toBe(plain.get(TABLE_1))
     expect({ ...summaries.get(TABLE_1), delay: undefined }).toEqual({
       ...plain.get(TABLE_1),

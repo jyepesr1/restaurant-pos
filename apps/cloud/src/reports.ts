@@ -412,12 +412,28 @@ export async function tipPoolBefore(tx: Sql, scope: Scope, day: string): Promise
          AND e.business_day < $4::date
          AND coalesce((e.content ->> 'unapplied')::boolean, false) = false${f.sql}
      ),
+     -- What a void takes out is looked up on any day (as the hub's report does): a void before
+     -- its payment cannot happen in a real register, and then it still adds up day by day.
+     voided AS (
+       SELECT e.type, e.content -> 'data' AS d FROM events e
+       WHERE e.restaurant_id = $1 AND e.hub_id = ANY($2::text[])
+         AND e.type IN ('PaymentRecorded', 'CashMovementRecorded')
+         AND coalesce((e.content ->> 'unapplied')::boolean, false) = false${f.sql}
+         AND (e.content -> 'data' ->> 'payment_id' IN
+                (SELECT d ->> 'payment_id' FROM m WHERE type = 'PaymentVoided')
+              OR e.content -> 'data' ->> 'movement_id' IN
+                (SELECT d ->> 'movement_id' FROM m WHERE type = 'CashMovementVoided'))
+     ),
      payouts AS (
        SELECT d ->> 'movement_id' AS id, max((d ->> 'amount')::bigint) AS amount FROM m
        WHERE type = 'CashMovementRecorded' AND d ->> 'type' = 'tip_payout' GROUP BY 1
      ),
+     voided_payouts AS (
+       SELECT d ->> 'movement_id' AS id, max((d ->> 'amount')::bigint) AS amount FROM voided
+       WHERE type = 'CashMovementRecorded' AND d ->> 'type' = 'tip_payout' GROUP BY 1
+     ),
      tips AS (
-       SELECT d ->> 'payment_id' AS id, max((d ->> 'tip')::bigint) AS tip FROM m
+       SELECT d ->> 'payment_id' AS id, max((d ->> 'tip')::bigint) AS tip FROM voided
        WHERE type = 'PaymentRecorded' GROUP BY 1
      )
      SELECT
@@ -426,7 +442,7 @@ export async function tipPoolBefore(tx: Sql, scope: Scope, day: string): Promise
                    WHERE m.type = 'PaymentVoided'), 0)
        - coalesce((SELECT sum((d ->> 'tip_amount')::bigint) FROM m WHERE type = 'RefundRecorded'), 0)
        - coalesce((SELECT sum(amount) FROM payouts), 0)
-       + coalesce((SELECT sum(p.amount) FROM payouts p WHERE p.id IN (
+       + coalesce((SELECT sum(p.amount) FROM voided_payouts p WHERE p.id IN (
            SELECT d ->> 'movement_id' FROM m WHERE type = 'CashMovementVoided')), 0)
        AS balance`,
     [scope.restaurantId, scope.hubIds, TIP_POOL_EVENT_TYPES, day, ...f.params],

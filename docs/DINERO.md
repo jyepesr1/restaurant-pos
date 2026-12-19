@@ -183,7 +183,7 @@ propinas    = Σ tip de los pagos − Σ tip de pagos anulados − Σ tip_amount
 pagadas     = Σ tip_payout − Σ tip_payout anulados (CashMovementVoided)
 ```
 
-  `saldo_anterior` es el saldo de todos los días antes del período (la nube lo calcula en Postgres; el hub con sus eventos). Lo no aplicado (`unapplied`) no cuenta.
+  `saldo_anterior` es el saldo de todos los días antes del período (la nube lo calcula en Postgres; el hub con sus eventos). Lo no aplicado (`unapplied`) no cuenta. Es exactamente lo que movieron los informes de esos días, uno por uno: una anulación cuenta el día de la anulación aunque su pago o su pago de propinas sea de otro día (en una caja real nunca es posterior, pero la prueba de propiedades mezcla los días). El informe que suma días por partes (1.11c-3) no guarda el saldo: el hub y el panel se lo pasan al final.
 - **El pago de propinas se controla contra el fondo**: un `tip_payout` mayor que el saldo del fondo en ese momento se rechaza (`tip_pool_exceeded`); igual al saldo, se acepta.
 - La propina de un pago anulado sale del fondo del día de la anulación; un pago de propinas anulado vuelve al fondo el día de la anulación (en el informe de ese día, `pagadas` puede quedar negativo: se muestra como «Pagos anulados +$X»).
 - **Pendiente**: una devolución de propina posterior a un pago de propinas puede dejar el fondo negativo (el hub no la frena), y un PC de caja instalado desde la nube empieza con el fondo en 0 porque solo baja los eventos desde ayer (ver ROADMAP).

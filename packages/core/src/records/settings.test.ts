@@ -214,6 +214,7 @@ describe('the configuration', () => {
     expect(JSON.parse(String(set.get('locations', L)?.config))).toEqual({
       pre_bill_printer_id: id,
       cash_drawer_printer_id: id,
+      printer_beep_ids: [],
     })
     expect(JSON.parse(String(set.get('restaurants', R)?.config))).not.toHaveProperty(
       'pre_bill_printer_id',
@@ -295,6 +296,50 @@ describe('the configuration', () => {
     refused(
       () => run(set, 'settings.custom_method', { name: 'Uno más', active: true }),
       'Son máximo 20 medios propios',
+    )
+  })
+
+  it('the checkout order: known methods only, without repeats («Caja y dinero»)', () => {
+    const set = world()
+    const { id } = run(set, 'settings.custom_method', { name: 'Sodexo', active: true }).result as {
+      id: string
+    }
+    run(set, 'settings.checkout_order', { order: ['nequi', id, 'nequi', 'cash'] })
+    expect(configOf(set, ctx).checkout_order).toEqual(['nequi', id, 'cash'])
+    refused(
+      () => run(set, 'settings.checkout_order', { order: ['other'] }),
+      'Ese medio de pago no existe',
+    )
+    refused(
+      () => run(set, 'settings.checkout_order', { order: [newId()] }),
+      'Ese medio de pago no existe',
+    )
+  })
+
+  it('quick notes, the table lock and the printer buzzer (closing of phase 1)', () => {
+    const set = world()
+    run(set, 'settings.quick_notes', { notes: ['Sin hielo', 'Doble'] })
+    expect(configOf(set, ctx).quick_notes).toEqual(['Sin hielo', 'Doble'])
+    refused(
+      () => run(set, 'settings.quick_notes', { notes: ['Sin hielo', 'sin hielo'] }),
+      'Cada nota lleva de 1 a 30 letras y no se repite',
+    )
+    run(set, 'settings.table_lock', { enabled: true })
+    expect(configOf(set, ctx).table_lock_by_waiter).toBe(true)
+    const { id } = run(set, 'settings.printer', printer).result as { id: string }
+    run(set, 'settings.printer_beep', { printer_id: id, enabled: true })
+    run(set, 'settings.printer_beep', { printer_id: id, enabled: true })
+    expect(configOf(set, ctx).printer_beep_ids).toEqual([id])
+    // The buzzer names a printer of the location: it is the location's key.
+    expect(JSON.parse(String(set.get('locations', L)?.config)).printer_beep_ids).toEqual([id])
+    expect(JSON.parse(String(set.get('restaurants', R)?.config))).not.toHaveProperty(
+      'printer_beep_ids',
+    )
+    run(set, 'settings.printer_beep', { printer_id: id, enabled: false })
+    expect(configOf(set, ctx).printer_beep_ids).toEqual([])
+    refused(
+      () => run(set, 'settings.printer_beep', { printer_id: newId(), enabled: true }),
+      'Esa impresora ya no está',
     )
   })
 

@@ -77,8 +77,13 @@ export class RemoteReporter {
     })
   }
 
+  /** Cut on stop: closing the hub does not wait for a request to the cloud to time out. */
+
+  private closing = new AbortController()
+
   stop() {
     this.stopped = true
+    this.closing.abort()
     if (this.timer !== null) this.timers.clear(this.timer)
     this.timer = null
   }
@@ -186,7 +191,10 @@ export class RemoteReporter {
         method: 'POST',
         headers: { authorization: `Bearer ${credential}`, 'content-type': 'application/json' },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(this.o.requestTimeoutMs ?? REPORT_TIMEOUT_MS),
+        signal: AbortSignal.any([
+          this.closing.signal,
+          AbortSignal.timeout(this.o.requestTimeoutMs ?? REPORT_TIMEOUT_MS),
+        ]),
       })
     } catch {
       throw new Retry()

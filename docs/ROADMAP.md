@@ -117,7 +117,7 @@ Decisiones del dueño del 18-dic-2026 en el [ADR-021](DECISIONES.md#adr-021--la-
   - el Cajero de fábrica recibe los permisos de una instalación nueva, sin devolver los que el restaurante le quitó a mano;
   - `admin account` sobre un vínculo anulado ya no dice «ya administraba»;
   - guardar dos veces seguidas una persona nueva no crea dos (la pantalla elige su id al abrirse).
-- **Migraciones:** la 8 de la nube y la **0009** del hub (`cloud_records`). Las dos aceptan números salteados (6 y 7 de la nube, 0007 y 0008 del hub son de otras tareas).
+- **Migraciones:** la 8 de la nube y la **0009** del hub (`cloud_records`). Las dos aceptan números salteados. Después de unir las ramas: la 9 de la nube es de la 1.11c-3 y la 0008 del hub de «Caja y dinero»; la 6 y la 7 de la nube y la 0007 del hub no existen.
 
 **Queda pendiente:**
 - **Publicar, en este orden** (pasos en [PUESTA_EN_MARCHA.md](PUESTA_EN_MARCHA.md#actualizar-a-la-versión-con-la-carta-en-la-nube-tarea-111b)):
@@ -236,7 +236,7 @@ Lo que quedaba de caja y dinero para cerrar la Fase 1 (decisión del dueño: «S
 - **Juntar mesas** con un descuento a la cuenta destino: lo explica antes de juntar y deja **Reaplicar sobre todo** después.
 - **Auditoría:** `ActionAudited` (lo crea el hub) al reimprimir un Z, probar el cajón y descartar una impresión; tabla `sign_in_failures` (migración 0008) con los intentos fallidos.
 
-**Migraciones:** hub `0008_sign_in_failures` (el número 0007 queda para otra rama; el hub acepta el hueco). La nube no necesita migración.
+**Migraciones:** hub `0008_sign_in_failures` (el número 0007 no existe; el hub acepta el hueco). La nube no necesita migración, pero sus resúmenes por día (1.11c-3) cambiaron de forma al unir las ramas (`SUMMARY_FORMAT` 2: las anulaciones de pago sin su pago y los pagos de propinas anulados), así que se recalculan solos la primera vez que se piden.
 
 Revisado por Codex, `auditor-dinero`, `revisor-ux` y `qa-pruebas` (21 pruebas de punta a punta de la app contra el hub, bordes de descuentos). Se corrigió:
 - reaplicar un descuento podía quitarlo y perderlo si ya había pagos; ahora se valida antes y, si igual falla, se devuelve el original;
@@ -268,7 +268,7 @@ Revisado por Codex, `auditor-dinero`, `revisor-ux` y `qa-pruebas` (21 pruebas de
 - Elegir de qué días sale un pago de propinas (hoy siempre «hoy», controlado contra el saldo total); una devolución de propina posterior puede dejar el fondo negativo.
 - Los pagos en revisión o rechazados no se rescatan desde el cierre (solo se avisan).
 - Las pruebas Playwright de estos flujos quedan para el final de la fase.
-- `CLAUDE.md` todavía dice que el hub tiene seis migraciones.
+- ~~`CLAUDE.md` todavía dice que el hub tiene seis migraciones~~: corregido al unir las ramas.
 
 **Cómo probarlo a mano:**
 
@@ -452,6 +452,10 @@ Cierra los pendientes de salón, pedido, cocina y pantallas que quedaban en las 
 - En el celular, «Impresoras listas» no se ve (no cabe junto a la conexión); solo se ve cuando una falla.
 - Al pasar todo a otra mesa, el pedido de origen queda vacío con sus personas y el de destino abre con 0 personas: el gasto por persona del día sale un poco alto. (validar) con el dueño si las personas se pasan también.
 - El botón «Cambiar» de la propina en la cuenta mide 40 px; es de la parte de cobro, que trabaja otra tarea.
+- **Lo que dejó la unión con la 1.11b, la 1.11c-3 y «Caja y dinero»** (18-dic-2026):
+  - la demora se ve distinta en la caja y en el panel: en la caja, el anillo y «Demorada · N min»; en el panel (que no tiene los minutos de cada comanda), la marca «Cocina demorada». Las dos salen de los mismos umbrales; unificarlas queda para revisarlo con el dueño;
+  - el interruptor del timbre de cada impresora no se apaga sin internet como los demás ajustes: se puede tocar, pero el hub no guarda el cambio y lo dice;
+  - las notas rápidas, «Mesas por mesero» y el timbre todavía no se editan desde el panel (la nube ya tiene las operaciones).
 
 **Migraciones:** ninguna. Lo nuevo de la configuración (`quick_notes`, `printer_beep_ids`) va en el objeto de configuración. Al unir esta rama con la 1.11b, esos cambios (y «Mesas por mesero») se guardan como los demás ajustes: a través de la nube, con las operaciones `settings.quick_notes`, `settings.table_lock` y `settings.printer_beep`; sin internet no se guardan. `printer_beep_ids` es de cada sede (nombra sus impresoras), como la impresora de precuentas.
 

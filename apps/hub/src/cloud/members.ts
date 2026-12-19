@@ -137,8 +137,13 @@ export class MembersSync implements MembersCloud {
     this.running = this.loop()
   }
 
+  /** Cut on stop: closing the hub does not wait for a request to the cloud to time out. */
+
+  private closing = new AbortController()
+
   stop() {
     this.stopped = true
+    this.closing.abort()
   }
 
   /** Resolves once the sync in progress (and the one queued after it) finishes. */
@@ -491,7 +496,10 @@ export class MembersSync implements MembersCloud {
           ...(body === undefined ? {} : { 'content-type': 'application/json' }),
         },
         body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(this.o.requestTimeoutMs ?? REQUEST_TIMEOUT_MS),
+        signal: AbortSignal.any([
+          this.closing.signal,
+          AbortSignal.timeout(this.o.requestTimeoutMs ?? REQUEST_TIMEOUT_MS),
+        ]),
       })
       if (r.status >= 500) {
         this.o.onAnswer?.(false)

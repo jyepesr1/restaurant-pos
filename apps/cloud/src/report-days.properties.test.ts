@@ -6,7 +6,7 @@ import { DAYS } from '../../../packages/sync/src/testing/histories'
 import { reportStory, storyEvents } from '../../../packages/sync/src/testing/report-stories'
 import { inRestaurant } from './cloud'
 import { type ReportConfig, saveDays, summarizePeriod } from './report-days'
-import { locationScopes } from './reports'
+import { locationScopes, tipPoolBefore } from './reports'
 import { createWorld, type TestHub, type World } from './testing/world'
 
 // The business days' summaries kept in the cloud (task 1.11c-3) as the hub uploads: after each
@@ -29,9 +29,11 @@ async function cloudReport(hub: TestHub, from: string, until: string, config: Re
       hub.restaurantId,
       async (tx) => {
         const { all } = await locationScopes(tx, hub.restaurantId, hub.hub.locationId)
-        return summarizePeriod(tx, all, hub.hub.locationId, from, until, config, {
+        const period = await summarizePeriod(tx, all, hub.hub.locationId, from, until, config, {
           budget: { days: 2, ms: 60_000 },
         })
+        // The tip pool's balance before the period, as the panel adds it («Caja y dinero»).
+        return { ...period, tipPoolOpening: await tipPoolBefore(tx, all, from) }
       },
       { readOnly: true },
     )
@@ -92,7 +94,9 @@ describe('report_days: the stored summaries follow the uploads (task 1.11c-3)', 
           ] as const) {
             const cloud = await cloudReport(hub, from, until, config)
             const expected = hubReport(events.slice(0, sent), from, until, config)
-            expect(summaryReport(cloud.summary.report, from, until)).toEqual(expected.report)
+            expect(summaryReport(cloud.summary.report, from, until, cloud.tipPoolOpening)).toEqual(
+              expected.report,
+            )
             expect(cloud.summary.closings.map((c) => c.closing)).toEqual(
               JSON.parse(JSON.stringify(expected.closings)),
             )

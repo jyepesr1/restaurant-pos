@@ -387,6 +387,8 @@ export class CloudRecordsSync {
   private timer: unknown = null
   private routine: unknown = null
   private stopped = false
+  /** Cut on stop: closing the hub does not wait for a request to the cloud to time out. */
+  private closing = new AbortController()
   /** The photos this PC has that the cloud does not: they go up once per run. */
   private photosUp = false
   /** The copy went up in this run: a failed download does not send it again. */
@@ -427,12 +429,14 @@ export class CloudRecordsSync {
   /** Starts: downloads now and then every few minutes. */
   start() {
     this.stopped = false
+    if (this.closing.signal.aborted) this.closing = new AbortController()
     this.wake()
     this.scheduleRoutine()
   }
 
   stop() {
     this.stopped = true
+    this.closing.abort()
     if (this.timer !== null) this.timers.clear(this.timer)
     if (this.routine !== null) this.timers.clear(this.routine)
     this.timer = null
@@ -463,6 +467,13 @@ export class CloudRecordsSync {
 
   async idle() {
     while (this.running) await this.running
+  }
+
+  private requestSignal() {
+    return AbortSignal.any([
+      this.closing.signal,
+      AbortSignal.timeout(this.o.requestTimeoutMs ?? REQUEST_TIMEOUT_MS),
+    ])
   }
 
   private scheduleRoutine() {
@@ -582,7 +593,7 @@ export class CloudRecordsSync {
       try {
         const r = await this.fetch(`${this.o.url}/v1/photos/${this.o.restaurantId}/${name}`, {
           headers: { authorization: `Bearer ${credential}` },
-          signal: AbortSignal.timeout(this.o.requestTimeoutMs ?? REQUEST_TIMEOUT_MS),
+          signal: this.requestSignal(),
         })
         if (r.status !== 200) {
           await r.arrayBuffer().catch(() => undefined)
@@ -608,7 +619,7 @@ export class CloudRecordsSync {
           'content-type': 'application/octet-stream',
         },
         body: readFileSync(join(dir, name)),
-        signal: AbortSignal.timeout(this.o.requestTimeoutMs ?? REQUEST_TIMEOUT_MS),
+        signal: this.requestSignal(),
       })
       await r.arrayBuffer().catch(() => undefined)
       return r.status === 204
@@ -726,7 +737,7 @@ export class CloudRecordsSync {
           ...(body === undefined ? {} : { 'content-type': 'application/json' }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        signal: AbortSignal.timeout(this.o.requestTimeoutMs ?? REQUEST_TIMEOUT_MS),
+        signal: this.requestSignal(),
       })
       this.o.onHeaders?.(r.headers)
       const text = await r.text()

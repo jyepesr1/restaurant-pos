@@ -9,6 +9,7 @@ import {
   summarize,
   sumSummaries,
   tipPoolBalance,
+  tipPoolMovements,
 } from '@pos/core'
 import type { HubStore } from './store'
 
@@ -49,7 +50,18 @@ export function dayBefore(day: string): string {
  * them, and they go through the `events_by_type_and_day` index.
  */
 export function tipPoolBefore(store: HubStore, day: string): number {
-  return tipPoolBalance(store.periodEvents(TIP_POOL_EVENT_TYPES, '0000-01-01', dayBefore(day)))
+  const until = dayBefore(day)
+  // With the payments and payouts their voids take out, even from a later day: the balance is then
+  // exactly what the earlier days' reports moved, day by day.
+  const events = withOriginalMovements(
+    store,
+    withOriginalPayments(store, store.periodEvents(TIP_POOL_EVENT_TYPES, '0000-01-01', until)),
+  )
+  const { tips, paidOut } = tipPoolMovements(
+    events,
+    (e) => e.business_day !== undefined && e.business_day <= until,
+  )
+  return tips - paidOut
 }
 
 /** A closed shift, with its reconciliation and who opened and closed it. */

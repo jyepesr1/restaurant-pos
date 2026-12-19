@@ -16,6 +16,16 @@ vi.mock('./FloorFrame', () => ({ FloorFrame: ({ children }: { children: unknown 
 const catalogForEditing = vi.fn()
 const editCatalog = vi.fn()
 vi.mock('./context', () => ({ floor: { catalogForEditing, editCatalog } }))
+// The editor reads and saves through its source (task 1.11b): here, the register's hub, online.
+// The same object on every render, as the real one (a new source would load the plan again).
+const editing = {
+  source: { catalogForEditing, editCatalog },
+  permissions: [],
+  lock: null,
+  brand: 'faro',
+  Frame: ({ children }: { children: unknown }) => children,
+}
+vi.mock('./editing', () => ({ useEditing: () => editing }))
 
 const { FloorPlanEditor } = await import('./FloorPlanEditor')
 
