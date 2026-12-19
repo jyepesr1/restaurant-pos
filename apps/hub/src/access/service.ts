@@ -252,6 +252,13 @@ export class AccessService implements AccessControl {
     this.cloudOnline = online
   }
 
+  /** Who hears each failed sign-in once it is recorded (the cloud's reporter takes it up). */
+  private signInFailureListener: (() => void) | null = null
+
+  onSignInFailure(listener: () => void) {
+    this.signInFailureListener = listener
+  }
+
   /**
    * Whether that person must put a new password before doing anything else: their Faro account
    * (linked) has a temporary one and the cloud answers, so they can change it now. Without internet
@@ -1535,6 +1542,7 @@ export class AccessService implements AccessControl {
           deviceId,
           waitMs > 0 ? 1 : 0,
         )
+      this.signInFailureListener?.()
     } catch {
       // The log is a help for the register: a sign-in never fails because of it.
     }

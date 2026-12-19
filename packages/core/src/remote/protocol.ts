@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { AUTHORIZABLE_PERMISSIONS, type Permission } from '../access/permissions'
-import { IsoTime, Ulid } from '../events/common'
+import { Day, IsoTime, Ulid } from '../events/common'
 import { ORDER_TOTAL_LIMIT } from '../money/arithmetic'
 
 // Actions from the owner's panel (task 1.11d, ADR-020), shared by the cloud and the hub. The
@@ -169,3 +169,24 @@ export const AUTHORIZABLE_ACTION_NAMES: Record<string, string> = {
   comp: 'Dar una cortesía',
   reassign_table: 'Pasar la mesa a otro mesero',
 }
+
+// ── Failed sign-ins (task «Caja y dinero», cierre de pendientes) ────────
+
+/**
+ * A failed sign-in on a register PC as it goes up to the cloud for the owner's panel: the kind,
+ * who it was for (the name or email typed, or the person when the hub knows them), from which
+ * device and whether it locked them for a while. Never what was typed.
+ */
+export const SignInFailure = z.strictObject({
+  id: Ulid,
+  at: IsoTime,
+  business_day: Day,
+  kind: z.enum(['pin', 'password']),
+  user_id: Ulid.nullable(),
+  label: z.string().min(1).max(200),
+  device_id: Ulid.nullable(),
+  /** The device's name on the register PC when it knows it. */
+  device_name: z.string().max(80).nullable(),
+  locked: z.boolean(),
+})
+export type SignInFailure = z.infer<typeof SignInFailure>

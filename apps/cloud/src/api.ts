@@ -1,4 +1,4 @@
-import { COMMAND_TTL_MS, newId } from '@pos/core'
+import { COMMAND_TTL_MS, newId, SignInFailure } from '@pos/core'
 import { z } from 'zod'
 import { Accounts, Claim, Email, type SignInResult } from './accounts'
 import { bootstrapEvents } from './bootstrap'
@@ -53,8 +53,12 @@ import {
   summarizePeriod,
 } from './report-days'
 import { locationScopes } from './reports'
+import { SIGN_IN_FAILURE_PERMISSIONS, saveSignInFailures } from './sign-in-failures'
 import { isSnapshotKind, MAX_SNAPSHOT_BYTES, readConfig, saveSnapshot } from './snapshots'
 import type { Sql } from './sql'
+
+/** What a register PC uploads of its failed sign-ins (at most 100 per request, as it sends them). */
+const SignInFailuresBody = z.strictObject({ failures: z.array(SignInFailure).max(200) })
 
 // The cloud HTTP API (task 1.10, ADR-016), as a standard `fetch`: the same function runs on
 // Cloudflare Workers and in the Node tests. Everything goes over HTTPS with a token in
@@ -430,6 +434,7 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
       route === 'GET /v1/hubs/channel' ||
       route === 'POST /v1/hubs/commands/results' ||
       route === 'POST /v1/hubs/authorization-requests' ||
+      route === 'POST /v1/hubs/sign-in-failures' ||
       route === 'GET /v1/hubs/records' ||
       route === 'POST /v1/hubs/edits' ||
       route === 'GET /v1/hubs/photos' ||
@@ -484,6 +489,15 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
         }
         // The panels of the location read the actions again (only if something changed).
         if (changed > 0) notify(environment, hub, 'actions')
+        return noContent()
+      }
+      if (route === 'POST /v1/hubs/sign-in-failures') {
+        const body = await jsonBody(req, 256 * 1024)
+        if (body === TOO_LARGE) return tooLarge()
+        const data = SignInFailuresBody.safeParse(body)
+        if (!data.success || !isValidText(data.data))
+          return error(400, 'invalid_data', 'Intentos fallidos con formato inesperado')
+        await saveSignInFailures(environment.sql, hub, data.data.failures, clock())
         return noContent()
       }
       if (snapshotKind === 'copy') {
@@ -841,6 +855,8 @@ const PANEL_ROUTES = {
   'GET /v1/panel/records': REMOTE_ACCESS,
   'POST /v1/panel/edits': REMOTE_ACCESS,
   'POST /v1/panel/photos': REMOTE_ACCESS,
+  // Closing the register or reading the reports: checked in the route (either one).
+  'GET /v1/panel/sign-in-failures': null,
 } as const satisfies Record<string, string | null>
 type PanelRoute = keyof typeof PANEL_ROUTES
 
@@ -1030,6 +1046,17 @@ async function panelRoute(req: Request, route: string, environment: ApiEnv): Pro
     route === 'GET /v1/panel/staff'
   )
     return await actionsRoute(req, route, session, environment)
+  if (route === 'GET /v1/panel/sign-in-failures') {
+    if (!SIGN_IN_FAILURE_PERMISSIONS.some((p) => session.user.permissions.includes(p)))
+      return error(
+        403,
+        'no_permission',
+        'Solo quien cierra la caja o ve los reportes ve los intentos fallidos',
+      )
+    const r = await panel.signInFailures(session, param('day'))
+    if ('error' in r) return error(400, 'invalid_data', r.error)
+    return json(200, r)
+  }
   if (route === 'GET /v1/panel/alerts') {
     const r = await panel.alerts(session, param('day'))
     if ('error' in r) return error(400, 'invalid_data', r.error)

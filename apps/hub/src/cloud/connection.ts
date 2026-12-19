@@ -9,6 +9,7 @@ import { type CloudLink, readLink, saveLink } from './link'
 import { MembersSync } from './members'
 import { type CloudRecordsOptions, CloudRecordsSync } from './records'
 import { RemoteReporter, type RemoteSource, type ReporterOptions } from './remote-reporter'
+import { SqliteSignInFailures } from './sign-in-failures'
 import { type Snapshots, SnapshotUploader, type SnapshotUploaderOptions } from './snapshots'
 import { CloudUploader, REQUEST_TIMEOUT_MS, type UploaderOptions } from './uploader'
 
@@ -249,6 +250,7 @@ export class CloudConnection {
           url: this.url,
           credential,
           source: remote.actions,
+          signInFailures: new SqliteSignInFailures(db, restaurantId),
           fetch: this.fetch,
           onFailure: options.onFailure,
           ...remote.reporter,
@@ -279,6 +281,8 @@ export class CloudConnection {
         })
       : null
     this.channel?.start()
+    // A failed sign-in goes up right away (for the panel), as the panel's actions do.
+    options.access?.onSignInFailure(() => this.reporter?.wake())
     this.reporter?.wake()
     if (startRecords) this.records?.start()
   }

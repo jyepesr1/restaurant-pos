@@ -58,6 +58,10 @@ El hub sube una **instantánea** de solo lectura de cada cosa cuando cambia, par
 
 Un PC de caja instalado desde la nube (tarea 1.12) tiene los eventos desde `history_from`. Para un período que empieza antes, el hub pide con su credencial el resumen de los días anteriores (como mucho 62) y lo suma al suyo (tarea 1.11c-3, [KPIS.md](KPIS.md#en-un-pc-de-caja-instalado-desde-la-nube)). Responde 200 `{ config, summary }` (`summary` es un `PeriodSummary` de `@pos/sync`, con sus listas), 202 `{ preparing }` mientras la nube suma, 400 y 401. El hub pregunta hasta 3 veces; si no, el reporte de la caja dice `earlier: 'preparing'` o `'missing'` y muestra solo lo suyo, con un aviso.
 
+### Intentos fallidos de entrar: `POST /v1/hubs/sign-in-failures`
+
+Cada intento fallido de entrar en el PC de caja (PIN o contraseña, tabla `sign_in_failures` del hub, migración 0008) sube a la nube apenas queda guardado, con el mismo reportero de las acciones a distancia (`remote-reporter.ts`): `{ failures: [{ id, at, business_day, kind, user_id, label, device_id, device_name, locked }] }`, de a 100, con el esquema `SignInFailure` de `@pos/core`. **Nunca lo que se escribió**: solo a quién era (el nombre de la persona si el hub la conoce, o el correo o usuario escrito), desde qué equipo y si quedó en espera. Como la tabla del hub solo acepta filas nuevas, lo que ya subió se guarda como un cursor (el `rowid`, en `counters`, `sign_in_failures_reported`) que solo avanza cuando la nube lo tomó; sin internet se reintenta. La nube responde 204 (el mismo `id` dos veces es la misma fila), 400 si no pasa el esquema (el hub lo parte en mitades hasta dejar solo el malo, y sigue) y 401 si el PC no está registrado o fue revocado.
+
 ### Latido
 
 El uploader, cuando está al día, pregunta `GET /v1/events/last` cada **30 s** (antes 60) y agrega la cabecera `x-faro-hub-max: <maxSequence del hub>`.
@@ -110,6 +114,14 @@ Las migraciones 6, 7 y 8 vienen con tareas que se hacen al mismo tiempo; el núm
 
 **Orden al publicar:** `migrate`, luego `deploy`, luego `admin rebuild-reports <restaurante>` para cada restaurante. Entre `migrate` y `deploy` el Worker viejo sigue guardando eventos sin marcar días: `rebuild-reports` marca y calcula de nuevo todos los días del restaurante, así que nada queda viejo.
 
+### Migración 10 (cierre de pendientes de la Fase 1)
+
+| Cambio | Detalle |
+|---|---|
+| `sign_in_failures` | `(restaurant_id, id, location_id, hub_id, at, business_day, kind, user_id, label, device_id, device_name, locked, received_at)`: los intentos fallidos de entrar que suben los PC de caja, con seguridad por fila por restaurante. `faro_data` solo lee e inserta (nunca cambia ni borra) |
+
+**Orden al publicar:** `migrate` antes de `deploy` (un Worker nuevo sin la tabla respondería 500 a los hubs, que reintentan solos). Un hub viejo no los sube: los sube al actualizarlo, incluidos los de antes.
+
 ### Reportes con el mismo código
 
 `reportData()` y `report()` son las mismas funciones del hub. La nube carga de Postgres los eventos del período en un store en memoria que cumple `HubStore`. Si `reportData` pide algo que no cargó (otros eventos de un pedido, los cargos de un turno), la nube lo trae y repite, hasta 4 veces. Los eventos se ordenan por `hub_sequence` dentro de la sede.
@@ -134,6 +146,7 @@ Las migraciones 6, 7 y 8 vienen con tareas que se hacen al mismo tiempo; el núm
 | `GET /v1/panel/reports?from=&until=` | `view_reports` | La misma forma que `/api/reports` del hub (`PeriodReport` de `apps/pos/src/floor/engine.ts`) con `printer: false`, más `detail_totals` (null hasta 31 días) y `by_day`. Cualquier período; 202 `{ preparing }` mientras la nube suma los días; 400 si las fechas no son válidas o van al revés |
 | `GET /v1/panel/floor?plan=<version>` | `remote_access` | El salón y la cocina ahora mismo ([En vivo](#en-vivo-111c-2)) |
 | `GET /v1/panel/register` | `view_reports` | Las cajas abiertas y las cerradas hoy ([Caja](#caja)) |
+| `GET /v1/panel/sign-in-failures?day=YYYY-MM-DD` | `close_register_shift` **o** `view_reports` | Los intentos fallidos de entrar de un día en la sede, del más nuevo al más viejo, hasta 50; sin `day`, hoy. Sin ninguno de los dos permisos: 403. Fecha inválida, que no ha llegado o de hace más de 14 días: 400 ([Caja](#caja)) |
 | `GET /v1/panel/alerts?day=YYYY-MM-DD` | `view_reports` | Las alertas de un día; sin `day`, hoy ([Alertas](#alertas)). Fecha inválida, que no ha llegado o de hace más de 14 días: 400 |
 | `GET /v1/panel/live` (WebSocket) | `remote_access` | El aviso «algo cambió» ([Aviso en vivo](#aviso-en-vivo-websocket)) |
 | `GET /v1/panel/actions` | `remote_access` | `{ server_now, hub: { connected }, commands, requests }`: los comandos de los últimos minutos (solo de los tipos que la persona puede mandar) y, a quien tiene `authorize_remotely`, las solicitudes de autorización ([Acciones a distancia](#acciones-a-distancia-111d)) |
@@ -234,6 +247,16 @@ GET /v1/panel/register
            reconciliation }],  // ShiftReconciliation de @pos/core, con closed: null
   closed: ReportClose[],       // los cierres de hoy, como los `closings` de /v1/panel/reports
   users                        // id → nombre: quien abrió y quien cerró
+}
+```
+
+En **Caja**, debajo de las cajas, **«Intentos fallidos de entrar hoy (N)»**: cada intento con la hora, «con PIN» o «con contraseña», quién (el nombre si el PC de caja lo conocía, el correo escrito, o «no se sabe quién» para un PIN que no es de nadie), el equipo y «quedó en espera un rato» si lo bloqueó. Lo ven solo quienes cierran la caja o ven los reportes, como en la caja.
+
+```
+GET /v1/panel/sign-in-failures?day=YYYY-MM-DD
+{
+  server_now, today, day,
+  failures: [{ at, kind: 'pin' | 'password', label, user_id, device_name, locked }]
 }
 ```
 

@@ -167,6 +167,7 @@ export {
   HubToCloud,
   REMOTE_AUTHORIZATION_TTL_MS,
   RemoteCommand,
+  SignInFailure,
 } from './remote/protocol'
 export {
   ALERT_EVENT_TYPES,

@@ -67,6 +67,7 @@ describe('apply', () => {
         'remote_commands',
         'authorization_requests',
         'report_days',
+        'sign_in_failures',
       ]),
     )
   })
