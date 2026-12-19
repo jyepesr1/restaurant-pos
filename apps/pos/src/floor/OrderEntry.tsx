@@ -916,7 +916,12 @@ export function OrderEntry() {
   }
 
   const favorites = products.filter((p) => p.favorite)
-  const moreOrders = (view?.moreOrders ?? [])
+  // The location's list from the hub (every device the same); without it, this device's count.
+  const moreOrders = (
+    Array.isArray(catalog.mostOrdered) && catalog.mostOrdered.length > 0
+      ? catalog.mostOrdered
+      : (view?.moreOrders ?? [])
+  )
     .map((id) => products.find((p) => p.id === id))
     .filter((p): p is CatalogProduct => p !== undefined)
   const currentCategory =

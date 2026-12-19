@@ -7,6 +7,7 @@ import { type AccessService, forbidden } from './access/service'
 import { catalogForEditing, EditRequest, pricesOnly } from './catalog-editing'
 import type { MembersCloud } from './cloud/members'
 import { OFFLINE_MESSAGE } from './cloud/records'
+import { cachedMostOrdered } from './most-ordered'
 import { PhotoError, photoUrl, readPhoto, savePhoto } from './photos'
 import { editFailure, NO_SECRETS } from './printing/routes'
 import { type CloudEditor, editRecords } from './records/edit'
@@ -255,9 +256,10 @@ export async function catalogRoutes(
     return null
   }
 
+  const mostOrdered = cachedMostOrdered(db, restaurantId, clock)
   app.get('/api/catalog', async (req, reply) => {
     if (!device(req, reply)) return reply
-    return readCatalog(db, restaurantId)
+    return { ...readCatalog(db, restaurantId), mostOrdered: mostOrdered() }
   })
 
   app.get('/api/catalog/editing', async (req, reply) => {

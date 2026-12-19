@@ -1,5 +1,5 @@
 import type { LocalEvent } from '@pos/sync'
-import { isCurrent } from '@pos/sync/views'
+import { ITEM_COUNT_TYPES, isCurrent, mostOrdered } from '@pos/sync/views'
 
 // What the demo screen shows, computed from the events saved on the device: the ones
 // confirmed by the hub and, on top, its own pending ones (docs/SYNC.md#orden-y-estado-local).
@@ -49,35 +49,14 @@ export function soldOutIds(locals: readonly LocalEvent[]): Set<string> {
 }
 
 /**
- * The products ordered most on this device (what it has seen), from most to least. It counts
- * the units left on each line: what was added to an identical line (`ItemChanged`) counts, what
- * was removed or voided does not. What the hub saved without applying (`unapplied`, task 1.7b:
- * a product added to a closed order, a void of an already voided one) changed nothing: skipped.
+ * The products ordered most on this device (what it has seen), from most to least: the fallback
+ * when the hub does not send the location's list with the menu (`Catalog.mostOrdered`). The same
+ * fold as the hub's (`mostOrdered` of @pos/sync): what the hub saved without applying
+ * (`unapplied`, task 1.7b) changed nothing and is skipped.
  */
 export function moreOrders(locals: readonly LocalEvent[], howMany = 12): string[] {
-  const lines = new Map<string, { product: string; quantity: number }>()
-  for (const { event: e } of inOrder(locals, [
-    'ItemAdded',
-    'ItemChanged',
-    'ItemRemoved',
-    'ItemVoided',
-  ])) {
-    if (e.unapplied) continue
-    if (e.type === 'ItemAdded') {
-      lines.set(e.data.item_id, { product: e.data.product_id, quantity: e.data.quantity })
-    } else if (e.type === 'ItemChanged' || e.type === 'ItemRemoved' || e.type === 'ItemVoided') {
-      const line = lines.get(e.data.item_id)
-      if (!line) continue
-      if (e.type === 'ItemRemoved') line.quantity = 0
-      else if (e.type === 'ItemVoided') line.quantity = Math.max(0, line.quantity - e.data.quantity)
-      else if (e.data.quantity !== undefined) line.quantity = e.data.quantity
-    }
-  }
-  const tally = new Map<string, number>()
-  for (const { product, quantity } of lines.values())
-    if (quantity > 0) tally.set(product, (tally.get(product) ?? 0) + quantity)
-  return [...tally]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, howMany)
-    .map(([id]) => id)
+  return mostOrdered(
+    inOrder(locals, ITEM_COUNT_TYPES).map((l) => l.event),
+    howMany,
+  )
 }
