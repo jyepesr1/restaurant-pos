@@ -42,6 +42,28 @@ export function guardBack(ask: (proceed: () => void) => void): () => void {
   }
 }
 
+/**
+ * Leaving a screen from the app's own navigation (the panel's sections and tabs): a screen with
+ * unsaved changes registers what to ask first (the panel's floor plan, review of 1.11b), and the
+ * navigation goes through `leaveThen`. One at a time: the screen on view.
+ */
+let leaveGuard: { ask: (proceed: () => void) => void } | null = null
+
+/** Registers the question while the screen has something to lose; returns how to remove it. */
+export function guardLeave(ask: (proceed: () => void) => void): () => void {
+  const g = { ask }
+  leaveGuard = g
+  return () => {
+    if (leaveGuard === g) leaveGuard = null
+  }
+}
+
+/** Does `action` (going somewhere else) after the screen on view lets it, or at once. */
+export function leaveThen(action: () => void) {
+  if (leaveGuard) leaveGuard.ask(action)
+  else action()
+}
+
 export function navigate(target: string) {
   if (target === location.pathname + location.search) return
   history.pushState(null, '', target)

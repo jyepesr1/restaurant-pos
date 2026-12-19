@@ -214,7 +214,7 @@ export function ReviewList({
               : `Ver lo ya revisado en los últimos 7 días (${done})`}
           </Button>
           {showSettled && (
-            <ul className="flex flex-col gap-3 opacity-80">
+            <ul className="flex flex-col gap-3">
               {settled.conflicts.map((c) => (
                 <Card
                   key={c.id}

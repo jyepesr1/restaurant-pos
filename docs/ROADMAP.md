@@ -98,6 +98,83 @@ En cada terminal nueva, desde la carpeta del proyecto:
 1. Escribe `nvm use 24`. Debes ver `Now using node v24…`.
 2. Solo la primera vez: escribe `corepack enable pnpm`. No muestra nada; es normal.
 
+### Pantallas: cierre de pendientes de la Fase 1 ✅
+
+Cierra los pendientes de pantallas del panel del dueño y de la caja que quedaban de la 1.11b, de «Salón y cocina» y de la unión de las ramas. Las decisiones del dueño: el panel edita todo ([ADR-021](DECISIONES.md#adr-021--la-nube-es-la-dueña-de-la-carta-la-configuración-el-personal-y-el-plano)) y el soporte es un botón de WhatsApp con el número puesto en la nube.
+
+**Qué trae:**
+- **El panel edita todo** en **Editar** ([PANEL.md](PANEL.md#editar-111b)), con los mismos editores, reglas y permisos de la caja:
+  - **Cocina e impresoras**: impresoras, timbre por impresora, tiempos de demora, cursos, **notas rápidas** y **«Mesas por mesero»**;
+  - **Caja y pagos**: medios de pago, orden del cobro, **datáfonos**, propina, diferencia del cierre, impresoras de precuenta y del cajón, encabezado de la precuenta (reemplaza la pestaña «Caja» que solo tenía propina y diferencia);
+  - **Personal y roles**: personas (PIN nuevo, correo o usuario) y roles con sus permisos.
+  
+  Lo que solo sabe o hace el PC de caja no sale en el panel: el estado de las impresoras, «Imprimir prueba», «Probar el cajón», las impresoras de Windows (el nombre se escribe), las pantallas de cocina, los equipos, bloquear (está en **Personal**, 1.11d) y dar una contraseña temporal.
+- **Salir del Plano con cambios sin guardar** en el panel pregunta, sea por otra sección, otra pestaña de **Editar** o el «atrás» del navegador.
+- **El timbre de cada impresora** se apaga sin internet en la caja, como los demás ajustes.
+- **Menos toques en el celular:** quien edita tiene **Editar** en la barra de abajo (si no cabe, «Cocina» pasa a **Más**) y **Editar** abre en la última pestaña usada. Cambiar un precio: Editar → producto → Guardar (3, antes 4). Agregar una mesa a la zona: Editar → forma de la mesa → Guardar (3, antes 5).
+- **Archivar una zona entera pide confirmar**: «¿Archivar Terraza y sus 6 mesas? …».
+- **«Más»** lleva tres puntos en vez del «+» (que parecía «agregar»).
+- **Los filtros de la carta** en el celular muestran una sombra y una flecha en el borde mientras hay más categorías a la derecha (o a la izquierda).
+- **El plano en el celular** usa todo el ancho de la pantalla en el panel.
+- **Pestañas de verdad** para el lector de pantalla (`role="tablist"`, `tab`, `aria-selected` y `tabpanel`; las flechas, Inicio y Fin cambian): «Qué editar» de la carta, «Qué ver» de Personal y roles, y las de **Editar** en el panel.
+- **Contraste:** medidos todos los grises (`text-muted`) sobre el fondo, las tarjetas, lo hundido y los tonos suaves, en Faro y La Spritzzería, claro y oscuro: todos pasan AA (el más bajo, 5,3:1 en claro y 6,6:1 en oscuro). Lo que fallaba era el texto **desvanecido** con opacidad (una impresora archivada, una persona inactiva, una sesión cerrada, lo ya revisado y las teclas de atajo en los botones: hasta 2,7:1). Ahora no se desvanece: lo archivado va con borde punteado sobre fondo hundido. Una prueba nueva impide volver a desvanecer texto.
+- **Cerrar un producto con una nota escrita** pregunta «Escribiste una nota y el producto no se agregó. ¿Salir sin agregarlo?», con «Seguir aquí» como opción segura.
+- **«Para revisar»** en la caja (para quien cierra la caja o ve reportes): los eventos que el PC de caja guardó con un aviso (conflicto), apartó (cuarentena) o no aceptó en los últimos 7 días, explicados en español, con «Marcar como revisado», «Abrir la mesa» (mientras el pedido siga abierto), «Ir a la caja» (si mueve dinero, se resuelve en el cierre) y «Descartar» (solo quien administra equipos). Rutas en [SYNC.md](SYNC.md).
+- **«Escribir a Faro por WhatsApp»** donde una pantalla dice «avisa a Faro» (entrar al panel, la instalación, **Copia en la nube**, la barra de la caja y el cierre). El número se pone en la nube con `admin support-whatsapp` ([PUESTA_EN_MARCHA.md](PUESTA_EN_MARCHA.md#el-whatsapp-de-soporte-de-faro)); sin número, las pantallas solo dicen «avisa a Faro».
+- **Documentos:** los pasos a mano que todavía decían «emparejar» ahora dicen entrar ([ADR-019](DECISIONES.md#adr-019--una-sola-forma-de-entrar-correo-para-todos-menos-los-meseros)).
+- **La pantalla del pedido** quedó partida en archivos más pequeños (`OrderEntry.tsx`, `OrderMenu.tsx`, `OrderTicket.tsx`, `OrderLinePanels.tsx`, `TableMarkBar.tsx`, `order-entry-commands.ts`, `order-entry-helpers.ts`), sin cambiar lo que hace.
+
+**Migraciones:** la **12** de la nube (`faro_settings`, para el número de soporte). El hub no tiene migración nueva: guarda el número en `hub_settings`.
+
+**Al publicar:** la migración 12 y el Worker; luego el hub. El panel nuevo funciona con la nube que ya tiene la 1.11b.
+
+**Queda pendiente:**
+- La demora se ve distinta en la caja y en el panel (anillo con minutos en la caja, «Cocina demorada» en el panel): **para el dueño**.
+- En el celular, «Impresoras listas» sigue sin verse (no cabe junto a la conexión); solo se ve cuando una falla. El mesero no necesita verlo cuando todo está bien.
+- Juntar y mover productos siguen con sus toques (mueven dinero): para revisarlo con el dueño, como quedó en «Salón y cocina».
+
+**Decisiones para validar con el dueño:**
+- El panel no bloquea personas, no da contraseñas temporales, no maneja equipos ni pantallas de cocina, ni imprime pruebas: eso queda en la caja (bloquear también en **Personal** del panel).
+- En el panel, quien tiene cuenta ligada sale como lista; si debe cambiar su contraseña solo lo sabe el PC de caja.
+- «Editar» sube a la barra del celular y «Cocina» pasa a «Más» para quien edita.
+- «Para revisar»: no hay «Aceptar» para lo apartado; lo que mueve dinero se resuelve en el cierre de caja; lo ven quienes cierran la caja o ven reportes, y descartan quienes administran equipos; muestra 7 días (hasta 200); lo no aceptado no cuenta como pendiente y no hay contador en el menú.
+- El soporte: un solo número para todos los restaurantes, público, con el mensaje «Hola, necesito ayuda con Faro.»; un PC que nunca se conectó a la nube no lo tiene.
+
+**Cómo probarlo**
+
+Prepara la caja y un celular como en [Antes de probar cualquier tarea](#antes-de-probar-cualquier-tarea), con la nube conectada (el PC de caja de prueba, `pnpm test-register`) y la impresora de prueba.
+
+*Panel*
+1. En el celular abre el panel y entra con tu correo de Administrador del sistema. En la barra de abajo debe estar **Editar** (con el lápiz) y **Más** con tres puntos; **Cocina** está dentro de **Más**.
+2. Toca **Editar**. Debes ver las pestañas **Carta y precios**, **Plano**, **Cocina e impresoras**, **Caja y pagos**, **Personal y roles** y **Marca**.
+3. En **Cocina e impresoras**, prende **Timbre al llegar una comanda** de una impresora, agrega la nota rápida «Sin limón» y prende **Mesas por mesero**. En la caja, en unos segundos, **Cocina e impresoras** debe mostrar los tres cambios. En el panel no deben salir «Imprimir prueba» ni las pantallas de cocina, sino «Las pantallas de cocina se configuran desde la caja del local…».
+4. En **Caja y pagos**, agrega un datáfono «Bold 2» y cambia la propina sugerida. En la caja, **Caja y pagos** debe tenerlos.
+5. En **Personal y roles**, crea un mesero «Prueba» con PIN: debe salir su PIN una vez. En un celular del local, entra con ese PIN. En el panel, al abrir a esa persona, no debe haber «Bloquear» ni «Contraseña temporal», sino el texto que manda a **Más → Personal**.
+6. **Conflicto:** abre **Cocina e impresoras** en la caja y en el panel. Cambia los tiempos de demora en el panel y guarda. En la caja cambia las notas rápidas y guarda: debe salir «Esto cambió, revisa antes de guardar» y la pantalla mostrar lo del panel.
+7. **Salir sin guardar:** en **Editar → Plano**, mueve una mesa sin guardar. Toca **Carta y precios**: abajo debe salir «Tienes cambios sin guardar en esta zona.» con **Descartar los cambios**, **Guardar y seguir** y **Seguir editando**. Toca **Seguir editando**. Ahora toca **Hoy** en la barra: pregunta igual. Usa el «atrás» del navegador: también.
+8. Toca **Plano → Cuadrada** y **Guardar**: la mesa nueva queda. Sal a **Hoy** y vuelve a **Editar**: abre en **Plano** (la última pestaña).
+9. En el plano, elige la zona, toca **Archivar esta zona (y sus mesas)**: debe preguntar «¿Archivar … y sus N mesas?». Toca **No**: no cambia nada.
+10. En un celular de 320 px de ancho, el plano debe usar todo el ancho.
+11. En **Carta y precios**, con muchas categorías, el borde derecho de los filtros debe tener una sombra con una flecha; al llegar al final, se va.
+
+*Caja*
+12. Quita el internet del PC de caja y espera un minuto. En **Cocina e impresoras**, el interruptor **Timbre al llegar una comanda** debe verse apagado y no dejar tocarlo.
+13. En **Carta**, con un lector de pantalla (VoiceOver), las opciones «Productos · Grupos de opciones · Categorías» deben leerse como pestañas («pestaña, seleccionada, 1 de 3»). Las flechas cambian de pestaña. Igual en **Personal y roles**.
+14. En un pedido, toca un producto con opciones, escribe una nota y cierra el panel: debe preguntar «Escribiste una nota…». **Seguir aquí** conserva la nota; **Salir sin agregar** cierra.
+15. En modo oscuro, en **Cocina e impresoras**, archiva una impresora: debe verse con borde punteado y el texto con el mismo contraste que las demás.
+
+*Para revisar*
+16. Entra en la caja como Cajero. En el menú debe estar **Para revisar**. Ábrelo: con todo bien, «No hay nada por revisar.».
+17. Pon un celular en modo avión y cambia una mesa que, al mismo tiempo, cambias desde la caja (por ejemplo, agrega un producto a la Mesa 12 en los dos). Quita el modo avión. En **Para revisar** debe salir el aviso en español, con la mesa, quién y desde qué equipo, **Abrir la mesa** (si el pedido sigue abierto) y **Marcar como revisado**. Márcalo: pasa a «Ver lo ya revisado en los últimos 7 días (1)».
+18. Si algo quedó apartado y no mueve dinero, quien administra equipos ve **Descartar**, que pregunta «¿Descartarlo? No se aplicará nunca…». Un Cajero ve «Descartarlo lo hace quien administra los equipos.». Si mueve dinero, sale **Ir a la caja** (se resuelve en el cierre).
+19. Un mesero no ve **Para revisar**.
+
+*Soporte*
+20. Pon el número con `admin support-whatsapp` (pasos en [PUESTA_EN_MARCHA.md](PUESTA_EN_MARCHA.md#el-whatsapp-de-soporte-de-faro)). En el PC de caja, en **Copia en la nube**, cuando haya un cambio rechazado, debe salir **Escribir a Faro por WhatsApp**; al tocarlo se abre WhatsApp con «Hola, necesito ayuda con Faro.».
+21. Quita el número con `admin support-whatsapp none`: las pantallas dicen solo «avisa a Faro», sin botón.
+
+**Pruebas:** en la app, la fuente del panel para cocina, caja y personal (configuración unida de restaurante y sede, conflictos, versión que se devuelve si falla), pestañas y teclado, barra del celular, salir con cambios, archivar una zona, la nota al cerrar, el timbre sin internet, el borde con más categorías y que ningún texto se desvanezca; las de «Para revisar» y del soporte en el hub, la nube y la app.
+
 ### 1.11b — La nube es la dueña de la carta, la configuración, el personal y el plano ✅
 
 Decisiones del dueño del 18-dic-2026 en el [ADR-021](DECISIONES.md#adr-021--la-nube-es-la-dueña-de-la-carta-la-configuración-el-personal-y-el-plano). La bajada está en [SYNC.md](SYNC.md#registros-de-la-nube-tarea-111b), las rutas del panel en [PANEL.md](PANEL.md#editar-111b) y las tablas en [MODELO_DATOS.md](MODELO_DATOS.md#registros-de-la-nube-tarea-111b).
@@ -126,18 +203,18 @@ Decisiones del dueño del 18-dic-2026 en el [ADR-021](DECISIONES.md#adr-021--la-
   3. el Worker (`pnpm --filter @pos/cloud run deploy`);
   4. el hub (instalador nuevo con la 0009);
   5. recargar cada equipo.
-- **El panel todavía no edita** el personal y los roles (altas, PIN nuevos, contraseñas temporales), las impresoras ni los datáfonos. La nube ya tiene las operaciones (`staff.*`, `settings.*`); falta la pantalla del panel. En la caja se editan, a través de la nube.
+- ~~**El panel todavía no edita** el personal y los roles (altas, PIN nuevos, contraseñas temporales), las impresoras ni los datáfonos~~. Hecho en el cierre de la Fase 1 (sección «Pantallas: cierre de pendientes de la Fase 1»).
 - **Medir en Cloudflare real** el CPU de scrypt al crear un PIN (costo 15) y el tiempo de una bajada grande.
 - **Un guardado sin recargar no se revisa** contra lo que otro cambió (para no chocar con el guardado propio). Las pantallas de cocina y de caja ahora recargan al chocar.
-- **En el panel, salir del plano con cambios sin guardar** no pregunta.
+- ~~**En el panel, salir del plano con cambios sin guardar** no pregunta~~. Hecho en el cierre de la Fase 1 (sección «Pantallas: cierre de pendientes de la Fase 1»).
 - **Lo que no se corrigió de la revisión del 18-dic-2026** (Codex, QA y dinero quedaron corregidos salvo esto):
   - dinero: la carta unida de dos sedes no se valida con las reglas después de unirla (variantes de las dos sedes, `products.price` distinto de la variante más barata, un impuesto con la tarifa de una sola sede); revisarla a mano antes de abrir la segunda sede;
   - dinero: la copia que sube un hub viejo no pasa por las reglas de la carta; lo inválido lo rechaza el hub al bajarlo, y se baja de nuevo hasta corregirlo en el panel;
   - dinero: en un PC nuevo la revisión del precio copiado usa la numeración de la nube, no la del PC viejo; un equipo que traiga en su cola un pedido con la versión del PC viejo puede marcarse `price_mismatch` sin motivo (los equipos no viajan al PC nuevo: riesgo bajo, anotado en [DINERO.md](DINERO.md));
   - dinero (bajo): el tope de la propina y los montos del umbral están escritos en varios lugares; el porcentaje se escribe con punto («7.5 %») si algún día hay una opción con decimal;
   - dinero (bajo): el hub pide `edit_catalog` para el precio de un producto que todavía no bajó (la nube no); es más estricto, no inseguro;
-  - UX: cambiar un precio desde el celular son 4 toques (Más → Editar → producto → Guardar) y agregar una mesa, 5; subir «Editar» a la barra inferior queda para la 1.11c;
-  - UX: archivar una zona entera no pide confirmación; el icono de «Más» es un «+»; los filtros de la carta en el celular no muestran que hay más a la derecha; el plano en un celular de 320 px es estrecho; las pestañas usan `aria-pressed` en vez de un `tablist`; el contraste de `text-muted` en modo oscuro está sin medir;
+  - ~~UX: cambiar un precio desde el celular son 4 toques (Más → Editar → producto → Guardar) y agregar una mesa, 5~~. Hecho en el cierre de la Fase 1 (sección «Pantallas: cierre de pendientes de la Fase 1»).
+  - ~~UX: archivar una zona entera no pide confirmación; el icono de «Más» es un «+»; los filtros de la carta en el celular no muestran que hay más a la derecha; el plano en un celular de 320 px es estrecho; las pestañas usan `aria-pressed` en vez de un `tablist`; el contraste de `text-muted` en modo oscuro está sin medir~~. Hecho en el cierre de la Fase 1 (sección «Pantallas: cierre de pendientes de la Fase 1»).
   - un registro que el hub no puede aplicar porque su id ya lo tiene otro tipo de registro se informa y se aparta; si tenía hijos, la bajada entera falla hasta corregirlo en la nube (no pasa con ids ULID generados por Faro).
 - **Para validar con el dueño:**
   - dos sedes con cartas distintas quedan con la unión de las dos (gana el último cambio);
@@ -448,14 +525,14 @@ Cierra los pendientes de salón, pedido, cocina y pantallas que quedaban en las 
 **Queda pendiente:**
 - Una reserva hecha días antes, sin pedidos en esa mesa desde entonces, no baja a un PC de caja reinstalado desde la nube (la nube baja solo los eventos recientes): hace falta que la nube baje también el estado de las mesas, y publicar el Worker.
 - Juntar pide confirmar («No se puede deshacer») y son 4 toques; mover productos son 5 con un solo producto y no tiene «Deshacer». Se dejó así porque mueven dinero entre cuentas; queda para revisarlo con el dueño.
-- Cerrar el panel de un producto nuevo con su nota escrita la descarta sin preguntar (ya pasaba antes).
+- ~~Cerrar el panel de un producto nuevo con su nota escrita la descarta sin preguntar (ya pasaba antes)~~. Hecho en el cierre de la Fase 1 (sección «Pantallas: cierre de pendientes de la Fase 1»).
 - En el celular, «Impresoras listas» no se ve (no cabe junto a la conexión); solo se ve cuando una falla.
 - Al pasar todo a otra mesa, el pedido de origen queda vacío con sus personas y el de destino abre con 0 personas: el gasto por persona del día sale un poco alto. (validar) con el dueño si las personas se pasan también.
 - El botón «Cambiar» de la propina en la cuenta mide 40 px; es de la parte de cobro, que trabaja otra tarea.
 - **Lo que dejó la unión con la 1.11b, la 1.11c-3 y «Caja y dinero»** (18-dic-2026):
   - la demora se ve distinta en la caja y en el panel: en la caja, el anillo y «Demorada · N min»; en el panel (que no tiene los minutos de cada comanda), la marca «Cocina demorada». Las dos salen de los mismos umbrales; unificarlas queda para revisarlo con el dueño;
-  - el interruptor del timbre de cada impresora no se apaga sin internet como los demás ajustes: se puede tocar, pero el hub no guarda el cambio y lo dice;
-  - las notas rápidas, «Mesas por mesero» y el timbre todavía no se editan desde el panel (la nube ya tiene las operaciones).
+  - ~~el interruptor del timbre de cada impresora no se apaga sin internet como los demás ajustes~~. Hecho en el cierre de la Fase 1 (sección «Pantallas: cierre de pendientes de la Fase 1»).
+  - ~~las notas rápidas, «Mesas por mesero» y el timbre todavía no se editan desde el panel~~. Hecho en el cierre de la Fase 1 (sección «Pantallas: cierre de pendientes de la Fase 1»).
 
 **Migraciones:** ninguna. Lo nuevo de la configuración (`quick_notes`, `printer_beep_ids`) va en el objeto de configuración. Al unir esta rama con la 1.11b, esos cambios (y «Mesas por mesero») se guardan como los demás ajustes: a través de la nube, con las operaciones `settings.quick_notes`, `settings.table_lock` y `settings.printer_beep`; sin internet no se guardan. `printer_beep_ids` es de cada sede (nombra sus impresoras), como la impresora de precuentas.
 
@@ -1286,7 +1363,7 @@ Todo está corregido y `pnpm check` pasa.
 - **Salón, cocina, caja, alertas y aviso al instante:** hechos en la 1.11c-2.
 - **Períodos de más de 14 días y fotos de los productos:** 1.11c-3.
 - **Pruebas de los hooks del panel:** `@pos/app` no tiene entorno DOM, así que se prueban por partes (cliente, sondeo, render) y no montados. Se verá con Playwright en la 1.14.
-- **Contacto de Faro** en la pantalla Copia en la nube: sigue pendiente de 1.11.
+- ~~**Contacto de Faro** en la pantalla Copia en la nube~~. Hecho en el cierre de la Fase 1 (sección «Pantallas: cierre de pendientes de la Fase 1»).
 
 **Cómo probarlo a mano** (con el PC de caja conectado a la nube):
 1. En la caja, entra como administrador. En **Personal y roles**, abre el rol **Administrador**: debe tener marcado «Entrar desde fuera del local».

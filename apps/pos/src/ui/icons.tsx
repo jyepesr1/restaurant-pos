@@ -24,6 +24,9 @@ const strokes = {
   close: 'M6 6l12 12M18 6 6 18',
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zm9 2-4-4',
   more: 'M12 5v14M5 12h14',
+  // Three dots: «Más» opens the rest of the sections (review of 1.11b: the «+» meant «add»).
+  ellipsis:
+    'M3.5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0zm7 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0zm7 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0z',
   minus: 'M5 12h14',
   erase: 'M9 5h11v14H9l-6-7 6-7zm3 4 5 6m0-6-5 6',
   send: 'M4 12 20 4l-6 16-3-7-7-1z',
@@ -37,6 +40,7 @@ const strokes = {
   card: 'M3 6h18v12H3zM3 10h18M7 15h4',
   bill: 'M3 7h18v10H3zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 10v.5M18 13.5v.5',
   back: 'M15 5l-7 7 7 7',
+  forward: 'M9 5l7 7-7 7',
   list: 'M8 6h12M8 12h12M8 18h12M4 6h.5M4 12h.5M4 18h.5',
   floorPlan: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
   table: 'M4 10h16M6 10v9M18 10v9M8 6h8M12 6v4',

@@ -5,12 +5,13 @@ import { Label } from '../ui/Label'
 import { Group, Option } from '../ui/Options'
 import { FORGOT_PASSWORD } from '../ui/password'
 import { SidePanel } from '../ui/SidePanel'
+import { TabPanel, Tabs } from '../ui/Tabs'
 import { useNotify } from '../ui/toasts'
 import { ApiError } from './api'
 import { floor, useFloor } from './context'
-import { Editable, LockNotice, useEditLock } from './EditLock'
+import { Editable, LockNotice } from './EditLock'
+import { useEditing } from './editing'
 import type { Staff as StaffData } from './engine'
-import { FloorFrame } from './FloorFrame'
 import {
   type AccountState,
   accountState,
@@ -37,7 +38,9 @@ import { fieldClass } from './SignIn'
 // Staff and roles (task 1.3b, ADR-013, ADR-019): the admin adds each person, decides how they sign
 // in (waiters and supervisors with a PIN, everyone else with the email of their Faro account), what
 // each role can do and which devices keep their access. The hub checks everything; here we warn
-// before anything that cannot be undone.
+// before anything that cannot be undone. The owner's panel shows the same screen (task 1.11b), with
+// what the cloud keeps: people and roles; the devices, blocking someone and a new temporary password
+// are done from the register PC (blocking also from the panel's «Más → Personal»).
 
 type Tab = 'people' | 'roles' | 'devices'
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : 'No se pudo guardar')
@@ -57,7 +60,8 @@ const when = (iso: string) =>
   })
 
 export function Staff() {
-  const { session, device } = useFloor()
+  const { device } = useFloor()
+  const { settings, permissions, userId, lock, Frame } = useEditing()
   const notify = useNotify()
   const [data, setData] = useState<StaffData | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -75,23 +79,23 @@ export function Staff() {
   const [temporary, setTemporary] = useState<Temporary | null>(null)
   const [showArchived, setShowArchived] = useState(false)
   const idPin = useId()
-  const viewDevices = session?.permissions.includes('manage_devices') ?? false
+  const idTabs = useId()
+  const viewDevices = settings.local && permissions.includes('manage_devices')
 
   const read = useCallback(
     () =>
-      floor
+      settings
         .staff()
         .then((d) => {
           setData(d)
           setError(null)
         })
         .catch((e) => setError(messageOf(e))),
-    [],
+    [settings],
   )
   useEffect(() => {
     read()
   }, [read])
-  const lock = useEditLock()
   /** Someone saved first (task 1.11b): what they saved comes in, to look at before saving. */
   const reloadOnConflict = async (e: unknown): Promise<never> => {
     if (e instanceof ApiError && e.code === 'conflict') await read()
@@ -117,7 +121,7 @@ export function Staff() {
       ...staffMemberData(b, extras, original),
       ...(original ? {} : { new_id: newPersonId }),
     }
-    const r = await floor.saveStaffMember(sent).catch(reloadOnConflict)
+    const r = await settings.saveStaffMember(sent).catch(reloadOnConflict)
     await read()
     const name = b.name.trim()
     if (r.repeated)
@@ -139,138 +143,141 @@ export function Staff() {
   }
 
   return (
-    <FloorFrame title="Personal y roles" back="/">
+    <Frame title="Personal y roles" back="/">
       <div className="mx-auto flex max-w-2xl flex-col gap-4 p-4">
         <LockNotice lock={lock} />
-        <Group label="Qué ver" className="flex flex-wrap gap-2">
-          <Option selected={tab === 'people'} onChoose={() => setTab('people')}>
-            Personas
-          </Option>
-          <Option selected={tab === 'roles'} onChoose={() => setTab('roles')}>
-            Roles
-          </Option>
-          {viewDevices && (
-            <Option selected={tab === 'devices'} onChoose={() => setTab('devices')}>
-              Equipos
-            </Option>
-          )}
-        </Group>
-
-        {error && <ReadError message={error} onRetry={() => void read()} />}
-        {!data && !error && <p className="text-muted">Cargando…</p>}
-        {onlyOneManages && <OnlyOneManages />}
-        {missingEmail.length > 0 && (
-          <section
-            aria-labelledby="title-missing-email"
-            className="flex flex-col gap-1 rounded-xl bg-progress-soft p-3 text-progress-text"
-          >
-            <h2 id="title-missing-email" className="font-semibold">
-              {missingEmail.length === 1
-                ? `Falta el correo de ${missingEmail[0]?.name}`
-                : `Falta el correo de ${missingEmail.length} personas: ${missingEmail.map((p) => p.name).join(', ')}`}
-            </h2>
-            <p>
-              Ahora se entra con la cuenta de Faro: el mismo correo y la misma contraseña en la caja
-              y en el panel. Mientras falte alguien, la caja acepta su usuario de antes; cuando
-              todos tengan correo, deja de aceptarlo.
-            </p>
-          </section>
-        )}
-
-        {data && tab === 'people' && (
-          <section aria-label="Personas" className="flex flex-col gap-2">
-            <Button
-              variant="main"
-              icon="more"
-              onClick={() => {
-                setNewPersonId(newId())
-                setPerson('new')
-              }}
+        <Tabs
+          label="Qué ver"
+          idBase={idTabs}
+          selected={tab}
+          onSelect={setTab}
+          className="flex flex-wrap gap-2"
+          tabs={[
+            { key: 'people', name: 'Personas' },
+            { key: 'roles', name: 'Roles' },
+            ...(viewDevices ? [{ key: 'devices' as const, name: 'Equipos' }] : []),
+          ]}
+        />
+        <TabPanel idBase={idTabs} selected={tab} className="flex flex-col gap-4">
+          {error && <ReadError message={error} onRetry={() => void read()} />}
+          {!data && !error && <p className="text-muted">Cargando…</p>}
+          {onlyOneManages && <OnlyOneManages />}
+          {missingEmail.length > 0 && (
+            <section
+              aria-labelledby="title-missing-email"
+              className="flex flex-col gap-1 rounded-xl bg-progress-soft p-3 text-progress-text"
             >
-              Persona nueva
-            </Button>
-            <ul className="flex flex-col gap-2">
-              {activePrinters.map((p) => (
-                <StaffMemberRow
-                  key={p.id}
-                  person={p}
-                  role={roleOf(p.roleId)}
-                  isYou={p.id === session?.user.id}
-                  noAccess={
-                    p.email === null &&
-                    p.user === null &&
-                    asksEmail(roles.find((r) => r.id === p.roleId))
-                  }
-                  onTap={() => setPerson(p)}
-                />
-              ))}
-            </ul>
-            {archivedStaff.length > 0 && (
-              <>
-                <Button variant="ghost" onClick={() => setShowArchived(!showArchived)}>
-                  {showArchived ? 'Ocultar archivadas' : `Ver archivadas (${archivedStaff.length})`}
-                </Button>
-                {showArchived && (
-                  <ul className="flex flex-col gap-2 opacity-80">
-                    {archivedStaff.map((p) => (
-                      <StaffMemberRow
-                        key={p.id}
-                        person={p}
-                        role={roleOf(p.roleId)}
-                        isYou={false}
-                        noAccess={false}
-                        onTap={() => setPerson(p)}
-                      />
-                    ))}
-                  </ul>
-                )}
-              </>
-            )}
-          </section>
-        )}
+              <h2 id="title-missing-email" className="font-semibold">
+                {missingEmail.length === 1
+                  ? `Falta el correo de ${missingEmail[0]?.name}`
+                  : `Falta el correo de ${missingEmail.length} personas: ${missingEmail.map((p) => p.name).join(', ')}`}
+              </h2>
+              <p>
+                Ahora se entra con la cuenta de Faro: el mismo correo y la misma contraseña en la
+                caja y en el panel. Mientras falte alguien, la caja acepta su usuario de antes;
+                cuando todos tengan correo, deja de aceptarlo.
+              </p>
+            </section>
+          )}
 
-        {data && tab === 'roles' && (
-          <section aria-label="Roles" className="flex flex-col gap-2">
-            <Button variant="main" icon="more" onClick={() => setRole('new')}>
-              Rol nuevo
-            </Button>
-            <ul className="flex flex-col gap-2">
-              {roles.map((r) => (
-                <li key={r.id}>
-                  <Row onTap={() => setRole(r)} off={!r.active}>
-                    <span className="font-semibold">
-                      {roleName(r.name)}
-                      {r.system && <span className="font-normal text-muted"> · de fábrica</span>}
-                      {!r.active && <span className="font-normal text-muted"> · archivado</span>}
-                    </span>
-                    <span className="text-sm text-muted">
-                      {`${roleSummary(r)}${asksEmail(r) ? ' · entra con correo' : ''}`}
-                    </span>
-                  </Row>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
+          {data && tab === 'people' && (
+            <section aria-label="Personas" className="flex flex-col gap-2">
+              <Button
+                variant="main"
+                icon="more"
+                onClick={() => {
+                  setNewPersonId(newId())
+                  setPerson('new')
+                }}
+              >
+                Persona nueva
+              </Button>
+              <ul className="flex flex-col gap-2">
+                {activePrinters.map((p) => (
+                  <StaffMemberRow
+                    key={p.id}
+                    person={p}
+                    role={roleOf(p.roleId)}
+                    isYou={p.id === userId}
+                    noAccess={
+                      p.email === null &&
+                      p.user === null &&
+                      asksEmail(roles.find((r) => r.id === p.roleId))
+                    }
+                    onTap={() => setPerson(p)}
+                  />
+                ))}
+              </ul>
+              {archivedStaff.length > 0 && (
+                <>
+                  <Button variant="ghost" onClick={() => setShowArchived(!showArchived)}>
+                    {showArchived
+                      ? 'Ocultar archivadas'
+                      : `Ver archivadas (${archivedStaff.length})`}
+                  </Button>
+                  {showArchived && (
+                    <ul className="flex flex-col gap-2">
+                      {archivedStaff.map((p) => (
+                        <StaffMemberRow
+                          key={p.id}
+                          person={p}
+                          role={roleOf(p.roleId)}
+                          isYou={false}
+                          noAccess={false}
+                          onTap={() => setPerson(p)}
+                        />
+                      ))}
+                    </ul>
+                  )}
+                </>
+              )}
+            </section>
+          )}
 
-        {data && tab === 'devices' && (
-          <Devices
-            devices={data.devices}
-            own={device?.deviceId ?? null}
-            onRemoveDevice={async (e) => {
-              await floor.removeDevice(e.id)
-              await read()
-              notify(`Retiraste ${e.name}: ya no sincroniza ni se puede entrar en él`)
-            }}
-          />
-        )}
+          {data && tab === 'roles' && (
+            <section aria-label="Roles" className="flex flex-col gap-2">
+              <Button variant="main" icon="more" onClick={() => setRole('new')}>
+                Rol nuevo
+              </Button>
+              <ul className="flex flex-col gap-2">
+                {roles.map((r) => (
+                  <li key={r.id}>
+                    <Row onTap={() => setRole(r)} off={!r.active}>
+                      <span className="font-semibold">
+                        {roleName(r.name)}
+                        {r.system && <span className="font-normal text-muted"> · de fábrica</span>}
+                        {!r.active && <span className="font-normal text-muted"> · archivado</span>}
+                      </span>
+                      <span className="text-sm text-muted">
+                        {`${roleSummary(r)}${asksEmail(r) ? ' · entra con correo' : ''}`}
+                      </span>
+                    </Row>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {data && tab === 'devices' && (
+            <Devices
+              devices={data.devices}
+              own={device?.deviceId ?? null}
+              onRemoveDevice={async (e) => {
+                await floor.removeDevice(e.id)
+                await read()
+                notify(`Retiraste ${e.name}: ya no sincroniza ni se puede entrar en él`)
+              }}
+            />
+          )}
+        </TabPanel>
       </div>
 
       {person && data && (
         <StaffMemberPanel
           person={person === 'new' ? null : person}
           data={data}
-          isYou={person !== 'new' && person.id === session?.user.id}
+          isYou={person !== 'new' && person.id === userId}
+          local={settings.local}
           onClose={() => setPerson(null)}
           onSave={async (b, extras) => {
             await saveStaffMember(b, person === 'new' ? null : person, extras)
@@ -303,12 +310,11 @@ export function Staff() {
         <RolePanel
           role={role === 'new' ? null : role}
           isTheirs={
-            role !== 'new' &&
-            activePrinters.some((p) => p.id === session?.user.id && p.roleId === role.id)
+            role !== 'new' && activePrinters.some((p) => p.id === userId && p.roleId === role.id)
           }
           onClose={() => setRole(null)}
           onSave={async (r) => {
-            await floor.saveRole(r).catch(reloadOnConflict)
+            await settings.saveRole(r).catch(reloadOnConflict)
             await read()
             notify(
               r.active === false ? `Archivaste el rol ${r.name}` : `Guardaste el rol ${r.name}`,
@@ -351,7 +357,7 @@ export function Staff() {
       </SidePanel>
 
       <TemporaryPassword temporary={temporary} onClose={() => setTemporary(null)} />
-    </FloorFrame>
+    </Frame>
   )
 }
 
@@ -494,6 +500,10 @@ export function TemporaryPasswordField({
   )
 }
 
+/** In the panel: where blocking someone and a new temporary password are done. */
+export const PANEL_STAFF_NOTE =
+  'Para bloquear a alguien por un problema del momento, usa Más → Personal. Una contraseña temporal nueva para quien olvidó la suya se da desde la caja del local, en Personal y roles.'
+
 /** The note of the role screen, in two sentences (review 1.15, UX 16). */
 export const ROLE_NOTES = [
   'Los meseros y los supervisores entran con PIN: no pueden cobrar, manejar la caja, configurar el restaurante ni ver todos los reportes. Un rol con alguno de esos permisos entra con correo.',
@@ -557,7 +567,7 @@ function Row({
     <button
       type="button"
       onClick={onTap}
-      className={`flex min-h-14 w-full items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-2 text-left hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus ${off ? 'opacity-70' : ''}`}
+      className={`flex min-h-14 w-full items-center justify-between gap-3 rounded-xl border border-border px-4 py-2 text-left hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus ${off ? 'border-dashed bg-surface-2' : 'bg-surface'}`}
     >
       <span className="flex flex-col">{children}</span>
       <span className="text-muted" aria-hidden="true">
@@ -743,7 +753,7 @@ function Devices({
         {devices.map((e) => (
           <li
             key={e.id}
-            className={`flex flex-col gap-2 rounded-xl border border-border bg-surface px-4 py-3 ${e.revokedAt ? 'opacity-70' : ''}`}
+            className={`flex flex-col gap-2 rounded-xl border border-border px-4 py-3 ${e.revokedAt ? 'border-dashed bg-surface-2' : 'bg-surface'}`}
           >
             <span className="font-semibold">
               {e.name}
@@ -794,6 +804,7 @@ function StaffMemberPanel({
   person,
   data,
   isYou,
+  local,
   onClose,
   onSave,
   onReset,
@@ -802,6 +813,8 @@ function StaffMemberPanel({
   person: StaffMember | null
   data: StaffData
   isYou: boolean
+  /** On the register PC: blocking and a new temporary password are done there (and the panel). */
+  local: boolean
   onClose: () => void
   onSave: (
     b: StaffMemberDraft,
@@ -869,7 +882,7 @@ function StaffMemberPanel({
     void act(() => onSave(b, person && !person.active ? { active: true } : {}))
   }
   const close = () => (dirty && confirming !== 'exit' ? setConfirming('exit') : onClose())
-  const lock = useEditLock()
+  const { lock } = useEditing()
   const selectRole = (r: StaffRole) =>
     patch({
       roleId: r.id,
@@ -972,7 +985,7 @@ function StaffMemberPanel({
                   Nuevo PIN
                 </Button>
               )}
-              {person?.active && person.email !== null && !isYou && !givesEmail && (
+              {local && person?.active && person.email !== null && !isYou && !givesEmail && (
                 <Button disabled={taken} icon="key" onClick={() => setConfirming('reset')}>
                   Restablecer contraseña
                 </Button>
@@ -1112,7 +1125,7 @@ function StaffMemberPanel({
             <p className="text-sm">
               {`La bloqueó ${person.blocked.byName ?? 'alguien'} el ${new Date(person.blocked.at).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short' })}. No puede entrar hasta que la desbloquees.`}
             </p>
-            {!isYou && confirming === null && (
+            {local && !isYou && confirming === null && (
               // Undoing a block harms nobody: it goes direct (it is undone by blocking again).
               <Button disabled={taken} onClick={() => void act(() => onBlock(person, null))}>
                 Desbloquear
@@ -1122,7 +1135,7 @@ function StaffMemberPanel({
         )}
         {person?.active && !isYou && confirming === null && (
           <div className="mt-4 flex flex-wrap gap-2">
-            {!person.blocked && (
+            {local && !person.blocked && (
               <Button
                 variant="danger"
                 onClick={() => {
@@ -1142,11 +1155,14 @@ function StaffMemberPanel({
             </Button>
           </div>
         )}
-        {person?.active && !isYou && !person.blocked && confirming === null && (
+        {local && person?.active && !isYou && !person.blocked && confirming === null && (
           <p className="text-sm text-muted">
             Bloquear es para un problema del momento: cierra sus sesiones y no la deja entrar hasta
             desbloquearla. Archivar es para quien ya no trabaja aquí.
           </p>
+        )}
+        {!local && person?.active && !isYou && confirming === null && (
+          <p className="text-sm text-muted">{PANEL_STAFF_NOTE}</p>
         )}
       </div>
     </SidePanel>
@@ -1219,7 +1235,7 @@ function RolePanel({
     void act(role && !role.active ? true : undefined)
   }
   const close = () => (dirty && confirming !== 'exit' ? setConfirming('exit') : onClose())
-  const lock = useEditLock()
+  const { lock } = useEditing()
 
   return (
     <SidePanel

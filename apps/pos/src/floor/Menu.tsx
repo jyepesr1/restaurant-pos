@@ -6,8 +6,10 @@ import { Icon } from '../ui/icons'
 import { Label } from '../ui/Label'
 import { Group, Option } from '../ui/Options'
 import { shrinkPhoto } from '../ui/photo'
+import { ScrollRow } from '../ui/ScrollRow'
 import { SidePanel } from '../ui/SidePanel'
 import { search } from '../ui/search'
+import { TabPanel, Tabs } from '../ui/Tabs'
 import { useNotify } from '../ui/toasts'
 import { ApiError } from './api'
 import {
@@ -52,6 +54,7 @@ export function Menu() {
   const [c, setC] = useState<EditableCatalog | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [tab, setTab] = useState<Tab>('products')
+  const idTabs = useId()
   const [product, setProduct] = useState<ProductDraft | null>(null)
   const [group, setGroup] = useState<GroupDraft | null>(null)
   const canDoAll = permissions.includes('edit_catalog')
@@ -123,17 +126,18 @@ export function Menu() {
   return (
     <Frame title="Carta" back="/">
       <div className="mx-auto max-w-4xl p-3">
-        <Group label="Qué editar" className="mb-4 flex flex-wrap gap-2">
-          <Option selected={tab === 'products'} onChoose={() => setTab('products')}>
-            Productos
-          </Option>
-          <Option selected={tab === 'options'} onChoose={() => setTab('options')}>
-            Grupos de opciones
-          </Option>
-          <Option selected={tab === 'categories'} onChoose={() => setTab('categories')}>
-            Categorías y estaciones
-          </Option>
-        </Group>
+        <Tabs
+          label="Qué editar"
+          idBase={idTabs}
+          selected={tab}
+          onSelect={setTab}
+          className="mb-4 flex flex-wrap gap-2"
+          tabs={[
+            { key: 'products', name: 'Productos' },
+            { key: 'options', name: 'Grupos de opciones' },
+            { key: 'categories', name: 'Categorías y estaciones' },
+          ]}
+        />
         <LockNotice lock={lock} />
         {!canDoAll && (
           <p className="mb-3 rounded-xl bg-neutral-soft p-3 text-neutral-text">
@@ -146,27 +150,29 @@ export function Menu() {
             <Button onClick={() => void load()}>Intentar de nuevo</Button>
           </div>
         )}
-        {!c ? (
-          !error && <p className="text-muted">Cargando la carta…</p>
-        ) : tab === 'products' ? (
-          <ProductList
-            c={c}
-            canDoAll={canDoAll}
-            onOpen={(id) => setProduct(productDraft(c, id))}
-            onCreate={(categoryId) => setProduct(newProduct(c, categoryId))}
-          />
-        ) : tab === 'options' ? (
-          <GroupList
-            c={c}
-            canDoAll={canDoAll}
-            onOpen={(id) => setGroup(groupDraft(c, id))}
-            onCreate={() => setGroup(newGroup())}
-          />
-        ) : (
-          <Editable lock={lock}>
-            <Categories c={c} canDoAll={canDoAll} save={save} />
-          </Editable>
-        )}
+        <TabPanel idBase={idTabs} selected={tab}>
+          {!c ? (
+            !error && <p className="text-muted">Cargando la carta…</p>
+          ) : tab === 'products' ? (
+            <ProductList
+              c={c}
+              canDoAll={canDoAll}
+              onOpen={(id) => setProduct(productDraft(c, id))}
+              onCreate={(categoryId) => setProduct(newProduct(c, categoryId))}
+            />
+          ) : tab === 'options' ? (
+            <GroupList
+              c={c}
+              canDoAll={canDoAll}
+              onOpen={(id) => setGroup(groupDraft(c, id))}
+              onCreate={() => setGroup(newGroup())}
+            />
+          ) : (
+            <Editable lock={lock}>
+              <Categories c={c} canDoAll={canDoAll} save={save} />
+            </Editable>
+          )}
+        </TabPanel>
       </div>
       {c && product && (
         <ProductPanel
@@ -287,16 +293,18 @@ function ProductList({
         )}
       </div>
       {!searchQuery.trim() && (
-        <Group label="Categorías" className="-mx-3 mb-3 flex gap-2 overflow-x-auto px-3 pb-1">
-          {categories.map((x) => (
-            <Option key={x.id} selected={x.id === category} onChoose={() => setCategory(x.id)}>
-              {x.name}
+        <ScrollRow className="-mx-3 mb-3">
+          <Group label="Categorías" className="flex w-max gap-2">
+            {categories.map((x) => (
+              <Option key={x.id} selected={x.id === category} onChoose={() => setCategory(x.id)}>
+                {x.name}
+              </Option>
+            ))}
+            <Option selected={category === ARCHIVED} onChoose={() => setCategory(ARCHIVED)}>
+              Archivados
             </Option>
-          ))}
-          <Option selected={category === ARCHIVED} onChoose={() => setCategory(ARCHIVED)}>
-            Archivados
-          </Option>
-        </Group>
+          </Group>
+        </ScrollRow>
       )}
       <ul className="rounded-2xl border border-border bg-surface">
         {list.length === 0 && (

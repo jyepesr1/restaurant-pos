@@ -114,7 +114,9 @@ describe('what each role can edit from the panel', () => {
     expect(editTabsFor(['edit_prices']).map((t) => t.tab)).toEqual(['menu'])
     expect(
       editTabsFor(['edit_catalog', 'manage_users', 'manage_devices']).map((t) => t.tab),
-    ).toEqual(['menu', 'floor_plan', 'register', 'brand'])
+    ).toEqual(['menu', 'floor_plan', 'kitchen', 'register', 'staff', 'brand'])
+    expect(editTabsFor(['manage_devices']).map((t) => t.tab)).toEqual(['kitchen', 'register'])
+    expect(editTabsFor(['manage_users']).map((t) => t.tab)).toEqual(['staff', 'brand'])
     expect(editTabsFor(['view_reports'])).toEqual([])
   })
 })

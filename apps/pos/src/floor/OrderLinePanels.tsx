@@ -83,6 +83,8 @@ export function ProductPanel({
   const [quantity, setQuantity] = useState(1)
   const [notes, setNotes] = useState('')
   const [openFor, setOpenFor] = useState<string | null>(null)
+  // Closing with a note written asks first (Phase 1 pending): it is lost otherwise.
+  const [leaving, setLeaving] = useState(false)
 
   // When opening with another product, everything starts from scratch.
   if (product && openFor !== product.id) {
@@ -91,6 +93,7 @@ export function ProductPanel({
     setSelectedIds({})
     setQuantity(1)
     setNotes('')
+    setLeaving(false)
   }
   if (!product) return null
 
@@ -105,10 +108,12 @@ export function ProductPanel({
   const price = selectedPrice(product, variantId, selectedIds)
   const soldOutVariant = (id: string) => soldOutIds.has(soldOutKey(product.id, id))
 
-  const close = () => {
+  const leave = () => {
     setOpenFor(null)
+    setLeaving(false)
     onClose()
   }
+  const close = () => (notes.trim() && !leaving ? setLeaving(true) : leave())
   const addWith = (v: string | null, e: Record<string, string[]>) => {
     setOpenFor(null)
     onAdd(v, e, { quantity, notes })
@@ -133,17 +138,34 @@ export function ProductPanel({
       title={product.name}
       onClose={close}
       footer={
-        <Button
-          variant="main"
-          large
-          className="w-full"
-          disabled={missingChoices.length > 0}
-          onClick={() => addWith(variantId, selectedIds)}
-        >
-          {missingChoices.length > 0
-            ? `Elige ${missingChoices[0]}`
-            : `Agregar ${quantity > 1 ? `${quantity} · ` : '· '}${pesos(price * quantity)}`}
-        </Button>
+        leaving ? (
+          <div className="flex flex-col gap-2 rounded-xl bg-progress-soft p-3" role="alertdialog">
+            <p className="text-progress-text">
+              Escribiste una nota y el producto no se agregó. ¿Salir sin agregarlo?
+            </p>
+            <div className="flex gap-2">
+              <Button className="flex-1" onClick={leave}>
+                Salir sin agregar
+              </Button>
+              {/* Focus goes to the safe option. */}
+              <Button variant="main" className="flex-1" autoFocus onClick={() => setLeaving(false)}>
+                Seguir aquí
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <Button
+            variant="main"
+            large
+            className="w-full"
+            disabled={missingChoices.length > 0}
+            onClick={() => addWith(variantId, selectedIds)}
+          >
+            {missingChoices.length > 0
+              ? `Elige ${missingChoices[0]}`
+              : `Agregar ${quantity > 1 ? `${quantity} · ` : '· '}${pesos(price * quantity)}`}
+          </Button>
+        )
       }
     >
       {product.description && <p className="mb-4 text-muted">{product.description}</p>}
