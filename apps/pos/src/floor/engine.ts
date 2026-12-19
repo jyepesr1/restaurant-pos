@@ -508,6 +508,10 @@ export function completeCatalog(c: Catalog): Catalog {
 
 /** A background job failed (IndexedDB full or closed): it stays in the console. */
 const notifyFailure = (error: unknown) => console.error('Device:', error)
+/** The same permissions, in any order. */
+const samePermissions = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && [...a].sort().join(',') === [...b].sort().join(',')
+
 /** The Web Lock of the app in this browser: one tab syncs at a time. */
 const TAB_LOCK = 'faro-floor'
 const KEYS = {
@@ -1504,8 +1508,11 @@ export class Floor {
         client.onDisconnect()
       },
       onMessage: (m) => {
-        if (m.type === 'catalog' && m.version !== this.status.catalog?.version)
+        if (m.type === 'catalog' && m.version !== this.status.catalog?.version) {
           this.fetchCatalogIfSession()
+          // Staff and roles change the catalog's version: the permissions may have changed.
+          this.checkSessionIfAny()
+        }
         if (m.type === 'printers') this.patch({ printers: m.printers })
         if (m.type === 'sessions_closed') this.sessionsClosed(m.session_ids)
         if (m.type === 'remote_authorization') for (const l of this.remoteListeners) l(m.id)
@@ -1800,11 +1807,23 @@ export class Floor {
     const session = this.status.session
     const device = this.status.device
     if (!session || !device) return
-    this.api('POST', '/api/sessions/check', {
+    this.api<{ permissions?: unknown } | undefined>('POST', '/api/sessions/check', {
       body: { session_id: session.sessionId, secret: session.secret },
       token: device.token,
     })
-      .then(() => {})
+      .then(async (r) => {
+        // The role's permissions now (closing of phase 1): changed while this person works, the
+        // buttons follow without signing in again. A hub from before this says nothing.
+        const permissions = r?.permissions
+        if (!Array.isArray(permissions) || !permissions.every((p) => typeof p === 'string')) return
+        const now = this.status.session
+        if (now?.sessionId !== session.sessionId) return
+        if (samePermissions(now.permissions, permissions)) return
+        await this.updateSession(
+          { permissions: permissions as Session['permissions'] },
+          session.sessionId,
+        )
+      })
       .catch((e) => {
         if (e instanceof ApiError && e.code === 'invalid_session')
           this.sessionsClosed([session.sessionId])

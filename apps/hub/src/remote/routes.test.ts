@@ -170,12 +170,16 @@ describe('asking for a remote authorization from the device', () => {
 })
 
 describe('the device checks its session on reconnecting', () => {
-  it('open: 204; closed from the panel or blocked: 401 invalid_session', async () => {
+  it('open: 200 with the permissions now; closed from the panel or blocked: 401 invalid_session', async () => {
     const s = server()
     const phone = s.m.pair('waiter')
     const session = s.m.signIn(phone.connection, 'waiter')
     const body = { session_id: session.sessionId, secret: session.secret }
-    expect((await s.post('/api/sessions/check', body, phone.token)).statusCode).toBe(204)
+    const open = await s.post('/api/sessions/check', body, phone.token)
+    expect(open.statusCode).toBe(200)
+    expect(open.json()).toEqual({
+      permissions: s.m.access.permissionsOf(s.m.people.waiter.userId),
+    })
     expect((await s.post('/api/sessions/check', body)).statusCode).toBe(401)
     expect(
       (await s.post('/api/sessions/check', { ...body, secret: 'otro' }, phone.token)).json(),

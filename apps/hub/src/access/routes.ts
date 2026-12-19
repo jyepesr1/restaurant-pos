@@ -232,7 +232,9 @@ export async function accessRoutes(
     if (!body) return reply
     const r = access.checkSession(connection, { sessionId: body.session_id, secret: body.secret })
     if (!r.ok) return sendError(reply, r)
-    return reply.code(204).send()
+    // The permissions now (closing of phase 1): a role changed while the person works reaches
+    // their screen without signing in again.
+    return { permissions: access.permissionsOf(r.userId) }
   })
 
   app.post('/api/authorizations', async (req, reply) => {

@@ -330,3 +330,30 @@ describe('Floor: two tabs on the same device (closing of phase 1)', () => {
     expect(floor.snapshot().otherTab).toBe(false)
   })
 })
+
+describe('Floor: permissions that change while someone works (closing of phase 1)', () => {
+  it('the menu changes (roles are part of it): the session takes the permissions of its role now', async () => {
+    let permissions = ['take_order']
+    fakeHub((c) => (c.url === '/api/sessions/check' ? json({ permissions }) : json({}, 404)))
+    const { floor, say, db, session: s } = await open()
+    permissions = ['take_order', 'void_item']
+    say({ type: 'catalog', version: testCatalog().version + 1 })
+    await vi.waitFor(() =>
+      expect(floor.snapshot().session?.permissions).toEqual(['take_order', 'void_item']),
+    )
+    expect(await db.readSetting<Session>('session')).toMatchObject({
+      sessionId: s.sessionId,
+      permissions: ['take_order', 'void_item'],
+    })
+  })
+
+  it('a hub from before this (204, no permissions) changes nothing', async () => {
+    fakeHub((c) =>
+      c.url === '/api/sessions/check' ? new Response(null, { status: 204 }) : json({}, 404),
+    )
+    const { floor, connect } = await open()
+    connect()
+    await new Promise((r) => setTimeout(r, 30))
+    expect(floor.snapshot().session?.permissions).toEqual(['take_order'])
+  })
+})
