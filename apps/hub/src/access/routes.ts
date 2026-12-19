@@ -148,7 +148,7 @@ export async function accessRoutes(
     if (!connection) return reply
     const body = read(Bodies.leaveScreen, req, reply)
     if (!body) return reply
-    const r = access.signIn(body, connection, req.ip, { leaveScreen: true })
+    const r = await access.signInAsync(body, connection, req.ip, { leaveScreen: true })
     if (!r.ok && r.code === 'invalid_credentials' && members)
       void members.refresh(body.email, body.password).catch(() => false)
     if (!r.ok) return sendError(reply, r)
@@ -171,7 +171,7 @@ export async function accessRoutes(
     if (authorization && !connection) return reply
     const body = read(Bodies.signIn, req, reply)
     if (!body) return reply
-    const r = access.signIn(body, connection, req.ip)
+    const r = await access.signInAsync(body, connection, req.ip)
     // Not what this PC has: maybe the password changed in Faro, or it is the person's first sign-in
     // with their Faro password (ADR-019). The cloud is asked in the background, without waiting:
     // every failure answers the same and in the same time, so nobody learns which emails exist
@@ -201,7 +201,7 @@ export async function accessRoutes(
     if (!connection) return reply
     const body = read(Bodies.session, req, reply)
     if (!body) return reply
-    const r = access.startSession(connection, body.pin)
+    const r = await access.startSessionAsync(connection, body.pin)
     if (!r.ok) return sendError(reply, r)
     return reply.code(201).send({
       session_id: r.sessionId,
@@ -240,7 +240,7 @@ export async function accessRoutes(
     if (!connection) return reply
     const c = read(Bodies.authorization, req, reply)
     if (!c) return reply
-    const r = access.authorize(connection, {
+    const r = await access.authorizeAsync(connection, {
       sessionId: c.session_id,
       secret: c.secret,
       pin: c.pin,
@@ -270,7 +270,12 @@ export async function accessRoutes(
       access.emailOf(who.userId) === null ||
       (!members && access.accountOf(who.userId).link === 'pending')
     if (local) {
-      const r = access.changeLocalPassword(who.userId, body.current, body.password, body.session_id)
+      const r = await access.changeLocalPasswordAsync(
+        who.userId,
+        body.current,
+        body.password,
+        body.session_id,
+      )
       if (!r.ok) return sendError(reply, r)
       return reply.code(204).send()
     }

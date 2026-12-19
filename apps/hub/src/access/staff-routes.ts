@@ -175,6 +175,12 @@ export async function staffRoutes(
   })
 
   app.post('/api/staff/people', async (req, reply) => {
+    const first = admin(Bodies.person, req, reply)
+    if (!first) return reply
+    // A new PIN or password costs scrypt: computed off the event loop, only for someone allowed.
+    const secrets = await access.prepareEditSecrets(first.data.person)
+    // Meanwhile another admin may have taken their permission away: checked again, and from here
+    // to the edit nothing else runs (as before, when nothing was awaited in between).
     const a = admin(Bodies.person, req, reply)
     if (!a) return reply
     const p = a.data.person
@@ -197,6 +203,7 @@ export async function staffRoutes(
         clock(),
         base(a.data),
         records,
+        secrets,
       )
       if (sessionIds.length > 0) onSessionsClosed?.(sessionIds)
       // A new person saved again (the same form, twice) is the one already saved: no PIN again.
@@ -254,7 +261,9 @@ export async function staffRoutes(
       })
     const r = members
       ? await members.resetPassword(a.data.person_id, a.data.password)
-      : localReset(a.data.person_id, a.data.password)
+      : await access.prehashed([a.data.password], () =>
+          localReset(a.data.person_id, a.data.password),
+        )
     if (!r.ok) return reply.code(r.status).send({ error: r.code, message: r.message })
     notify()
     return reply.code(200).send({ scope: r.scope })

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import {
   AUTHORIZABLE_PERMISSIONS,
   authorizableFingerprint,
@@ -21,6 +22,7 @@ import {
 import { inTransaction, type Row, type SqliteDatabase, type SqlValue } from '@pos/db'
 import type { AccessControl, AccessVerdict, Connection, DeviceType } from '@pos/sync'
 import { Attempts } from './attempts'
+import { KeyedQueue } from './keyed-queue'
 import { type Author, insertVersioned, SYSTEM, updateVersioned } from './records'
 import {
   generatePin,
@@ -34,9 +36,12 @@ import {
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
   passwordHash,
+  passwordHashAsync,
   passwordMatches,
+  passwordMatchesAsync,
   pinFromLegacyHash,
   pinVerifier,
+  pinVerifierAsync,
   sameHash,
   secretHash,
   sessionSecretFor,
@@ -238,6 +243,16 @@ export class AccessService implements AccessControl {
    * a real password: so it takes the same time and does not reveal which users exist.
    */
   private dummyHash: string | null = null
+  /**
+   * scrypt results computed off the event loop just before the synchronous code that uses them
+   * (`signInAsync`, `startSessionAsync`, `authorizeAsync`, `changeLocalPasswordAsync`): the
+   * comparison of a typed password with a verifier, by `matchKey`, and the verifier of a new
+   * password, by its SHA-256. Each request takes out what it put in.
+   */
+  private readonly warmMatches = new Map<string, boolean>()
+  private readonly warmHashes = new Map<string, string[]>()
+  /** Sign-ins of the same attempter or on the same account, one after another. */
+  private readonly signInQueue = new KeyedQueue()
   /** Current pairing codes. In memory: they live 5 minutes. */
   private readonly pairings = new Map<string, Pairing>()
 
@@ -345,6 +360,210 @@ export class AccessService implements AccessControl {
       this.pinVerifiers.set(pin, verifier)
     }
     return verifier
+  }
+
+  /** `pinOf` without blocking the hub: what it computes stays in the same cache. */
+  private async pinOfAsync(pin: string): Promise<string> {
+    let verifier = this.pinVerifiers.get(pin)
+    if (verifier === undefined) {
+      verifier = await pinVerifierAsync(this.pinSalt, this.restaurantId, pin, this.passwordCost)
+      this.pinVerifiers.set(pin, verifier)
+    }
+    return verifier
+  }
+
+  /** Whether `typed` matches `saved`: what the request computed before, or now (blocking). */
+  private matches(typed: string, saved: string): boolean {
+    const warm = this.warmMatches.get(matchKey(typed, saved))
+    return warm ?? passwordMatches(typed, saved)
+  }
+
+  /** A new password's verifier: the one the request computed before, or now (blocking). */
+  private hashOf(password: string): string {
+    const key = sha256(password)
+    const warm = this.warmHashes.get(key)?.shift()
+    if (warm !== undefined) return warm
+    return passwordHash(password, this.passwordCost)
+  }
+
+  /**
+   * Runs `job` (synchronous) after computing off the event loop the scrypt it will need, and then
+   * takes out what was computed. `keys` serialize it with the other sign-ins that share a key.
+   */
+  private async warmed<T>(
+    keys: readonly string[],
+    warm: (w: {
+      match: (typed: string, saved: string) => Promise<boolean>
+      hash: (password: string) => Promise<void>
+    }) => Promise<void>,
+    job: () => T,
+  ): Promise<T> {
+    return this.signInQueue.run(keys, async () => {
+      const matches: string[] = []
+      const hashes: string[] = []
+      try {
+        await warm({
+          match: async (typed, saved) => {
+            const key = matchKey(typed, saved)
+            const known = this.warmMatches.get(key)
+            if (known !== undefined) return known
+            const result = await passwordMatchesAsync(typed, saved)
+            this.warmMatches.set(key, result)
+            matches.push(key)
+            return result
+          },
+          hash: async (password) => {
+            const key = sha256(password)
+            const hash = await passwordHashAsync(password, this.passwordCost)
+            this.warmHashes.set(key, [...(this.warmHashes.get(key) ?? []), hash])
+            hashes.push(key)
+          },
+        })
+        return job()
+      } finally {
+        for (const k of matches) this.warmMatches.delete(k)
+        for (const k of hashes) this.warmHashes.delete(k)
+      }
+    })
+  }
+
+  /** The padding verifier, computed off the event loop the first time. */
+  private async paddingAsync(): Promise<string> {
+    this.dummyHash ??= await passwordHashAsync('relleno', this.passwordCost)
+    return this.dummyHash
+  }
+
+  /** What `withPin` will compute, off the event loop: nothing if the attempter must wait. */
+  private async warmPin(who: string, pin: string) {
+    if (this.attempts.waitMs(who) > 0 || !isWellFormedPin(pin)) return
+    await this.pinOfAsync(pin)
+  }
+
+  /**
+   * `signIn` without blocking the hub while scrypt runs (the request path): the PIN's verifier, or
+   * the comparison of the password with this person's verifiers (or the padding one), are computed
+   * first in libuv's thread pool, one attempt at a time per attempter and per account.
+   */
+  signInAsync(
+    data: InputData,
+    connection: Connection | null,
+    source: string,
+    options: { leaveScreen?: boolean } = {},
+  ): Promise<SignInResult | AccessError> {
+    const who = connection ? `device:${connection.deviceId}` : `ip:${source}`
+    if ('pin' in data)
+      return this.warmed(
+        [who],
+        () => this.warmPin(who, data.pin),
+        () => this.signIn(data, connection, source, options),
+      )
+    const email = 'email' in data
+    const address = email ? normalizeEmail(data.email) : normalizeUsername(data.user)
+    const check = email ? `email:${address ?? 'invalid'}` : `user:${address ?? 'invalid'}`
+    return this.warmed(
+      [who, check],
+      async (w) => {
+        if (Math.max(this.attempts.waitMs(who), this.attempts.waitMs(check)) > 0) return
+        const f = address
+          ? this.db
+              .prepare(
+                `SELECT password_hash, ${email ? 'local_override' : 'NULL AS local_override'}
+                 FROM user_credentials
+                 WHERE restaurant_id = ? AND ${email ? 'email' : 'username'} = ? AND current = 1`,
+              )
+              .get(this.restaurantId, address)
+          : undefined
+        const typed = data.password.slice(0, PASSWORD_MAX_LENGTH)
+        const saved = f ? String(f.password_hash) : await this.paddingAsync()
+        // The same comparisons, in the same order, that `withEmail` and `withPassword` make.
+        if (!(await w.match(typed, saved)) && f?.local_override != null)
+          await w.match(typed, String(f.local_override))
+      },
+      () => this.signIn(data, connection, source, options),
+    )
+  }
+
+  /** `startSession` without blocking the hub while the PIN's verifier is computed. */
+  startSessionAsync(connection: Connection, pin: string) {
+    const who = `device:${connection.deviceId}`
+    return this.warmed(
+      [who],
+      () => this.warmPin(who, pin),
+      () => this.startSession(connection, pin),
+    )
+  }
+
+  /** `authorize` without blocking the hub while the supervisor's PIN verifier is computed. */
+  authorizeAsync(connection: Connection, data: Parameters<AccessService['authorize']>[1]) {
+    const who = `device:${connection.deviceId}`
+    return this.warmed(
+      [who],
+      () => this.warmPin(who, data.pin),
+      () => this.authorize(connection, data),
+    )
+  }
+
+  /** `changeLocalPassword` without blocking the hub while the two scrypt run. */
+  changeLocalPasswordAsync(userId: string, current: string, password: string, keepSession: string) {
+    return this.warmed(
+      [`change:${userId}`],
+      async (w) => {
+        const f = this.db
+          .prepare(
+            `SELECT password_hash, local_override FROM user_credentials
+             WHERE restaurant_id = ? AND user_id = ? AND current = 1`,
+          )
+          .get(this.restaurantId, userId)
+        if (!f) return
+        const typed = current.slice(0, PASSWORD_MAX_LENGTH)
+        const ok =
+          (await w.match(typed, String(f.password_hash))) ||
+          (f.local_override != null && (await w.match(typed, String(f.local_override))))
+        if (ok && isValidPassword(password)) await w.hash(password)
+      },
+      () => this.changeLocalPassword(userId, current, password, keepSession),
+    )
+  }
+
+  /**
+   * Runs `job` (synchronous) with the verifiers of `passwords` computed first off the event loop:
+   * setting a temporary password from the register (`setEmail`, `setLocalOverride`) then does not
+   * block the hub. A password the job does not use is simply dropped.
+   */
+  prehashed<T>(passwords: readonly string[], job: () => T): Promise<T> {
+    return this.warmed(
+      [],
+      async (w) => {
+        for (const p of passwords) await w.hash(p)
+      },
+      job,
+    )
+  }
+
+  /**
+   * The credentials the shared editing rules create, with their scrypt computed first off the
+   * event loop (the register's staff screen): a few free PINs with their verifiers, and the
+   * verifier of each password in `data`. Whatever the rules ask beyond that is computed blocking,
+   * as `editSecrets`.
+   */
+  async prepareEditSecrets(data: unknown): Promise<Secrets> {
+    const pins: string[] = []
+    for (let i = 0; i < 3; i++) {
+      const pin = generatePin()
+      await this.pinOfAsync(pin)
+      pins.push(pin)
+    }
+    const hashes = new Map<string, string[]>()
+    for (const password of passwordsIn(data)) {
+      const hash = await passwordHashAsync(password, this.passwordCost)
+      hashes.set(password, [...(hashes.get(password) ?? []), hash])
+    }
+    const fallback = this.editSecrets()
+    return {
+      newPin: () => pins.shift() ?? fallback.newPin(),
+      pinVerifier: (pin) => this.pinOf(pin),
+      passwordHash: (password) => hashes.get(password)?.shift() ?? fallback.passwordHash(password),
+    }
   }
 
   /** How many stored PINs are still the old HMAC that this key could not convert. */
@@ -1120,13 +1339,7 @@ export class AccessService implements AccessControl {
            cloud_password_at = NULL
          WHERE restaurant_id = ? AND user_id = ?`,
       )
-      .run(
-        address,
-        passwordHash(temporaryPassword, this.passwordCost),
-        now,
-        this.restaurantId,
-        userId,
-      )
+      .run(address, this.hashOf(temporaryPassword), now, this.restaurantId, userId)
     if (Number(change.changes) === 0) {
       // Someone from before without a credential row (a technical user cannot get here).
       this.insertEmailCredential(userId, address, temporaryPassword, now)
@@ -1253,7 +1466,7 @@ export class AccessService implements AccessControl {
           `UPDATE user_credentials SET local_override = ?, local_override_kind = ?
            WHERE restaurant_id = ? AND user_id = ?`,
         )
-        .run(passwordHash(temporaryPassword, this.passwordCost), kind, this.restaurantId, userId)
+        .run(this.hashOf(temporaryPassword), kind, this.restaurantId, userId)
       this.closeSessions('user_id = ?', userId, now)
     })
   }
@@ -1345,8 +1558,8 @@ export class AccessService implements AccessControl {
     const typed = current.slice(0, PASSWORD_MAX_LENGTH)
     const matches =
       current.length <= PASSWORD_MAX_LENGTH &&
-      (passwordMatches(typed, String(f.password_hash)) ||
-        (f.local_override != null && passwordMatches(typed, String(f.local_override))))
+      (this.matches(typed, String(f.password_hash)) ||
+        (f.local_override != null && this.matches(typed, String(f.local_override))))
     if (!matches) return error('invalid_credentials', 'La contraseña actual no es esa')
     if (!isValidPassword(password))
       return error(
@@ -1361,7 +1574,7 @@ export class AccessService implements AccessControl {
              must_change_password = 0, local_override = NULL, local_override_kind = NULL
            WHERE restaurant_id = ? AND user_id = ?`,
         )
-        .run(passwordHash(password, this.passwordCost), now, this.restaurantId, userId)
+        .run(this.hashOf(password), now, this.restaurantId, userId)
       this.db
         .prepare(
           `UPDATE sessions SET closed_at = ? WHERE restaurant_id = ? AND user_id = ?
@@ -1595,7 +1808,7 @@ export class AccessService implements AccessControl {
     const saved = f ? String(f.password_hash) : this.padding()
     // A password longer than allowed is never the right one (it is not truncated to compare it).
     const matches =
-      passwordMatches(password.slice(0, PASSWORD_MAX_LENGTH), saved) &&
+      this.matches(password.slice(0, PASSWORD_MAX_LENGTH), saved) &&
       password.length <= PASSWORD_MAX_LENGTH
     if (f?.active !== 1 || !matches) {
       const ms = Math.max(
@@ -1645,10 +1858,10 @@ export class AccessService implements AccessControl {
     const typed = password.slice(0, PASSWORD_MAX_LENGTH)
     const fits = password.length <= PASSWORD_MAX_LENGTH
     const saved = f ? String(f.password_hash) : this.padding()
-    let matches = passwordMatches(typed, saved) && fits
+    let matches = this.matches(typed, saved) && fits
     let override = false
     if (!matches && f?.local_override != null) {
-      override = passwordMatches(typed, String(f.local_override)) && fits
+      override = this.matches(typed, String(f.local_override)) && fits
       matches = override
     }
     if (f?.active !== 1 || !matches) {
@@ -2005,4 +2218,20 @@ export class AccessService implements AccessControl {
     }
     throw new DataError('No quedan PIN libres: archiva usuarios que ya no trabajen')
   }
+}
+
+/** The key of a precomputed comparison: the verifier and the SHA-256 of what was typed. */
+const matchKey = (typed: string, saved: string) => `${saved}\u0000${sha256(typed)}`
+
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
+
+/** Every password a staff operation carries (`password`, `temporary_password`), at any depth. */
+function passwordsIn(data: unknown, depth = 0): string[] {
+  if (depth > 8 || data === null || typeof data !== 'object') return []
+  const found: string[] = []
+  for (const [k, v] of Object.entries(data)) {
+    if (typeof v === 'string' && /(^|_)password$/.test(k)) found.push(v)
+    else if (typeof v === 'object') found.push(...passwordsIn(v, depth + 1))
+  }
+  return found
 }

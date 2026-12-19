@@ -1,5 +1,5 @@
 import type { SqliteDatabase } from '@pos/db'
-import { passwordHash } from '../access/secrets'
+import { passwordHashAsync } from '../access/secrets'
 import type { AccessService, CloudPassword } from '../access/service'
 import { REQUEST_TIMEOUT_MS } from './uploader'
 
@@ -408,18 +408,22 @@ export class MembersSync implements MembersCloud {
     const link = access.accountOf(userId).link
     if (link === 'pending') {
       // It has not gone up yet: the same temporary password changes here and goes up with it.
-      access.setEmail(userId, email, temporaryPassword)
+      await access.prehashed([temporaryPassword], () =>
+        access.setEmail(userId, email, temporaryPassword),
+      )
       this.check()
       return { ok: true, scope: 'faro' }
     }
     const credential = this.o.credential()
-    const local = (): ResetResult => {
-      access.setLocalOverride(userId, temporaryPassword)
+    const local = async (): Promise<ResetResult> => {
+      await access.prehashed([temporaryPassword], () =>
+        access.setLocalOverride(userId, temporaryPassword),
+      )
       return { ok: true, scope: 'this_pc' }
     }
     // An account not yet linked is someone else's until they prove it: only for this PC.
     if (!credential || link === 'needs_confirmation') return local()
-    const verifier = passwordHash(temporaryPassword, this.o.passwordCost)
+    const verifier = await passwordHashAsync(temporaryPassword, this.o.passwordCost)
     const r = await this.call(credential, 'POST', '/v1/hubs/members/reset', {
       user_id: userId,
       email,
