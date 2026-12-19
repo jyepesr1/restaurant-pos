@@ -9,7 +9,15 @@ import { navigate } from '../ui/route'
 import type { PanelApi, Summary } from './api'
 import { DataStatus, FirstAnswer } from './DataStatus'
 import { usePolling } from './poller'
-import { type Comparison, compare, dataState, EVERY_MS, type Polled, weekdayOf } from './summary'
+import {
+  type Comparison,
+  compare,
+  dataState,
+  EVERY_MS,
+  type Polled,
+  timeOf,
+  weekdayOf,
+} from './summary'
 
 // Today's dashboard (task 1.11c-1): today's sales up to now against the same weekday last week
 // up to the same time, and from when the data is. It asks every 15 s while it is in view.
@@ -54,7 +62,14 @@ export function DashboardView({ polled, place }: { polled: Polled<Summary>; plac
         />
       )}
 
-      {summary && <Today summary={summary} rules={place.rules} figuresAt={state.figuresAt} />}
+      {summary && (
+        <Today
+          summary={summary}
+          rules={place.rules}
+          timeZone={place.timeZone}
+          figuresAt={state.figuresAt}
+        />
+      )}
     </div>
   )
 }
@@ -79,10 +94,12 @@ function Change({ change }: { change: Comparison }) {
 function Today({
   summary,
   rules,
+  timeZone,
   figuresAt,
 }: {
   summary: Summary
   rules: CheckoutRules | null
+  timeZone: string
   /** The time the figures are from, when they are not current. */
   figuresAt: string | null
 }) {
@@ -122,6 +139,15 @@ function Today({
       </section>
 
       {summary.open && <OpenTables open={summary.open} figuresAt={figuresAt} />}
+
+      {summary.registers && (
+        <OpenRegisters
+          registers={summary.registers}
+          users={summary.users}
+          timeZone={timeZone}
+          figuresAt={figuresAt}
+        />
+      )}
 
       {summary.alerts !== undefined && <TodayAlerts count={summary.alerts} />}
 
@@ -279,6 +305,60 @@ export function OpenTables({
         )}
       </span>
       <span className="sr-only">Ver el salón</span>
+      <Icon name="back" className="size-5 shrink-0 rotate-180 text-muted" />
+    </button>
+  )
+}
+
+/**
+ * «Cajas abiertas»: who opened each register and when, and the cash all of them should have now;
+ * a tap goes to «Caja» (task 1.11c-3). Up to two names; more, only how many.
+ */
+export function OpenRegisters({
+  registers,
+  users,
+  timeZone,
+  figuresAt,
+}: {
+  registers: NonNullable<Summary['registers']>
+  users: Record<string, string>
+  timeZone: string
+  figuresAt: string | null
+}) {
+  const n = registers.open.length
+  const who =
+    n === 0
+      ? 'Ninguna caja abierta'
+      : n <= 2
+        ? registers.open
+            .map(
+              (o) =>
+                `${users[o.opened_by] ?? 'Alguien'} desde las ${timeOf(o.opened_at, timeZone)}`,
+            )
+            .join(' · ')
+        : `${n} cajas abiertas`
+  return (
+    <button
+      type="button"
+      onClick={() => navigate('/register')}
+      className="flex min-h-18 items-center gap-3 rounded-2xl border border-divider bg-surface p-4 text-left transition-colors hover:border-action-strong focus-visible:outline-3 focus-visible:outline-focus"
+    >
+      <Icon name="bill" className="size-6 shrink-0 text-action-text" />
+      <span className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="text-sm text-muted">
+            {figuresAt ? `Cajas abiertas a las ${figuresAt}` : 'Cajas abiertas ahora'}
+          </span>
+          <span className="text-lg font-semibold">{who}</span>
+        </span>
+        {n > 0 && (
+          <span className="figures flex flex-col sm:text-right">
+            <span className="text-lg font-bold">{pesos(registers.expected_cash)}</span>
+            <span className="text-sm text-muted">en efectivo que debe haber en las cajas</span>
+          </span>
+        )}
+      </span>
+      <span className="sr-only">Ver la caja</span>
       <Icon name="back" className="size-5 shrink-0 rotate-180 text-muted" />
     </button>
   )

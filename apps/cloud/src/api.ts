@@ -33,6 +33,7 @@ import {
 } from './members'
 import {
   COOKIE_NAME,
+  isDay,
   MANAGE_USERS,
   Panel,
   type PanelSession,
@@ -44,7 +45,15 @@ import { normalizeUsername } from './password'
 import { bytesOfDataUrl, MAX_PHOTO_BYTES, PHOTO_NAME, type PhotoBucket, Photos } from './photos'
 import { CloudRecords, type EditAnswer, forHubs, panelRecord, type StoredRecord } from './records'
 import { RemoteActions, RequestsBody, ResultsBody } from './remote'
-import { isSnapshotKind, MAX_SNAPSHOT_BYTES, saveSnapshot } from './snapshots'
+import {
+  type Budget,
+  prepareRestaurant,
+  saveDays,
+  staleAllDays,
+  summarizePeriod,
+} from './report-days'
+import { locationScopes } from './reports'
+import { isSnapshotKind, MAX_SNAPSHOT_BYTES, readConfig, saveSnapshot } from './snapshots'
 import type { Sql } from './sql'
 
 // The cloud HTTP API (task 1.10, ADR-016), as a standard `fetch`: the same function runs on
@@ -84,6 +93,8 @@ export interface ApiEnv {
   waitUntil?: (promise: Promise<unknown>) => void
   /** The R2 bucket of the product photos (`PHOTOS`, task 1.11b). Without it, no photos. */
   photos?: PhotoBucket
+  /** How many days' report summaries one request computes at most (task 1.11c-3; tests use less). */
+  reportBudget?: Budget
 }
 
 /** A location that said nothing for longer than this is «back» on its next call (as the panel's NO_NEWS_MS). */
@@ -285,13 +296,42 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
         const data = z.strictObject({ hub_id: z.string().length(26) }).safeParse(body)
         if (!data.success) return error(400, 'invalid_data', 'Falta el hub')
         const place = await cloud.placeOf(data.data.hub_id)
-        if (!(await cloud.revokeHub(data.data.hub_id)) || !place)
+        const revoked = await cloud.revokeHub(data.data.hub_id, ({ sessionIds, room }) =>
+          // The panel sessions it ended close their sockets now, not at the hourly check; and the
+          // rest of the location's panels read again (what is live changed, D1). Task 1.11c-3.
+          tellLive(environment, 'revoked', (live) =>
+            Promise.all([
+              ...sessionIds.map((id) => live.closeSession(room, id)),
+              live.notify(room, 'snapshot'),
+            ]),
+          ),
+        )
+        if (!revoked || !place)
           return error(404, 'no_hub', 'Ese hub no existe o ya estaba revocado')
         // Its open channel closes now: a revoked PC receives no more actions (ADR-020).
         tellChannel(environment, 'revoke', (channels) =>
           channels.closeHub(roomOf(place.restaurantId, place.locationId), data.data.hub_id),
         )
         return noContent()
+      }
+      if (route === 'POST /v1/admin/reports/rebuild') {
+        // Every day's report summary of the restaurant is computed again (task 1.11c-3).
+        const data = z.strictObject({ restaurant_id: z.string().length(26) }).safeParse(body)
+        if (!data.success) return error(400, 'invalid_data', 'Falta el restaurante')
+        return json(200, { days: await staleAllDays(environment.sql, data.data.restaurant_id) })
+      }
+      if (route === 'POST /v1/admin/reports/prepare') {
+        const data = z.strictObject({ restaurant_id: z.string().length(26) }).safeParse(body)
+        if (!data.success) return error(400, 'invalid_data', 'Falta el restaurante')
+        return json(
+          200,
+          await prepareRestaurant(
+            environment.sql,
+            data.data.restaurant_id,
+            clock(),
+            environment.reportBudget,
+          ),
+        )
       }
       return error(404, 'not_found', 'Esa ruta no existe')
     }
@@ -316,6 +356,12 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
             'other_restaurant',
             'Ese código es de otro restaurante. Pide uno para este restaurante.',
           )
+        if (r.reason === 'location_has_hub')
+          return error(
+            409,
+            'location_has_hub',
+            'Esta sede ya tiene otro PC de caja conectado. Para cambiar de PC, instala el nuevo con la cuenta de Faro: reemplaza al anterior.',
+          )
         return error(409, 'hub_already_registered', 'Este PC de caja ya está registrado')
       }
       return json(201, { credential: r.credential, restaurant_id: r.restaurantId })
@@ -336,6 +382,10 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
         const newHub = data.data.hub_id
         tellChannel(environment, 'replace', (channels) =>
           channels.closeOthers(roomOf(r.restaurant.id, data.data.location_id), newHub),
+        )
+        // What is live is now the new PC's (D1): the location's panels read again (task 1.11c-3).
+        tellLive(environment, 'replace', (live) =>
+          live.notify(roomOf(r.restaurant.id, data.data.location_id), 'snapshot'),
         )
         return json(201, answer)
       }
@@ -384,6 +434,7 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
       route === 'POST /v1/hubs/edits' ||
       route === 'GET /v1/hubs/photos' ||
       /^(GET|PUT) \/v1\/hubs\/photos\/[^/]+$/.test(route) ||
+      route === 'GET /v1/hubs/report-summary' ||
       snapshotKind
     ) {
       // The channel's upgrade says what is wrong before the credential (as the panel's live).
@@ -460,6 +511,8 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
           (await copyFromRecords(environment.sql, hub)) ?? (await readCopy(environment.sql, hub))
         return copy ? json(200, copy) : error(404, 'no_copy', 'Esta sede no tiene copia en la nube')
       }
+      if (route === 'GET /v1/hubs/report-summary')
+        return await hubReportSummary(req, hub, environment, clock())
       if (route === 'GET /v1/hubs/events') {
         const query = new URL(req.url).searchParams
         const fromDay = query.get('from_day') ?? ''
@@ -552,6 +605,64 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
     return error(500, 'internal_error', 'La nube tuvo un problema. Se reintentará.')
   }
 }
+
+// ── Reports of the days before a register PC was installed (task 1.11c-3) ──
+
+/** The longest period a register PC asks for (its own `MAX_REPORT_DAYS`). */
+const MAX_HUB_SUMMARY_DAYS = 62
+
+/**
+ * The sum of the location's business-day summaries for a period, for a register PC installed from
+ * the cloud (task 1.12): it has the events only from the day it was installed, and it adds this to
+ * its own. With the cloud's configuration, which the hub compares with its own.
+ */
+/**
+ * Shorter than the panel's: the register waits 8 s for the hub, and the hub adds its own days
+ * after the cloud answers (it asks again on a 202).
+ */
+const HUB_REPORT_BUDGET = { days: 62, ms: 2_500 }
+
+async function hubReportSummary(
+  req: Request,
+  hub: AuthenticatedHub,
+  environment: ApiEnv,
+  now: Date,
+): Promise<Response> {
+  const query = new URL(req.url).searchParams
+  const from = query.get('from') ?? ''
+  const until = query.get('until') ?? ''
+  if (!isDay(from) || !isDay(until) || from > until)
+    return error(400, 'invalid_data', 'Faltan las fechas o no son válidas')
+  if (dayCount(from, until) > MAX_HUB_SUMMARY_DAYS)
+    return error(400, 'invalid_data', `Elige un período de ${MAX_HUB_SUMMARY_DAYS} días o menos`)
+  const answer = await inRestaurant(
+    environment.sql,
+    hub.restaurantId,
+    async (tx) => {
+      const { config: full } = await readConfig(tx, hub.restaurantId, hub.locationId)
+      const config = { sales_by_waiter: full.sales_by_waiter, rounding_mode: full.rounding_mode }
+      const { all } = await locationScopes(tx, hub.restaurantId, hub.locationId)
+      const period = await summarizePeriod(tx, all, hub.locationId, from, until, config, {
+        budget: environment.reportBudget ?? HUB_REPORT_BUDGET,
+      })
+      return { period, config }
+    },
+    { readOnly: true },
+  )
+  if (answer.period.computed.length > 0)
+    await inRestaurant(environment.sql, hub.restaurantId, (tx) =>
+      saveDays(tx, hub.restaurantId, hub.locationId, answer.period.computed, now),
+    ).catch((e) => {
+      const { code, message } = (e ?? {}) as Record<string, unknown>
+      console.error('Could not save the report summaries:', { code, message })
+    })
+  const p = answer.period
+  if (p.status === 'preparing') return json(202, { preparing: { ready: p.ready, total: p.total } })
+  return json(200, { config: answer.config, summary: p.summary })
+}
+
+const dayCount = (from: string, until: string) =>
+  Math.round((Date.parse(`${until}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1
 
 // ── People's accounts, from the register PC (ADR-019) ──────────────────
 
@@ -746,6 +857,7 @@ async function panelRoute(req: Request, route: string, environment: ApiEnv): Pro
       tellLive(environment, 'revoked', (live) =>
         Promise.all(rooms.map((room) => live.closeSession(room, sessionId))),
       ),
+    reportBudget: environment.reportBudget,
   })
   const url = new URL(req.url)
 
@@ -926,6 +1038,8 @@ async function panelRoute(req: Request, route: string, environment: ApiEnv): Pro
 
   const r = await panel.report(session, param('from'), param('until'))
   if ('error' in r) return error(400, 'invalid_data', r.error)
+  // A long period still being prepared (task 1.11c-3): the panel asks again in a moment.
+  if ('preparing' in r) return json(202, r)
   return json(200, r)
 }
 

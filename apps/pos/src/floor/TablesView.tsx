@@ -1,11 +1,12 @@
 import type { Catalog } from '@pos/sync'
 import { minutes, pesos } from '../ui/format'
 import { Icon, type IconName } from '../ui/icons'
-import { Label, SOFT_TONES, type Tone } from '../ui/Label'
+import { Label, SOFT_TONES, STRONG_TONES, type Tone } from '../ui/Label'
 import { Canvas, ElementShape, placement, Seats, useScale } from './FloorPlanCanvas'
 import { bounds } from './floor-plan'
 import { CHANNELS } from './order'
 import { type DemoTableStatus, tableStatus, type VisibleOrder } from './projection'
+import type { Delay } from './tickets'
 
 // The floor plan's pieces that do not depend on the device's engine (task 1.11c-2): the waiter's
 // «Salón» (`Tables.tsx`) and the owner's panel (`panel/PanelFloor.tsx`) draw the same tables, with
@@ -68,7 +69,22 @@ export interface TableSummary {
   mergedWith: string | null
   /** On a table merged into another, the main one: the group's time and total show there. */
   mergedIntoTable: string | null
+  /**
+   * The owner's panel (task 1.11c-3): how late its slowest ticket in the kitchen is, with the
+   * kitchen's own times. Absent or `on_time`: nothing is marked.
+   */
+  delay?: Delay | null
 }
+
+/** «Demora» on a table, with text and not only color (the kitchen's thresholds). */
+export const TABLE_DELAYS: Record<Exclude<Delay, 'on_time'>, string> = {
+  late: 'Cocina demorada',
+  very_late: 'Cocina muy demorada',
+}
+
+/** Whether a table is marked as late. */
+export const lateOf = (r: TableSummary) =>
+  r.delay && r.delay !== 'on_time' && !r.mergedIntoTable ? r.delay : null
 
 export function summarize(
   orders: VisibleOrder[],
@@ -101,6 +117,7 @@ export const describeTable = (table: Table, r: TableSummary) =>
     r.mergedWith ? `unida con ${r.mergedWith}` : '',
     r.mergedIntoTable ? `unida a la mesa ${r.mergedIntoTable}` : '',
     r.pendingConfirmation ? 'sin confirmar' : '',
+    lateOf(r) ? TABLE_DELAYS[lateOf(r) as Exclude<Delay, 'on_time'>].toLowerCase() : '',
   ]
     .filter(Boolean)
     .join(', ')
@@ -380,6 +397,20 @@ function TableOnFloorPlan({
             <span className="max-w-full truncate text-sm">{r.waiter}</span>
           )}
         </span>
+        {lateOf(r) && (
+          // In a corner, over the border: amber or red with its icon (and its text when it fits);
+          // upright like the rest of the content. The button is absolute, so it is the anchor.
+          <span
+            style={table.rotation ? { transform: `rotate(${-table.rotation}deg)` } : undefined}
+            className={`absolute -top-3 -right-3 flex items-center gap-1 rounded-full px-2 py-0.5 text-sm font-bold shadow-float ${
+              lateOf(r) === 'very_late' ? STRONG_TONES.warning : STRONG_TONES.progress
+            }`}
+          >
+            {/* As in the kitchen: the clock when late, the warning when very late. */}
+            <Icon name={lateOf(r) === 'very_late' ? 'warning' : 'clock'} className="size-4" />
+            {detail && 'Demora'}
+          </span>
+        )}
       </button>
     </>
   )
@@ -409,9 +440,19 @@ export function TableInList({
         {table.name}
       </span>
       <span className="flex-1">
-        <Label tone={v.tone} icon={r.pendingConfirmation ? 'clock' : v.icon}>
-          {r.pendingConfirmation ? `${v.text} · sin confirmar` : v.text}
-        </Label>
+        <span className="flex flex-wrap gap-1">
+          <Label tone={v.tone} icon={r.pendingConfirmation ? 'clock' : v.icon}>
+            {r.pendingConfirmation ? `${v.text} · sin confirmar` : v.text}
+          </Label>
+          {lateOf(r) && (
+            <Label
+              tone={lateOf(r) === 'very_late' ? 'warning' : 'progress'}
+              icon={lateOf(r) === 'very_late' ? 'warning' : 'clock'}
+            >
+              {TABLE_DELAYS[lateOf(r) as Exclude<Delay, 'on_time'>]}
+            </Label>
+          )}
+        </span>
         {takenPath && (
           <span className="mt-1 block text-sm text-muted">
             {[

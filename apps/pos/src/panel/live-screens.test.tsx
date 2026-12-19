@@ -82,6 +82,7 @@ describe('«Reportes» with the live socket', () => {
       period: { from: '2026-10-29', until: '2026-10-29' },
     },
     loading: false,
+    progress: null,
     error: null,
     load: vi.fn(),
     ...over,

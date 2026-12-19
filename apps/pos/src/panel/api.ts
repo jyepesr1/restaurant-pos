@@ -81,6 +81,11 @@ export interface Summary {
   }
   /** How many alerts today has (task 1.11c-2). */
   alerts?: number
+  /** «Cajas abiertas» (task 1.11c-3): the registers open right now and the cash they should have. */
+  registers?: {
+    open: { opened_by: string; opened_at: string; expected_cash: number }[]
+    expected_cash: number
+  }
 }
 
 /** The floor plan the cloud sends (from the hub's catalog). */
@@ -289,6 +294,16 @@ export const WRONG_ORIGIN = 'No se pudo entrar desde esta dirección. Avisa a Fa
 export const SESSION_CLOSED = 'Tu sesión se cerró. Entra de nuevo.'
 
 const WAIT_MS = 10_000
+/** A report the cloud is still adding up: each answer takes a few seconds (task 1.11c-3). */
+const REPORT_WAIT_MS = 25_000
+/** Between one «preparing» answer and the next question. */
+export const PREPARING_GAP_MS = 300
+/** At most this many «preparing» answers in a row (a whole year is about 6). */
+export const MAX_PREPARING_ROUNDS = 40
+/** And for at most this long: past it, the error with «Intentar de nuevo» (what is done stays saved). */
+export const MAX_PREPARING_MS = 120_000
+export const TAKING_LONG =
+  'Este período está tardando más de lo normal. Intenta de nuevo en un momento.'
 
 /** The wait of a 429: `wait_ms` in the body (as the hub says it) or `Retry-After` in seconds. */
 export function waitOf(body: unknown, retryAfter: string | null): number {
@@ -393,8 +408,14 @@ export interface PanelApi {
   signOut(): Promise<void>
   me(): Promise<Me>
   summary(): Promise<Summary>
-  /** Without dates, today's business day. */
-  reports(period: Period | null): Promise<PeriodReport>
+  /**
+   * Without dates, today's business day. A long period the cloud has not added up yet answers
+   * «preparing» (202, task 1.11c-3): it asks again until it is ready, telling how far it got.
+   */
+  reports(
+    period: Period | null,
+    options?: { onProgress?: (p: { ready: number; total: number }) => void; stale?: () => boolean },
+  ): Promise<PeriodReport>
   /** With the version of the plan already in hand, it does not come again. */
   floor(planVersion: string | null): Promise<LiveFloor>
   register(): Promise<RegisterAnswer>
@@ -457,8 +478,10 @@ export function panelApi({
       body,
       kind = 'session',
       empty = false,
+      waitMs = WAIT_MS,
     }: {
       body?: object
+      waitMs?: number
       kind?: 'sign-in' | 'legacy-sign-in' | 'check' | 'session' | 'password' | 'action'
       /** The answer is a 204 with no body (signing out). */
       empty?: boolean
@@ -471,7 +494,7 @@ export function panelApi({
         credentials: 'same-origin',
         headers: body ? { 'content-type': 'application/json' } : {},
         body: body ? JSON.stringify(body) : undefined,
-        signal: AbortSignal.timeout(WAIT_MS),
+        signal: AbortSignal.timeout(waitMs),
       })
     } catch {
       throw new PanelError('offline', OFFLINE)
@@ -531,12 +554,26 @@ export function panelApi({
     uploadPhoto: (image) =>
       call<{ photo: string }>('POST', '/v1/panel/photos', { body: { image }, kind: 'action' }),
     staff: () => call<StaffAnswer>('GET', '/v1/panel/staff'),
-    reports: (p) =>
-      call<PeriodReport>(
-        'GET',
-        p
-          ? `/v1/panel/reports?${new URLSearchParams({ from: p.from, until: p.until })}`
-          : '/v1/panel/reports',
-      ),
+    reports: async (p, { onProgress, stale } = {}) => {
+      const path = p
+        ? `/v1/panel/reports?${new URLSearchParams({ from: p.from, until: p.until })}`
+        : '/v1/panel/reports'
+      const started = Date.now()
+      for (let round = 0; round < MAX_PREPARING_ROUNDS; round++) {
+        const left = MAX_PREPARING_MS - (Date.now() - started)
+        if (left <= 0) break
+        const answer = await call<PeriodReport | { preparing: { ready: number; total: number } }>(
+          'GET',
+          path,
+          { waitMs: Math.min(REPORT_WAIT_MS, left) },
+        )
+        if (!('preparing' in answer)) return answer
+        onProgress?.(answer.preparing)
+        await new Promise((done) => setTimeout(done, PREPARING_GAP_MS))
+        // The person asked for another period: this one stops here (its days stay saved).
+        if (stale?.()) throw new PanelError('server', TAKING_LONG)
+      }
+      throw new PanelError('server', TAKING_LONG)
+    },
   }
 }

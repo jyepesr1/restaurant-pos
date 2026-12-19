@@ -292,6 +292,40 @@ export interface PeriodReport {
    * before it, the reports are in the owner's panel. null: it has always had them.
    */
   history_from?: string | null
+  /**
+   * A register PC installed from the cloud asks the cloud for the days before `history_from`
+   * (task 1.11c-3): `cloud`, they are included; `preparing`, the cloud is still adding them up;
+   * `missing`, no internet (or not connected): the report covers only from `history_from` on.
+   */
+  earlier?: 'cloud' | 'preparing' | 'missing' | null
+  /**
+   * The closes that came from the cloud (before `history_from`): this PC does not have their
+   * events, so it cannot reprint them.
+   */
+  cloud_closings?: string[]
+  /**
+   * The owner's panel, for periods longer than 31 days (task 1.11c-3): the voids, cancellations
+   * and discounts come only as totals (their lists are empty). Null or absent: the lists are full.
+   */
+  detail_totals?: DetailTotals | null
+  /** The owner's panel: each business day's sales, for the CSV. */
+  by_day?: DaySales[]
+}
+
+/** How many voids, cancellations and discounts a long period has, and their value. */
+export interface DetailTotals {
+  voids: { count: number; units: number; value: number }
+  cancellations: { count: number; value: number }
+  discounts: { count: number; amount: number }
+}
+
+/** One business day's sales (the CSV's «Ventas por día»). */
+export interface DaySales {
+  day: string
+  net: number
+  checks: number
+  guests: number
+  tips: number
 }
 
 /** A ticket that has not come out of its printer (`POST /api/printing/pending`). */

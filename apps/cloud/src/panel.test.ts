@@ -423,12 +423,14 @@ describe('dashboard and reports', () => {
       open: { orders: 0, tables: 0, guests: 0, total: 0 },
       // No voids, discounts or variances today.
       alerts: 0,
+      // No register open right now (task 1.11c-3).
+      registers: { open: [], expected_cash: 0 },
     })
     const lastWeek = body.last_week as Record<string, { sales?: unknown }>
     expect(lastWeek.report_until_now).not.toEqual(lastWeek.report_full)
   })
 
-  it('reports: the same as the hub’s /api/reports for any period of up to 14 days', async () => {
+  it('reports: the same as the hub’s /api/reports for any period (task 1.11c-3)', async () => {
     const cookie = await signedIn()
     const r = await get('/v1/panel/reports?from=2026-10-19&until=2026-10-26', cookie)
     expect(r.status).toBe(200)
@@ -438,20 +440,31 @@ describe('dashboard and reports', () => {
       new Map([[waiter, 'Mesero Juan']]),
       '2026-10-26',
     )
-    expect(await r.json()).toEqual(JSON.parse(JSON.stringify(expected)))
+    const { detail_totals, by_day, ...body } = (await r.json()) as Record<string, unknown>
+    expect(body).toEqual(JSON.parse(JSON.stringify(expected)))
+    // Up to 31 days, with the lists; one line per day with events, adding up to the sales.
+    expect(detail_totals).toBeNull()
+    const days = by_day as { day: string; net: number }[]
+    expect(days.reduce((a, d) => a + d.net, 0)).toBe(expected.report.sales.net)
+    expect(days.map((d) => d.day)).toEqual([...days.map((d) => d.day)].sort())
     // Without dates, today.
     const today = (await (await get('/v1/panel/reports', cookie)).json()) as { today: string }
     expect(today.today).toBe('2026-10-26')
-    const bad = [
-      '?from=2026-10-26&until=2026-10-19',
-      '?from=2026-02-30',
-      '?from=ayer',
-      '?from=2026-09-01&until=2026-09-15',
-    ]
+    const bad = ['?from=2026-10-26&until=2026-10-19', '?from=2026-02-30', '?from=ayer']
     for (const q of bad) expect((await get(`/v1/panel/reports${q}`, cookie)).status, q).toBe(400)
-    expect((await get('/v1/panel/reports?from=2026-09-01&until=2026-09-14', cookie)).status).toBe(
-      200,
+    // No cap: a year gives the same figures, with the lists left out (their totals instead).
+    const year = await get('/v1/panel/reports?from=2026-01-01&until=2026-12-31', cookie)
+    expect(year.status).toBe(200)
+    const long = (await year.json()) as {
+      report: typeof expected.report
+      detail_totals: { voids: { count: number; value: number } }
+    }
+    const whole = hubReport('2026-01-01', '2026-12-31')
+    expect(long.report.sales).toEqual(
+      JSON.parse(JSON.stringify(periodReport(whole, configFrom({}), new Map(), '').report.sales)),
     )
+    expect(long.report.voids).toEqual([])
+    expect(long.detail_totals.voids.count).toBe(expected.report.voids.length)
   })
 
   it('with no config snapshot yet, it uses Bogotá and the default config', async () => {

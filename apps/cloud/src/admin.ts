@@ -20,11 +20,22 @@ import { secret } from './console'
 //                     a new temporary password for whoever forgot theirs (shown once)
 //   code             gives a code to register the register PC (single use, 24 hours)
 //   revoke <hub>     voids a register PC's credential
+//   rebuild-reports [restaurant_id]
+//                     computes again every business day's report summary of the restaurant (this
+//                     hub's if no id is given; task 1.11c-3)
 //
 // Needs CLOUD_URL (the Worker's address) and the admin token (asks for it without showing it).
 
 const [command, argument, second, third] = process.argv.slice(2)
-const COMMANDS = ['restaurant', 'new-restaurant', 'account', 'reset-password', 'code', 'revoke']
+const COMMANDS = [
+  'restaurant',
+  'new-restaurant',
+  'account',
+  'reset-password',
+  'code',
+  'revoke',
+  'rebuild-reports',
+]
 const cloud = process.env.CLOUD_URL?.replace(/\/$/, '')
 if (!cloud || !COMMANDS.includes(command ?? '')) {
   console.error(
@@ -36,6 +47,7 @@ if (!cloud || !COMMANDS.includes(command ?? '')) {
       '  reset-password <email>',
       '  code',
       '  revoke <hub_id>',
+      '  rebuild-reports [restaurant_id]',
     ].join('\n'),
   )
   process.exit(1)
@@ -144,6 +156,21 @@ if (command === 'restaurant') {
   }).format(new Date(r.expires_at))
   console.log(`Code to register the cash register PC for "${rest.name}": ${r.code}`)
   console.log(`It can be used only once and expires on ${expiry}.`)
+} else if (command === 'rebuild-reports') {
+  const restaurantId = argument ?? localRestaurant().id
+  const r = await request('/v1/admin/reports/rebuild', { restaurant_id: restaurantId })
+  console.log(`${r.days} business days of restaurant ${restaurantId} marked to compute again.`)
+  // A few weeks per request, until none is left.
+  for (let left = Number.POSITIVE_INFINITY; left > 0; ) {
+    const p = await request('/v1/admin/reports/prepare', { restaurant_id: restaurantId })
+    left = Number(p.remaining)
+    console.log(`${p.computed} days computed, ${left} left.`)
+    if (p.computed === 0 && left > 0) {
+      console.error('Nothing could be computed in the last request: try again later.')
+      process.exit(1)
+    }
+  }
+  console.log('Done: the reports of every period are up to date.')
 } else {
   if (!argument) {
     console.error('Missing the hub id: pnpm --filter @pos/cloud admin revoke <hub_id>')

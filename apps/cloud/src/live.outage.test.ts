@@ -7,7 +7,7 @@ import { roomOf } from './live-protocol'
 import { panelRequest } from './testing/panel'
 import { type Rooms, realRooms } from './testing/rooms'
 import { person, publish, signInAs } from './testing/session'
-import { createWorld, type TestHub, type World } from './testing/world'
+import { createWorld, secondActiveHub, type TestHub, type World } from './testing/world'
 
 // The restaurant’s hub goes off, restarts with events to upload, resends what the cloud already
 // has and uploads out of order (task 1.11c-2): the panel must only ever show what the cloud was
@@ -239,17 +239,7 @@ describe('the register PC is replaced', () => {
     await upload(old.events, 3)
     expect((await floor()).orders).toHaveLength(1)
     // The new PC takes over the same location, and the old one is revoked.
-    const code = await m.cloud.createCode(hub.restaurantId)
-    if (!code) throw new Error('no code')
-    const registered = await m.cloud.registerHub({
-      code: code.code,
-      restaurant_id: hub.restaurantId,
-      hub_id: newId(),
-      location_id: hub.hub.locationId,
-      name: 'Caja nueva',
-      instance: 'i2',
-    })
-    expect(registered.ok).toBe(true)
+    await secondActiveHub(m, hub, { name: 'Caja nueva' })
     expect(await m.cloud.revokeHub(hub.hub.id)).toBe(true)
     expect((await floor()).orders).toEqual([])
   })
@@ -263,17 +253,8 @@ describe('the register PC is replaced', () => {
       event(closed.order, 'OrderClosed', {}, at(2)),
     ].map((e, i) => ({ ...e, sequence: 7 + i }))
     await upload([...open.events, ...closed.events, ...closing], 8)
-    const code = await m.cloud.createCode(hub.restaurantId)
-    if (!code) throw new Error('no code')
-    const registered = await m.cloud.registerHub({
-      code: code.code,
-      restaurant_id: hub.restaurantId,
-      hub_id: newId(),
-      location_id: hub.hub.locationId,
-      name: 'Caja nueva',
-      instance: 'i2',
-    })
-    if (!registered.ok) throw new Error('not registered')
+    // The new PC of the location (as the replacement leaves it), then the old one is revoked.
+    const registered = await secondActiveHub(m, hub, { name: 'Caja nueva' })
     expect(await m.cloud.revokeHub(hub.hub.id)).toBe(true)
     expect((await floor()).orders).toEqual([])
     const sales = async () => {
@@ -337,16 +318,8 @@ describe('the register PC is replaced', () => {
       return (await r.json()) as { open: { shift_id: string }[]; closed: { shiftId: string }[] }
     }
     expect((await registers()).open.map((o) => o.shift_id)).toEqual([left])
-    const code = await m.cloud.createCode(hub.restaurantId)
-    if (!code) throw new Error('no code')
-    await m.cloud.registerHub({
-      code: code.code,
-      restaurant_id: hub.restaurantId,
-      hub_id: newId(),
-      location_id: hub.hub.locationId,
-      name: 'Caja nueva',
-      instance: 'i3',
-    })
+    // The new PC of the location (as the replacement leaves it), then the old one is revoked.
+    await secondActiveHub(m, hub, { name: 'Caja nueva' })
     expect(await m.cloud.revokeHub(hub.hub.id)).toBe(true)
     const after = await registers()
     expect(after.open).toEqual([])

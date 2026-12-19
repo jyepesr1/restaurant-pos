@@ -1,14 +1,16 @@
-import { type OrderEvent, type RestaurantConfig, report } from '@pos/core'
+import { type OrderEvent, type RestaurantConfig, report, summaryReport } from '@pos/core'
 import {
   CHARGE_TYPES,
   type Conflict,
   type HubStore,
+  type PeriodSummary,
   type Rejection,
   type ReportData,
   reportData,
   type ShiftClose,
 } from '@pos/sync'
 import { aggregatesOf } from './cloud'
+import type { DaySales, DetailTotals } from './report-days'
 import type { Sql } from './sql'
 
 // The hub's reports, computed in the cloud with the same code (task 1.11c-1, docs/PANEL.md):
@@ -18,16 +20,11 @@ import type { Sql } from './sql'
 // of one location (all its hubs: a re-registered PC continues the same `hub_sequence` series),
 // ordered by that sequence, as in the hub.
 
-/**
- * A period is at most this long in 1.11c-1: 31 days at the pilot's volume load ~35 MB of events at
- * once, too close to a Worker's 128 MB. Longer periods come with the closing cache (1.11c-3).
- */
-export const MAX_PANEL_DAYS = 14
 /** How many times `reportData` runs at most. */
 export const MAX_ROUNDS = 4
 
 /** What `reportData` reads by business day: loaded up front with the orders they touch. */
-const PERIOD_TYPES = [
+export const PERIOD_TYPES = [
   'OrderClosed',
   'ShiftClosed',
   'PaymentRecorded',
@@ -294,7 +291,7 @@ export async function sequenceAt(
   return Number(row?.s ?? 0)
 }
 
-async function loadPeriod(
+export async function loadPeriod(
   tx: Sql,
   scope: Scope,
   store: CloudStore,
@@ -510,7 +507,43 @@ export function periodReport(
   }
 }
 
-export type PeriodReport = ReturnType<typeof periodReport>
+export type PeriodReport = ReturnType<typeof periodReport> & {
+  /** Only for a period longer than MAX_DETAIL_DAYS: the lists are left out, these are their totals. */
+  detail_totals?: DetailTotals | null
+  /** Each business day's sales (the CSV), when the report comes from the days' summaries. */
+  by_day?: DaySales[]
+}
+
+/**
+ * The same answer from the sum of the days' summaries (task 1.11c-3): `summaryReport` is the last
+ * step of `report`, so the figures are those of `periodReport` over the whole period.
+ */
+export function summaryPeriodReport(
+  summary: PeriodSummary,
+  period: { from: string; until: string },
+  names: ReadonlyMap<string, string>,
+  today: string,
+  extra: { detailTotals: DetailTotals | null; byDay: DaySales[] },
+): PeriodReport {
+  const result = summaryReport(summary.report, period.from, period.until)
+  const closings = summary.closings.map((c) => c.closing)
+  const users = userNames(names, [
+    ...result.byWaiter.map((m) => m.userId),
+    ...result.voids.flatMap((a) => [a.userId, a.authorizedById ?? a.userId]),
+    ...result.cancellations.flatMap((c) => [c.userId, c.authorizedById ?? c.userId]),
+    ...closings.flatMap((c) => [c.openedBy, c.closedBy]),
+  ])
+  return {
+    today,
+    report: result,
+    closings,
+    users,
+    printer: false,
+    history_from: null,
+    detail_totals: extra.detailTotals,
+    by_day: extra.byDay,
+  }
+}
 
 /** A register close as the hub's `/api/reports` lists it (`ReportClose` in apps/pos). */
 export const closingJson = (c: ShiftClose) => ({

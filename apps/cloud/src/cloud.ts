@@ -97,6 +97,82 @@ export function aggregatesOf(e: { aggregate_id: string; related?: unknown; affec
   })
 }
 
+/**
+ * What a business day's report reads beyond its own events (`reportData`): the whole history of
+ * the orders and the shifts these events list. A new event of one of them can change those days.
+ */
+const READ_BY_DAY = [
+  'OrderClosed',
+  'ShiftClosed',
+  'PaymentRecorded',
+  'PaymentVoided',
+  'RefundRecorded',
+  'ItemVoided',
+  'OrderCanceled',
+  'CashMovementRecorded',
+]
+
+/** The charges of an order that a shift's close reads, also from another shift (`withOriginalPayments`). */
+const CHARGES = ['PaymentRecorded', 'PaymentVoided', 'RefundRecorded']
+
+/**
+ * Marks old the report summaries (`report_days`, task 1.11c-3) that new events can change: the
+ * days of the events themselves, and the days that read an order or a shift they touch (an
+ * order's close, its voids and payments; a shift's close, which reads its charges). Also the
+ * shifts of the charges already stored for those orders: a payment that arrives after its void
+ * (an upload out of order) changes the close of the void's shift, which reads the payment it
+ * reverses. Each day's `version` goes up; a missing day gets its row. In day order, so two hubs
+ * of the location never wait on each other crosswise.
+ */
+async function staleReportDays(
+  tx: Sql,
+  hub: AuthenticatedHub,
+  saved: readonly { row: Record<string, unknown>; aggregates: string[] }[],
+) {
+  const days = [...new Set(saved.map((v) => String(v.row.business_day)))]
+  const keys = new Set<string>()
+  for (const v of saved) {
+    for (const a of v.aggregates) keys.add(a)
+    const shift = (v.row.content as { data?: { register_shift_id?: unknown } }).data
+      ?.register_shift_id
+    if (typeof shift === 'string' && ULID_TEXT.test(shift)) keys.add(shift)
+  }
+  await tx.query(
+    `WITH k AS (
+       SELECT unnest($4::text[]) AS id
+       UNION
+       SELECT e.content -> 'data' ->> 'register_shift_id' FROM event_aggregates a
+       JOIN events e ON e.restaurant_id = a.restaurant_id AND e.id = a.event_id
+       WHERE a.restaurant_id = $1 AND a.aggregate_id = ANY($4::text[]) AND e.type = ANY($6::text[])
+         AND e.content -> 'data' ->> 'register_shift_id' IS NOT NULL
+     )
+     INSERT INTO report_days (restaurant_id, location_id, business_day)
+     SELECT $1, $2, x.d FROM (
+       SELECT unnest($3::date[]) AS d
+       UNION
+       SELECT e.business_day FROM event_aggregates a
+       JOIN events e ON e.restaurant_id = a.restaurant_id AND e.id = a.event_id
+       WHERE a.restaurant_id = $1 AND a.aggregate_id IN (SELECT id FROM k)
+         AND e.type = ANY($5::text[])
+     ) x
+     ORDER BY x.d
+     ON CONFLICT (restaurant_id, location_id, business_day)
+       DO UPDATE SET version = report_days.version + 1`,
+    [hub.restaurantId, hub.locationId, days, [...keys], READ_BY_DAY, CHARGES],
+  )
+}
+
+/**
+ * Registrations into one location wait for each other until the end of the transaction: two of
+ * them never both see the location without an active register PC.
+ */
+export async function lockLocation(tx: Sql, restaurantId: string, locationId: string) {
+  await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1 || ':' || $2, 0))", [
+    restaurantId,
+    locationId,
+  ])
+}
+
 /** What happened to each event in a batch. */
 export type EventResult =
   | { id: string; status: 'saved' | 'already_stored' }
@@ -293,11 +369,12 @@ export class Cloud {
    * registered. A code from another restaurant is refused and stays unused: the hub would end up
    * uploading its events to the wrong restaurant.
    */
-  async registerHub(
-    data: Registration,
-  ): Promise<
+  async registerHub(data: Registration): Promise<
     | { ok: true; credential: string; restaurantId: string }
-    | { ok: false; reason: 'invalid_code' | 'other_restaurant' | 'hub_already_registered' }
+    | {
+        ok: false
+        reason: 'invalid_code' | 'other_restaurant' | 'hub_already_registered' | 'location_has_hub'
+      }
   > {
     const fingerprint = await sha256(normalizeCode(data.code))
     const credential = newCredential()
@@ -327,6 +404,15 @@ export class Cloud {
         }
         const [already] = await tx.query('SELECT 1 FROM hubs WHERE id = $1', [data.hub_id])
         if (already) return { ok: false, reason: 'hub_already_registered' } as const
+        // One active register PC per location (pending item of 1.12): a revoked PC that comes back
+        // with a code does not join a location that already has another one. The code stays unused.
+        await lockLocation(tx, code.restaurant_id, data.location_id)
+        const [active] = await tx.query(
+          `SELECT 1 FROM hubs
+           WHERE restaurant_id = $1 AND location_id = $2 AND revoked_at IS NULL LIMIT 1`,
+          [code.restaurant_id, data.location_id],
+        )
+        if (active) return { ok: false, reason: 'location_has_hub' } as const
         await tx.query(
           `INSERT INTO hubs (id, restaurant_id, location_id, name, instance, credential_hash, created_at)
            VALUES ($1, $2, $3, $4, $5, $6, $7)`,
@@ -379,7 +465,11 @@ export class Cloud {
    * nobody can sign in to the panel with that location's users any more: they are removed (and
    * their panel sessions end) until another hub of the location uploads them again.
    */
-  async revokeHub(hubId: string): Promise<boolean> {
+  async revokeHub(
+    hubId: string,
+    /** The panel sessions it ended (task 1.11c-3): their open sockets close now. */
+    onSessionsEnded?: (ended: { sessionIds: string[]; room: string }) => void,
+  ): Promise<boolean> {
     const [hub] = await this.sql.query<{ restaurant_id: string; location_id: string }>(
       'SELECT restaurant_id, location_id FROM hubs WHERE id = $1 AND revoked_at IS NULL',
       [hubId],
@@ -396,15 +486,18 @@ export class Cloud {
         `SELECT 1 FROM hubs WHERE restaurant_id = $1 AND location_id = $2 AND revoked_at IS NULL`,
         [hub.restaurant_id, hub.location_id],
       )
+      const ended: string[] = []
       if (!active) {
-        await tx.query(
+        const byUser = await tx.query<{ id: string }>(
           `WITH gone AS (
              DELETE FROM remote_users WHERE restaurant_id = $1 AND location_id = $2 RETURNING user_id
            )
            UPDATE panel_sessions SET revoked_at = $3
-           WHERE restaurant_id = $1 AND revoked_at IS NULL AND user_id IN (SELECT user_id FROM gone)`,
+           WHERE restaurant_id = $1 AND revoked_at IS NULL AND user_id IN (SELECT user_id FROM gone)
+           RETURNING id`,
           [hub.restaurant_id, hub.location_id, now],
         )
+        ended.push(...byUser.map((r) => r.id))
         // So the next hub's upload is not taken as «already the same».
         await tx.query(
           `UPDATE snapshots SET fingerprint = '', content = '{"users": 0}'::jsonb
@@ -418,12 +511,14 @@ export class Cloud {
           'DELETE FROM restaurant_members WHERE restaurant_id = $1 AND location_id = $2',
           [hub.restaurant_id, hub.location_id],
         )
-        await tx.query(
+        const byAccount = await tx.query<{ id: string }>(
           `UPDATE panel_sessions SET revoked_at = $3
            WHERE restaurant_id = $1 AND location_id = $2 AND account_id IS NOT NULL
-             AND revoked_at IS NULL`,
+             AND revoked_at IS NULL
+           RETURNING id`,
           [hub.restaurant_id, hub.location_id, now],
         )
+        ended.push(...byAccount.map((r) => r.id))
         // The record stays, emptied and dated now: «nobody there since the revocation». Without
         // it the restaurant would look like one from before task 1.15 and a new hub would get
         // every verifier, those of people archived included, before its first snapshot.
@@ -433,6 +528,13 @@ export class Cloud {
           [hub.restaurant_id, hub.location_id, now],
         )
       }
+      return ended
+    }).then((ended) => {
+      if (ended === false) return false
+      onSessionsEnded?.({
+        sessionIds: [...new Set(ended)],
+        room: `${hub.restaurant_id}:${hub.location_id}`,
+      })
       return true
     })
   }
@@ -614,15 +716,19 @@ export class Cloud {
             results[v.index]?.status === 'saved' || results[v.index]?.status === 'already_stored',
         )
         .flatMap((v) => v.aggregates.map((a) => ({ event_id: v.id, aggregate_id: a })))
-      if (aggregateRows.length > 0)
-        await tx.query(
+      const linked = new Set<string>()
+      if (aggregateRows.length > 0) {
+        const added = await tx.query<{ event_id: string }>(
           `INSERT INTO event_aggregates (restaurant_id, event_id, aggregate_id, hub_id, hub_sequence)
            SELECT $1, e.id, x.aggregate_id, e.hub_id, e.hub_sequence
            FROM jsonb_to_recordset($2::jsonb) AS x(event_id text, aggregate_id text)
            JOIN events e ON e.restaurant_id = $1 AND e.id = x.event_id
-           ON CONFLICT DO NOTHING`,
+           ON CONFLICT DO NOTHING
+           RETURNING event_id`,
           [hub.restaurantId, JSON.stringify(aggregateRows)],
         )
+        for (const r of added) linked.add(r.event_id)
+      }
       await tx.query(
         `UPDATE hubs SET contiguous_sequence = (
            SELECT coalesce(max(s.q), hubs.contiguous_sequence) FROM (
@@ -635,6 +741,18 @@ export class Cloud {
          WHERE id = $2`,
         [hub.restaurantId, hub.id, received],
       )
+      // The business days whose report summary these events can change (task 1.11c-3). After the
+      // hub's row is locked (above): two batches of the same hub go one after the other, so the
+      // second one sees the first one's events.
+      // An event already stored that only now gets its orders (saved before migration 2) changes
+      // what those days read too.
+      const fresh = [
+        ...toSave.filter((v) => results[v.index]?.status === 'saved'),
+        ...[...toSave, ...duplicatesInBatch].filter(
+          (v) => results[v.index]?.status === 'already_stored' && linked.has(v.id),
+        ),
+      ]
+      if (fresh.length > 0) await staleReportDays(tx, hub, fresh)
       return results
     })
   }

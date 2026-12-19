@@ -16,6 +16,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { ZodError, z } from 'zod'
 import { type Author, updateVersioned } from '../access/records'
 import { type AccessService, forbidden } from '../access/service'
+import type { EarlierReport } from '../cloud/connection'
 import { EditRefused, OfflineError } from '../cloud/records'
 import { type CloudEditor, editRecords } from '../records/edit'
 import { catalogVersion } from '../records/local'
@@ -51,6 +52,11 @@ export interface PrintingOptions {
   windowsPrinters?: () => Promise<WindowsPrinter[] | null>
   /** The cloud, owner of the data (task 1.11b): connected, the edits go there. */
   records?: CloudEditor
+  /**
+   * The reports of the days before what a PC installed from the cloud has (task 1.11c-3): asked to
+   * the cloud. Without it, the report covers only the days this PC has, and says so.
+   */
+  earlierReport?: (from: string, until: string) => Promise<EarlierReport>
 }
 
 // The printer address rules are shared with the cloud (task 1.11b): they live in `@pos/core`.

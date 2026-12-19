@@ -66,6 +66,7 @@ describe('apply', () => {
         'restaurant_members',
         'remote_commands',
         'authorization_requests',
+        'report_days',
       ]),
     )
   })
@@ -121,6 +122,25 @@ describe('apply', () => {
     ).toEqual([{ n: 1 }])
   })
 
+  it('a gap in the numbers is allowed, and a missing migration that arrives after a later one is applied once (tasks 1.11b and 1.11c-3)', async () => {
+    const { sql, db } = emptyDatabase()
+    const m9: CloudMigration = { version: 9, name: 'nine', sql: 'CREATE TABLE nine (x integer);' }
+    expect(await migrate(sql, [m1, m2, m9])).toEqual([1, 2, 9])
+    expect(await migrate(sql, [m1, m2, m9])).toEqual([])
+    // A 3 that arrives after the 9 was applied (another branch's number) goes in by its number.
+    expect(await migrate(sql, [m1, m2, m3, m9])).toEqual([3])
+    expect(await migrate(sql, [m1, m2, m3, m9])).toEqual([])
+    expect((await db.query('SELECT version FROM migrations ORDER BY 1')).rows).toEqual([
+      { version: 1 },
+      { version: 2 },
+      { version: 3 },
+      { version: 9 },
+    ])
+    // Repeated or going down: refused before touching anything.
+    await expect(migrate(sql, [m1, m2, m2])).rejects.toThrow(/out of order/)
+    await expect(migrate(sql, [m2, m1])).rejects.toThrow(/out of order/)
+  })
+
   it('a database newer than the code (an applied version this code does not know) neither fails nor changes anything', async () => {
     const { sql, db } = emptyDatabase()
     await migrate(sql, [m1, m2])
@@ -143,6 +163,7 @@ describe('apply', () => {
       'records',
       'remote_commands',
       'remote_users',
+      'report_days',
       'restaurant_members',
       'snapshots',
     ]
@@ -182,6 +203,8 @@ describe('apply', () => {
     expect(src('record_changes')).toEqual(['INSERT', 'SELECT'])
     expect(src('record_counters')).toEqual(['INSERT', 'SELECT'])
     expect(src('photos')).toEqual(['INSERT', 'SELECT'])
+    // The business days' report summaries (task 1.11c-3): recomputed, never deleted.
+    expect(src('report_days')).toEqual(['INSERT', 'SELECT'])
     // The hubs are read by column: never the credential fingerprint.
     expect(src('hubs')).toEqual(['INSERT'])
     expect(src('migrations')).toEqual([])
@@ -243,6 +266,11 @@ describe('apply', () => {
       'remote_commands.message',
       'remote_commands.reason',
       'remote_commands.status',
+      'report_days.computed_at',
+      'report_days.computed_version',
+      'report_days.summary',
+      'report_days.summary_format',
+      'report_days.version',
       'snapshots.content',
       'snapshots.fingerprint',
       'snapshots.hub_id',
@@ -322,6 +350,7 @@ describe('numbering', () => {
     expect(await sqlTables(db)).toEqual(expect.arrayContaining(['later', 'thing']))
     expect(await migrate(sql, [m1, m2, later])).toEqual([])
   })
+  it('starting at 2 fails', () => untouched([{ ...m2, version: 2 }]))
   it('repeating a version (1 and 1) fails', () => untouched([m1, { ...m2, version: 1 }]))
   it('a swapped order (2 and 1) fails', () => untouched([{ ...m2 }, m1]))
   it('starting at 0 fails', () => untouched([{ ...m1, version: 0 }]))

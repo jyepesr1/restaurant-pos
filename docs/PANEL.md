@@ -8,7 +8,7 @@ La tarea se hace en tres partes:
 |---|---|
 | **1.11c-1** | Entrar al panel; tablero del día y todos los reportes. El panel consulta cada 15 s |
 | **1.11c-2** | En vivo con Durable Object: salón, cocina, caja, alertas y «sin noticias del local» |
-| **1.11c-3** | Períodos de más de 14 días (caché de cierres) y fotos de los productos |
+| **1.11c-3** | Cualquier período (resúmenes por día operativo), marca de demora en el Salón, «Cajas abiertas» en Hoy; las fotos de los productos van con la 1.11b |
 
 ## Quién entra
 
@@ -54,6 +54,10 @@ El hub sube una **instantánea** de solo lectura de cada cosa cuando cambia, par
 
 `verifier` es el mismo hash scrypt que guarda el hub (`scrypt$cost$r$p$salt$hash`, `apps/hub/src/access/secrets.ts`): la nube lo verifica con `node:crypto` (medido: unos 31 ms en workerd). No viaja ningún PIN, ni contraseñas en claro, ni las credenciales de los dispositivos. Por qué es aceptable: [ADR-013, enmienda del 29-oct-2026](DECISIONES.md#adr-013--acceso-por-rol-meseros-con-pin-desde-la-ip-caja-con-usuario-y-contraseña).
 
+### Reportes de antes de la instalación: `GET /v1/hubs/report-summary?from=&until=`
+
+Un PC de caja instalado desde la nube (tarea 1.12) tiene los eventos desde `history_from`. Para un período que empieza antes, el hub pide con su credencial el resumen de los días anteriores (como mucho 62) y lo suma al suyo (tarea 1.11c-3, [KPIS.md](KPIS.md#en-un-pc-de-caja-instalado-desde-la-nube)). Responde 200 `{ config, summary }` (`summary` es un `PeriodSummary` de `@pos/sync`, con sus listas), 202 `{ preparing }` mientras la nube suma, 400 y 401. El hub pregunta hasta 3 veces; si no, el reporte de la caja dice `earlier: 'preparing'` o `'missing'` y muestra solo lo suyo, con un aviso.
+
 ### Latido
 
 El uploader, cuando está al día, pregunta `GET /v1/events/last` cada **30 s** (antes 60) y agrega la cabecera `x-faro-hub-max: <maxSequence del hub>`.
@@ -95,11 +99,23 @@ En `apps/cloud/src/migrations.ts`, con el mismo estilo de la 1: seguridad por fi
 | `location_copies` | `(restaurant_id, location_id, fingerprint, content jsonb, hub_id, uploaded_at)`: la última copia de cada sede, con seguridad por fila |
 | `hubs` | `predecessor_id`, `start_sequence` y `account_id`: de qué hub siguió, desde qué secuencia y con qué cuenta se instaló |
 
+### Migración 9 (tarea 1.11c-3)
+
+Las migraciones 6, 7 y 8 vienen con tareas que se hacen al mismo tiempo; el número 9 queda para esta. Desde esta versión, `migrate` acepta números con huecos (siempre crecientes) y se niega a correr si falta una migración **menor** que la mayor ya aplicada.
+
+| Cambio | Detalle |
+|---|---|
+| `report_days` | `(restaurant_id, location_id, business_day, version, computed_version, summary_format, summary jsonb, computed_at)`: el resumen del reporte de cada día operativo de cada sede ([KPIS.md](KPIS.md#sumar-períodos-tarea-111c-3)), con seguridad por fila. `faro_data` puede leer, insertar y cambiar solo la versión y el resumen, nunca borrar |
+| Relleno | La migración crea una fila **sin calcular** por cada día con eventos que ya está en la nube (La Spritzzería, Faro Pruebas): se calculan al pedir el reporte, o todas de una vez con `admin rebuild-reports` |
+
+**Orden al publicar:** `migrate`, luego `deploy`, luego `admin rebuild-reports <restaurante>` para cada restaurante. Entre `migrate` y `deploy` el Worker viejo sigue guardando eventos sin marcar días: `rebuild-reports` marca y calcula de nuevo todos los días del restaurante, así que nada queda viejo.
+
 ### Reportes con el mismo código
 
 `reportData()` y `report()` son las mismas funciones del hub. La nube carga de Postgres los eventos del período en un store en memoria que cumple `HubStore`. Si `reportData` pide algo que no cargó (otros eventos de un pedido, los cargos de un turno), la nube lo trae y repite, hasta 4 veces. Los eventos se ordenan por `hub_sequence` dentro de la sede.
 
-- **Período máximo:** 14 días en la 1.11c-1: 31 días al volumen del piloto cargan unos 35 MB de eventos de una vez, cerca de los 128 MB de un Worker. Los períodos largos vienen con la 1.11c-3.
+- **Cualquier período (1.11c-3):** la nube ya no carga los eventos de todo el período: suma los resúmenes de sus días operativos (`report_days`, [KPIS.md](KPIS.md#sumar-períodos-tarea-111c-3)). Los días sin resumen vigente se calculan en tandas de 7 días (una tanda carga unos 10 MB) y como mucho **62 días o 5 s por petición**; si falta, la respuesta es **202** `{ preparing: { ready, total } }` y el panel vuelve a pedir. Medido con 62 días al volumen del piloto (93.744 eventos, `report-days.performance.test.ts`): unos 50 ms por día, 15,7 KB por resumen, un mes de resúmenes en memoria 0,7 MB, sumar un año unos 60 ms.
+- **Detalle hasta 31 días:** con más días, `detail_totals` trae cuántas anulaciones, cancelaciones y descuentos hubo y cuánto, y sus listas van vacías. `by_day` trae las ventas de cada día (para el CSV).
 - **Prueba:** el panel y el hub dan **el mismo número** con las mismas historias de pedidos.
 - **Eventos guardados como conflicto:** desde la tarea 1.7b el hub los marca (`unapplied`) y los reportes no los cuentan, igual en el hub y en la nube; su dinero va aparte en `Report.unapplied`. Uno guardado antes de la marca todavía cuenta ([KPIS.md](KPIS.md#eventos-guardados-como-conflicto)).
 - **Una sola foto:** cada lectura del panel (`me`, el tablero, los reportes, el salón, la caja y las alertas) es una transacción `REPEATABLE READ, READ ONLY` (`inRestaurant(…, { readOnly: true })`): el reporte de hoy, los pedidos abiertos y las cajas salen de la misma foto de la base aunque el hub suba algo en medio, y la lectura no puede escribir.
@@ -115,7 +131,7 @@ En `apps/cloud/src/migrations.ts`, con el mismo estilo de la 1: seguridad por fi
 | `POST /v1/panel/sign-out` | sesión | 204 y borra la cookie |
 | `GET /v1/panel/me` | sesión | 200 `Me` o 401 |
 | `GET /v1/panel/summary` | `view_reports` | El tablero (abajo) |
-| `GET /v1/panel/reports?from=&until=` | `view_reports` | La misma forma que `/api/reports` del hub (`PeriodReport` de `apps/pos/src/floor/engine.ts`) con `printer: false` |
+| `GET /v1/panel/reports?from=&until=` | `view_reports` | La misma forma que `/api/reports` del hub (`PeriodReport` de `apps/pos/src/floor/engine.ts`) con `printer: false`, más `detail_totals` (null hasta 31 días) y `by_day`. Cualquier período; 202 `{ preparing }` mientras la nube suma los días; 400 si las fechas no son válidas o van al revés |
 | `GET /v1/panel/floor?plan=<version>` | `remote_access` | El salón y la cocina ahora mismo ([En vivo](#en-vivo-111c-2)) |
 | `GET /v1/panel/register` | `view_reports` | Las cajas abiertas y las cerradas hoy ([Caja](#caja)) |
 | `GET /v1/panel/alerts?day=YYYY-MM-DD` | `view_reports` | Las alertas de un día; sin `day`, hoy ([Alertas](#alertas)). Fecha inválida, que no ha llegado o de hace más de 14 días: 400 |
@@ -140,7 +156,11 @@ Qué permiso pide cada ruta está en una tabla de `apps/cloud/src/api.ts` (`PANE
   users,                       // id → nombre
   local: { last_seen_at, last_event_at, pending },
   open: { orders, tables, guests, total },  // «Mesas abiertas» (1.11c-2; D2)
-  alerts                       // cuántas alertas tiene hoy (1.11c-2)
+  alerts,                      // cuántas alertas tiene hoy (1.11c-2)
+  registers: {                 // «Cajas abiertas» (1.11c-3)
+    open: [{ opened_by, opened_at, expected_cash }],
+    expected_cash              // Σ del efectivo esperado de las abiertas
+  }
 }
 ```
 
@@ -173,6 +193,8 @@ El salón y la cocina se calculan en la nube con **las mismas proyecciones de lo
 **Límite: `LIVE_WINDOW_DAYS = 31`.** Un pedido cuyo último abrir o reabrir tiene más de 31 días operativos no sale en el panel (la caja sí lo tiene). Así el panel nunca lee la historia entera. Decisión del dueño del 2-nov-2026.
 
 #### PC de caja revocado
+
+**Un PC activo por sede (tarea 1.11c-3):** el código de un solo uso ya no registra un PC en una sede que tiene otro activo (un PC revocado que vuelve con un código nuevo): 409 `location_has_hub`, el código queda sin usar y el hub dice que se cambia de PC instalando el nuevo con la cuenta de Faro (que reemplaza al anterior). Los registros y las instalaciones en una sede se esperan uno al otro (un candado de la transacción), así que dos al mismo tiempo nunca entran los dos. Lo de abajo con dos PC activos sigue valiendo para los datos de antes.
 
 **D1 (3-nov-2026):** lo **en vivo** (Salón, Cocina, las cajas abiertas y «Mesas abiertas») es solo lo que respalda un PC de caja **activo** de la sede: sus eventos y, de un PC revocado, solo los que un activo ya subió de nuevo sin huecos (`Scope.live` y `locationScopes` en `reports.ts`: `hub_sequence` ≤ el mayor `contiguous_sequence` de los activos). Un PC que se registra de nuevo con la misma base vuelve a subir su serie desde 1: la nube ya tenía esos eventos (bajo el PC viejo) y con eso vuelven a verse los pedidos que siguen abiertos. Lo que el PC revocado dejó abierto y nadie respalda no se queda en el salón como fantasma, con sus tiempos de cocina corriendo. Sin ningún PC activo, no hay nada en vivo. En los **reportes y las alertas** (historia) cuentan todos, también los revocados.
 
@@ -280,8 +302,10 @@ El Worker le pasa al Durable Object el saludo del navegador **sin la cookie y si
 | Una llamada del hub tras más de `BACK_ONLINE_AFTER_MS` = 2 min callado (o la primera de su vida); el latido devuelve el `last_seen_at` anterior. Si en esa llamada también llegaron eventos nuevos, basta `events` | `back_online` |
 | `POST /v1/panel/sign-out` | `closeSession` de esa sesión |
 | Una petición del panel en la que la nube revoca la sesión (le quitaron el permiso, la archivaron, cambió la contraseña) | `closeSession` de esa sesión en las salas de las sedes del restaurante (`onSessionRevoked` de `Panel`) |
+| `POST /v1/admin/hubs/revoke` que deja la sede sin PC activo (tarea 1.11c-3) | `closeSession` de cada sesión que eso terminó, en la sala de la sede, y `snapshot` a los demás paneles (lo en vivo cambió, D1) |
+| Un PC nuevo que reemplaza al de la sede (`POST /v1/hubs/claim`) | `snapshot`: lo en vivo es ahora el del PC nuevo |
 
-Una sesión que muere sin pasar por una petición (el hub se revocó y la sede quedó sin usuarios) no cierra su socket enseguida: por ese socket no viajan datos, al siguiente aviso el panel relee y recibe 401, y a más tardar en `REVALIDATE_MS` el objeto lo cierra para que se vuelva a revisar.
+Desde la 1.11c-3, revocar el último PC de la sede cierra **al instante** los sockets de las sesiones que terminó; ya no espera a la revisión de cada hora (`REVALIDATE_MS`). Una sesión que muera de otra forma sin pasar por una petición sigue ese camino: por su socket no viajan datos, al siguiente aviso el panel relee y recibe 401, y a más tardar en `REVALIDATE_MS` el objeto lo cierra.
 
 ### Acciones a distancia (1.11d)
 
@@ -358,6 +382,11 @@ Al guardar, la nube manda `records_changed` a cada sede del restaurante por `Hub
   - con un cierre **1008** (el navegador mandó algo que no es `ping`) no reintenta en bucle: queda sin socket hasta que la pestaña vuelva a la vista o regrese el internet, y mientras tanto las pantallas leen cada 15 s;
   - estados `connecting`, `live` y `down`; junto al título de cada pantalla, en pequeño y en gris: «En vivo», «Conectando…» o «Se actualiza cada 15 s»;
   - al reabrir tras una caída avisa «cambió» (lo que pasó mientras no se oyó).
+- **En la 1.11c-3:**
+  - **Reportes** con «Hoy», «Ayer», «Últimos 7 días», «Este mes», «Mes pasado», «Este año» y «Otras fechas» sin límite (la caja sigue con 62 días y sin «Este año»: «Los períodos más largos los ve el dueño en el panel de Faro»). Mientras la nube suma un período largo, «Preparando el reporte: X de Y días…» y vuelve a pedir sola cada 0,3 s (hasta 40 veces; elegir otro período detiene la anterior). Con más de 31 días, las tarjetas «Anulaciones y cancelaciones» y «Descuentos y cortesías» muestran cuántos y cuánto, con la nota del detalle;
+  - **CSV** con «Ventas por día» y, con más de 31 días, los totales en vez de las listas;
+  - **Salón:** las mesas cuya cocina va demorada o muy demorada (los mismos minutos de la pantalla de cocina, de su ticket más viejo sin terminar) llevan «Cocina demorada» o «Cocina muy demorada» con su ícono en la lista, y en el plano una marca roja o ámbar con «Demora» en la esquina; la leyenda cuenta cuántas. Lo que ya está listo para llevar no cuenta;
+  - **Hoy:** la tarjeta «Cajas abiertas» con quién abrió cada caja y desde qué hora (más de dos: cuántas) y el efectivo que debe haber en todas; al tocarla va a Caja.
 - **Estados de los datos** (`DataStatus.tsx`, en las cinco pantallas): «Leyendo…» pasa a «Tarda más de lo normal» a los 5 s; si una lectura falla, el aviso sale una sola vez, con la hora de las cifras y un botón **«Intentar ahora»**; «Sin noticias del restaurante desde las HH:MM» trae una segunda línea: «Puede que la caja esté apagada o sin internet. Las cifras son de las HH:MM.».
 - **Relectura** (`poller.ts`): con `changed`, la pantalla visible vuelve a leer como mucho cada **3 s** en Salón y Cocina y cada **10 s** en Hoy, Caja, Alertas y Reportes (estos solo si el período llega a hoy), sin peticiones encimadas: si llega otro aviso durante una lectura, hace una más al terminar. La consulta de respaldo sigue: cada **60 s** con el socket vivo y cada **15 s** sin él. Escondida no pide; al volver a la vista pide al instante.
 - **Editar (1.11b, `src/panel/PanelEdit.tsx`):** en **Más → Editar**, solo con «Entrar desde fuera del local» y algo que se pueda editar. Pestañas según los permisos:

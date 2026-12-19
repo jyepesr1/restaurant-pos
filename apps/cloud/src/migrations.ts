@@ -577,6 +577,37 @@ CREATE POLICY photos_of_restaurant ON photos TO faro_data
   WITH CHECK (restaurant_id = current_setting('faro.restaurant_id', true));
 `
 
+const reportDays = `
+-- Each business day's report summary per location (task 1.11c-3, docs/KPIS.md#sumar-períodos):
+-- what the hub's report code gives for that day before its last step, so that any period is the
+-- sum of its days. The version goes up with each event that can change the day (its own, or a later
+-- one of an order or a shift the day read); the summary is good while computed_version = version
+-- and it was computed with the current summary_format (the code) and configuration.
+CREATE TABLE report_days (
+  restaurant_id text NOT NULL REFERENCES restaurants (id),
+  location_id text NOT NULL CHECK (length(location_id) = 26),
+  business_day date NOT NULL,
+  version bigint NOT NULL DEFAULT 1 CHECK (version >= 1),
+  computed_version bigint CHECK (computed_version IS NULL OR computed_version >= 1),
+  summary_format integer,
+  summary jsonb,
+  computed_at timestamptz,
+  PRIMARY KEY (restaurant_id, location_id, business_day)
+);
+GRANT SELECT, INSERT, UPDATE (version, computed_version, summary_format, summary, computed_at)
+  ON report_days TO faro_data;
+ALTER TABLE report_days ENABLE ROW LEVEL SECURITY;
+CREATE POLICY report_days_of_restaurant ON report_days TO faro_data
+  USING (restaurant_id = current_setting('faro.restaurant_id', true))
+  WITH CHECK (restaurant_id = current_setting('faro.restaurant_id', true));
+
+-- Every day that already has events, still without a summary: they are computed when asked for.
+INSERT INTO report_days (restaurant_id, location_id, business_day)
+SELECT DISTINCT e.restaurant_id, h.location_id, e.business_day
+FROM events e JOIN hubs h ON h.id = e.hub_id
+ON CONFLICT DO NOTHING;
+`
+
 export const CLOUD_MIGRATIONS: readonly CloudMigration[] = [
   { version: 1, name: 'initial', sql: initial },
   { version: 2, name: 'panel', sql: panel },
@@ -585,6 +616,7 @@ export const CLOUD_MIGRATIONS: readonly CloudMigration[] = [
   { version: 5, name: 'remote_actions', sql: remoteActions },
   // 6 and 7 are other branches' (they are applied by number, whatever the order: see `migrate`).
   { version: 8, name: 'records', sql: records, data: importAllCopies },
+  { version: 9, name: 'report_days', sql: reportDays },
 ]
 
 /** 64-bit FNV-1a fingerprint of the SQL (the same idea as in `@pos/db`). */
@@ -614,24 +646,24 @@ export async function migrate(
   sql: Sql,
   migrations: readonly CloudMigration[] = CLOUD_MIGRATIONS,
 ): Promise<number[]> {
-  // Increasing numbers, without repeating one. A gap is allowed: branches developed at the same
-  // time take their own numbers (6 and 7 in one, 8 in another), and each is applied once by its
-  // number, whichever arrives first.
+  // Increasing numbers from 1, without repeating one. A gap is allowed: branches developed at the
+  // same time take their own numbers (6 and 7 in one, 8 in another, 9 in a third), and each is
+  // applied once by its number, whichever arrives first (tasks 1.11b and 1.11c-3).
   migrations.forEach((m, i) => {
     const previous = migrations[i - 1]
     if (
       !Number.isSafeInteger(m.version) ||
-      m.version < 1 ||
-      (previous && m.version <= previous.version)
+      (previous ? m.version <= previous.version : m.version !== 1)
     )
       throw new Error(`Migrations must be numbered 1, 2, 3… in order: "${m.name}" is out of order`)
   })
+  const byVersion = new Map(migrations.map((m) => [m.version, m] as const))
   await sql.query(CREATE_REGISTRY)
   const appliedMigrations = await sql.query<{ version: number; name: string; fingerprint: string }>(
     'SELECT version, name, fingerprint FROM migrations ORDER BY version',
   )
   for (const row of appliedMigrations) {
-    const m = migrations.find((x) => x.version === row.version)
+    const m = byVersion.get(row.version)
     if (m && sqlFingerprint(m.sql) !== row.fingerprint)
       throw new Error(
         `Migration ${row.version} ("${row.name}") changed after it was applied. Published migrations are not edited: create a new one.`,

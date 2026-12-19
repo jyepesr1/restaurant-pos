@@ -7,6 +7,7 @@ import {
   flatEvent,
   SEED,
   savedEvents,
+  secondActiveHub,
   statuses,
   type World,
 } from './testing/world'
@@ -352,19 +353,7 @@ describe('divergent_events', () => {
 
   it('a hub at the same location that sends other content for an existing id is also kept for review', async () => {
     const a = await m.newHub()
-    const secondCode = await m.cloud.createCode(a.restaurantId)
-    if (!secondCode) throw new Error('no code')
-    const registration = await m.cloud.registerHub({
-      code: secondCode.code,
-      restaurant_id: a.restaurantId,
-      hub_id: flatEvent(500).id,
-      location_id: a.hub.locationId,
-      name: 'Caja 2',
-      instance: 'i2',
-    })
-    if (!registration.ok) throw new Error(registration.reason)
-    const hub2 = await m.cloud.authenticate(registration.credential)
-    if (!hub2) throw new Error('no hub 2')
+    const { hub: hub2 } = await secondActiveHub(m, a, { id: flatEvent(500).id })
     const original = flatEvent(1)
     await m.cloud.receiveEvents(a.hub, [original])
     const [r] = await m.cloud.receiveEvents(hub2, [{ ...original, data: { x: 1 } }])

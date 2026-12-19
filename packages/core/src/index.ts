@@ -84,6 +84,7 @@ export type {
   Payment,
 } from './order/state'
 export {
+  addTaxes,
   checkBalance,
   checkPendingTip,
   hasCurrentPayments,
@@ -96,12 +97,15 @@ export {
   orderTip,
   orderTotals,
   pricePerUnit,
+  roundTaxes,
+  type TaxGroup,
   taxesOfOrders,
 } from './order/totals'
 export * from './records'
 export {
   type ChargedByMethod,
   chargedBy,
+  chargedByEach,
   chargedInShift,
   DENOMINATIONS,
   isLargeVariance,
@@ -118,6 +122,7 @@ export {
   shiftReconciliation,
   type UnappliedMovement,
   unappliedMoney,
+  withoutZero,
 } from './register/shift'
 export {
   ActionReason,
@@ -157,12 +162,18 @@ export {
 } from './reports/alerts'
 export {
   type Cancellation,
+  compareRanks,
   type ProductSales,
+  type Rank,
   type Report,
   type ReportDiscount,
   type ReportInput,
+  type ReportSummary,
   report,
   type SalesSummary,
+  summarize,
+  summaryReport,
+  sumSummaries,
   type VoidEntry,
   type WaiterSales,
 } from './reports/report'

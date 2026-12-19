@@ -9,6 +9,7 @@ import { setupAccess } from '../access/setup'
 import { createAppServer } from '../server'
 import { CashDrawer } from './cash-drawer'
 import { PrintQueue, type QueueOptions } from './queue'
+import type { PrintingOptions } from './routes'
 import { jobsForEvent } from './tickets'
 import { PrinterError, type Send, type Target } from './transport'
 import type { WindowsPrinter } from './windows-print'
@@ -41,6 +42,8 @@ export interface SetupOptions {
   isHubDevice?: (ip: string) => boolean
   /** The printers Windows would list; by default the hub is not on Windows (`null`). */
   windowsPrinters?: () => Promise<WindowsPrinter[] | null>
+  /** The cloud's summaries of the days before this PC's history (task 1.11c-3). */
+  earlierReport?: PrintingOptions['earlierReport']
 }
 
 export function setupPrinting(options: SetupOptions = {}) {
@@ -189,6 +192,7 @@ export function setupPrinting(options: SetupOptions = {}) {
       isHubDevice: options.isHubDevice,
       drawer,
       windowsPrinters: options.windowsPrinters ?? (async () => null),
+      earlierReport: options.earlierReport,
     },
   })
   const post = (url: string, body: unknown, token?: string) =>

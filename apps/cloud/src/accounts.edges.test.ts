@@ -189,6 +189,31 @@ describe('two PCs installing the same location at the same time', () => {
   })
 })
 
+describe('a one-time code and an account installing the same empty location at once (task 1.11c-3)', () => {
+  it('exactly one gets in; the other is told the location has a PC', async () => {
+    const { hub, restaurantId, locationId } = await restaurantWithHub()
+    // The location has no active PC (its PC was revoked) but keeps its copy in the cloud.
+    expect(await w.cloud.revokeHub(hub.hub.id)).toBe(true)
+    const t = await ticket('duena@ejemplo.com')
+    const code = (await w.cloud.createCode(restaurantId))?.code as string
+    const [byCode, byAccount] = await Promise.all([
+      w.request('POST', '/v1/hubs/register', {
+        code,
+        restaurant_id: restaurantId,
+        hub_id: newId(),
+        location_id: locationId,
+        name: 'Caja',
+        instance: 'i',
+      }),
+      claim(t.ticket, restaurantId, locationId),
+    ])
+    expect([byCode?.status, byAccount?.status].sort()).toEqual([201, 409])
+    const refused = (byCode?.status === 409 ? byCode : byAccount) as Response
+    expect(((await refused.json()) as { error: string }).error).toBe('location_has_hub')
+    expect(await activeHubs(restaurantId)).toHaveLength(1)
+  })
+})
+
 describe('an account without access, an expired ticket', () => {
   it('an account that does not administer the restaurant gets nothing from it', async () => {
     const mine = await restaurantWithHub()

@@ -1,7 +1,7 @@
 import { newId } from '@pos/core'
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { cookieFrom, panelRequest, putSnapshot, remoteUser, slugOf } from './testing/panel'
-import { createWorld, type TestHub, type World } from './testing/world'
+import { createWorld, secondActiveHub, type TestHub, type World } from './testing/world'
 
 // Revoking a register PC and the panel (task 1.11c-1): when a location is left without any active
 // PC, nobody can sign in to the panel with that location's users, and their sessions end; a revoked
@@ -38,20 +38,7 @@ const rows = async (table: string, restaurantId = hub.restaurantId) =>
 
 /** Registers another PC in the same location of the same restaurant. */
 async function secondPc(): Promise<TestHub> {
-  const code = await m.cloud.createCode(hub.restaurantId)
-  if (!code) throw new Error('no code')
-  const r = await m.cloud.registerHub({
-    code: code.code,
-    restaurant_id: hub.restaurantId,
-    hub_id: newId(),
-    location_id: hub.hub.locationId,
-    name: 'Caja 2',
-    instance: 'i2',
-  })
-  if (!r.ok) throw new Error(r.reason)
-  const authenticated = await m.cloud.authenticate(r.credential)
-  if (!authenticated) throw new Error('no hub')
-  return { hub: authenticated, credential: r.credential, restaurantId: hub.restaurantId }
+  return secondActiveHub(m, hub)
 }
 
 describe('revoking the only PC of the location', () => {

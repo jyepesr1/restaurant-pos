@@ -31,7 +31,7 @@ const { PanelFrame } = await import('./PanelFrame')
 const { PanelPasswordForm } = await import('./PanelAccount')
 const { ReportContent, shortcutsFor, tooLongMessage } = await import('../floor/ReportsView')
 const { daysIn } = await import('../floor/periods')
-const { PANEL_MAX_DAYS, PanelReports } = await import('./PanelReports')
+const { PanelReports } = await import('./PanelReports')
 const { rulesOf } = await import('./api')
 
 /** Without tags and with plain spaces, to read it as text. */
@@ -55,6 +55,33 @@ afterEach(() => vi.unstubAllGlobals())
 describe('the dashboard', () => {
   it('while the first answer has not arrived it says it is reading', () => {
     expect(dashboard(EMPTY)).toContain('Leyendo las ventas…')
+  })
+
+  it('«Cajas abiertas»: who opened each one and since when, and the cash expected (task 1.11c-3)', () => {
+    const one = {
+      opened_by: 'ana',
+      opened_at: '2026-10-29T21:05:00.000Z',
+      expected_cash: 350_000,
+    }
+    const t = dashboard(answered(summaryOf({ registers: { open: [one], expected_cash: 350_000 } })))
+    expect(t).toContain('Cajas abiertas ahora')
+    expect(t).toContain('Ana desde las 4:05 p. m.')
+    expect(t).toContain('$350.000 en efectivo que debe haber en las cajas')
+    expect(t).toContain('Ver la caja')
+    const none = dashboard(answered(summaryOf({ registers: { open: [], expected_cash: 0 } })))
+    expect(none).toContain('Ninguna caja abierta')
+    expect(none).not.toContain('efectivo esperado')
+    const three = dashboard(
+      answered(
+        summaryOf({
+          registers: { open: [one, { ...one, opened_by: 'x' }, one], expected_cash: 1_050_000 },
+        }),
+      ),
+    )
+    expect(three).toContain('3 cajas abiertas')
+    expect(three).toContain('$1.050.000')
+    // An answer from a cloud without the card (older): nothing is drawn.
+    expect(dashboard(answered())).not.toContain('Cajas abiertas')
   })
 
   it('today in whole pesos, against last week with an arrow and the percentage', () => {
@@ -518,39 +545,81 @@ describe('the reports in the panel', () => {
     )
   })
 
-  it('14 days at most, counted with both ends', () => {
-    expect(PANEL_MAX_DAYS).toBe(14)
+  it('the register asks for 62 days at most, counted with both ends; the panel for any period', () => {
     expect(daysIn({ from: '2026-10-16', until: '2026-10-29' })).toBe(14)
-    expect(daysIn({ from: '2026-10-15', until: '2026-10-29' })).toBe(15)
     expect(daysIn({ from: '2026-10-29', until: '2026-10-29' })).toBe(1)
-    expect(tooLongMessage(PANEL_MAX_DAYS)).toBe('Elige un período de 14 días o menos.')
+    expect(tooLongMessage(62)).toBe('Elige un período de 62 días o menos.')
   })
 
-  it('show the months disabled in the panel, saying why; the register has them all', () => {
-    const off = (max: number) =>
-      shortcutsFor(max)
-        .filter((x) => x.disabled)
-        .map((x) => x.name)
-    expect(off(PANEL_MAX_DAYS)).toEqual(['Este mes', 'Mes pasado'])
-    expect(off(62)).toEqual([])
+  it('the panel offers the months and the year (task 1.11c-3); the register has no «Este año»', () => {
+    const names = (max: number | null) => shortcutsFor(max).map((x) => x.name)
+    expect(names(null)).toEqual([
+      'Hoy',
+      'Ayer',
+      'Últimos 7 días',
+      'Este mes',
+      'Mes pasado',
+      'Este año',
+      'Otras fechas',
+    ])
+    expect(names(62)).toEqual([
+      'Hoy',
+      'Ayer',
+      'Últimos 7 días',
+      'Este mes',
+      'Mes pasado',
+      'Otras fechas',
+    ])
     const state = {
       shortcut: 'today' as const,
       select: () => {},
       requested: null,
       shown: null,
       loading: true,
+      progress: null,
       error: null,
       load: () => {},
     }
     const html = renderToStaticMarkup(<PanelReports state={state} rules={null} />)
-    expect(text(html)).toContain('Los períodos de más de 14 días llegan pronto.')
-    const button = (name: string) =>
-      html.split('<button').find((b) => b.includes(`>${name}<`)) ?? ''
-    for (const name of ['Este mes', 'Mes pasado']) {
-      expect(button(name)).toContain('disabled=""')
-      expect(button(name)).toContain('aria-describedby="reports-long-periods"')
+    expect(html).not.toContain('disabled=""')
+    expect(text(html)).not.toContain('llegan pronto')
+    expect(text(html)).toContain('Este año')
+    // While the cloud adds up a long period, it says how far it got.
+    const preparing = renderToStaticMarkup(
+      <PanelReports state={{ ...state, progress: { ready: 62, total: 365 } }} rules={null} />,
+    )
+    expect(text(preparing)).toContain('Preparando el reporte: 62 de 365 días…')
+  })
+
+  it('a period longer than 31 days shows the voids, cancellations and discounts as totals', () => {
+    const report = periodReportOf()
+    report.detail_totals = {
+      voids: { count: 3, units: 4, value: 52_000 },
+      cancellations: { count: 1, value: 30_000 },
+      discounts: { count: 2, amount: 12_500 },
     }
-    expect(button('Últimos 7 días')).not.toContain('disabled=""')
+    report.report.voids = []
+    report.report.cancellations = []
+    report.report.discounts = []
+    const html = text(
+      renderToStaticMarkup(
+        <ReportContent
+          report={report}
+          period={{ from: '2026-01-01', until: '2026-10-30' }}
+          loading={false}
+          rules={rules}
+        />,
+      ),
+    )
+    expect(html).toContain('3 anulaciones · 4 unidades')
+    expect(html).toContain('$52.000')
+    expect(html).toContain('1 pedido cancelado')
+    expect(html).toContain('2 descuentos y cortesías')
+    expect(html).toContain('$12.500')
+    expect(html).toContain(
+      'Para ver cada anulación y cada descuento, elige un período de hasta 31 días.',
+    )
+    expect(html).not.toContain('Nada anulado ni cancelado')
   })
 
   it('name the restaurant own payment methods, also the archived ones', () => {

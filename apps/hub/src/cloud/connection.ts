@@ -1,7 +1,7 @@
 import type { RemoteCommand } from '@pos/core'
 import { newId } from '@pos/core'
 import type { SqliteDatabase } from '@pos/db'
-import { type CloudStatus, cloudReachable } from '@pos/sync'
+import { type CloudStatus, cloudReachable, type PeriodSummary } from '@pos/sync'
 import { SqliteStore } from '@pos/sync/sqlite'
 import type { AccessService } from '../access/service'
 import { type ChannelOptions, CloudChannel } from './channel'
@@ -25,7 +25,13 @@ export type RegistrationResult =
   | { ok: true }
   | {
       ok: false
-      code: 'already_connected' | 'invalid_code' | 'other_restaurant' | 'offline' | 'cloud_error'
+      code:
+        | 'already_connected'
+        | 'invalid_code'
+        | 'other_restaurant'
+        | 'location_has_hub'
+        | 'offline'
+        | 'cloud_error'
       message: string
     }
 
@@ -89,6 +95,29 @@ export interface CloudConnectionOptions {
     | 'requestTimeoutMs'
   > & { start?: boolean }
 }
+
+/**
+ * The days before this PC's history (task 1.11c-3), added up by the cloud: `ready` with its
+ * configuration, `preparing` while it still adds them up, or null when it cannot be asked (no
+ * internet, not connected, revoked, an answer it does not understand).
+ */
+export type EarlierReport =
+  | {
+      status: 'ready'
+      config: PeriodSummary['report']['config']
+      summary: PeriodSummary
+    }
+  | { status: 'preparing'; ready: number; total: number }
+  | null
+
+/** How many times the register asks again while the cloud adds the days up, and the pause. */
+export const EARLIER_ROUNDS = 3
+export const EARLIER_GAP_MS = 300
+/**
+ * The whole lookup, every round included: the register gives the hub 8 s (`WAIT_MS` of the app),
+ * and past this the hub still answers with its own days and the notice.
+ */
+export const EARLIER_DEADLINE_MS = 6_000
 
 /** The cloud did not answer the registration (no internet, timeout). */
 class NetworkError extends Error {}
@@ -324,6 +353,58 @@ export class CloudConnection {
    * the answer is lost the same code works again. A revoked PC gets a new id: the cloud does not
    * revive a revoked one.
    */
+  /**
+   * The summary of the business days `from`–`until` that the cloud keeps (task 1.11c-3), for the
+   * reports of a register PC installed from the cloud that does not have them. At most 62 days.
+   */
+  async earlierReport(from: string, until: string): Promise<EarlierReport> {
+    const credential =
+      this.uploader.current().state === 'revoked' ? null : (this.link?.credential ?? null)
+    if (!credential) return null
+    const path = `${this.url}/v1/hubs/report-summary?${new URLSearchParams({ from, until })}`
+    let last: EarlierReport = null
+    const deadline = Date.now() + EARLIER_DEADLINE_MS
+    const left = () => deadline - Date.now()
+    for (let round = 0; round < EARLIER_ROUNDS; round++) {
+      if (round > 0) {
+        if (left() <= EARLIER_GAP_MS) break
+        await new Promise((done) => setTimeout(done, EARLIER_GAP_MS))
+      }
+      // One signal for the request and its body: a body that stalls also ends at the deadline.
+      const signal = AbortSignal.timeout(Math.max(1, Math.min(REQUEST_TIMEOUT_MS, left())))
+      let r: Response
+      let data: Record<string, unknown> | null
+      try {
+        r = await this.fetch(path, { headers: { authorization: `Bearer ${credential}` }, signal })
+        data = (await r.json().catch((e) => {
+          if (signal.aborted) throw e
+          return null
+        })) as Record<string, unknown> | null
+      } catch {
+        // At the deadline the cloud was still adding up (if it had said so); anything else, nothing.
+        return signal.aborted && left() <= 0 ? last : null
+      }
+      if (r.status === 202) {
+        const p = data?.preparing as { ready?: unknown; total?: unknown } | undefined
+        last = { status: 'preparing', ready: Number(p?.ready) || 0, total: Number(p?.total) || 0 }
+        continue
+      }
+      if (r.status !== 200 || !data) return null
+      const summary = data.summary as PeriodSummary | undefined
+      const config = data.config as { sales_by_waiter?: unknown; rounding_mode?: unknown }
+      if (
+        !summary?.report ||
+        !Array.isArray(summary.closings) ||
+        typeof config?.sales_by_waiter !== 'string' ||
+        typeof config.rounding_mode !== 'string'
+      )
+        return null
+      // Compared with this PC's own configuration before adding anything up.
+      return { status: 'ready', config: config as PeriodSummary['report']['config'], summary }
+    }
+    return last
+  }
+
   async register(rawCode: string): Promise<RegistrationResult> {
     const state = this.uploader.current().state
     if (this.link?.credential && state !== 'revoked')
@@ -343,11 +424,30 @@ export class CloudConnection {
       const location = this.location()
       if (!this.link || this.link.credential) this.setLink(newId())
       let r = await this.ask(rawCode, location)
+      const conflict = (x: { data: unknown }) =>
+        String((x.data as { error?: unknown } | null)?.error ?? '')
       // This id is already registered with another code (an earlier attempt whose answer was
       // lost): it starts over with a new id, so the code typed now is the one that counts.
-      if (r.status === 409) {
+      if (r.status === 409 && conflict(r) !== 'location_has_hub') {
+        const earlier = (this.link as CloudLink).hubId
         this.setLink(newId())
-        r = await this.ask(rawCode, location)
+        try {
+          r = await this.ask(rawCode, location)
+        } catch (e) {
+          // No answer: the earlier attempt may still be the one that counts.
+          this.setLink(earlier)
+          throw e
+        }
+        // Unless this code connected it, this PC keeps the earlier id: if that attempt is the
+        // location's register PC (its answer was lost), typing the earlier code again connects it.
+        if (r.status !== 201) this.setLink(earlier)
+        if (r.status === 409 && conflict(r) === 'location_has_hub')
+          return {
+            ok: false,
+            code: 'location_has_hub',
+            message:
+              'Puede que este PC ya haya quedado conectado con el código que escribiste antes: escribe ese mismo código otra vez. Si no sirve, la sede tiene otro PC de caja conectado: para cambiar de PC, instala este con la cuenta de Faro.',
+          }
       }
       if (r.status === 201) {
         const data = r.data as { credential?: unknown; restaurant_id?: unknown } | null
@@ -380,7 +480,15 @@ export class CloudConnection {
         this.records?.wake()
         return { ok: true }
       }
-      const error = String((r.data as { error?: unknown } | null)?.error ?? '')
+      const error = conflict(r)
+      // The location already has another register PC (one revoked that comes back, task 1.12).
+      if (r.status === 409 && error === 'location_has_hub')
+        return {
+          ok: false,
+          code: 'location_has_hub',
+          message:
+            'Esta sede ya tiene otro PC de caja conectado a la nube. Para cambiar de PC, instala este con la cuenta de Faro: reemplaza al anterior.',
+        }
       if (r.status === 403 && error === 'other_restaurant')
         return {
           ok: false,
