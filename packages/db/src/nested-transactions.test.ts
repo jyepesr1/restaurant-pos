@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { openDatabase } from './node'
 import { inTransaction } from './sqlite'
 
-// Nested `inTransaction` (task 1.3b): the inner work joins the outer transaction.
+// Nested `inTransaction` (task 1.3b): the inner work joins the outer transaction, in a SAVEPOINT
+// that undoes only that level if it fails.
 
 function base() {
   const db = openDatabase(':memory:')
@@ -143,10 +144,9 @@ describe('nested transactions', () => {
     ).toThrow(/async functions/)
   })
 
-  // BUG (latent): there is no SAVEPOINT. If an inner level fails and the outer one catches the
-  // error and continues, whatever the inner one managed to write is committed anyway: it "failed"
-  // but left a trace. Expected the failing level to roll back on its own.
-  it.fails('BUG: if the nested one fails and the caller continues, what it managed to write is rolled back', () => {
+  // This used to be a BUG: there was no SAVEPOINT, and a failed inner level that the caller caught
+  // left what it had written inside the outer transaction. Now that level rolls back on its own.
+  it('if the nested one fails and the caller continues, what it managed to write is rolled back', () => {
     const { db, xs, put } = base()
     inTransaction(db, () => {
       try {
@@ -160,6 +160,60 @@ describe('nested transactions', () => {
       put(2)
     })
     expect(xs()).toEqual([2])
+  })
+
+  it('a failed middle level takes its inner levels with it, and leaves its siblings and the outer one', () => {
+    const { db, xs, put } = base()
+    inTransaction(db, () => {
+      put(1)
+      inTransaction(db, () => put(2))
+      try {
+        inTransaction(db, () => {
+          put(3)
+          inTransaction(db, () => put(4))
+          throw new Error('fails after its inner level committed')
+        })
+      } catch {
+        // continues
+      }
+      inTransaction(db, () => put(5))
+    })
+    expect(xs()).toEqual([1, 2, 5])
+    // Out of every level: a new transaction starts from the top.
+    inTransaction(db, () => put(6))
+    expect(xs()).toEqual([1, 2, 5, 6])
+  })
+
+  it('a failed nested level that the caller rethrows rolls back everything', () => {
+    const { db, xs, put } = base()
+    expect(() =>
+      inTransaction(db, () => {
+        put(1)
+        inTransaction(db, () => {
+          put(2)
+          throw new Error('up')
+        })
+      }),
+    ).toThrow('up')
+    expect(xs()).toEqual([])
+  })
+
+  it('the same level can fail and be retried inside one transaction', () => {
+    const { db, xs, put } = base()
+    inTransaction(db, () => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          inTransaction(db, () => {
+            put(10 + attempt)
+            if (attempt < 2) throw new Error('again')
+          })
+          break
+        } catch {
+          // retry
+        }
+      }
+    })
+    expect(xs()).toEqual([12])
   })
 
   it('a constraint violation inside the nested one that SQLite resolves with ROLLBACK keeps the original error', () => {
