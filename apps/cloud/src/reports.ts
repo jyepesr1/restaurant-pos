@@ -208,6 +208,14 @@ export class CloudStore implements HubStore {
       .sort(bySequence)
       .slice(0, limit)
   }
+
+  lastSequenceBefore(sequence: number, hidden: readonly string[]): number {
+    let last = 0
+    for (const e of this.events.values())
+      if (e.sequence < sequence && e.sequence > last && !hidden.includes(e.aggregate_type))
+        last = e.sequence
+    return last
+  }
   periodEvents(types: readonly string[], from: string, until: string): OrderEvent[] {
     const uncovered = types.filter(
       (t) => !this.loadedPeriods.some((p) => p.types.has(t) && p.from <= from && p.until >= until),

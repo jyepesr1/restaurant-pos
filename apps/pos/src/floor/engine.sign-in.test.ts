@@ -115,7 +115,17 @@ describe('Floor.signIn', () => {
     const calls = fakeHub(() => json(response(null, 'register')))
     const { floor, db } = await open()
     await db.saveSetting('device', device)
-    const another = new Floor({ db, open: noNetwork })
+    // As a phone it had synced up to 40: as a register it pulls everything again (closing of
+    // phase 1), on a new connection.
+    await db.saveSetting('cursor', { instance: 'hub-1', until: 40 })
+    let connections = 0
+    const another = new Floor({
+      db,
+      open: () => {
+        connections += 1
+        return noNetwork()
+      },
+    })
     floors.push(another)
     await another.load()
 
@@ -127,6 +137,8 @@ describe('Floor.signIn', () => {
     })
     expect(another.snapshot().device).toEqual({ ...device, type: 'register' })
     expect(await db.readSetting<Device>('device')).toEqual({ ...device, type: 'register' })
+    expect(await db.readSetting('cursor')).toMatchObject({ instance: 'hub-1', until: 0 })
+    expect(connections).toBe(2)
     void floor
   })
 

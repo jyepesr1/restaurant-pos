@@ -261,7 +261,9 @@ export class SyncClient {
       case 'new': {
         const cursor = await this.store.cursor()
         if (m.until <= cursor.until) return
-        if (m.previous_until !== cursor.until) {
+        // Between `previous_until` and this event there is nothing for this device (what its type
+        // does not see): a cursor anywhere in there is missing nothing.
+        if (m.previous_until > cursor.until) {
           // Gap: something is missing between the cursor and this event. Do not advance; pull what
           // is missing.
           this.missingUntil = Math.max(this.missingUntil, m.until)

@@ -789,6 +789,13 @@ export class Floor {
       sessionClosedBy: null,
     })
     if (r.device && fresh) await this.connect(fresh)
+    else if (fresh && device && device.type !== 'register' && fresh.type === 'register') {
+      // It became a register: it now sees the cash and the audit it did not receive as a phone
+      // (closing of phase 1). It pulls everything again from 0 (what it has is not repeated) on a
+      // new connection, which the hub opens with its new type.
+      await this.store.saveCursor({ ...(await this.store.cursor()), until: 0 })
+      await this.connect(fresh)
+    }
     // A freshly registered device may come from another hub (reinstalled, or a new one): its menu
     // wins even if its version is lower than the one saved here.
     await this.updateCatalog(r.device !== null).catch(() => {})

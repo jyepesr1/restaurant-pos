@@ -77,6 +77,8 @@ export interface HubStore {
   /** How many tickets were numbered in the business day: gives the next one's number. */
   ticketsOfDay(day: string): number
   eventsSince(from: number, limit: number): OrderEvent[]
+  /** The last sequence before `sequence` whose aggregate is not one of `hidden` (0: none). */
+  lastSequenceBefore(sequence: number, hidden: readonly string[]): number
   /** Events of those types with business day from `from` to `until` (inclusive), by sequence. */
   periodEvents(types: readonly string[], from: string, until: string): OrderEvent[]
   /**
@@ -189,6 +191,14 @@ export class MemoryStore implements HubStore {
       .filter((e) => e.event.sequence > from)
       .slice(0, limit)
       .map((e) => e.event)
+  }
+
+  lastSequenceBefore(sequence: number, hidden: readonly string[]): number {
+    for (let i = this.events.length - 1; i >= 0; i--) {
+      const e = (this.events[i] as { event: OrderEvent }).event
+      if (e.sequence < sequence && !hidden.includes(e.aggregate_type)) return e.sequence
+    }
+    return 0
   }
 
   saveEvent(event: OrderEvent, fingerprint: string, aggregates: readonly string[]) {

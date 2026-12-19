@@ -200,6 +200,19 @@ export class SqliteStore implements HubStore {
       .map(toEvent)
   }
 
+  lastSequenceBefore(sequence: number, hidden: readonly string[]): number {
+    // Walks back from `sequence` by the sequence index and stops at the first one it sees.
+    const row = this.db
+      .prepare(
+        `SELECT sequence FROM events
+         WHERE restaurant_id = ? AND sequence < ?
+           AND aggregate_type NOT IN (SELECT value FROM json_each(?))
+         ORDER BY sequence DESC LIMIT 1`,
+      )
+      .get(this.restaurantId, sequence, JSON.stringify(hidden))
+    return row ? Number(row.sequence) : 0
+  }
+
   saveEvent(e: OrderEvent, fingerprint: string, aggregates: readonly string[]) {
     this.db
       .prepare(

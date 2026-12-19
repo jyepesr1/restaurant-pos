@@ -149,11 +149,16 @@ export class FloorSync {
 
   private broadcast(acceptedEvents: readonly OrderEvent[]) {
     for (const event of acceptedEvents) {
+      // `previous_until` depends on what each type sees: worked out once per type and event.
+      const previous = new Map<string, number>()
       for (const other of this.participants) {
         const c = other.connection
         if (!c || c.revokedAt || !this.hub.sees(c.type, event)) continue
         try {
-          other.send(this.hub.fresh(event, c.deviceId))
+          const message = this.hub.fresh(event, c.deviceId, c.type)
+          const before = previous.get(c.type) ?? message.previous_until
+          previous.set(c.type, before)
+          other.send({ ...message, previous_until: before })
         } catch {
           // A broken connection must not leave the others without the event; it will catch up.
           this.participants.delete(other)

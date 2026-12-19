@@ -189,6 +189,12 @@ const wait = (ms: number) =>
   error('wait', `Demasiados intentos. Espera ${Math.ceil(ms / 1000)} s.`, ms)
 
 const DEVICE_TYPES: readonly DeviceType[] = ['waiter', 'register', 'kds']
+/** A waiter phone unused this long is retired when another device is registered. */
+export const DEVICE_IDLE_DAYS = 30
+/** Active devices from which the one unused the longest is retired to make room. */
+export const DEVICE_CAP = 60
+/** …if it has not been used for at least this long (never one in use during the shift). */
+export const DEVICE_CAP_IDLE_HOURS = 12
 
 interface Pairing {
   name: string
@@ -2180,6 +2186,7 @@ export class AccessService implements AccessControl {
     approvedBy: string,
     now: string,
   ): { deviceId: string; token: string } {
+    this.retireIdleDevices(approvedBy, now)
     const token = newSecret()
     const deviceId = insertVersioned(
       this.db,
@@ -2203,6 +2210,62 @@ export class AccessService implements AccessControl {
       )
       .run(deviceId, this.restaurantId, secretHash(token), now)
     return { deviceId, token }
+  }
+
+  /**
+   * Cleanup of devices (closing of phase 1): each browser without saved data that signs in is a new
+   * device, so they pile up. When one more is registered, the hub retires the waiter phones
+   * unused for `DEVICE_IDLE_DAYS`, and, with `DEVICE_CAP` active ones, also the one unused the
+   * longest if more than `DEVICE_CAP_IDLE_HOURS` passed. Registers and kitchen screens are only
+   * retired by hand (a register may have its shift open). Past the cap with all in use, it still
+   * registers the new one: nobody is left out during service. Recorded as done by whoever signed in.
+   */
+  private retireIdleDevices(actor: string, now: string) {
+    const idle = this.db
+      .prepare(
+        `SELECT d.id, coalesce(
+           (SELECT max(s.last_used) FROM sessions s WHERE s.device_id = d.id), d.paired_at, d.created_at
+         ) AS used
+         FROM devices d
+         WHERE d.restaurant_id = ? AND d.revoked_at IS NULL AND d.type = 'waiter'
+         ORDER BY used, d.id`,
+      )
+      .all(this.restaurantId)
+      .map((f) => ({ id: String(f.id), used: Date.parse(String(f.used)) }))
+    const active = this.db
+      .prepare('SELECT count(*) AS n FROM devices WHERE restaurant_id = ? AND revoked_at IS NULL')
+      .get(this.restaurantId)
+    const at = Date.parse(now)
+    const retired = idle
+      .filter((d) => at - d.used >= DEVICE_IDLE_DAYS * 86_400_000)
+      .map((d) => d.id)
+    const oldest = idle.find((d) => !retired.includes(d.id))
+    if (
+      Number(active?.n ?? 0) - retired.length >= DEVICE_CAP &&
+      oldest &&
+      at - oldest.used >= DEVICE_CAP_IDLE_HOURS * 3_600_000
+    )
+      retired.push(oldest.id)
+    if (retired.length === 0) return
+    const max = this.db
+      .prepare('SELECT coalesce(max(sequence), 0) AS m FROM events WHERE restaurant_id = ?')
+      .get(this.restaurantId)
+    for (const id of retired) {
+      updateVersioned(
+        this.db,
+        'devices',
+        this.restaurantId,
+        id,
+        { revoked_at: now, revocation_sequence: Number(max?.m ?? 0) },
+        { userId: actor, deviceId: null },
+        now,
+      )
+      this.closeSessions('device_id = ?', id, now)
+    }
+    // Its sockets close once the registration is saved.
+    queueMicrotask(() => {
+      for (const id of retired) this.onRevoke?.(id, now)
+    })
   }
 
   private typeOf(connection: Connection): DeviceType {

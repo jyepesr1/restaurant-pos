@@ -291,6 +291,9 @@ const TIP_POOL_TYPES: ReadonlySet<string> = new Set([
  * the projection of the open orders (rebuilt from the events at startup); that of a closed order
  * is rebuilt from the database when needed.
  */
+/** Aggregates only the register receives: the cash of its shifts and the audit. */
+const ONLY_REGISTER_SEES: readonly string[] = ['register_shift', 'system']
+
 export class HubSync {
   /** Only open orders: closed ones are rebuilt from the database. */
   private readonly orders = new Map<string, OrderState>()
@@ -367,22 +370,31 @@ export class HubSync {
   }
 
   /**
-   * Which events each device type sees. For now there are only order events and everyone sees
-   * them; register and audit events will be filtered once they exist (Phase 1).
+   * Which events each device type sees (closing of phase 1, docs/SYNC.md#suscripciones-por-tipo-de-dispositivo):
+   * the register everything; a waiter's phone and a kitchen screen neither the cash of the
+   * register shifts nor the audit. A device that becomes a register pulls again from 0.
    */
-  sees(_type: DeviceType, _event: OrderEvent): boolean {
-    return true
+  sees(type: DeviceType, event: OrderEvent): boolean {
+    return type === 'register' || !ONLY_REGISTER_SEES.includes(event.aggregate_type)
   }
 
   /**
-   * `new` message to broadcast an accepted event. `previous_until` assumes the device sees every
-   * event; once `sees` filters (Phase 1) it will have to be per device.
+   * `new` message to broadcast an accepted event. `previous_until` is the last sequence before it
+   * that this device type sees: everything in between is not for it, so a device whose cursor is
+   * there or later has nothing missing.
    */
-  fresh(event: OrderEvent, deviceId: string | null = null): Extract<HubMessage, { type: 'new' }> {
+  fresh(
+    event: OrderEvent,
+    deviceId: string | null = null,
+    type: DeviceType = 'register',
+  ): Extract<HubMessage, { type: 'new' }> {
     return {
       type: 'new',
       event: forDevice(event, deviceId),
-      previous_until: event.sequence - 1,
+      previous_until:
+        type === 'register'
+          ? event.sequence - 1
+          : this.store.lastSequenceBefore(event.sequence, ONLY_REGISTER_SEES),
       until: event.sequence,
     }
   }
