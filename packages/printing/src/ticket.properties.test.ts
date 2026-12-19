@@ -23,6 +23,7 @@ import {
   widthOf,
   wrapText,
 } from './index'
+import { anyCodePoint } from './testing'
 
 // Properties of the printed ticket (ADR-015): with any text the restaurant writes, no line
 // exceeds the printer width and the text never gives commands to the paper.
@@ -48,7 +49,7 @@ const HOSTILE = [
 
 const text = fc.oneof(
   { weight: 4, arbitrary: fc.string({ unit: 'grapheme', maxLength: 70 }) },
-  { weight: 3, arbitrary: fc.string({ unit: 'binary', maxLength: 70 }) },
+  { weight: 3, arbitrary: fc.string({ unit: anyCodePoint, maxLength: 70 }) },
   { weight: 2, arbitrary: fc.constantFrom(...HOSTILE) },
   {
     weight: 2,

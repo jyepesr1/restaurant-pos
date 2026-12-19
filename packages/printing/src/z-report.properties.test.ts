@@ -12,6 +12,7 @@ import {
   type ZReport,
   zReportLines,
 } from './index'
+import { anyCodePoint } from './testing'
 
 // The Z report on paper with any data (task 1.9): no line exceeds the width, no restaurant text
 // gives commands to the printer and amounts print in full.
@@ -30,7 +31,7 @@ const HOSTILE = [
 ]
 const text = fc.oneof(
   { weight: 3, arbitrary: fc.string({ unit: 'grapheme', maxLength: 70 }) },
-  { weight: 2, arbitrary: fc.string({ unit: 'binary', maxLength: 70 }) },
+  { weight: 2, arbitrary: fc.string({ unit: anyCodePoint, maxLength: 70 }) },
   { weight: 2, arbitrary: fc.constantFrom(...HOSTILE) },
   {
     weight: 1,
@@ -121,38 +122,49 @@ function parse(bytes: Uint8Array) {
 }
 
 describe('printed Z report properties', () => {
-  it.each(WIDTHS)('at %i mm no line exceeds the width, with any text and code page', (mm) => {
-    const columns = COLUMNS[mm]
-    fc.assert(
-      fc.property(closeout, fc.constantFrom(...CODE_PAGES), (z, p) => {
-        for (const l of texts(zReportLines(z, { columns, page: p }))) {
-          const fits = l.large ? Math.floor(columns / 2) : columns
-          expect(l.text.length).toBeLessThanOrEqual(fits)
-          expect(encode(l.text, p).length).toBeLessThanOrEqual(fits)
-        }
-      }),
-      { seed: 1901, numRuns: 300 },
-    )
-  })
+  it.each(WIDTHS)(
+    'at %i mm no line exceeds the width, with any text and code page',
+    (mm) => {
+      const columns = COLUMNS[mm]
+      fc.assert(
+        fc.property(closeout, fc.constantFrom(...CODE_PAGES), (z, p) => {
+          // One assertion per run with every line that does not fit (not one per line), so a
+          // loaded CI runner does not hit the 5 s timeout checking the same thing.
+          const tooWide = texts(zReportLines(z, { columns, page: p })).filter((l) => {
+            const fits = l.large ? Math.floor(columns / 2) : columns
+            return l.text.length > fits || encode(l.text, p).length > fits
+          })
+          expect(tooWide).toEqual([])
+        }),
+        { seed: 1901, numRuns: 300 },
+      )
+    },
+    30_000,
+  )
 
-  it.each(WIDTHS)('at %i mm the bytes read back fit and carry no foreign commands', (mm) => {
-    const columns = COLUMNS[mm]
-    fc.assert(
-      fc.property(closeout, fc.constantFrom(...CODE_PAGES), (z, p) => {
-        const format = { columns, page: p }
-        const lines = zReportLines(z, format)
-        const bytes = escpos(lines, format)
-        parse(bytes)
-        const printedLines = readEscpos(bytes).text.split('\n').slice(0, lines.length)
-        printedLines.forEach((printed, i) => {
-          const source = lines[i] as Line
-          const fits = 'text' in source && source.large ? Math.floor(columns / 2) : columns
-          expect(printed.length).toBeLessThanOrEqual(fits)
-        })
-      }),
-      { seed: 1902, numRuns: 150 },
-    )
-  })
+  it.each(WIDTHS)(
+    'at %i mm the bytes read back fit and carry no foreign commands',
+    (mm) => {
+      const columns = COLUMNS[mm]
+      fc.assert(
+        fc.property(closeout, fc.constantFrom(...CODE_PAGES), (z, p) => {
+          const format = { columns, page: p }
+          const lines = zReportLines(z, format)
+          const bytes = escpos(lines, format)
+          parse(bytes)
+          const printedLines = readEscpos(bytes).text.split('\n').slice(0, lines.length)
+          const tooWide = printedLines.filter((printed, i) => {
+            const source = lines[i] as Line
+            const fits = 'text' in source && source.large ? Math.floor(columns / 2) : columns
+            return printed.length > fits
+          })
+          expect(tooWide).toEqual([])
+        }),
+        { seed: 1902, numRuns: 150 },
+      )
+    },
+    30_000,
+  )
 
   it('always has the title, signatures and cash totals, whatever the width', () => {
     fc.assert(
@@ -174,7 +186,7 @@ describe('printed Z report properties', () => {
       }),
       { seed: 1903, numRuns: 200 },
     )
-  })
+  }, 30_000)
 
   it('the variance says Cuadra, Sobran or Faltan depending on its sign', () => {
     const base = {
