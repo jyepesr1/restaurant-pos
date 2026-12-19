@@ -1,5 +1,5 @@
 import { type ApplicableEvent, type OrderState, type Permission, rebuild } from '@pos/core'
-import { CHARGE_TYPES } from '@pos/sync'
+import { CHARGE_TYPES, eventFingerprint } from '@pos/sync'
 import { SqliteStore } from '@pos/sync/sqlite'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
@@ -21,6 +21,19 @@ const Session = z.strictObject({
 })
 const Id = z.string().length(26)
 
+/** The reason a resend of a discarded event gets: discarding is final (it is never applied). */
+export const DISCARDED_REASON = 'discarded'
+
+/**
+ * The event as the review screen shows it, without what belongs to its device alone: the session
+ * (as `forDevice` hides it from the others) and the signature.
+ */
+function shown(content: Record<string, unknown> | null): Record<string, unknown> | null {
+  if (!content) return null
+  const { session_id: _session, signature: _signature, ...rest } = content
+  return rest
+}
+
 /** Who reviews: whoever closes the register or reads the reports (as the failed sign-ins). */
 export const REVIEW_PERMISSIONS: Permission[] = ['close_register_shift', 'view_reports']
 /** Who discards what is in quarantine: it is work lost, so whoever manages the devices. */
@@ -37,6 +50,11 @@ export interface ReviewEntry {
   order_id: string | null
   /** The order now, as the register PC has it (to name the table and the products). */
   order: OrderState | null
+  /**
+   * Without an order the PC took (the whole order came from a withdrawn device or an unknown
+   * session), where its opening, also put aside, said it was: to tell those orders apart.
+   */
+  opened: { table_id: string | null; channel: string | null } | null
   event: unknown
   user_name: string | null
   device_name: string | null
@@ -133,6 +151,23 @@ export async function reviewRoutes(app: FastifyInstance, o: PrintingOptions) {
       return orders.get(id) ?? null
     }
     const since = new Date(Date.parse(clock()) - SETTLED_DAYS * 86_400_000).toISOString()
+    /** The opening of an order put aside, when the PC has no order with that id. */
+    const openedOf = (id: string | null): ReviewEntry['opened'] => {
+      if (!id || orderOf(id)) return null
+      const row = db
+        .prepare(
+          `SELECT content FROM quarantined_events
+           WHERE restaurant_id = ? AND json_valid(content)
+             AND json_extract(content, '$.type') = 'OrderOpened'
+             AND json_extract(content, '$.aggregate_id') = ?
+           LIMIT 1`,
+        )
+        .get(restaurantId, id)
+      const d = parse(row?.content)?.data
+      if (!d || typeof d !== 'object') return null
+      const data = d as Record<string, unknown>
+      return { table_id: str(data.table_id), channel: str(data.channel) }
+    }
     /** What every entry has, from the event's content. */
     const entry = (eventId: string, content: Record<string, unknown> | null, at: string) => {
       const orderId =
@@ -144,7 +179,8 @@ export async function reviewRoutes(app: FastifyInstance, o: PrintingOptions) {
         type: str(content?.type),
         order_id: orderId,
         order: orderOf(orderId),
-        event: content,
+        opened: openedOf(orderId),
+        event: shown(content),
         user_name: userName(content?.user_id),
         device_name: deviceName(content?.device_id),
         at,
@@ -213,7 +249,7 @@ export async function reviewRoutes(app: FastifyInstance, o: PrintingOptions) {
       .prepare(
         `SELECT r.event_id, r.device_id, r.reason, r.content, r.received_at
          FROM rejected_events r
-         WHERE r.restaurant_id = ? AND r.received_at >= ?
+         WHERE r.restaurant_id = ? AND r.received_at >= ? AND r.reason != '${DISCARDED_REASON}'
            AND NOT EXISTS (SELECT 1 FROM events e WHERE e.restaurant_id = r.restaurant_id AND e.id = r.event_id)
          ORDER BY r.received_at DESC, r.event_id LIMIT ?`,
       )
@@ -321,6 +357,28 @@ export async function reviewRoutes(app: FastifyInstance, o: PrintingOptions) {
       .run(clock(), author.userId, restaurantId, body.data.event_id)
     if (Number(r.changes) === 0)
       return reply.code(409).send({ error: 'already_resolved', message: 'Alguien ya lo revisó' })
+    // Final: if the device sends it again (it lost the answer, or its session is valid again), the
+    // hub's first check finds this rejection and never applies it.
+    const raw = parse(row.content)
+    if (raw)
+      db.prepare(
+        `INSERT INTO rejected_events (restaurant_id, event_id, device_id, reason, content, content_hash, received_at)
+         SELECT ?, ?, device_id, ?, content, ?, ? FROM quarantined_events
+         WHERE restaurant_id = ? AND event_id = ?
+           AND NOT EXISTS (SELECT 1 FROM rejected_events
+             WHERE restaurant_id = ? AND event_id = ? AND content_hash = ?)`,
+      ).run(
+        restaurantId,
+        body.data.event_id,
+        DISCARDED_REASON,
+        eventFingerprint(raw),
+        clock(),
+        restaurantId,
+        body.data.event_id,
+        restaurantId,
+        body.data.event_id,
+        eventFingerprint(raw),
+      )
     recordAudit(audit, () =>
       auditedAction(
         'quarantine_discarded',

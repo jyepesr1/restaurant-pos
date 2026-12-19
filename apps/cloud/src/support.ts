@@ -46,8 +46,10 @@ export class Support {
       [SUPPORT_WHATSAPP],
     )
     const value = rows[0]?.value ?? ''
-    // What is stored is checked again: a value that is not a number never reaches a screen.
-    return value === '' ? null : normalizeWhatsapp(value)
+    // What is stored is checked again (a value that is not a number never reaches a screen), as
+    // the international number it already is: without the «+», a ten-digit one starting with 3
+    // (Iceland, +354…) must not be taken for a Colombian mobile and get 57.
+    return value === '' ? null : normalizeWhatsapp(`+${value}`)
   }
 
   /** Sets the number (already normalized) or clears it with null. */

@@ -154,6 +154,40 @@ describe('conflictText', () => {
     expect(conflictText(conflict({ conflict: type }), catalog).todo).toContain(todo)
   })
 
+  it('a second problem in the same conflict is shown too (a price that does not match)', () => {
+    const locked = conflictText(
+      conflict({
+        conflict: 'table_locked',
+        description:
+          'Un mesero cambió la mesa de otro sin estar al día. Revisa también el precio: Precio $9.000, en la carta $10.000',
+      }),
+      catalog,
+    )
+    expect(locked.why).toContain('Revisa también el precio: Precio $9.000, en la carta $10.000.')
+    const twice = conflictText(
+      conflict({
+        description:
+          'Dos pedidos abiertos en la misma mesa: únelos en caja. Revisa también el precio: Precio $9.000',
+      }),
+      catalog,
+    )
+    expect(twice.why).toMatch(
+      /dos pedidos en esa mesa\. Revisa también el precio: Precio \$9\.000\.$/,
+    )
+    // Alone, nothing is added.
+    expect(conflictText(conflict(), catalog).why).toMatch(/en esa mesa\.$/)
+  })
+
+  it('an order the PC never took is named by its opening, also put aside', () => {
+    const lost = entry({ order: null, opened: { table_id: 'M12', channel: 'dine_in' } })
+    expect(changeOf(lost, catalog)).toBe('Agregar 2 Tagliata a la Mesa 12')
+    const takeaway = entry({ order: null, opened: { table_id: null, channel: 'takeout' } })
+    expect(changeOf(takeaway, catalog)).toBe('Agregar 2 Tagliata al pedido Para llevar')
+    expect(changeOf(entry({ order: null, opened: null }), catalog)).toBe(
+      'Agregar 2 Tagliata al pedido',
+    )
+  })
+
   it('a price mismatch carries what the register PC found', () => {
     const t = conflictText(
       conflict({ conflict: 'price_mismatch', description: 'Precio $9.000, en la carta $10.000' }),

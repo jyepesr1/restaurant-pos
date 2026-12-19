@@ -65,6 +65,10 @@ export function orderName(order: OrderState | null, catalog: Catalog | null): st
 export const ofOrder = (name: string) =>
   name.startsWith('el ') ? `del ${name.slice(3)}` : `de ${name}`
 
+/** «a la Mesa 5», «al pedido #12». */
+export const toOrder = (name: string) =>
+  name.startsWith('el ') ? `al ${name.slice(3)}` : `a ${name}`
+
 /** What to do with food that did not reach the kitchen. */
 const NOT_COOKED = 'Esa comida no fue a cocina. Reabre la cuenta y envíala otra vez.'
 
@@ -96,7 +100,7 @@ export function unappliedText(event: ApplicableEvent | NewEvent, place: Unapplie
     case 'ItemVoided':
       return `La anulación de ${event.data.quantity} ${item(event.data.item_id)} en ${name} no se aplicó: ${reason}. No hay que hacer nada.`
     case 'ItemAdded':
-      return `${event.data.quantity} ${event.data.name} no se agregó a ${name}: ${reason}. ${NOT_COOKED}`
+      return `${event.data.quantity} ${event.data.name} no se agregó ${toOrder(name)}: ${reason}. ${NOT_COOKED}`
     case 'ItemsSent':
       // Sent again (an old resend): it already went the first time.
       return place.conflict === 'item_already_sent'

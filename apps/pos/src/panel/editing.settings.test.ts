@@ -199,7 +199,7 @@ const afters = (api: ReturnType<typeof fakeApi>) =>
   api.edit.mock.calls.map((c) => (c.length === 3 ? c[2] : 'none'))
 
 describe('the panel’s settings source', () => {
-  it('each switch goes as the records operation, the first one with the loaded version', async () => {
+  it('each switch goes as the records operation, each one with the version it is at', async () => {
     const api = fakeApi()
     const { settings } = panelSources(api, { restaurantId: ID('R') })
     expect(settings.local).toBe(false)
@@ -212,7 +212,17 @@ describe('the panel’s settings source', () => {
       ['settings.quick_notes', { notes: ['sin sal'] }],
       ['settings.table_lock', { enabled: false }],
     ])
-    expect(afters(api)).toEqual([7, 'none', 'none'])
+    // The loaded one, then the one each save gave: a second save without reloading is checked too.
+    expect(afters(api)).toEqual([7, 8, 8])
+  })
+
+  it('two configurations read together come from one version (one read)', async () => {
+    const api = fakeApi()
+    const { settings } = panelSources(api, { restaurantId: ID('R') })
+    await Promise.all([settings.kitchenConfig(), settings.registerConfig()])
+    expect(api.records).toHaveBeenCalledTimes(1)
+    await settings.registerConfig()
+    expect(api.records).toHaveBeenCalledTimes(2)
   })
 
   it('a refused save keeps the version for the next attempt', async () => {
@@ -274,13 +284,18 @@ describe('the panel’s settings source', () => {
     ])
   })
 
-  it('a card terminal saved gives the list as it is now, without arming a version', async () => {
+  it('after a card terminal the next save is still checked; a list newer than it reloads', async () => {
     const api = fakeApi()
     const { settings } = panelSources(api, { restaurantId: ID('R') })
+    const reload = vi.fn()
+    settings.onConflict(reload)
+    await settings.registerConfig()
+    // The fake cloud answers the save with 8 and the records with 7: someone else changed it.
     const list = await settings.saveCardTerminal({ name: 'Bold 3', provider: 'bold' } as never)
     expect(list.map((c) => c.name)).toEqual(['Bold 1', 'Bold 2'])
+    expect(reload).toHaveBeenCalledTimes(1)
     await settings.varianceThreshold(5000)
-    expect(afters(api)).toEqual(['none', 'none'])
+    expect(afters(api)).toEqual([7, 8])
   })
 
   it('a custom method gives back the methods the cloud saved', async () => {

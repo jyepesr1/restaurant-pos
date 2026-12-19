@@ -3,7 +3,8 @@ import type { Catalog } from '@pos/sync'
 import { pesos } from '../ui/format'
 import { methodInSentence, rulesOf } from './checks'
 import { reasonInWords } from './engine'
-import { ofOrder, orderName, unappliedText } from './unapplied'
+import { CHANNELS } from './order'
+import { ofOrder, orderName, toOrder, unappliedText } from './unapplied'
 
 // «Para revisar» (closing of phase 1, docs/SYNC.md#rechazos-cuarentena-y-conflictos): what the
 // register PC saved as a conflict, put aside (quarantine) or did not take (rejected), told in
@@ -17,6 +18,8 @@ export interface ReviewEntry {
   type: string | null
   order_id: string | null
   order: OrderState | null
+  /** Without an order the PC took: where its opening (also put aside) said it was. */
+  opened?: { table_id: string | null; channel: string | null } | null
   /** The event as the PC keeps it: a rejected one may not even be a valid event. */
   event: unknown
   user_name: string | null
@@ -64,12 +67,26 @@ const dataOf = (event: unknown): Fields => fieldsOf(fieldsOf(event).data)
 const num = (v: unknown) => (typeof v === 'number' && Number.isSafeInteger(v) ? v : 0)
 const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null)
 
+/**
+ * «la Mesa 12»: the order of an entry; without one the PC took, the table or channel its opening
+ * (put aside too) said, so two such orders are not both «el pedido».
+ */
+export function placeOf(entry: ReviewEntry, catalog: Catalog | null): string {
+  if (entry.order || !entry.opened) return orderName(entry.order, catalog)
+  const { table_id, channel } = entry.opened
+  const table = table_id ? catalog?.tables.find((m) => m.id === table_id)?.name : undefined
+  if (table) return `la Mesa ${table}`
+  const name =
+    channel && Object.hasOwn(CHANNELS, channel) ? CHANNELS[channel as keyof typeof CHANNELS] : null
+  return name ? `el pedido ${name}` : 'el pedido'
+}
+
 /** «Agregar 2 Tagliata a la Mesa 12»: the change the event wanted, from whatever it carries. */
 export function changeOf(entry: ReviewEntry, catalog: Catalog | null): string {
   const event = fieldsOf(entry.event)
   const d = dataOf(entry.event)
   const order = entry.order
-  const place = orderName(order, catalog)
+  const place = placeOf(entry, catalog)
   const item = (id: unknown) =>
     (typeof id === 'string' ? order?.items[id]?.name : undefined) ?? 'un producto'
   const rules = rulesOf(catalog)
@@ -85,15 +102,15 @@ export function changeOf(entry: ReviewEntry, catalog: Catalog | null): string {
     case 'OrderOpened':
       return `Abrir ${place}`
     case 'ItemAdded':
-      return `Agregar ${num(d.quantity) || 1} ${text(d.name) ?? 'producto'} a ${place}`
+      return `Agregar ${num(d.quantity) || 1} ${text(d.name) ?? 'producto'} ${toOrder(place)}`
     case 'ItemChanged':
       return `Cambiar ${item(d.item_id)} en ${place}`
     case 'ItemRemoved':
-      return `Quitar ${item(d.item_id)} de ${place}`
+      return `Quitar ${item(d.item_id)} ${ofOrder(place)}`
     case 'ItemVoided':
       return `Anular ${num(d.quantity) || 1} ${item(d.item_id)} en ${place}`
     case 'ItemsSent':
-      return `Enviar a cocina lo de ${place}`
+      return `Enviar a cocina lo ${ofOrder(place)}`
     case 'ItemsMoved':
       return `Pasar productos ${ofOrder(place)} a otra mesa`
     case 'OrderMovedTable':
@@ -158,6 +175,14 @@ export function whoAndWhen(entry: ReviewEntry): string {
   return [entry.user_name, entry.device_name, at].filter(Boolean).join(' · ')
 }
 
+/** What a conflict's description says after its first sentence («. Revisa también el precio: …»). */
+function alsoOf(description: string): string {
+  const at = description.indexOf('. ')
+  const rest = at < 0 ? '' : description.slice(at + 2).trim()
+  if (!rest) return ''
+  return ` ${rest.charAt(0).toUpperCase()}${rest.slice(1)}${/[.!?]$/.test(rest) ? '' : '.'}`
+}
+
 /** A conflict: saved, but a device that was not up to date sent it. */
 export function conflictText(c: ReviewConflict, catalog: Catalog | null): ReviewText {
   const what = changeOf(c, catalog)
@@ -173,11 +198,14 @@ export function conflictText(c: ReviewConflict, catalog: Catalog | null): Review
         conflict: c.conflict,
       }),
     }
+  // The hub keeps one conflict per event: a second problem (a price that does not match, two
+  // orders on the table) goes after the first sentence of its description, and must be seen.
+  const also = alsoOf(c.description)
   switch (c.conflict) {
     case 'duplicate_table':
       return {
         what,
-        why: 'Dos equipos abrieron la misma mesa sin verse (uno estaba sin conexión): quedaron dos pedidos en esa mesa.',
+        why: `Dos equipos abrieron la misma mesa sin verse (uno estaba sin conexión): quedaron dos pedidos en esa mesa.${also}`,
         todo:
           c.order?.status === 'open'
             ? 'Abre la mesa y, en «Mesa y pedido», usa «Juntar con otra mesa» para dejarlos en una sola cuenta.'
@@ -186,7 +214,7 @@ export function conflictText(c: ReviewConflict, catalog: Catalog | null): Review
     case 'table_locked':
       return {
         what,
-        why: 'Un mesero cambió la mesa de otro mesero sin estar al día. El cambio quedó hecho.',
+        why: `Un mesero cambió la mesa de otro mesero sin estar al día. El cambio quedó hecho.${also}`,
         todo: `Revisa con los dos meseros que ${place} esté bien.`,
       }
     case 'item_moved':

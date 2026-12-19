@@ -279,9 +279,11 @@ function asEditorError(e: unknown): unknown {
 type Api = Pick<PanelApi, 'records' | 'edit' | 'uploadPhoto'>
 
 /**
- * The editors' sources in the panel: the menu's and the settings'. Like on the register, a screen's
- * next save carries the version it loaded, once (a save without a fresh load is not checked: it
- * never conflicts with itself); a save that fails keeps it for the next attempt.
+ * The editors' sources in the panel: the menu's and the settings'. Each save carries the version
+ * the screen is at: the one it loaded, and after each save the one that save gave (so a second
+ * save without reloading is checked too, and never conflicts with the screen's own save). A save
+ * that fails keeps it for the next attempt. Reads at the same time (a screen that asks for two
+ * configurations) share one: both come from the same version.
  */
 export function panelSources(
   api: Api,
@@ -303,11 +305,15 @@ export function panelSources(
       throw asEditorError(e)
     }
   }
-  /** A save of an editor: with the version it loaded, given back if it fails. */
+  /** A save of an editor: with the version it is at, given back if it fails. */
   const checked = async (operation: string, data: object) => {
     const after = take()
     try {
-      return await edit(operation, data, after)
+      const saved = await edit(operation, data, after)
+      // Only a checked save: without a loaded version there is nothing the screen is known to be at.
+      if (after !== undefined && base === null && Number.isSafeInteger(saved.version))
+        base = saved.version
+      return saved
     } catch (e) {
       if (base === null && after !== undefined) base = after
       if (e instanceof ApiError && e.code === 'conflict')
@@ -315,11 +321,19 @@ export function panelSources(
       throw e
     }
   }
-  /** A read that arms the version for the screen's next save. */
-  const load = async () => {
-    const r = await api.records()
-    base = r.version
-    return r
+  /** A read that arms the version for the screen's next save; reads at the same time share it. */
+  let reading: ReturnType<Api['records']> | null = null
+  const load = () => {
+    reading ??= api
+      .records()
+      .then((r) => {
+        base = r.version
+        return r
+      })
+      .finally(() => {
+        reading = null
+      })
+    return reading
   }
   const source: EditingSource = {
     async catalogForEditing() {
@@ -368,9 +382,12 @@ export function panelSources(
     savePaymentMethods: (methods) => save('settings.payment_methods', { methods }),
     saveCheckoutOrder: (order) => save('settings.checkout_order', { order }),
     async saveCardTerminal(cardTerminal) {
-      await checked('settings.card_terminal', cardTerminal)
-      // The list as it is now, without arming a version: the screen did not read everything again.
-      return cardTerminalsOf((await api.records()).records)
+      const saved = await checked('settings.card_terminal', cardTerminal)
+      // The list as the save left it (the cloud answers with the records it changed and the
+      // rest stays): the version stays the save's, since the screen did not read everything again.
+      const r = await api.records()
+      if (r.version !== saved.version) for (const listener of conflictListeners) listener()
+      return cardTerminalsOf(r.records)
     },
     async saveCustomMethod(method) {
       const r = await resultOf('settings.custom_method', method)

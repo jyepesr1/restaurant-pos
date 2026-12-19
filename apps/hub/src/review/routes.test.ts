@@ -194,6 +194,90 @@ describe('POST /api/review', () => {
     expect(w.t.db.prepare('SELECT 1 FROM events WHERE id = ?').get(item)).toBeUndefined()
   })
 
+  it('a discarded event sent again is never applied, even with a valid session', async () => {
+    const w = world()
+    const order = w.t.open(w.ana)
+    // The event as the waiter's phone sent it while the PC did not know its session.
+    const raw = w.t.event(
+      w.ana.connection,
+      w.ana.session,
+      'ItemAdded',
+      {
+        item_id: newId(),
+        product_id: newId(),
+        name: 'Tagliata',
+        quantity: 1,
+      } as never,
+      { aggregate_id: order, base_sequence: 1 } as never,
+    ) as { id: string }
+    w.t.db
+      .prepare(
+        `INSERT INTO quarantined_events (restaurant_id, event_id, device_id, reason, content, received_at)
+         VALUES (?, ?, ?, 'unknown_session', ?, ?)`,
+      )
+      .run(
+        w.t.restaurantId,
+        raw.id,
+        w.ana.connection.deviceId,
+        JSON.stringify(raw),
+        new Date(w.t.clock()).toISOString(),
+      )
+    expect((await w.discard(raw.id)).statusCode).toBe(204)
+    // The phone lost the answer and sends it again, now with its session valid.
+    const again = w.t.hub.receiveBatch(w.ana.connection, [raw])
+    expect(again.results[0]).toMatchObject({ status: 'rejected', reason: 'discarded' })
+    expect(w.t.db.prepare('SELECT 1 FROM events WHERE id = ?').get(raw.id)).toBeUndefined()
+    // It shows once, as discarded, not also as «No aceptado».
+    const r = (await w.review()).json()
+    expect(r.rejected).toEqual([])
+    expect(r.quarantined[0].resolved).toMatchObject({ resolution: 'discarded' })
+  })
+
+  it('an order the PC never took is named by its opening, also put aside', async () => {
+    const w = world()
+    const order = newId()
+    const table = w.t.table('7')
+    w.quarantine('OrderOpened', { ...OPEN, table_id: table }, order)
+    const item = w.quarantine(
+      'ItemAdded',
+      { item_id: newId(), name: 'Tagliata', quantity: 1 },
+      order,
+    )
+    const byId = Object.fromEntries(
+      (await w.review()).json().quarantined.map((q: { event_id: string }) => [q.event_id, q]),
+    )
+    expect(byId[item]).toMatchObject({
+      order: null,
+      opened: { table_id: table, channel: 'dine_in' },
+    })
+    // An order the PC has does not need it.
+    const taken = w.t.open(w.ana)
+    const other = w.quarantine('ItemAdded', { item_id: newId(), name: 'Pizza', quantity: 1 }, taken)
+    const q = (await w.review())
+      .json()
+      .quarantined.find((x: { event_id: string }) => x.event_id === other)
+    expect(q.opened).toBeNull()
+    expect(q.order).not.toBeNull()
+  })
+
+  it('never shows another device’s session or the signature', async () => {
+    const w = world()
+    const id = w.quarantine('ItemAdded', { item_id: newId(), name: 'Tagliata', quantity: 1 })
+    const content = JSON.parse(
+      String(
+        w.t.db.prepare('SELECT content FROM quarantined_events WHERE event_id = ?').get(id)
+          ?.content,
+      ),
+    )
+    w.t.db
+      .prepare('UPDATE quarantined_events SET content = ? WHERE event_id = ?')
+      .run(JSON.stringify({ ...content, session_id: newId(), signature: 'firma' }), id)
+    const [q] = (await w.review()).json().quarantined
+    expect(q.event).not.toHaveProperty('session_id')
+    expect(q.event).not.toHaveProperty('signature')
+    expect(q.event).toMatchObject({ type: 'ItemAdded' })
+  })
+
   it('a payment in quarantine is not discarded here: the register close reviews it', async () => {
     const w = world()
     const payment = w.quarantine('PaymentRecorded', { amount: 7_000, method: 'nequi', tip: 0 })

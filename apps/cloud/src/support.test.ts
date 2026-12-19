@@ -63,6 +63,14 @@ describe('the support number in the cloud', () => {
     expect(await new Support(w.sql).whatsapp()).toBeNull()
   })
 
+  it('an international number that starts with 3 reads back as it was saved', async () => {
+    const w = await createWorld()
+    // Iceland: +354 and seven digits, ten digits in all, like a Colombian mobile without its 57.
+    const set = await w.request('POST', '/v1/admin/support', { whatsapp: '+354 555 1234' }, ADMIN)
+    expect(await set.json()).toEqual({ whatsapp: '3545551234' })
+    expect(await (await w.request('GET', '/v1/support')).json()).toEqual({ whatsapp: '3545551234' })
+  })
+
   it('a value stored by hand that is not a number never reaches a screen', async () => {
     const w = await createWorld()
     await w.owner.query(

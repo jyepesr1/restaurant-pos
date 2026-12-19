@@ -31,9 +31,10 @@ const TABS: { tab: EditTab; name: string; needs: readonly string[] }[] = [
 const LAST_TAB = 'faro.panel.edit-tab'
 
 /** The tab of «Editar» last open in this browser tab (sessionStorage), if any. */
-export function lastTab(): string | null {
+export function lastTab(): EditTab | null {
   try {
-    return sessionStorage.getItem(LAST_TAB)
+    const last = sessionStorage.getItem(LAST_TAB)
+    return TABS.find((t) => t.tab === last)?.tab ?? null
   } catch {
     return null
   }
@@ -93,10 +94,10 @@ export function PanelEdit({
   const permissions = me.user.permissions
   const tabs = editTabsFor(permissions)
   // It opens where it was left (review of 1.11b): adding a second table is Editar → shape → Guardar.
-  const [tab, setTab] = useState<EditTab | null>(() => {
-    const last = lastTab()
-    return tabs.find((t) => t.tab === last)?.tab ?? tabs[0]?.tab ?? null
-  })
+  const [chosen, setTab] = useState<EditTab | null>(lastTab)
+  // Checked on every render, not only at the start: if the session loses a permission (the panel
+  // reads it again), its editor leaves at once with what it had loaded.
+  const tab = tabs.find((t) => t.tab === chosen)?.tab ?? tabs[0]?.tab ?? null
   useEffect(() => {
     if (tab) rememberTab(tab)
   }, [tab])
@@ -143,9 +144,11 @@ export function PanelEdit({
     return <p className="p-6 text-muted">Tu rol no puede editar los datos del restaurante.</p>
   // The floor plan with unsaved changes asks first (its own «Tienes cambios sin guardar»).
   const choose = (next: EditTab) => next !== tab && leaveThen(() => setTab(next))
+  const editor = <EditorOf tab={tab} />
   return (
     <EditingProvider value={editing}>
-      <div className="mx-auto max-w-7xl">
+      {/* Another person or restaurant: nothing of what the editors loaded stays. */}
+      <div key={`${me.restaurant.id}:${me.user.id}`} className="mx-auto max-w-7xl">
         <p className="px-3 pt-3 text-muted">
           Lo que guardes aquí llega a todos los PC de caja del restaurante en segundos; si alguno
           está sin internet, lo recibe al volver. La carta y el personal son los mismos en todas las
@@ -161,22 +164,35 @@ export function PanelEdit({
             tabs={tabs.map((t) => ({ key: t.tab, name: t.name }))}
           />
         )}
-        <TabPanel idBase={idTabs} selected={tab}>
-          {tab === 'menu' ? (
-            <Menu />
-          ) : tab === 'floor_plan' ? (
-            <FloorPlanEditor />
-          ) : tab === 'kitchen' ? (
-            <KitchenSettings />
-          ) : tab === 'register' ? (
-            <RegisterSettings />
-          ) : tab === 'staff' ? (
-            <Staff />
-          ) : (
-            <Brand />
-          )}
-        </TabPanel>
+        {tabs.length > 1 ? (
+          <TabPanel idBase={idTabs} selected={tab}>
+            {editor}
+          </TabPanel>
+        ) : (
+          editor
+        )}
       </div>
     </EditingProvider>
+  )
+}
+
+/** The register's editor of that tab. */
+function EditorOf({ tab }: { tab: EditTab }) {
+  return (
+    <>
+      {tab === 'menu' ? (
+        <Menu />
+      ) : tab === 'floor_plan' ? (
+        <FloorPlanEditor />
+      ) : tab === 'kitchen' ? (
+        <KitchenSettings />
+      ) : tab === 'register' ? (
+        <RegisterSettings />
+      ) : tab === 'staff' ? (
+        <Staff />
+      ) : (
+        <Brand />
+      )}
+    </>
   )
 }
