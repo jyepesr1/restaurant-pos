@@ -272,7 +272,7 @@ Cada tipo tiene su esquema Zod en `packages/core` (tarea 0.5). Los montos que sa
 | `ConflictoDetectado` | el del evento | `type` (lista cerrada abajo), `event_id`, descripción — lo emite el hub, uno por evento | — |
 | `ConflictoResuelto` | el del evento | `conflicto_id`, `resolution` | `close_table` |
 
-Tipos de conflicto (solo situaciones causadas por un dispositivo desactualizado): `duplicate_table`, `table_locked`, `item_not_found`, `item_already_sent`, `item_already_voided`, `item_moved`, `order_closed`, `price_mismatch`. Los errores de pago (monto mayor que el saldo, pago ya anulado, sin turno abierto) son **rechazos**: los pagos solo salen de la caja, que está conectada al hub.
+Tipos de conflicto (solo situaciones causadas por un dispositivo desactualizado): `duplicate_table`, `table_locked`, `item_not_found`, `item_already_sent`, `item_already_voided`, `item_moved`, `order_closed`, `price_mismatch` y `sold_out` (un producto agotado vendido sin conexión, desde el cierre de la Fase 1). Cada evento guarda a lo sumo un conflicto de cada tipo (`UNIQUE (restaurant_id, event_id, type)`, migración 0011). Los errores de pago (monto mayor que el saldo, pago ya anulado, sin turno abierto) son **rechazos**: los pagos solo salen de la caja, que está conectada al hub.
 
 ### Reglas de aplicación
 
