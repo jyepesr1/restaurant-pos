@@ -2262,9 +2262,13 @@ export class AccessService implements AccessControl {
       )
       this.closeSessions('device_id = ?', id, now)
     }
-    // Its sockets close once the registration is saved.
+    // Its sockets close once the registration is saved: if it was undone, the phone was not retired.
     queueMicrotask(() => {
-      for (const id of retired) this.onRevoke?.(id, now)
+      const still = this.db.prepare(
+        'SELECT revoked_at FROM devices WHERE restaurant_id = ? AND id = ?',
+      )
+      for (const id of retired)
+        if (still.get(this.restaurantId, id)?.revoked_at === now) this.onRevoke?.(id, now)
     })
   }
 
