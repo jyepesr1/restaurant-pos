@@ -31,7 +31,7 @@ describe('migrations with gaps', () => {
 
   it('the real list applies on a database that had 1-6 and 9, and then gets the ones in between once', () => {
     const real = MIGRATIONS.map((m) => m.version)
-    const missing = real.filter((v) => v > 6 && v < Math.max(...real))
+    const missing = real.filter((v) => v > 6 && v < 9)
     const db = openDatabase(':memory:')
     const without = MIGRATIONS.filter((m) => !missing.includes(m.version))
     applyMigrations(db, without)

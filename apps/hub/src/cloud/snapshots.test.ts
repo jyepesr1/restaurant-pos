@@ -416,6 +416,27 @@ describe('uploading the snapshots', () => {
     expect(h.cloud.puts()).toHaveLength(6)
   })
 
+  it('revalidate: the members list goes up again unchanged, once, until the cloud takes it', async () => {
+    const h = setup()
+    await h.check()
+    h.uploader.revalidate('members', 'stamp-1')
+    await h.uploader.idle()
+    expect(h.putKinds().slice(6)).toEqual(['members'])
+    await h.check()
+    // Once for that stamp, also after a restart.
+    h.make().revalidate('members', 'stamp-1')
+    await h.uploader.idle()
+    expect(h.putKinds().slice(7)).toEqual([])
+    // Without internet it stays to be sent; the next try sends it, and then no more.
+    h.cloud.plan.push(new TypeError('no internet'))
+    h.uploader.revalidate('members', 'stamp-2')
+    await h.uploader.idle()
+    h.clock.ms += 60 * 60_000
+    await h.check()
+    await h.check()
+    expect(h.putKinds().slice(7)).toEqual(['members', 'members'])
+  })
+
   it('only what changed goes up', async () => {
     const h = setup()
     await h.check()

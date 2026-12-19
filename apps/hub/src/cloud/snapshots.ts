@@ -200,7 +200,21 @@ function forTheCloud(config: RestaurantConfig): Partial<RestaurantConfig> {
 const Saved = z.object({
   hub_id: z.string(),
   accepted: z.record(z.string(), z.string()),
+  /** For each kind sent again unchanged (`revalidate`), the reason it was last sent for. */
+  revalidated: z.record(z.string(), z.string()).optional(),
 })
+
+/** What was sent again unchanged, for that hub id (`SnapshotUploader.revalidate`). */
+export function readRevalidated(dataDir: string, hubId: string): Record<string, string> {
+  const route = join(dataDir, SNAPSHOTS_FILE)
+  if (!existsSync(route)) return {}
+  try {
+    const saved = Saved.parse(JSON.parse(readFileSync(route, 'utf8')))
+    return saved.hub_id === hubId ? (saved.revalidated ?? {}) : {}
+  } catch {
+    return {}
+  }
+}
 
 /** The fingerprints the cloud accepted, for that hub id (a new registration starts empty). */
 export function readAccepted(dataDir: string, hubId: string): Record<string, string> {
@@ -216,12 +230,18 @@ export function readAccepted(dataDir: string, hubId: string): Record<string, str
 }
 
 /** Saves it whole or not at all, like `cloud-link.json`. */
-export function saveAccepted(dataDir: string, hubId: string, accepted: Record<string, string>) {
+export function saveAccepted(
+  dataDir: string,
+  hubId: string,
+  accepted: Record<string, string>,
+  revalidated: Record<string, string> = readRevalidated(dataDir, hubId),
+) {
   const route = join(dataDir, SNAPSHOTS_FILE)
   const temporary = `${route}.tmp`
   const fd = openSync(temporary, 'w', 0o600)
   try {
-    writeSync(fd, `${JSON.stringify({ hub_id: hubId, accepted })}\n`)
+    const kept = Object.keys(revalidated).length > 0 ? { revalidated } : {}
+    writeSync(fd, `${JSON.stringify({ hub_id: hubId, accepted, ...kept })}\n`)
     fsyncSync(fd)
   } finally {
     closeSync(fd)
@@ -271,6 +291,8 @@ export class SnapshotUploader {
   private readonly refused = new Map<SnapshotKind, { fingerprint: string; until: number | null }>()
   /** Kinds that failed for a passing reason: not sent again before `until`, whatever changes. */
   private readonly waiting = new Map<SnapshotKind, { failures: number; until: number }>()
+  /** Kinds to send again even if the cloud already has that content, with why (`revalidate`). */
+  private readonly resend = new Map<SnapshotKind, string>()
 
   constructor(options: SnapshotUploaderOptions) {
     this.o = options
@@ -291,6 +313,18 @@ export class SnapshotUploader {
       return
     }
     this.running = this.run(force)
+  }
+
+  /**
+   * Sends that kind again even if unchanged: the cloud dates it now. For `members`, the proof that
+   * this location's list is current after someone confirmed their account (ADR-019). `reason`
+   * (the accounts' stamp): once sent for it, not again, a restart included.
+   */
+  revalidate(kind: SnapshotKind, reason: string) {
+    const hubId = this.o.hubId()
+    if (hubId && readRevalidated(this.o.dataDir, hubId)[kind] === reason) return
+    this.resend.set(kind, reason)
+    this.check({ force: true })
   }
 
   stop() {
@@ -351,7 +385,8 @@ export class SnapshotUploader {
       }
       const content = snapshots[kind]
       const print = fingerprint(content)
-      if (accepted[kind] === print) {
+      const resend = this.resend.get(kind)
+      if (accepted[kind] === print && resend === undefined) {
         this.refused.delete(kind)
         this.waiting.delete(kind)
         continue
@@ -385,8 +420,11 @@ export class SnapshotUploader {
       this.waiting.delete(kind)
       if (status >= 200 && status < 300) {
         accepted[kind] = print
-        saveAccepted(this.o.dataDir, hubId, accepted)
+        const revalidated = readRevalidated(this.o.dataDir, hubId)
+        if (resend !== undefined) revalidated[kind] = resend
+        saveAccepted(this.o.dataDir, hubId, accepted, revalidated)
         this.refused.delete(kind)
+        if (this.resend.get(kind) === resend) this.resend.delete(kind)
         continue
       }
       // A bad format or too big does not fix itself: only once the content changes. Anything else

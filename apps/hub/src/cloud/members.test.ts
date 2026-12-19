@@ -168,9 +168,11 @@ function hubWith(
   cloud: PretendCloud,
   credential: string | null = 'cred-a',
   m: AccessSetup = setupAccess(),
+  onStampChanged?: () => void,
 ) {
   const failures: unknown[] = []
   const sync = new MembersSync({
+    onStampChanged,
     url: 'https://cloud.test',
     db: m.db,
     restaurantId: m.restaurantId,
@@ -394,6 +396,25 @@ describe('passwords come down', () => {
       ),
     ).toMatchObject({ ok: true, mustChangePassword: false })
     expect(link(m, id)).toBe('linked')
+  })
+
+  it('each new stamp downloaded (the first one too) asks to send the members list again', async () => {
+    const cloud = new PretendCloud()
+    let asked = 0
+    const hub = hubWith(cloud, 'cred-a', setupAccess(), () => {
+      asked++
+    })
+    await hub.sync.sync()
+    expect(asked).toBe(1)
+    // The same stamp again: nothing.
+    hub.sync.notice(new Headers({ [MEMBERS_HEADER]: String(cloud.stamp) }))
+    await hub.sync.idle()
+    expect(asked).toBe(1)
+    // Someone confirmed elsewhere: the stamp changes and the list goes up again.
+    cloud.stamp += 1
+    hub.sync.notice(new Headers({ [MEMBERS_HEADER]: String(cloud.stamp) }))
+    await hub.sync.idle()
+    expect(asked).toBe(2)
   })
 
   it('the same notice twice reads nothing more; a different one reads the list again', async () => {

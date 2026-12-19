@@ -67,6 +67,12 @@ export interface MembersSyncOptions {
   requestTimeoutMs?: number
   /** Cost of the verifiers this PC computes (tests use less). */
   passwordCost?: number
+  /**
+   * The restaurant's accounts changed (a new stamp downloaded, the first one included): this PC
+   * sends its `members` snapshot again, even unchanged, so the cloud knows it is still current
+   * after someone confirmed their account elsewhere (Codex, fourth review of 1.15).
+   */
+  onStampChanged?: (stamp: string) => void
 }
 
 /** A member as the cloud gives it. */
@@ -110,6 +116,8 @@ export class MembersSync implements MembersCloud {
   private readonly fetch: typeof fetch
   /** The last `x-faro-members` the list was read with; null: read it on the next chance. */
   private stamp: string | null = null
+  /** The last stamp actually downloaded (`stamp` goes back to null to ask again). */
+  private downloaded: string | null = null
   private running: Promise<void> | null = null
   private again = false
   private stopped = false
@@ -227,6 +235,10 @@ export class MembersSync implements MembersCloud {
     // The cloud is reachable: the passwords set only for this PC no longer count.
     for (const o of this.overrides(true)) this.o.access.clearLocalOverride(o.userId)
     this.stamp = typeof data.stamp === 'string' ? data.stamp : ''
+    if (this.stamp !== this.downloaded) {
+      this.downloaded = this.stamp
+      this.o.onStampChanged?.(this.stamp)
+    }
   }
 
   async refresh(email: string, password: string): Promise<boolean> {

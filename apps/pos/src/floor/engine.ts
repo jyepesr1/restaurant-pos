@@ -910,24 +910,28 @@ export class Floor {
     if (now === null) throw new ApiError('invalid_data', 'Escribe tu contraseña actual')
     if (now === password)
       throw new ApiError('invalid_data', 'Escoge una contraseña distinta de la actual.')
+    // The answer may come after this person left and someone else signed in on this register:
+    // it changes only the session that asked (Codex, 1.15).
+    const asked = this.status.session?.sessionId ?? null
+    const same = () => asked !== null && this.status.session?.sessionId === asked
     try {
       await this.withSession<void>('/api/account/password', { current: now, password })
     } catch (e) {
       // Their account went up and the email already had one in Faro: only their Faro password
       // links it (ADR-019). «Liga tu cuenta de Faro» asks for it, or lets them go on with the
       // temporary one; resending the temporary one here would never work.
-      if (e instanceof ApiError && e.code === 'needs_confirmation') {
+      if (e instanceof ApiError && e.code === 'needs_confirmation' && same()) {
         this.temporary = null
-        await this.updateSession({
-          needsConfirmation: true,
-          mustChangePassword: true,
-          passwordPostponed: false,
-        })
+        await this.updateSession(
+          { needsConfirmation: true, mustChangePassword: true, passwordPostponed: false },
+          asked,
+        )
       }
       throw e
     }
+    if (!same()) return
     this.temporary = null
-    await this.passwordChanged()
+    await this.passwordChanged(asked)
   }
 
   /**
@@ -950,34 +954,39 @@ export class Floor {
    * password itself is temporary, it must be changed next (it is the one at hand).
    */
   async confirmAccount(password: string): Promise<void> {
+    const asked = this.status.session?.sessionId ?? null
     const r = await this.withSession<{ must_change_password?: boolean }>('/api/account/confirm', {
       password,
     })
+    // Someone else signed in meanwhile: the answer is not theirs.
+    if (asked === null || this.status.session?.sessionId !== asked) return
     if (r?.must_change_password === true) {
       this.temporary = password
-      await this.updateSession({ needsConfirmation: false, mustChangePassword: true })
+      await this.updateSession({ needsConfirmation: false, mustChangePassword: true }, asked)
       return
     }
     this.temporary = null
-    await this.updateSession({
-      needsConfirmation: false,
-      mustChangePassword: false,
-      passwordPostponed: false,
-    })
+    await this.updateSession(
+      { needsConfirmation: false, mustChangePassword: false, passwordPostponed: false },
+      asked,
+    )
   }
 
-  private async passwordChanged() {
-    await this.updateSession({
-      mustChangePassword: false,
-      needsConfirmation: false,
-      passwordPostponed: false,
-    })
+  private async passwordChanged(sessionId: string | null = null) {
+    await this.updateSession(
+      { mustChangePassword: false, needsConfirmation: false, passwordPostponed: false },
+      sessionId,
+    )
   }
 
-  /** Changes the open session's flags, saved first and then shown. */
-  private async updateSession(changes: Partial<Session>) {
+  /**
+   * Changes the open session's flags, saved first and then shown. `sessionId`: only if that session
+   * is still the open one (an answer that arrives after a change of person changes nothing).
+   */
+  private async updateSession(changes: Partial<Session>, sessionId: string | null = null) {
     const session = this.status.session
     if (!session) return
+    if (sessionId !== null && session.sessionId !== sessionId) return
     const updated = { ...session, ...changes }
     if ((Object.keys(changes) as (keyof Session)[]).every((k) => session[k] === updated[k])) return
     await this.db.saveSetting(KEYS.session, updated)

@@ -357,6 +357,49 @@ describe('review of 1.15: a temporary password with and without internet', () =>
     expect(calls.filter((c) => c.url === '/api/account/password')).toHaveLength(1)
   })
 
+  it('a late «needs_confirmation» does not fall on the next person who signed in at this register', async () => {
+    let release: () => void = () => {}
+    const late = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let signIns = 0
+    fakeHub(async (url) => {
+      if (url === '/api/account/password') {
+        await late
+        return json(
+          { error: 'needs_confirmation', message: 'Escribe la contraseña que usas en Faro' },
+          401,
+        )
+      }
+      signIns++
+      return json(
+        answer(
+          signIns === 1
+            ? { must_change_password: true }
+            : { user: { id: newId(), name: 'Pedro', role: 'Cajero' } },
+        ),
+      )
+    })
+    const { floor, db } = await open()
+    await floor.signIn({ email: 'carla@spritz.co', password: 'kfx7-m2pq-9trw' })
+    const changing = floor.changePassword('mi-clave-nueva').catch((e: unknown) => e)
+    // Carla walks away; Pedro signs in on the same register before the cloud answers.
+    await floor.exit()
+    await floor.signIn({ email: 'pedro@spritz.co', password: 'clave-de-pedro' })
+    const pedro = floor.snapshot().session as Session
+    release()
+    expect(await changing).toMatchObject({ code: 'needs_confirmation' })
+    expect(floor.snapshot().session).toMatchObject({
+      sessionId: pedro.sessionId,
+      needsConfirmation: false,
+      mustChangePassword: false,
+    })
+    expect(await db.readSetting<Session>('session')).toMatchObject({
+      sessionId: pedro.sessionId,
+      needsConfirmation: false,
+    })
+  })
+
   it('an account still to confirm: «Ligar mi cuenta» sends their Faro password and the app opens', async () => {
     const calls = fakeHub((url) =>
       url === '/api/account/confirm'

@@ -533,6 +533,27 @@ describe('temporary password (must_change_password)', () => {
     })
   })
 
+  it("forgetting this PC's temporary password closes its sessions and tells their devices at once", async () => {
+    const m = setupAccess()
+    const { userId, email, password } = linkedCashier(m)
+    const told: string[][] = []
+    m.access.onSessionsClosed((ids) => told.push(ids))
+    m.access.setLocalOverride(userId, 'solo-este-pc-1')
+    const temporary = m.access.signIn(
+      { email, password: 'solo-este-pc-1' },
+      m.pair('register').connection,
+      '10.3.3.1',
+    )
+    // Another device, with the Faro password: that session stays.
+    const real = m.access.signIn({ email, password }, m.pair('register').connection, '10.3.3.2')
+    if (!temporary.ok || !real.ok) throw new Error('no session')
+    m.access.clearLocalOverride(userId)
+    // Not inside the transaction: once it is saved.
+    expect(told).toEqual([])
+    await Promise.resolve()
+    expect(told).toEqual([[temporary.sessionId]])
+  })
+
   it('too short a temporary password is refused everywhere', () => {
     const m = setupAccess()
     const { userId } = linkedCashier(m)

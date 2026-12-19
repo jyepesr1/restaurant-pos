@@ -264,7 +264,6 @@ export class CloudUploader {
         const r = await this.call(credential, 'GET', '/v1/events/last', undefined, {
           [HUB_MAX_HEADER]: String(this.o.events.maxSequence()),
         })
-        if (!isSequence(r.last_sequence)) throw new NoAnswer('last_sequence')
         this.o.confirmed.write(r.last_sequence)
         this.asked = true
       }
@@ -293,10 +292,10 @@ export class CloudUploader {
         if (this.status.state !== 'up_to_date') this.publish('uploading')
         const events = this.batch(confirmed)
         const r = await this.call(credential, 'POST', '/v1/events', { events })
-        if (!isSequence(r.last_sequence)) throw new NoAnswer('last_sequence')
+        const last = r.last_sequence
         this.failures = 0
-        this.o.confirmed.write(r.last_sequence)
-        if (r.last_sequence <= confirmed) {
+        this.o.confirmed.write(last)
+        if (last <= confirmed) {
           // The cloud kept the batch but the next event did not go in (invalid or with other
           // content than the stored one): resending it would give the same. Someone must look.
           // Nothing new is in the cloud, so the last upload time stays as it was.
@@ -355,7 +354,7 @@ export class CloudUploader {
     route: string,
     body?: unknown,
     extraHeaders: Record<string, string> = {},
-  ): Promise<Record<string, unknown>> {
+  ): Promise<Record<string, unknown> & { last_sequence: number }> {
     const controller = new AbortController()
     this.inFlight = controller
     try {
@@ -386,8 +385,14 @@ export class CloudUploader {
         this.reachable = false
         throw new NoAnswer(String(r.status))
       }
+      // Every answer of these routes carries the cloud's sequence: JSON without it is not the cloud
+      // (a portal or proxy answering JSON), so it does not count as reachable (Codex, 1.15).
+      if (!isSequence((data as Record<string, unknown>).last_sequence)) {
+        this.reachable = false
+        throw new NoAnswer('last_sequence')
+      }
       this.reachable = true
-      return data as Record<string, unknown>
+      return data as Record<string, unknown> & { last_sequence: number }
     } finally {
       if (this.inFlight === controller) this.inFlight = null
     }

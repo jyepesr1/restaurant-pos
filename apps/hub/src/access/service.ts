@@ -263,6 +263,13 @@ export class AccessService implements AccessControl {
    * How to know whether the cloud answers now: with it, whoever has a temporary password of their
    * Faro account can only change it (owner's decision of 18-dic-2026).
    */
+  /** Who hears of sessions this service closes by itself (a temporary password forgotten). */
+  private sessionsClosed: (sessionIds: string[]) => void = () => {}
+
+  onSessionsClosed(listener: (sessionIds: string[]) => void) {
+    this.sessionsClosed = listener
+  }
+
   setCloudOnline(online: () => boolean) {
     this.cloudOnline = online
   }
@@ -1031,12 +1038,22 @@ export class AccessService implements AccessControl {
    * (changing or confirming their password) stays, as an ordinary one.
    */
   private endOverrideSessions(userId: string, now: string, keep: string | null = null) {
+    const closed = this.db
+      .prepare(
+        `SELECT id FROM sessions WHERE restaurant_id = ? AND user_id = ?
+           AND local_override = 1 AND closed_at IS NULL AND id IS NOT ?`,
+      )
+      .all(this.restaurantId, userId, keep)
+      .map((r) => String(r.id))
     this.db
       .prepare(
         `UPDATE sessions SET closed_at = ? WHERE restaurant_id = ? AND user_id = ?
            AND local_override = 1 AND closed_at IS NULL AND id IS NOT ?`,
       )
       .run(now, this.restaurantId, userId, keep)
+    // Their devices leave them now, not on their next request (Codex, 1.15). After the
+    // transaction this runs in: a rolled-back close tells no one.
+    if (closed.length > 0) queueMicrotask(() => this.sessionsClosed(closed))
     if (keep !== null)
       this.db
         .prepare('UPDATE sessions SET local_override = 0 WHERE restaurant_id = ? AND id = ?')
