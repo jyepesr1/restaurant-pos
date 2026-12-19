@@ -18,13 +18,17 @@ const Z_KEYS = [
   'closed',
   'closedByName',
   'day',
+  'drawerOpenings',
   'justification',
   'opened',
   'openedByName',
+  'orphanVoids',
   'otherMethods',
   'reprinted',
   'restaurant',
   'sales',
+  'tipPool',
+  'voidedMovements',
 ]
 
 /** The hub before 1.7b: it saved the same event, without the verdict. */

@@ -254,6 +254,9 @@ const app = createAppServer({
       cloud.checkSnapshots()
     },
     drawer,
+    // The drawer tested, a ticket discarded, a Z report reprinted (`ActionAudited`).
+    audit: (event) => floor.audit(event),
+    tipPool: () => floor.tipPool(),
     allowLocal: process.env.TEST_PRINTER === '1',
     records: cloud.records ?? undefined,
     isHubDevice: (ip) => ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1',

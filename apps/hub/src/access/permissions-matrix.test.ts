@@ -93,12 +93,19 @@ const EVENT_DOC: Record<string, Permission | null> = {
   CashMovementRecorded: 'cash_movement',
   CashCountRecorded: 'close_register_shift',
   ShiftClosed: 'close_register_shift',
+  // Voiding a mistaken movement and the drawer without a sale (task «Caja y dinero»).
+  CashMovementVoided: 'cash_movement',
+  CashDrawerOpened: 'open_drawer_no_sale',
+  // A sensitive action the hub records when it does it: no device creates it.
+  ActionAudited: null,
 }
 
 const REGISTER_ONLY_DOC = [
   'ShiftOpened',
   'ShiftRegisterChanged',
   'CashMovementRecorded',
+  'CashMovementVoided',
+  'CashDrawerOpened',
   'CashCountRecorded',
   'ShiftClosed',
   'PaymentRecorded',

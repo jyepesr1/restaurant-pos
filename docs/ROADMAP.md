@@ -220,6 +220,101 @@ Revisado por Codex, `auditor-dinero`, `qa-pruebas` (unas 110 pruebas nuevas de b
 9. En la consola, revoca ese PC de pruebas (`admin revoke <hub>`) con el panel abierto en el Salón. El panel debe volver a «Entrar» al instante, si esa sede no tiene otro PC.
 10. Pide un código nuevo (`admin code`) y escríbelo en **Copia en la nube** de un PC revocado cuando la sede ya tiene otro conectado. Debe decir «Esta sede ya tiene otro PC de caja conectado…».
 
+### Caja y dinero: cierre de pendientes de la Fase 1 ✅
+
+Lo que quedaba de caja y dinero para cerrar la Fase 1 (decisión del dueño: «Sí, todo»). Los eventos `DiscountApplied`, `DiscountRemoved`, `OrderReopened`, `RefundRecorded` y `WaiterAssigned` ya existían en `@pos/core`; ahora la app los crea. Fórmulas en [DINERO.md](DINERO.md) y [KPIS.md](KPIS.md); nombres en [GLOSARIO.md](GLOSARIO.md).
+
+**Qué hay:**
+- **Descuentos y cortesías** en la cuenta: por porcentaje (con 5 %, 10 % y 15 % de un toque) o por valor, a un producto o a toda la cuenta, y cortesía de unidades de un producto, con motivo. El monto se ve antes de darlo, calculado como lo verá el hub. Sin «Dar descuentos» o «Dar cortesías»: PIN de supervisor o «Pedir autorización a distancia». Quitar un descuento pide el mismo permiso y un motivo.
+- El aviso **«Tiene descuentos: primero hay que quitarlos en caja»** (al anular, mover o juntar) trae **Ver descuentos**, que abre la cuenta en la lista de descuentos.
+- **Pasar una mesa a otro mesero** (Mesa y pedido → Pasar a otro mesero): con PIN del supervisor o a distancia; el Cajero lo hace con su sesión.
+- **Reabrir una cuenta cerrada** (desde la caja, «Cuentas cerradas de este turno», o desde la cuenta) con permiso y motivo, y desde ahí **anular un pago** o **devolver dinero** (venta y propina por separado, por el mismo medio, con confirmación).
+- **Caja:** retiro parcial, anular o «Anular y registrar el correcto» un movimiento (el original queda tachado), **Abrir el cajón** sin venta con motivo (sale en el cierre y en el Z), anular un pago en efectivo abre el cajón.
+- **Cierre:** borrador del conteo en el equipo, pagos en revisión o rechazados y anulaciones de pago sin su pago (piden justificación), aviso de intentos fallidos de PIN o contraseña del día (a quien cierra o ve reportes), cierre de la tarjeta por proveedor y repartido entre los turnos del día (Bold), pago de propinas limitado por el fondo.
+- **Fondo de propinas** con saldo acumulado entre días, en Reportes, el CSV y el Z.
+- **Cobrar:** dividir por monto libre, por partes de un producto (2 de 3 partes de una botella) y «Usar las personas del pedido»; el orden de los medios se configura en **Caja y pagos → Orden al cobrar**; abrir la caja espera la confirmación del PC de caja.
+- **Juntar mesas** con un descuento a la cuenta destino: lo explica antes de juntar y deja **Reaplicar sobre todo** después.
+- **Auditoría:** `ActionAudited` (lo crea el hub) al reimprimir un Z, probar el cajón y descartar una impresión; tabla `sign_in_failures` (migración 0008) con los intentos fallidos.
+
+**Migraciones:** hub `0008_sign_in_failures` (el número 0007 queda para otra rama; el hub acepta el hueco). La nube no necesita migración.
+
+Revisado por Codex, `auditor-dinero`, `revisor-ux` y `qa-pruebas` (21 pruebas de punta a punta de la app contra el hub, bordes de descuentos). Se corrigió:
+- reaplicar un descuento podía quitarlo y perderlo si ya había pagos; ahora se valida antes y, si igual falla, se devuelve el original;
+- el hub no revisaba los montos de un descuento por porcentaje (`discount_mismatch`);
+- la vista previa redondeaba distinto de lo que se guardaba;
+- un producto que desaparecía mientras se daba el descuento lo volvía descuento a toda la cuenta;
+- el cierre de tarjeta restaba los turnos anteriores también a Redeban (que cierra por lote), a turnos de otra fecha y con el campo vacío;
+- el conteo se podía guardar sin haber leído los pagos en revisión ni los cierres anteriores;
+- la coma decimal de un cierre («125.000,00») se leía como pesos;
+- la aprobación a distancia de un descuento se mostraba hecha antes de que el hub la aceptara;
+- los intentos fallidos los podía leer cualquiera que cobrara;
+- una devolución sobre un pago de una cuenta dividida dejaba la cuenta sin poder cerrarse: ya no se ofrece (se anula el pago);
+- textos: «hub» por «PC de caja», «la para llevar», «Anular» en rojo, etiquetas mientras se guarda, avisos sin conexión.
+
+**Para validar con el dueño:**
+- Bold cierra por **día calendario** y Redeban y Credibanco **por lote**; con dos cajas cerrando Bold el mismo día, se resta lo que reportaron las demás.
+- Reaplicar un descuento es quitarlo y darlo otra vez (dos eventos), solo con el permiso; sin él, se quita y se da con PIN.
+- Devolver dinero exige reabrir la cuenta si ya está cerrada; en una cuenta dividida no se devuelve, se anula el pago.
+- Quitar una cortesía pide «Dar cortesías».
+- La lista para pasar una mesa es todo el personal activo, no solo los meseros en turno.
+- El borrador del conteo queda en el equipo (no en el PC de caja); los intentos fallidos los ven quien cierra la caja o ve reportes.
+- Los pagos en revisión piden justificación en la app; el hub la exige solo para lo no aplicado, los descuadres y las anulaciones sin su pago.
+- «Anular» un movimiento no pide un «¿Seguro?» extra (ya pide motivo); el movimiento corregido se prellena con el mismo monto.
+- Pasar una mesa no trae «Deshacer» (deshacerlo pediría otra vez la autorización).
+
+**Queda pendiente:**
+- **Un PC de caja instalado desde la nube empieza con el fondo de propinas en 0**: baja los eventos desde ayer. Hace falta que la nube mande el saldo anterior al instalar y que el hub lo guarde (migración nueva).
+- Los intentos fallidos no suben a la nube ni salen en el panel.
+- Elegir de qué días sale un pago de propinas (hoy siempre «hoy», controlado contra el saldo total); una devolución de propina posterior puede dejar el fondo negativo.
+- Los pagos en revisión o rechazados no se rescatan desde el cierre (solo se avisan).
+- Las pruebas Playwright de estos flujos quedan para el final de la fase.
+- `CLAUDE.md` todavía dice que el hub tiene seis migraciones.
+
+**Cómo probarlo a mano:**
+
+Antes: `nvm use 24`, `pnpm --filter @pos/app build && pnpm --filter @pos/hub start` (la base pasa a la migración 0008), y en el PC de caja entra con el correo de **Caja**. Abre la caja con una base (por ejemplo $200.000): el botón dice «Abriendo…» hasta que el PC de caja lo confirma.
+
+*Descuentos y cortesías*
+1. Un mesero abre la Mesa 5 con dos productos y los envía. En la caja, abre su cuenta y toca **Descuento o cortesía**.
+2. Deja **A toda la cuenta**, toca **10 %**, elige el motivo **Cliente frecuente**. Debe decir «Descuento: $X» y el botón «Dar el descuento de $X». Tócalo: la cuenta muestra «Descuentos y cortesías» con «10 % · Toda la cuenta» y el total baja.
+3. Toca **Descuento o cortesía**, elige un producto, **Cortesía**, 1 unidad y **Cortesía de la casa**: el producto queda en $0.
+4. En el celular del mesero (sin permiso), abre la cuenta, **Descuento o cortesía**, **Valor**, escribe 5.000 y un motivo: en vez del botón sale el PIN. Escribe el PIN del supervisor: queda dado. Repite con **Pedir autorización a distancia** y autoriza desde el panel: el celular dice «Descuento dado: lo autorizó…» solo después de que el PC de caja lo acepta.
+5. En la cuenta, toca **Quitar** en un descuento, elige el motivo y **Quitar el descuento**: vuelve a cobrarse.
+
+*El aviso que lleva a los descuentos*
+6. Con un descuento en un producto, en el celular intenta **Anular** ese producto: sale «Tiene descuentos…» con **Ver descuentos**. Tócalo: se abre la cuenta en la lista de descuentos.
+
+*Juntar con descuento*
+7. Con 10 % a toda la cuenta de la Mesa 5, abre Mesa y pedido → **Juntar con otra mesa** y elige la Mesa 6: el texto avisa que el descuento no cubre lo que llega. Junta. El aviso trae **Ver descuentos**; en la cuenta, el descuento dice «No cubre N productos que llegaron después» y **Reaplicar 10 % sobre todo**. Tócalo: ahora cubre todo.
+
+*Pasar a otro mesero*
+8. En el celular, Mesa y pedido → **Pasar a otro mesero**: la lista no incluye a quien la atiende. Elige otro, pasa el celular al supervisor y escribe su PIN: «Ahora la atiende …». En la caja (Cajero) se hace sin PIN.
+
+*Reabrir, anular un pago y devolver*
+9. Cobra la Mesa 5 completa en efectivo. En **Caja**, en «Cuentas cerradas de este turno», toca la mesa: la cuenta dice cerrada, con **Reabrir la cuenta**. Elige el motivo y **Sí, reabrir la cuenta**.
+10. En el pago, toca **Devolver**, escribe 5.000 de la venta, un motivo y **Devolver $5.000 en efectivo** → **Sí, devolver $5.000**. El pago dice «devuelto $5.000» y la cuenta vuelve a deber $5.000: cóbralos para cerrarla.
+11. Reabre otra vez y toca **Anular** en un pago en efectivo, con motivo: el cajón se abre (si hay cajón) y el saldo vuelve a deberse.
+
+*Caja*
+12. Toca **Retiro parcial**, 100.000, confirma: lo esperado baja $100.000 y se lista como retiro.
+13. Registra una **Salida** equivocada de $10.000 y tócala → **Anular y registrar el correcto**: la primera queda tachada «Anulado · motivo» y se abre la nueva con el mismo monto para corregirlo.
+14. Toca **Abrir el cajón**, elige el motivo: sale «Se mandó a abrir el cajón…» y en el cierre aparece «Cajón abierto sin venta».
+15. **Pago de propinas** por más de lo que hay en el fondo: el botón no deja y dice cuánto hay.
+
+*Cierre*
+16. Toca **Cerrar la caja**, escribe algunas cantidades y sal a otra pantalla: al volver siguen ahí (también al recargar).
+17. Con dos datáfonos, uno Bold y otro Redeban (en Caja y pagos), el cierre pide «Cierre de Bold» y «Cierre de Redeban». Si otro turno de hoy ya cerró con Bold, el campo dice «del día» y abajo «Este turno: $X (el datáfono dice $Y del día, menos $Z de turnos anteriores)».
+18. Desde otro celular, intenta entrar con un PIN equivocado: en la caja aparece el aviso de intentos fallidos de hoy.
+19. Sin conexión con el PC de caja, el conteo dice que no se puede guardar; con conexión pero sin haber leído el estado, «Leyendo el estado de la caja…».
+
+*Cobrar*
+20. En la cuenta, **Dividir** → **Por monto**: escribe 30.000 y 50.000; lo que falta queda sin asignar o va a la última con «Lo que falta… en la última cuenta».
+21. **Por productos** en una mesa con personas: **Usar las personas del pedido (N)** reparte cada producto a su persona. Toca una botella en dos cuentas y usa **+** en una: «2 de 3 partes».
+22. En **Caja y pagos → Orden al cobrar**, sube Nequi al primer lugar: al cobrar, Nequi sale primero.
+
+*Reportes*
+23. En **Reportes**, «Fondo de propinas» muestra el saldo anterior, las propinas, lo pagado y el saldo al final; el CSV trae las mismas cifras. Al reimprimir un Z, la reimpresión queda auditada.
+
 ### 1.11d — Acciones a distancia desde el panel ✅
 
 Decisiones del dueño del 18-dic-2026 en el [ADR-020](DECISIONES.md#adr-020--acciones-a-distancia-desde-el-panel-el-camino-nube--hub). El camino está en [SYNC.md](SYNC.md#camino-nube--hub-tarea-111d) y las rutas del panel en [PANEL.md](PANEL.md#acciones-a-distancia-111d).
@@ -268,7 +363,7 @@ Segunda revisión de Codex (12 puntos, todos corregidos y con pruebas; detalle e
   3. el hub (instalador nuevo con la migración 0006);
   4. recargar cada equipo.
 - **Medir en Cloudflare real:** cuánto aguanta el socket del hub sin tráfico, la latencia desde Colombia y el corte al publicar código.
-- **Pantallas de descuento, cortesía y pasar mesa** en el equipo, cuando se construyan (el gancho a distancia ya está).
+- ~~**Pantallas de descuento, cortesía y pasar mesa** en el equipo~~ (hecho en «Caja y dinero: cierre de pendientes de la Fase 1»).
 - **Para validar con el dueño:**
   - un comando vale 2 minutos;
   - desbloquear va sin «¿Seguro?»;
@@ -1320,7 +1415,7 @@ Revisado por `revisor-codigo`, `auditor-dinero`, `revisor-ux` y `qa-pruebas`. Se
 **Queda pendiente:**
 - El mesero no ve sus ventas (`view_own_reports`); se decide después.
 - Los reportes se calculan en el PC de la caja cada vez: para períodos largos (más de 62 días) hará falta la nube (Fase 3) o guardar resúmenes por día.
-- El fondo de propinas es del período elegido, no un saldo acumulado.
+- ~~El fondo de propinas es del período elegido, no un saldo acumulado~~ (hecho en «Caja y dinero: cierre de pendientes de la Fase 1»).
 - Una anulación de pago cuyo pago original no aparece no resta nada (no debería pasar; no avisa).
 - Sin atajos de teclado en Reportes (es una pantalla de consulta).
 
@@ -1361,10 +1456,10 @@ Revisado por `revisor-codigo`, `auditor-dinero`, `revisor-ux` y `qa-pruebas`. Se
 
 **Queda pendiente:**
 - **Importar el reporte de Bold** (Excel o CSV) y conciliar pago por pago: hace falta un archivo de ejemplo real descargado del portal de Bold (el brief pide no inventar el formato).
-- Varios turnos por día: el cierre de Bold es del día; si hay cambio de cajero, hay que repartirlo.
-- Restaurantes con datáfonos de varios proveedores: hoy se escribe la suma de sus cierres en una sola línea.
+- ~~Varios turnos por día: el cierre de Bold es del día; si hay cambio de cajero, hay que repartirlo~~ (hecho en «Caja y dinero: cierre de pendientes de la Fase 1»).
+- ~~Restaurantes con datáfonos de varios proveedores: hoy se escribe la suma de sus cierres en una sola línea~~ (hecho en «Caja y dinero: cierre de pendientes de la Fase 1»).
 - Integración con Bold por API (nivel 2) y Redeban (nivel 3).
-- Guardar un borrador del conteo si se sale de la pantalla o se recarga.
+- ~~Guardar un borrador del conteo si se sale de la pantalla o se recarga~~ (hecho en «Caja y dinero: cierre de pendientes de la Fase 1»).
 
 **Cómo probarlo:**
 
@@ -1415,12 +1510,12 @@ Revisado por `revisor-codigo`, `auditor-dinero`, `revisor-ux` y `qa-pruebas`. Se
 **Pruebas:** 261 nuevas (núcleo 121, sincronización 66, hub 39, app 35), todas pasan.
 
 **Queda pendiente:**
-- **Corregir un movimiento equivocado** (anularlo con motivo): necesita un evento nuevo.
+- ~~**Corregir un movimiento equivocado** (anularlo con motivo)~~ (hecho en «Caja y dinero: cierre de pendientes de la Fase 1»): `CashMovementVoided`.
 - **Cerrar una caja huérfana** (si se cambia el PC de caja con un turno abierto) desde otro equipo, con el PIN del administrador.
-- El pago de propinas no se controla contra el **fondo de propinas por día** ni deja elegir los días (los reportes de la 1.9 muestran el fondo del período).
+- ~~El pago de propinas no se controla contra el fondo~~ (hecho en «Caja y dinero: cierre de pendientes de la Fase 1»): se controla contra el saldo acumulado; elegir los días sigue pendiente.
 - ~~Imprimir el cierre y guardarlo para verlo después~~: hecho con el cierre Z (1.9).
-- Avisar en el cierre de pagos que quedaron en cuarentena o rechazados.
-- Retiros parciales durante el turno.
+- ~~Avisar en el cierre de pagos que quedaron en cuarentena o rechazados~~ (hecho en «Caja y dinero: cierre de pendientes de la Fase 1»).
+- ~~Retiros parciales durante el turno~~ (hecho en «Caja y dinero: cierre de pendientes de la Fase 1»).
 
 **Cómo probarlo:**
 
@@ -1483,13 +1578,13 @@ Revisado por `revisor-codigo`, `auditor-dinero`, `revisor-ux` y `qa-pruebas`. Se
 **Pruebas:** 589 nuevas (núcleo 92, sincronización 60, base 35, hub 205, impresión 49, app 148), todas pasan.
 
 **Queda pendiente:**
-- **Anular un pago de una mesa ya cerrada** (pide reabrir la cuenta con permiso): hoy no hay pantalla para reabrir. Mientras tanto, revisar antes de confirmar.
-- Dividir por **monto libre** y **fracciones** (1/3 de botella), y «usar las personas del pedido» para dividir por productos de un toque.
+- ~~**Anular un pago de una mesa ya cerrada** (pide reabrir la cuenta con permiso)~~ (hecho en «Caja y dinero: cierre de pendientes de la Fase 1»).
+- ~~Dividir por **monto libre** y **fracciones** (1/3 de botella), y «usar las personas del pedido»~~ (hecho en «Caja y dinero: cierre de pendientes de la Fase 1»).
 - **Cerrar la caja** con arqueo (1.7). Mientras tanto, el turno no se cierra: una caja abierta ayer sigue abierta.
-- El orden de los medios de pago al cobrar es fijo.
+- ~~El orden de los medios de pago al cobrar es fijo~~ (hecho en «Caja y dinero: cierre de pendientes de la Fase 1»).
 - Bonos de regalo con saldo.
 - La propina impresa en la precuenta no tiene tope en el hub (es la que se eligió) — (validar) con el contador si debe tenerlo.
-- Abrir la caja no espera la respuesta del hub: un segundo turno rechazado se ve como «sin confirmar» hasta recargar.
+- ~~Abrir la caja no espera la respuesta del hub~~ (hecho en «Caja y dinero: cierre de pendientes de la Fase 1»).
 
 **Cómo probarlo:**
 

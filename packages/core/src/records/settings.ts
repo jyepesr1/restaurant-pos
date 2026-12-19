@@ -286,6 +286,23 @@ export const SETTINGS_OPERATIONS: Record<string, AnyOperation> = {
       return { payment_methods: methods }
     },
   ),
+  /**
+   * The order of the methods at checkout («Caja y dinero»): keys of the methods and ids of the
+   * custom ones. Repeats are dropped; an unknown key is refused. What is not listed goes after.
+   */
+  'settings.checkout_order': configOperation(
+    z.strictObject({ order: z.array(z.string().min(1).max(40)).max(40) }),
+    (d, set, ctx) => {
+      const current = configOf(set, ctx)
+      const known = new Set<string>([
+        ...PaymentMethod.options.filter((m) => m !== 'other'),
+        ...current.custom_methods.map((m) => m.id),
+      ])
+      const order = [...new Set(d.order)]
+      if (order.some((k) => !known.has(k))) throw new EditError('Ese medio de pago no existe')
+      return { checkout_order: order }
+    },
+  ),
   // The suggested tip in basis points (1000 = 10 %). Capped at 10 % — (validate) with the
   // accountant (Ley 1935 de 2018).
   'settings.tip': configOperation(z.strictObject({ points: z.int().min(0).max(1000) }), (d) => ({

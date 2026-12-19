@@ -940,8 +940,11 @@ function apply(status: OrderState | null, event: ApplicableEvent): Result {
     case 'ShiftOpened':
     case 'ShiftRegisterChanged':
     case 'CashMovementRecorded':
+    case 'CashMovementVoided':
+    case 'CashDrawerOpened':
     case 'CashCountRecorded':
     case 'ShiftClosed':
+    case 'ActionAudited':
       return unchanged(status, 'not_in_order', `${event.type} no es de un pedido`)
   }
 }

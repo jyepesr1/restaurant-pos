@@ -205,7 +205,7 @@ describe('report: by payment method', () => {
     expect(r.byMethod).toEqual([
       expect.objectContaining({ method: 'cash', sale: 30_000, tip: 2_000 }),
     ])
-    expect(r.tipPool).toEqual({ tips: 2_000, paidOut: 0, balance: 2_000 })
+    expect(r.tipPool).toEqual({ opening: 0, tips: 2_000, paidOut: 0, balance: 2_000 })
   })
 
   it('a void today of a payment from yesterday subtracts today', () => {
@@ -373,7 +373,7 @@ describe('report: voids, cancellations and register', () => {
       events: [...x.events, tipPayout],
       config: CONFIG,
     })
-    expect(r.tipPool).toEqual({ tips: 4_000, paidOut: 3_000, balance: 1_000 })
+    expect(r.tipPool).toEqual({ opening: 0, tips: 4_000, paidOut: 3_000, balance: 1_000 })
   })
 
   it('the net matches what was paid for the closed orders (KPIS.md identity)', () => {

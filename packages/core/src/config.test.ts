@@ -23,6 +23,7 @@ describe('restaurant config', () => {
       courses_enabled: false,
       payment_methods: ['cash', 'card', 'nequi', 'daviplata', 'breb', 'transfer'],
       custom_methods: [],
+      checkout_order: [],
       register_variance_threshold: 1000,
       pre_bill_printer_id: null,
       pre_bill_header: 'name',

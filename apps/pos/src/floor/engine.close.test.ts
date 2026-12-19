@@ -72,6 +72,13 @@ async function until(condition: () => Promise<boolean> | boolean, maxMs = 20_000
   }
   throw new Error('Not met within the simulated time')
 }
+/** Opens the register and lets the simulated clock run until the hub confirms it. */
+async function openShift(f: { openShift: (base: number) => Promise<string> }, base: number) {
+  const r = await resolve(f.openShift(base))
+  if (!r.ok) throw r.error
+  return r.value
+}
+
 /** Lets the simulated clock run until the promise settles (well or badly). */
 async function resolve<T>(
   promise: Promise<T>,
@@ -280,7 +287,7 @@ describe('end to end: open shift → checkout → cash in → tips → cash coun
   it('everything is confirmed, the shift closes with variance 0 and the register opens another', async () => {
     const h = setupHub()
     const { floor, e } = await register(h)
-    const shift = await floor.openShift(200_000)
+    const shift = await openShift(floor, 200_000)
     await until(() => noPending(floor))
 
     const order = await orderOfHundred(floor)
@@ -356,7 +363,7 @@ describe('end to end: open shift → checkout → cash in → tips → cash coun
     expect(message(late)).toBe('La caja no tiene turno abierto: ábrela en «Caja».')
 
     // The new shift starts from zero.
-    const fresh = await floor.openShift(50_000)
+    const fresh = await openShift(floor, 50_000)
     await until(() => noPending(floor))
     expect(h.hub.openShift(e.deviceId)).toMatchObject({ id: fresh, base: 50_000 })
     const after = await locals(floor)
@@ -372,7 +379,7 @@ describe('end to end: open shift → checkout → cash in → tips → cash coun
   it('a shortage of $1.000 or more without justification is rejected by the hub and closes with one', async () => {
     const h = setupHub()
     const { floor, e } = await register(h)
-    const shift = await floor.openShift(100_000)
+    const shift = await openShift(floor, 100_000)
     const { cashCount } = await count(floor, shift, 98_000)
     const without = await resolve(
       floor.recordConfirmed('ShiftClosed', shift, closeData(cashCount, 100_000, 98_000)),
@@ -401,7 +408,7 @@ describe('end to end: open shift → checkout → cash in → tips → cash coun
   it('a shortage below the threshold ($999) closes without justification', async () => {
     const h = setupHub()
     const { floor, e } = await register(h)
-    const shift = await floor.openShift(100_000)
+    const shift = await openShift(floor, 100_000)
     const { cashCount } = await count(floor, shift, 99_050)
     const r = await resolve(
       floor.recordConfirmed('ShiftClosed', shift, closeData(cashCount, 100_000, 99_050)),
@@ -416,7 +423,7 @@ describe('the rejected close, with the reason in words', () => {
   async function ready() {
     const h = setupHub()
     const { floor, e } = await register(h)
-    const shift = await floor.openShift(200_000)
+    const shift = await openShift(floor, 200_000)
     const order = await orderOfHundred(floor)
     await resolve(floor.recordConfirmed('PaymentRecorded', order, cashCharge(shift)))
     const { cashCount } = await count(floor, shift, 305_000)
@@ -539,7 +546,7 @@ describe('offline', () => {
   it('the close stays pending: the shift stays open here until the hub accepts it', async () => {
     const h = setupHub()
     const { floor, e } = await register(h)
-    const shift = await floor.openShift(10_000)
+    const shift = await openShift(floor, 10_000)
     await until(() => noPending(floor))
     const { cashCount } = await count(floor, shift, 10_000)
 
@@ -565,7 +572,7 @@ describe('offline', () => {
   it('a movement made offline adds to the local reconciliation on save and is confirmed on return', async () => {
     const h = setupHub()
     const { floor } = await register(h)
-    const shift = await floor.openShift(10_000)
+    const shift = await openShift(floor, 10_000)
     await until(() => noPending(floor))
     floor.simulateOffline(true)
     await floor.record('CashMovementRecorded', shift, {

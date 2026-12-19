@@ -32,10 +32,20 @@ export interface ZReport {
     cashIn: number
     cashOut: number
     tipPayouts: number
+    /** Partial withdrawals to the safe during the shift. */
+    withdrawals?: number
     expected: number
     counted: number
     variance: number
   }
+  /** Movements voided by mistake: listed, they no longer move the cash. */
+  voidedMovements?: { name: string; amount: number; reason: string | null }[]
+  /** The drawer opened without a sale, with who and why. */
+  drawerOpenings?: { byName: string; time: string; reason: string | null }[]
+  /** Payment voids whose payment is not among the events: they subtracted nothing (warning). */
+  orphanVoids?: number
+  /** The tip pool of the business day, with what it had before (DINERO.md#fondo-de-propinas). */
+  tipPool?: { opening: number; tips: number; paidOut: number; balance: number }
   otherMethods: ZReportMethod[]
   justification: string | null
   /** What was charged in the shift, per payment method. */
@@ -89,11 +99,35 @@ export function zReportLines(z: ZReport, format: { columns: number; page: CodePa
   if (e.cashIn) lines.push(...row('Entradas', pesos(e.cashIn)))
   if (e.cashOut) lines.push(...row('Salidas', `-${pesos(e.cashOut)}`))
   if (e.tipPayouts) lines.push(...row('Pago de propinas', `-${pesos(e.tipPayouts)}`))
+  if (e.withdrawals) lines.push(...row('Retiros parciales', `-${pesos(e.withdrawals)}`))
   lines.push(
     ...row('Esperado', pesos(e.expected), { bold: true }),
     ...row('Contado', pesos(e.counted), { bold: true }),
     ...row('Diferencia', inWords(e.variance), { bold: true }),
   )
+  if (z.orphanVoids)
+    lines.push(
+      { space: true },
+      ...paragraph(
+        z.orphanVoids === 1
+          ? 'ATENCIÓN: 1 anulación de pago sin su pago original no restó nada. Revísala.'
+          : `ATENCIÓN: ${z.orphanVoids} anulaciones de pago sin su pago original no restaron nada. Revísalas.`,
+        f,
+        { bold: true },
+      ),
+    )
+  if (z.voidedMovements?.length) {
+    lines.push(...title('Movimientos anulados'))
+    for (const m of z.voidedMovements) {
+      lines.push(...row(m.name, `${pesos(m.amount)} ANULADO`))
+      if (m.reason) lines.push(...paragraph(`  ${m.reason}`, f))
+    }
+  }
+  if (z.drawerOpenings?.length) {
+    lines.push(...title(`Cajón abierto sin venta (${z.drawerOpenings.length})`))
+    for (const o of z.drawerOpenings)
+      lines.push(...paragraph(`${o.time} · ${o.byName}${o.reason ? ` · ${o.reason}` : ''}`, f))
+  }
 
   if (z.otherMethods.length > 0) {
     lines.push(...title('Otros medios (según sistema / según cierre)'))
@@ -125,6 +159,19 @@ export function zReportLines(z: ZReport, format: { columns: number; page: CodePa
     ...row('Comensales', String(v.guests)),
     ...row('Ticket promedio', pesos(v.averageTicket)),
   )
+  if (z.tipPool) {
+    const t = z.tipPool
+    lines.push(
+      ...title('Fondo de propinas'),
+      ...row('Saldo anterior', pesos(t.opening)),
+      ...row('Propinas', pesos(t.tips)),
+      // Negative: only voids of payouts from other days, which return to the pool.
+      ...(t.paidOut < 0
+        ? row('Pagos anulados', `+${pesos(-t.paidOut)}`)
+        : row('Pagadas', pesos(t.paidOut === 0 ? 0 : -t.paidOut))),
+      ...row('Saldo', pesos(t.balance), { bold: true }),
+    )
+  }
   if (v.voided || v.canceled || v.discounts) {
     lines.push(...title('Anulado y descontado'))
     if (v.voided) lines.push(...row('Productos anulados', pesos(v.voided)))

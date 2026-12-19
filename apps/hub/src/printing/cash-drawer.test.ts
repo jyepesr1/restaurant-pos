@@ -101,6 +101,44 @@ describe('when the drawer opens on its own', () => {
     expect(m.pulses()).toEqual([PULSE])
   })
 
+  it('voiding a cash payment opens it (the money goes back); voiding a Nequi one does not', async () => {
+    const m = world()
+    const cash = m.charge('cash')
+    const nequi = m.charge('nequi')
+    await m.t.drawer.idle()
+    const voidOf = (r: ReturnType<typeof m.charge>) => {
+      const paid = r.accepted as OrderEvent<'PaymentRecorded'>
+      const v = m.register.submit(
+        m.order,
+        'PaymentVoided',
+        { payment_id: paid.data.payment_id, register_shift_id: paid.data.register_shift_id },
+        { reason: 'Se registró por error' },
+      )
+      expect(v.status, JSON.stringify(v.result)).toBe('confirmed')
+      m.t.drawer.afterSave(v.accepted as OrderEvent)
+    }
+    voidOf(nequi)
+    await m.t.drawer.idle()
+    expect(m.pulses()).toEqual([PULSE])
+    voidOf(cash)
+    await m.t.drawer.idle()
+    expect(m.pulses()).toEqual([PULSE, PULSE])
+  })
+
+  it('opening the drawer without a sale opens it', async () => {
+    const m = world()
+    const shift = (
+      m.t.db.prepare("SELECT aggregate_id FROM events WHERE type = 'ShiftOpened'").get() as {
+        aggregate_id: string
+      }
+    ).aggregate_id
+    const r = m.register.submit(shift, 'CashDrawerOpened', {}, { ...asShift, reason: 'Cambio' })
+    expect(r.status, JSON.stringify(r.result)).toBe('confirmed')
+    m.t.drawer.afterSave(r.accepted as OrderEvent)
+    await m.t.drawer.idle()
+    expect(m.pulses()).toEqual([PULSE])
+  })
+
   it('a cash payment the hub saved as a conflict (unapplied) does not open it', async () => {
     const m = world()
     // Register B opens its shift; then A charges it all and closes it, and B did not know.

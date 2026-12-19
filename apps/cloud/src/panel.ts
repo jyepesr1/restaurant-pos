@@ -38,6 +38,7 @@ import {
   type Scope,
   sequenceAt,
   summaryPeriodReport,
+  tipPoolBefore,
   userNames,
 } from './reports'
 import { readConfig, readSnapshot } from './snapshots'
@@ -946,10 +947,12 @@ export class Panel {
         budget: this.options.reportBudget,
         detail: daysBetween(start, end) <= MAX_DETAIL_DAYS,
       })
-      return { period, c, start, end }
+      // The tip pool carried from before the period («Caja y dinero»): computed in Postgres.
+      const tipPoolOpening = period.status === 'ready' ? await tipPoolBefore(tx, c.scope, start) : 0
+      return { period, c, start, end, tipPoolOpening }
     })
     if (!answer) return { error: 'La fecha inicial va antes de la final' }
-    const { period, c, start, end } = answer
+    const { period, c, start, end, tipPoolOpening } = answer
     // What was computed is kept for the next one, in its own transaction that only writes
     // `report_days` (a failure only means computing it again).
     if (period.computed.length > 0)
@@ -961,13 +964,10 @@ export class Panel {
       })
     if (period.status === 'preparing')
       return { preparing: { ready: period.ready, total: period.total } }
-    return summaryPeriodReport(
-      period.summary,
-      { from: start, until: end },
-      c.names,
-      c.today,
-      period,
-    )
+    return summaryPeriodReport(period.summary, { from: start, until: end }, c.names, c.today, {
+      ...period,
+      tipPoolOpening,
+    })
   }
 
   /**

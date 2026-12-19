@@ -52,6 +52,8 @@ flowchart LR
 | Hub | Los eventos del restaurante en SQLite (copia de trabajo) y su cola de subida | El salón: orden, numeración, sesiones, permisos y reglas |
 | Nube (Postgres en Neon) | **La base oficial**: todos los eventos, con respaldos; los registros de la carta, la configuración, el personal y el plano (tarea 1.11b) | Carta, configuración, personal, plano, impresoras y datáfonos (ADR-021); reportes de varios días y sedes; integraciones; restaurar un hub |
 
+**Eventos que crea el propio hub**: además del pedido de rescate (`RescueOrderCreated`), el hub registra `ActionAudited` (agregado `system`) para las acciones sensibles que no tienen evento propio: reimprimir un cierre Z, probar el cajón (solo si abrió) y descartar un trabajo de impresión. Lleva el usuario de la sesión que lo pidió y sube a la nube como cualquier evento; un equipo que lo mande se rechaza. Los intentos fallidos de entrar (PIN o contraseña) quedan en la tabla `sign_in_failures` del hub, no como eventos, y no suben a la nube.
+
 ## Sobre del evento
 
 | Campo | Lo pone | Notas |

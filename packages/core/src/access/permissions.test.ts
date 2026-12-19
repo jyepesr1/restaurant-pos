@@ -133,6 +133,8 @@ describe('permissions', () => {
         'ShiftOpened',
         'ShiftRegisterChanged',
         'CashMovementRecorded',
+        'CashMovementVoided',
+        'CashDrawerOpened',
         'CashCountRecorded',
         'ShiftClosed',
       ].sort(),

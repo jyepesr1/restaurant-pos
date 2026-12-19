@@ -1,5 +1,6 @@
 import {
   businessDay,
+  type CardProvider,
   DENOMINATIONS,
   isLargeVariance,
   type MethodReconciliation,
@@ -8,6 +9,8 @@ import {
   orderTotals,
   otherMethodsReconciliation,
   type PaymentMethod,
+  type Permission,
+  type ShiftMovement,
   type ShiftReconciliation,
   type UnappliedMovement,
 } from '@pos/core'
@@ -28,34 +31,62 @@ import {
 } from './checks'
 import { pendingOnClose } from './cloud'
 import { floor, useFloor, useLocalView } from './context'
+import type { EarlierClose, HeldPayment, RegisterStatus, SignInFailure } from './engine'
 import { FloorFrame } from './FloorFrame'
+import {
+  type ClosedCheck,
+  cardEntered,
+  cardProviders,
+  cardReport,
+  clearCountDraft,
+  closedChecksOfShift,
+  earlierOfToday,
+  heldPaymentText,
+  loadCountDraft,
+  PROVIDER_NAME,
+  providerKey,
+  saveCountDraft,
+} from './register-cash'
 import { fieldClass } from './SignIn'
 import { Variance } from './Variance'
 
 // This device's register (tasks 1.6 and 1.7): open it with the float, see what was charged in the
-// shift, record cash in, cash out and tip payouts, and close it with a blind cash count: first the
-// bills and coins are counted (the count is saved), then the expected amount and the variance are
-// shown, and from the restaurant's threshold up it must be justified. Everything needs the hub.
+// shift, record cash in, cash out, partial withdrawals and tip payouts (and void one recorded by
+// mistake), open the drawer without a sale, and close it with a blind cash count: first the bills
+// and coins are counted (the count is saved, and its draft survives a reload), then the expected
+// amount and the variance are shown, and from the restaurant's threshold up it must be justified.
+// Everything needs the hub.
 
-type Movement = 'cash_in' | 'cash_out' | 'tip_payout'
+type Movement = 'cash_in' | 'cash_out' | 'tip_payout' | 'withdrawal'
 
 const MOVEMENT_NAME: Record<Movement, string> = {
   cash_in: 'Entrada',
   cash_out: 'Salida',
+  withdrawal: 'Retiro parcial',
   tip_payout: 'Pago de propinas',
 }
 
 const REASONS: Record<Exclude<Movement, 'tip_payout'>, string[]> = {
   cash_in: ['Cambio para la caja'],
   cash_out: ['Compra', 'Pago a proveedor'],
+  withdrawal: ['A la caja fuerte', 'Se lo llevó el dueño'],
 }
+
+/** Who reads the register status from the hub (the same permissions the hub asks). */
+const STATUS_PERMISSIONS: Permission[] = ['record_payment', 'close_register_shift', 'cash_movement']
+
+/** Why a movement is voided. */
+const VOID_REASONS = ['Se registró por error', 'El valor estaba mal']
+
+/** Why the drawer is opened without a sale. */
+const DRAWER_REASONS = ['Cambiar un billete', 'Revisar el cajón']
 
 /** What the schema accepts per denomination. */
 const MAX_QUANTITY = 100_000
 
 /** Why nothing of the register can be done now, and what to check. */
 export const NO_NETWORK =
-  'Sin conexión con el hub del local: no se pueden registrar movimientos ni cerrar la caja hasta que vuelva. Revisa el cable o el Wi-Fi, o que el PC de caja esté encendido.'
+  'Sin conexión con el PC de caja: no se pueden registrar movimientos ni cerrar la caja hasta que vuelva. Revisa el cable o el Wi-Fi, o que el PC de caja esté encendido.'
 
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Algo falló. Intenta de nuevo.')
 
@@ -77,9 +108,12 @@ function when(iso: string): string {
 const dayOf = (iso: string, rules: CheckoutRules | null) =>
   businessDay(iso, rules?.timeZone ?? 'America/Bogota', rules?.businessDayStart ?? '06:00')
 
-/** A value that can be negative (a method with only refunds): «-5.000» → -5000. */
+/**
+ * A value that can be negative (a method with only refunds): «-5.000» → -5000. What goes after a
+ * decimal comma («125.000,00» copied from the terminal) is not pesos.
+ */
 export const withSign = (text: string) =>
-  (text.trim().startsWith('-') ? -1 : 1) * digitsOnly(text) || 0
+  (text.trim().startsWith('-') ? -1 : 1) * digitsOnly(text.split(',')[0] ?? '') || 0
 
 /** «Mesa 4», «Mesa 5 + 6», «Para llevar». */
 function orderLabel(catalog: Catalog | null, tableId: string | null, merged: string[]) {
@@ -99,6 +133,11 @@ export interface ShiftCloseMethod {
   label: string
   /** Its name in the result. */
   name: string
+  /**
+   * The providers of the card terminals: with several, one field per provider (each delivers its
+   * own close), which add up to the card; with one, it says whether its close is of the day.
+   */
+  providers?: CardProvider[]
 }
 
 const PROVIDER: Record<string, string> = {
@@ -122,11 +161,13 @@ export function shiftCloseMethods(
   reconciliation: ShiftReconciliation,
   catalog: Catalog | null,
 ): ShiftCloseMethod[] {
-  const providers = [...new Set((catalog?.cardTerminals ?? []).map((d) => d.provider ?? 'other'))]
+  const providers = cardProviders(catalog)
   const card =
     providers.length === 1 && providers[0] && PROVIDER[providers[0]]
       ? `Cierre de ${PROVIDER[providers[0]]} (total con propinas)`
-      : 'Cierre de los datáfonos (la suma, con propinas)'
+      : providers.length > 1
+        ? 'Cierre de los datáfonos (con propinas)'
+        : 'Cierre de los datáfonos (la suma, con propinas)'
   const list: ShiftCloseMethod[] = []
   const add = (method: PaymentMethod, customMethodId: string | null) => {
     // An unnamed custom method (a refund without its payment here) has no report to ask for.
@@ -140,6 +181,7 @@ export function shiftCloseMethods(
       customMethodId,
       name,
       label: method === 'card' ? card : `Llegó por ${name}`,
+      ...(method === 'card' && providers.length > 0 ? { providers } : {}),
     })
   }
   for (const m of rules?.paymentMethods ?? []) add(m, null)
@@ -149,28 +191,97 @@ export function shiftCloseMethods(
 }
 
 export function Register() {
-  const { device, connection, session, catalog } = useFloor()
+  const { device, connection, session, catalog, changes } = useFloor()
   const view = useLocalView()
   const notify = useNotify()
   const [base, setBase] = useState(0)
   const [taken, setTaken] = useState(false)
   const [moving, setMoving] = useState<Movement | null>(null)
+  // A movement given again after voiding the wrong one: the panel opens with what it had.
+  const [prefill, setPrefill] = useState<MovementPrefill | null>(null)
+  const [voiding, setVoiding] = useState<ShiftMovement | null>(null)
+  const [openingDrawer, setOpeningDrawer] = useState(false)
   const [closing, setClosing] = useState(false)
-  // The count lives here: leaving the close and coming back does not erase it.
+  // The count lives here: leaving the close and coming back does not erase it. It is also kept on
+  // the device (`register-cash.ts`): a reload or another screen does not erase it either.
   const [quantities, setQuantities] = useState<Record<string, number>>({})
   // What the closing reports of the other methods (Bold, Nequi…) say, with the count.
   const [reports, setReports] = useState<Record<string, string>>({})
   // This device's last close, to show how it ended.
   const [closed, setClosed] = useState<ShiftReconciliation | null>(null)
+  // The tip pool, held payments, failed sign-ins and earlier closes of today, from the hub.
+  // Keyed by shift: another shift's status is never used. `failed` when the hub did not answer.
+  const [statusOf, setStatusOf] = useState<{
+    shiftId: string | null
+    status: RegisterStatus | null
+    failed: boolean
+  } | null>(null)
+  const [statusTry, setStatusTry] = useState(0)
+  const [closedChecks, setClosedChecks] = useState<ClosedCheck[]>([])
+  // Which shift's draft is loaded: until then nothing is saved over it.
+  const [draftOf, setDraftOf] = useState<string | null>(null)
+
+  const shiftId = view?.shift?.id ?? null
+  const online = connection === 'connected'
+  const permissions = session?.permissions ?? []
+  const asksStatus = STATUS_PERMISSIONS.some((p) => permissions.includes(p))
+  const movementCount = view?.reconciliation?.movements.length ?? 0
+  // A void changes the pool (a voided tip payout goes back to it): it also rereads the status.
+  const voidedCount = view?.reconciliation?.movements.filter((m) => m.voided).length ?? 0
+  const status = statusOf?.shiftId === shiftId ? statusOf.status : null
+  // The close needs the status read for this shift (held payments, the day's earlier card closes).
+  const statusReady = !asksStatus || (statusOf?.shiftId === shiftId && !statusOf.failed)
+  const statusFailed = asksStatus && statusOf?.shiftId === shiftId && statusOf.failed
+
+  // The count draft of this shift, once the shift is known.
+  useEffect(() => {
+    if (!shiftId || draftOf === shiftId) return
+    const draft = loadCountDraft(shiftId)
+    setQuantities(draft?.quantities ?? {})
+    setReports(draft?.reports ?? {})
+    setDraftOf(shiftId)
+  }, [shiftId, draftOf])
+  useEffect(() => {
+    if (shiftId && draftOf === shiftId) saveCountDraft(shiftId, { quantities, reports })
+  }, [shiftId, draftOf, quantities, reports])
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reread after a movement, a void, on closing and on «Reintentar»
+  useEffect(() => {
+    if (!online || !asksStatus) return
+    let current = true
+    floor
+      .registerStatus(shiftId)
+      .then((s) => current && setStatusOf({ shiftId, status: s, failed: false }))
+      .catch(() => current && setStatusOf({ shiftId, status: null, failed: true }))
+    return () => {
+      current = false
+    }
+  }, [online, asksStatus, shiftId, movementCount, voidedCount, closing, statusTry])
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `changes` signals a reread is needed
+  useEffect(() => {
+    if (!shiftId) {
+      setClosedChecks([])
+      return
+    }
+    let current = true
+    floor.sync
+      ?.locals()
+      .then((locals) => current && setClosedChecks(closedChecksOfShift(locals, shiftId)))
+      .catch(() => {})
+    return () => {
+      current = false
+    }
+  }, [shiftId, changes])
 
   if (!view) return null
   const rules = rulesOf(catalog)
   const isRegister = device?.type === 'register'
-  const permissions = session?.permissions ?? []
   const canOpen = permissions.includes('open_register_shift')
   const canMove = permissions.includes('cash_movement')
   const canClose = permissions.includes('close_register_shift')
-  const online = connection === 'connected'
+  const canOpenDrawer = permissions.includes('open_drawer_no_sale')
+  const seesFailures = canClose || permissions.includes('view_reports')
   const shift = view.shift
   const reconciliation = view.reconciliation
   // A shift from an earlier business day: it must be closed to reconcile that day.
@@ -212,6 +323,10 @@ export function Register() {
     <p className="rounded-xl bg-alert-soft p-3 text-alert-text">{NO_NETWORK}</p>
   )
 
+  const failures = seesFailures && status && status.sign_in_failures.length > 0 && (
+    <SignInFailures list={status.sign_in_failures} />
+  )
+
   return (
     <FloorFrame title="Caja">
       <div className="mx-auto flex max-w-xl flex-col gap-4 p-3 md:p-5">
@@ -239,9 +354,16 @@ export function Register() {
             noNetwork={noNetwork}
             online={online}
             pendingMoney={view.pendingMoney}
+            statusReady={statusReady}
+            statusFailed={statusFailed}
+            onRetryStatus={() => setStatusTry((n) => n + 1)}
+            held={status?.held_payments ?? []}
+            earlier={earlierOfToday(status?.earlier_closes_today ?? [], new Date().toISOString())}
             onBack={() => setClosing(false)}
             onClose={(c) => {
               setClosing(false)
+              clearCountDraft(c.shiftId)
+              setDraftOf(null)
               setQuantities({})
               setReports({})
               setClosed(c)
@@ -264,21 +386,38 @@ export function Register() {
                 de nuevo con la base de hoy.
               </p>
             )}
+            {failures}
             <Charged
               reconciliation={reconciliation}
               rules={rules}
               withAmounts={permissions.includes('view_reports')}
             />
-            <Movements reconciliation={reconciliation} />
+            <Movements
+              reconciliation={reconciliation}
+              canVoid={canMove && online && !taken}
+              onVoid={setVoiding}
+            />
             {noNetwork}
             {canMove && (
-              <div className="grid grid-cols-3 gap-2">
-                {(['cash_in', 'cash_out', 'tip_payout'] as const).map((t) => (
-                  <Button key={t} disabled={!online || taken} onClick={() => setMoving(t)}>
+              <div className="grid grid-cols-2 gap-2">
+                {(['cash_in', 'cash_out', 'withdrawal', 'tip_payout'] as const).map((t) => (
+                  <Button
+                    key={t}
+                    disabled={!online || taken}
+                    onClick={() => {
+                      setPrefill(null)
+                      setMoving(t)
+                    }}
+                  >
                     {MOVEMENT_NAME[t]}
                   </Button>
                 ))}
               </div>
+            )}
+            {canOpenDrawer && (
+              <Button disabled={!online || taken} onClick={() => setOpeningDrawer(true)}>
+                Abrir el cajón
+              </Button>
             )}
             {canClose && (
               <Button
@@ -291,12 +430,18 @@ export function Register() {
                 Cerrar la caja
               </Button>
             )}
+            <ClosedChecks list={closedChecks} catalog={catalog} />
             <MovementPanel
-              key={moving ?? 'closed'}
+              key={`${moving ?? 'closed'}${prefill?.description ?? ''}`}
               type={moving}
+              prefill={prefill}
               reconciliation={reconciliation}
+              tipPool={status?.tip_pool ?? null}
               taken={taken}
-              onClose={() => setMoving(null)}
+              onClose={() => {
+                setMoving(null)
+                setPrefill(null)
+              }}
               onSave={(data) =>
                 act(async () => {
                   await floor.recordConfirmed('CashMovementRecorded', shift.id, {
@@ -305,7 +450,47 @@ export function Register() {
                       data.type === 'tip_payout' ? [dayOf(new Date().toISOString(), rules)] : [],
                   })
                   setMoving(null)
-                  notify(`${MOVEMENT_NAME[data.type]} de ${pesos(data.amount)} registrada`)
+                  setPrefill(null)
+                  notify(`Quedó registrado: ${MOVEMENT_NAME[data.type]} de ${pesos(data.amount)}`)
+                })
+              }
+            />
+            <VoidMovementPanel
+              key={voiding?.id ?? 'none'}
+              movement={voiding}
+              taken={taken}
+              onClose={() => setVoiding(null)}
+              onVoid={(m, reason, again) =>
+                act(async () => {
+                  await floor.recordConfirmed(
+                    'CashMovementVoided',
+                    shift.id,
+                    { movement_id: m.id },
+                    { reason },
+                  )
+                  setVoiding(null)
+                  notify(`Anulaste: ${MOVEMENT_NAME[m.type]} de ${pesos(m.amount)}`)
+                  if (again) {
+                    setPrefill({
+                      amount: m.amount,
+                      description: m.description,
+                      toWhom: m.toWhom,
+                    })
+                    setMoving(m.type)
+                  }
+                })
+              }
+            />
+            <DrawerPanel
+              opened={openingDrawer}
+              taken={taken}
+              onClose={() => setOpeningDrawer(false)}
+              onOpen={(reason) =>
+                act(async () => {
+                  await floor.recordConfirmed('CashDrawerOpened', shift.id, {}, { reason })
+                  setOpeningDrawer(false)
+                  // Saved; the drawer opens through the printer, which may not answer.
+                  notify('Se mandó a abrir el cajón. Si no abre, revisa la impresora.')
                 })
               }
             />
@@ -313,6 +498,7 @@ export function Register() {
         ) : (
           <>
             {closed && <Result reconciliation={closed} rules={rules} />}
+            {failures}
             {canClose &&
               view.otherShifts.map((other) => (
                 <section
@@ -359,7 +545,7 @@ export function Register() {
                 </label>
                 {noNetwork}
                 <Button variant="main" large icon="bill" disabled={taken || !online} onClick={open}>
-                  {base === 0 ? 'Abrir sin base' : `Abrir con ${pesos(base)}`}
+                  {taken ? 'Abriendo…' : base === 0 ? 'Abrir sin base' : `Abrir con ${pesos(base)}`}
                 </Button>
               </section>
             )}
@@ -367,6 +553,79 @@ export function Register() {
         )}
       </div>
     </FloorFrame>
+  )
+}
+
+/** The failed sign-ins of today (PIN or password): how many, and the detail on demand. */
+export function SignInFailures({ list }: { list: readonly SignInFailure[] }) {
+  const time = (iso: string) =>
+    new Intl.DateTimeFormat('es-CO', { hour: 'numeric', minute: '2-digit' }).format(new Date(iso))
+  return (
+    <details className="rounded-xl bg-alert-soft p-3 text-alert-text">
+      <summary className="flex min-h-12 cursor-pointer items-center font-semibold">
+        {`Intentos fallidos de entrar hoy: ${list.length}`}
+      </summary>
+      <ul className="mt-2 flex flex-col gap-1 text-sm">
+        {list.map((f) => (
+          <li key={`${f.at}${f.label}${f.device_name ?? ''}`}>
+            {[
+              time(f.at),
+              f.kind === 'pin' ? 'con PIN' : 'con contraseña',
+              f.user_name ?? (f.kind === 'password' && f.label ? f.label : 'no se sabe quién'),
+              f.device_name ? `en ${f.device_name}` : null,
+              f.locked ? 'quedó en espera' : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
+}
+
+/** The checks closed with payments of this shift: to reopen one and correct it or refund. */
+export function ClosedChecks({
+  list,
+  catalog,
+}: {
+  list: readonly ClosedCheck[]
+  catalog: Catalog | null
+}) {
+  if (list.length === 0) return null
+  return (
+    <section
+      className="rounded-2xl border border-divider bg-surface p-4"
+      aria-label="Cuentas cerradas de este turno"
+    >
+      <h2 className="mb-1 font-semibold">Cuentas cerradas de este turno</h2>
+      <p className="mb-2 text-sm text-muted">
+        Para corregir una, tócala y luego «Reabrir la cuenta».
+      </p>
+      <ul className="flex flex-col gap-2">
+        {list.map((c) => (
+          <li key={c.orderId}>
+            <a
+              href={`/check?order=${c.orderId}`}
+              onClick={(e) => {
+                e.preventDefault()
+                navigate(`/check?order=${c.orderId}`)
+              }}
+              className="figures flex min-h-12 items-center justify-between gap-3 rounded-xl border border-divider px-3 hover:border-border focus-visible:outline-3 focus-visible:outline-focus"
+            >
+              <span>
+                {orderLabel(catalog, c.tableId, c.mergedTables)}
+                {c.dayNumber !== null && <span className="text-muted">{` · #${c.dayNumber}`}</span>}
+              </span>
+              <span className="text-right">
+                {pesos(c.total)}
+                <span className="block text-sm text-muted">{`cerrada a ${when(c.closedAt)}`}</span>
+              </span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 
@@ -446,22 +705,66 @@ function Charged({
   )
 }
 
-function Movements({ reconciliation }: { reconciliation: ShiftReconciliation }) {
-  if (reconciliation.movements.length === 0) return null
+/** «8:10 p. m.». */
+const clock = (iso: string) =>
+  new Intl.DateTimeFormat('es-CO', { hour: 'numeric', minute: '2-digit' }).format(new Date(iso))
+
+/**
+ * The shift's cash movements and the drawer opened without a sale. A voided movement stays
+ * listed, struck through and saying «Anulado» with its reason: it no longer moves the cash.
+ */
+export function Movements({
+  reconciliation,
+  canVoid = false,
+  onVoid = () => {},
+}: {
+  reconciliation: ShiftReconciliation
+  canVoid?: boolean
+  onVoid?: (m: ShiftMovement) => void
+}) {
+  const openings = reconciliation.drawerOpenings ?? []
+  if (reconciliation.movements.length === 0 && openings.length === 0) return null
   return (
     <section
       className="rounded-2xl border border-divider bg-surface p-4"
       aria-label="Movimientos de efectivo"
     >
       <h2 className="mb-2 font-semibold">Movimientos de efectivo</h2>
-      <ul className="figures flex flex-col gap-1">
+      <ul className="figures flex flex-col gap-2">
         {reconciliation.movements.map((m) => (
-          <li key={m.id} className="flex justify-between gap-2">
-            <span>
-              {MOVEMENT_NAME[m.type]}
-              <span className="text-muted">{` · ${m.toWhom ?? m.description}`}</span>
+          <li key={m.id} className="flex items-center justify-between gap-2">
+            <span className="min-w-0 flex-1">
+              <span className={m.voided ? 'text-muted line-through' : undefined}>
+                {MOVEMENT_NAME[m.type]}
+                <span className="text-muted">{` · ${m.toWhom ?? m.description}`}</span>
+              </span>
+              {m.voided && (
+                <span className="block text-sm font-semibold">
+                  {`Anulado${m.voided.reason ? ` · ${m.voided.reason}` : ''}`}
+                </span>
+              )}
             </span>
-            <span>{`${m.type === 'cash_in' ? '+' : '-'}${pesos(m.amount)}`}</span>
+            <span className={m.voided ? 'text-muted line-through' : undefined}>
+              {`${m.type === 'cash_in' ? '+' : '-'}${pesos(m.amount)}`}
+            </span>
+            {canVoid && !m.voided && (
+              <Button
+                variant="ghost"
+                aria-label={`Anular: ${MOVEMENT_NAME[m.type]} de ${pesos(m.amount)}`}
+                onClick={() => onVoid(m)}
+              >
+                Anular
+              </Button>
+            )}
+          </li>
+        ))}
+        {openings.map((o) => (
+          <li key={o.eventId} className="flex justify-between gap-2">
+            <span>
+              Cajón abierto sin venta
+              <span className="text-muted">{` · ${o.reason ?? 'sin motivo'}`}</span>
+            </span>
+            <span className="text-muted">{clock(o.time)}</span>
           </li>
         ))}
       </ul>
@@ -477,34 +780,52 @@ interface MovementData {
   to_whom: string | null
 }
 
-/** Record cash in, cash out or a tip payout, with its reason and a confirmation. */
-function MovementPanel({
+/** What a movement given again starts with (the one voided because it was wrong). */
+export interface MovementPrefill {
+  amount: number
+  description: string
+  toWhom: string | null
+}
+
+/** Record cash in, cash out, a partial withdrawal or a tip payout, with its reason. */
+export function MovementPanel({
   type,
+  prefill = null,
   reconciliation,
+  tipPool = null,
   taken,
   onClose,
   onSave,
 }: {
   type: Movement | null
+  prefill?: MovementPrefill | null
   reconciliation: ShiftReconciliation
+  /** The tip pool carried from day to day (from the hub); null: not known. */
+  tipPool?: number | null
   taken: boolean
   onClose: () => void
   onSave: (data: MovementData) => void
 }) {
+  const known = type && type !== 'tip_payout' ? REASONS[type] : []
+  const fromPrefill = prefill && type !== 'tip_payout' ? prefill.description : null
   // The same id on every attempt: retrying does not record the movement twice.
   const [movementId] = useState(newId)
-  const [amount, setAmount] = useState(0)
-  const [reason, setReason] = useState<string | null>(null)
-  const [other, setOther] = useState('')
-  const [toWhom, setToWhom] = useState('')
+  const [amount, setAmount] = useState(prefill?.amount ?? 0)
+  const [reason, setReason] = useState<string | null>(
+    fromPrefill ? (known.includes(fromPrefill) ? fromPrefill : 'other') : null,
+  )
+  const [other, setOther] = useState(fromPrefill && !known.includes(fromPrefill) ? fromPrefill : '')
+  const [toWhom, setToWhom] = useState(prefill?.toWhom ?? '')
   const [confirming, setConfirming] = useState(false)
   const tips = reconciliation.byMethod.reduce((a, m) => a + m.tip, 0)
-  const isCashOut = type === 'cash_out' || type === 'tip_payout'
+  const isCashOut = type === 'cash_out' || type === 'tip_payout' || type === 'withdrawal'
+  const overPool = type === 'tip_payout' && tipPool !== null && amount > tipPool
   const description =
     type === 'tip_payout' ? 'Pago de propinas' : reason === 'other' ? other.trim() : (reason ?? '')
   const ready =
     type !== null &&
     amount > 0 &&
+    !overPool &&
     (type === 'tip_payout' ? toWhom.trim().length > 0 : description.length > 0)
   const save = () =>
     type &&
@@ -528,7 +849,9 @@ function MovementPanel({
             aria-labelledby="confirm-movement"
           >
             <p id="confirm-movement" className="text-lg font-semibold">
-              {`¿${isCashOut ? 'Sacar' : 'Meter'} ${pesos(amount)} del cajón?`}
+              {isCashOut
+                ? `¿Sacar ${pesos(amount)} del cajón?`
+                : `¿Poner ${pesos(amount)} en el cajón?`}
             </p>
             <div className="grid grid-cols-[2fr_3fr] gap-2">
               <Button onClick={() => setConfirming(false)}>Volver</Button>
@@ -562,6 +885,7 @@ function MovementPanel({
             placeholder="0"
             // biome-ignore lint/a11y/noAutofocus: the panel opens to type the amount
             autoFocus
+            onFocus={(e) => e.currentTarget.select()}
             onChange={(e) => {
               setAmount(digitsOnly(e.target.value))
               setConfirming(false)
@@ -576,6 +900,14 @@ function MovementPanel({
         )}
         {type === 'tip_payout' ? (
           <>
+            {tipPool !== null && (
+              <p className="font-semibold">{`En el fondo de propinas hay ${pesos(tipPool)} (acumulado de todos los días).`}</p>
+            )}
+            {overPool && (
+              <p role="alert" className="rounded-xl bg-alert-soft p-3 text-alert-text">
+                Es más de lo que hay en el fondo de propinas: no se puede pagar.
+              </p>
+            )}
             <p className="text-sm text-muted">{`Propinas de este turno: ${pesos(tips)} (de todos los medios).`}</p>
             <label>
               <span className="font-semibold">¿A quién se entregaron?</span>
@@ -596,30 +928,179 @@ function MovementPanel({
           </>
         ) : (
           type && (
-            <div className="flex flex-col gap-2">
-              <span className="font-semibold">Motivo</span>
-              <Group label="Motivo" className="flex flex-wrap gap-2">
-                {REASONS[type].map((m) => (
-                  <Option key={m} selected={reason === m} onChoose={() => setReason(m)}>
-                    {m}
-                  </Option>
-                ))}
-                <Option selected={reason === 'other'} onChoose={() => setReason('other')}>
-                  Otro
-                </Option>
-              </Group>
-              {reason === 'other' && (
-                <input
-                  className={fieldClass}
-                  maxLength={200}
-                  value={other}
-                  placeholder="Escribe el motivo"
-                  onChange={(e) => setOther(e.target.value)}
-                />
-              )}
-            </div>
+            <ReasonChoice
+              label={type === 'withdrawal' ? '¿A dónde va?' : 'Motivo'}
+              reasons={REASONS[type]}
+              reason={reason}
+              other={other}
+              onReason={setReason}
+              onOther={setOther}
+            />
           )
         )}
+      </div>
+    </SidePanel>
+  )
+}
+
+/** The usual reasons as options, and «Otro» with the reason in words. */
+function ReasonChoice({
+  label,
+  reasons,
+  reason,
+  other,
+  onReason,
+  onOther,
+}: {
+  label: string
+  reasons: readonly string[]
+  reason: string | null
+  other: string
+  onReason: (r: string) => void
+  onOther: (t: string) => void
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <span className="font-semibold">{label}</span>
+      <Group label={label} className="flex flex-wrap gap-2">
+        {reasons.map((m) => (
+          <Option key={m} selected={reason === m} onChoose={() => onReason(m)}>
+            {m}
+          </Option>
+        ))}
+        <Option selected={reason === 'other'} onChoose={() => onReason('other')}>
+          Otro
+        </Option>
+      </Group>
+      {reason === 'other' && (
+        <input
+          className={fieldClass}
+          maxLength={200}
+          value={other}
+          aria-label={`${label}: escríbelo`}
+          placeholder="Escribe el motivo"
+          onChange={(e) => onOther(e.target.value)}
+        />
+      )}
+    </div>
+  )
+}
+
+/** The reason chosen: an option, or what was typed in «Otro». */
+const chosenReason = (reason: string | null, other: string) =>
+  reason === 'other' ? other.trim() : (reason ?? '')
+
+/**
+ * Void a movement recorded by mistake, with its reason: it stays listed but no longer counts. «Anular
+ * y registrar el correcto» opens the movement again with what it had, to fix the value or reason.
+ */
+export function VoidMovementPanel({
+  movement,
+  taken,
+  onClose,
+  onVoid,
+}: {
+  movement: ShiftMovement | null
+  taken: boolean
+  onClose: () => void
+  onVoid: (m: ShiftMovement, reason: string, again: boolean) => void
+}) {
+  const [reason, setReason] = useState<string | null>(null)
+  const [other, setOther] = useState('')
+  const final = chosenReason(reason, other)
+  return (
+    <SidePanel
+      opened={movement !== null}
+      title="Anular el movimiento"
+      onClose={onClose}
+      footer={
+        movement && (
+          <div className="grid grid-cols-2 gap-2">
+            <Button
+              variant="danger"
+              disabled={!final || taken}
+              onClick={() => onVoid(movement, final, false)}
+            >
+              {taken ? 'Anulando…' : 'Anular'}
+            </Button>
+            <Button
+              variant="main"
+              disabled={!final || taken}
+              onClick={() => onVoid(movement, final, true)}
+            >
+              Anular y registrar el correcto
+            </Button>
+          </div>
+        )
+      }
+    >
+      {movement && (
+        <div className="flex flex-col gap-4">
+          <p className="figures text-lg">
+            <span className="font-semibold">{MOVEMENT_NAME[movement.type]}</span>
+            {` de ${pesos(movement.amount)} · ${movement.toWhom ?? movement.description}`}
+          </p>
+          <p className="text-sm text-muted">
+            No se borra: queda en la lista como anulado, con el motivo, y ya no cuenta en la caja.
+          </p>
+          <ReasonChoice
+            label="¿Por qué se anula?"
+            reasons={VOID_REASONS}
+            reason={reason}
+            other={other}
+            onReason={setReason}
+            onOther={setOther}
+          />
+        </div>
+      )}
+    </SidePanel>
+  )
+}
+
+/** Open the drawer without a sale, with its reason: it moves no money and stays in the close. */
+export function DrawerPanel({
+  opened,
+  taken,
+  onClose,
+  onOpen,
+}: {
+  opened: boolean
+  taken: boolean
+  onClose: () => void
+  onOpen: (reason: string) => void
+}) {
+  const [reason, setReason] = useState<string | null>(null)
+  const [other, setOther] = useState('')
+  const final = chosenReason(reason, other)
+  return (
+    <SidePanel
+      opened={opened}
+      title="Abrir el cajón sin venta"
+      onClose={onClose}
+      footer={
+        <Button
+          variant="main"
+          large
+          className="w-full"
+          disabled={!final || taken}
+          onClick={() => onOpen(final)}
+        >
+          {taken ? 'Abriendo…' : 'Abrir el cajón'}
+        </Button>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <p className="text-sm text-muted">
+          No mueve dinero. Queda en el cierre de la caja, con quién lo abrió y por qué.
+        </p>
+        <ReasonChoice
+          label="¿Para qué se abre?"
+          reasons={DRAWER_REASONS}
+          reason={reason}
+          other={other}
+          onReason={setReason}
+          onOther={setOther}
+        />
       </div>
     </SidePanel>
   )
@@ -643,6 +1124,11 @@ export function Closeout({
   noNetwork,
   online,
   pendingMoney,
+  held = [],
+  earlier = [],
+  statusReady = true,
+  statusFailed = false,
+  onRetryStatus,
   onBack,
   onClose,
 }: {
@@ -659,6 +1145,14 @@ export function Closeout({
   online: boolean
   /** This shift's money events the hub has not confirmed yet: the count waits for them. */
   pendingMoney: number
+  /** The shift's money events the hub holds in quarantine or refused (`/api/register/status`). */
+  held?: readonly HeldPayment[]
+  /** The day's earlier register closes: the card terminal close is of the whole day. */
+  earlier?: readonly EarlierClose[]
+  /** Whether the status above was read for this shift: the count is not saved without it. */
+  statusReady?: boolean
+  statusFailed?: boolean
+  onRetryStatus?: () => void
   onBack: () => void
   onClose: (reconciliation: ShiftReconciliation) => void
 }) {
@@ -687,11 +1181,35 @@ export function Closeout({
   const variance = counted - expected
   // Methods with charges in the shift must have their closing report typed (empty is not 0).
   const withCharges = new Set(reconciliation.byMethod.map(methodKeyOf))
-  const notEntered = methods.filter((m) => withCharges.has(m.key) && !(reports[m.key] ?? '').trim())
+  const entered = (m: ShiftCloseMethod) =>
+    m.method === 'card'
+      ? cardEntered(reports, m.providers ?? [], m.key)
+      : (reports[m.key] ?? '').trim().length > 0
+  // The card also when earlier shifts of today reported it: empty would subtract them from $0.
+  const subtractsEarlier = (m: ShiftCloseMethod) =>
+    m.method === 'card' && cardReport({}, m.providers ?? [], earlier, m.key).before !== 0
+  const notEntered = methods.filter(
+    (m) => (withCharges.has(m.key) || subtractsEarlier(m)) && !entered(m),
+  )
+  // The fields in the order Enter goes through them: the card, one per provider if several.
+  const fieldOrder = methods.flatMap((m) =>
+    m.method === 'card' && (m.providers?.length ?? 0) > 1
+      ? (m.providers ?? []).map(providerKey)
+      : [m.key],
+  )
+  /** What each method reports in the count: the card, net of the day's earlier closes. */
+  const reportOf = (m: ShiftCloseMethod) =>
+    m.method === 'card'
+      ? cardReport(reports, m.providers ?? [], earlier, m.key)
+      : { reported: withSign(reports[m.key] ?? '') }
   const threshold = rules?.varianceThreshold ?? 1000
   const large = (d: number) => isLargeVariance(d, threshold)
   // What the hub did not apply is always explained (task 1.7b): it stays out of the expected amount.
-  const unapplied = reconciliation.unapplied.length > 0
+  // So is what it holds or refused, and a payment void without its payment (it subtracted nothing).
+  const orphans = reconciliation.orphanVoids ?? []
+  const onlyUnapplied = held.length === 0 && orphans.length === 0
+  const unapplied = reconciliation.unapplied.length > 0 || !onlyUnapplied
+  const apartName = onlyUnapplied ? 'los movimientos no aplicados' : 'los pagos que quedaron aparte'
   const requiresJustification =
     large(variance) || others.some((o) => large(o.variance)) || unapplied
   const hasVariance = variance !== 0 || others.some((o) => o.variance !== 0)
@@ -732,11 +1250,15 @@ export function Closeout({
       const byValue = new Map<number, number>()
       for (const d of DENOMINATIONS)
         if (quantityOf(d) > 0) byValue.set(d.value, (byValue.get(d.value) ?? 0) + quantityOf(d))
-      const reportedMethods = methods.map((m) => ({
-        method: m.method,
-        custom_method_id: m.customMethodId,
-        reported: withSign(reports[m.key] ?? ''),
-      }))
+      const reportedMethods = methods.map((m) => {
+        const r = reportOf(m)
+        return {
+          method: m.method,
+          custom_method_id: m.customMethodId,
+          reported: r.reported,
+          ...('providers' in r && r.providers ? { providers: r.providers } : {}),
+        }
+      })
       await floor.recordConfirmed('CashCountRecorded', reconciliation.shiftId, {
         cash_count_id: id,
         tally: [...byValue].map(([value, quantity]) => ({ value, quantity })),
@@ -819,6 +1341,8 @@ export function Closeout({
           </ul>
         </div>
       )}
+      <HeldPayments list={held} />
+      <OrphanVoids list={orphans} />
       {cashCountId === null ? (
         <section
           className="flex flex-col gap-3 rounded-2xl border border-divider bg-surface p-4"
@@ -897,35 +1421,63 @@ export function Closeout({
               <p className="text-sm text-muted">
                 {`Escribe el total del cierre del datáfono (en su app o en el papel del cierre) y lo que llegó a cada app, desde las ${dayStart} de hoy. Si solo hubo devoluciones, empieza con «-».`}
               </p>
-              {methods.map((m, j) => (
-                <label key={m.key} className="flex items-center gap-3">
-                  <span className="min-w-0 flex-1">{m.label}</span>
-                  <input
-                    ref={(el) => {
-                      fields.current[DENOMINATIONS.length + j] = el
-                    }}
-                    inputMode="numeric"
-                    // The shared field is full width: here it gives way so the label fits on one line.
-                    className={`${fieldClass} figures w-40! shrink-0 text-right`}
-                    value={reports[m.key] ?? ''}
-                    placeholder={withCharges.has(m.key) ? 'Escríbelo' : '0'}
-                    onFocus={(e) => e.currentTarget.select()}
-                    onChange={(e) =>
-                      onReportsChange({
-                        ...reports,
-                        [m.key]: e.target.value.replace(/[^\d.-]/g, '').slice(0, 13),
-                      })
-                    }
-                    onKeyDown={(e) => {
-                      if (e.key !== 'Enter') return
-                      e.preventDefault()
-                      const next = fields.current[DENOMINATIONS.length + j + 1]
-                      if (next) next.focus()
-                      else save.current?.focus()
-                    }}
-                  />
-                </label>
-              ))}
+              {methods.map((m) => {
+                const field = (key: string, label: string) => {
+                  const index = fieldOrder.indexOf(key)
+                  return (
+                    <label key={key} className="flex items-center gap-3">
+                      <span className="min-w-0 flex-1">{label}</span>
+                      <input
+                        ref={(el) => {
+                          fields.current[DENOMINATIONS.length + index] = el
+                        }}
+                        inputMode="numeric"
+                        // The shared field is full width: here it gives way so the label fits on one line.
+                        className={`${fieldClass} figures w-40! shrink-0 text-right`}
+                        value={reports[key] ?? ''}
+                        placeholder={withCharges.has(m.key) ? 'Escríbelo' : '0'}
+                        onFocus={(e) => e.currentTarget.select()}
+                        onChange={(e) =>
+                          onReportsChange({
+                            ...reports,
+                            [key]: e.target.value.replace(/[^\d.,-]/g, '').slice(0, 16),
+                          })
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key !== 'Enter') return
+                          e.preventDefault()
+                          const next = fields.current[DENOMINATIONS.length + index + 1]
+                          if (next) next.focus()
+                          else save.current?.focus()
+                        }}
+                      />
+                    </label>
+                  )
+                }
+                if (m.method !== 'card') return field(m.key, m.label)
+                const providers = m.providers ?? []
+                const card = cardReport(reports, providers, earlier, m.key)
+                const ofDay = card.before !== 0
+                return (
+                  <div key={m.key} className="flex flex-col gap-2">
+                    {providers.length > 1 ? (
+                      <>
+                        <span>{ofDay ? `${m.label}, del día` : m.label}</span>
+                        {providers.map((p) =>
+                          field(providerKey(p), `Cierre de ${PROVIDER_NAME[p] ?? p}`),
+                        )}
+                      </>
+                    ) : (
+                      field(m.key, ofDay ? `${m.label}, del día` : m.label)
+                    )}
+                    {ofDay && (
+                      <p className="figures text-sm text-muted">
+                        {`Este turno: ${pesos(card.reported)} (el datáfono dice ${pesos(card.typed)} del día, menos ${pesos(card.before)} de turnos anteriores).`}
+                      </p>
+                    )}
+                  </div>
+                )
+              })}
             </div>
           )}
           {notEntered.length > 0 && (
@@ -935,11 +1487,32 @@ export function Closeout({
           )}
           {noNetwork}
           {online && pendingMoney > 0 && <WaitingForHub pending={pendingMoney} />}
+          {online && !statusReady && !statusFailed && (
+            <p role="status" className="text-sm text-muted">
+              Leyendo el estado de la caja en el PC de caja…
+            </p>
+          )}
+          {online && statusFailed && (
+            <div
+              role="alert"
+              className="flex flex-col gap-2 rounded-xl bg-alert-soft p-3 text-alert-text"
+            >
+              <p>
+                No se pudo leer el estado de la caja (pagos en revisión y cierres anteriores de
+                hoy): sin eso no se guarda el conteo.
+              </p>
+              {onRetryStatus && (
+                <Button className="self-start" onClick={onRetryStatus}>
+                  Reintentar
+                </Button>
+              )}
+            </div>
+          )}
           <Button
             ref={save}
             variant="main"
             large
-            disabled={taken || !online || notEntered.length > 0 || pendingMoney > 0}
+            disabled={taken || !online || notEntered.length > 0 || pendingMoney > 0 || !statusReady}
             onClick={saveCount}
           >
             {taken ? 'Guardando…' : 'Guardar el conteo'}
@@ -974,9 +1547,9 @@ export function Closeout({
             <div>
               <label htmlFor={justificationId} className="font-semibold">
                 {unexplained.length > 0 && unapplied
-                  ? `Explica por qué no cuadra (${unexplained.join(', ')}) y qué pasó con los movimientos no aplicados`
+                  ? `Explica por qué no cuadra (${unexplained.join(', ')}) y qué pasó con ${apartName}`
                   : unapplied
-                    ? 'Explica qué pasó con los movimientos no aplicados'
+                    ? `Explica qué pasó con ${apartName}`
                     : requiresJustification
                       ? `Explica por qué no cuadra: ${unexplained.join(', ')}`
                       : '¿Por qué no cuadra? (opcional)'}
@@ -1016,7 +1589,7 @@ export function Closeout({
           {requiresJustification && !justification.trim() && (
             <p id={`${justificationId}-missing`} className="text-sm text-muted">
               {unexplained.length === 0
-                ? 'Para cerrar, falta explicar los movimientos no aplicados.'
+                ? `Para cerrar, falta explicar ${apartName}.`
                 : 'Para cerrar, falta explicar la diferencia.'}
             </p>
           )}
@@ -1119,6 +1692,7 @@ export function Result({
         {row('Devoluciones', reconciliation.cash.refunds, '-')}
         {row('Entradas', reconciliation.cash.cashIn, '+')}
         {row('Salidas', reconciliation.cash.cashOut, '-')}
+        {row('Retiros parciales', reconciliation.cash.withdrawals ?? 0, '-')}
         {row('Pago de propinas', reconciliation.cash.tipPayouts, '-')}
         <dt className="font-semibold">Debería haber</dt>
         <dd className="text-right font-semibold">{pesos(c.expected)}</dd>
@@ -1161,6 +1735,8 @@ export function Result({
         )
       )}
       <Unapplied list={reconciliation.unapplied} rules={rules} />
+      <OrphanVoids list={reconciliation.orphanVoids ?? []} />
+      <DrawerOpenings list={reconciliation.drawerOpenings ?? []} />
       {c.justification && (
         <p className="border-t border-divider pt-2 text-sm">
           <span className="font-semibold">Por qué no cuadra: </span>
@@ -1212,6 +1788,58 @@ function Unapplied({
               {m.amount === null ? 'monto no disponible' : signed(m.amount)}
             </span>
           </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+/**
+ * The shift's money events the hub holds in quarantine or refused: they are not in «Debería haber»,
+ * and the close asks to explain them.
+ */
+export function HeldPayments({ list }: { list: readonly HeldPayment[] }) {
+  if (list.length === 0) return null
+  return (
+    <div className="rounded-xl bg-alert-soft p-3 text-alert-text">
+      <h3 className="font-semibold">Pagos retenidos por el PC de caja</h3>
+      <p className="text-sm">
+        No entraron en la caja: no van en «Debería haber». Los de cuarentena los revisa el dueño.
+      </p>
+      <ul className="figures mt-2 flex flex-col gap-1">
+        {list.map((h) => (
+          <li key={h.event_id}>{heldPaymentText(h, pesos)}</li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+/** Payment voids of the shift without their payment: they could not subtract anything. */
+export function OrphanVoids({ list }: { list: ShiftReconciliation['orphanVoids'] }) {
+  if (list.length === 0) return null
+  return (
+    <p role="alert" className="rounded-xl bg-alert-soft p-3 text-alert-text">
+      {list.length === 1
+        ? 'Hay una anulación de pago que no tiene su pago en este turno: no se restó. Explícalo en la justificación y avisa al dueño.'
+        : `Hay ${list.length} anulaciones de pago que no tienen su pago en este turno: no se restaron. Explícalo en la justificación y avisa al dueño.`}
+    </p>
+  )
+}
+
+/** The drawer opened without a sale in the shift: how many times, when, and why. */
+function DrawerOpenings({ list }: { list: ShiftReconciliation['drawerOpenings'] }) {
+  if (list.length === 0) return null
+  return (
+    <div className="border-t border-divider pt-2">
+      <h3 className="font-semibold">
+        {list.length === 1
+          ? 'El cajón se abrió 1 vez sin venta'
+          : `El cajón se abrió ${list.length} veces sin venta`}
+      </h3>
+      <ul className="mt-1 flex flex-col gap-1 text-sm">
+        {list.map((o) => (
+          <li key={o.eventId}>{`${clock(o.time)} · ${o.reason ?? 'sin motivo'}`}</li>
         ))}
       </ul>
     </div>

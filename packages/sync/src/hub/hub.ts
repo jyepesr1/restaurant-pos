@@ -9,9 +9,11 @@ import {
   type OrderEvent,
   type OrderState,
   otherMethodsReconciliation,
+  percentMatches,
   rebuild,
   type ShiftReconciliation,
   shiftReconciliation,
+  tipPoolBalance,
   validateNewEvent,
 } from '@pos/core'
 import { eventFingerprint, fingerprint } from '../fingerprint'
@@ -237,6 +239,15 @@ function identify(raw: unknown): Identified {
 const forDevice = (event: OrderEvent, deviceId: string | null): OrderEvent =>
   event.device_id === deviceId || event.session_id === null ? event : { ...event, session_id: null }
 
+/** The events that move the tip pool (`tipPoolBalance`). */
+const TIP_POOL_TYPES: ReadonlySet<string> = new Set([
+  'PaymentRecorded',
+  'PaymentVoided',
+  'RefundRecorded',
+  'CashMovementRecorded',
+  'CashMovementVoided',
+])
+
 /**
  * The sync hub: authority over the floor. Validates, numbers and saves each event. Keeps in memory
  * the projection of the open orders (rebuilt from the events at startup); that of a closed order
@@ -249,6 +260,11 @@ export class HubSync {
   private readonly shifts = new Map<string, RegisterShift>()
   /** The events of each open shift: its opening, payments, movements and counts. */
   private readonly shiftEvents = new Map<string, OrderEvent[]>()
+  /**
+   * What moves the tip pool (DINERO.md#fondo-de-propinas), of every day: payments, their voids and
+   * refunds, tip payouts and their voids. A payout cannot leave the pool below 0.
+   */
+  private readonly tipPoolEvents: OrderEvent[] = []
   private readonly store: HubStore
   private readonly config: ConfigHub
 
@@ -271,6 +287,11 @@ export class HubSync {
   openShift(registerId: string): RegisterShift | null {
     for (const t of this.shifts.values()) if (t.registerId === registerId) return t
     return null
+  }
+
+  /** The tip pool's balance now: every tip recorded minus every payout (both net of voids). */
+  tipPool(): number {
+    return tipPoolBalance(this.tipPoolEvents)
   }
 
   /** Current projection of an order. */
@@ -369,6 +390,47 @@ export class HubSync {
     return this.store.conflicts()
   }
 
+  /**
+   * Records a sensitive action the hub itself did for someone (`ActionAudited`: a Z report
+   * reprinted, the drawer tested, a ticket discarded). No device creates these events (the access
+   * rules reject them, `hub_only`): the hub route that did the action already checked the
+   * session's permission. Returns the saved event, or throws if it is not an audited action.
+   */
+  recordAudit(raw: NewEvent): OrderEvent {
+    const validation = validateNewEvent(raw)
+    if (!validation.ok) throw new Error(`Invalid audited action: ${validation.errors[0]}`)
+    const event = validation.event
+    if (event.type !== 'ActionAudited') throw new Error(`Not an audited action: ${event.type}`)
+    return this.store.transaction(() => {
+      const saved = this.store.byId(event.id)
+      if (saved) return saved.event
+      const receivedAt = this.config.clock()
+      const day = businessDay(
+        this.timeForDay(event.hub_estimated_time, receivedAt),
+        this.config.timeZone,
+        this.config.businessDayStart,
+      )
+      const candidate = {
+        ...event,
+        sequence: this.store.maxSequence() + 1,
+        received_at: receivedAt,
+        business_day: day,
+        assignments: {},
+        affects: [],
+        authorized_by_id: null,
+      } as OrderEvent
+      this.store.saveEvent(candidate, eventFingerprint(event), [event.aggregate_id])
+      if (this.config.onSave) {
+        try {
+          this.config.onSave(candidate, [])
+        } catch (error) {
+          this.config.onSaveFailure?.(error, candidate.id)
+        }
+      }
+      return candidate
+    })
+  }
+
   // ── Internals ────────────────────────────────────────────────────────
 
   /**
@@ -401,6 +463,7 @@ export class HubSync {
   private applyToShifts(event: OrderEvent) {
     const add = (shiftId: string, ...events: OrderEvent[]) =>
       this.shiftEvents.get(shiftId)?.push(...events)
+    if (TIP_POOL_TYPES.has(event.type)) this.tipPoolEvents.push(event)
     switch (event.type) {
       case 'ShiftOpened':
         this.shifts.set(event.aggregate_id, {
@@ -435,6 +498,8 @@ export class HubSync {
         break
       }
       case 'CashMovementRecorded':
+      case 'CashMovementVoided':
+      case 'CashDrawerOpened':
       case 'CashCountRecorded':
         add(event.aggregate_id, event)
         break
@@ -493,12 +558,36 @@ export class HubSync {
     }
     if (
       event.type === 'CashMovementRecorded' ||
+      event.type === 'CashMovementVoided' ||
+      event.type === 'CashDrawerOpened' ||
       event.type === 'CashCountRecorded' ||
       event.type === 'ShiftClosed'
     ) {
       const shift = this.shifts.get(event.aggregate_id)
       if (!shift) return 'no_shift'
       if (shift.registerId !== event.device_id) return 'other_register_shift'
+      const events = this.shiftEvents.get(shift.id) ?? []
+      const movement = (id: string) =>
+        events.find((e) => e.type === 'CashMovementRecorded' && e.data.movement_id === id)
+      if (event.type === 'CashMovementRecorded') {
+        // The same movement twice would count twice: its id is used once.
+        if (movement(event.data.movement_id)) return 'movement_already_exists'
+        // The tips are paid out of the pool: never more than it has (DINERO.md#fondo-de-propinas).
+        if (event.data.type === 'tip_payout' && event.data.amount > this.tipPool())
+          return 'tip_pool_exceeded'
+        return null
+      }
+      if (event.type === 'CashMovementVoided') {
+        // Only a movement of this shift, once: the original stays, the void takes it out.
+        if (!movement(event.data.movement_id)) return 'movement_not_found'
+        if (
+          events.some(
+            (e) => e.type === 'CashMovementVoided' && e.data.movement_id === event.data.movement_id,
+          )
+        )
+          return 'movement_already_voided'
+        return null
+      }
       if (event.type !== 'ShiftClosed') return null
       // The close must match what the hub recorded: the count exists and is the same one, the
       // expected amount is what the reconciliation gives, and a large variance has a justification.
@@ -507,7 +596,6 @@ export class HubSync {
       if (!reconciliation || !cashCount) return 'cash_count_not_found'
       // With the latest count, made after the shift's last cash movement.
       if (reconciliation.cashCounts.at(-1)?.id !== cashCount.id) return 'cash_count_not_latest'
-      const events = this.shiftEvents.get(shift.id) ?? []
       // Only what moves this shift's expected cash: not money the hub did not apply (task 1.7b),
       // nor another shift's payment brought in for a void recorded here (that void is what moves
       // it). A count made before them is still current, as the register screen sees it.
@@ -519,8 +607,13 @@ export class HubSync {
             (e.type !== 'PaymentRecorded' || e.data.register_shift_id === shift.id),
         )
       if (
-        placement(['PaymentRecorded', 'PaymentVoided', 'RefundRecorded', 'CashMovementRecorded']) >
-        placement(['CashCountRecorded'])
+        placement([
+          'PaymentRecorded',
+          'PaymentVoided',
+          'RefundRecorded',
+          'CashMovementRecorded',
+          'CashMovementVoided',
+        ]) > placement(['CashCountRecorded'])
       )
         return 'stale_cash_count'
       if (cashCount.counted !== event.data.counted_cash) return 'counted_mismatch'
@@ -546,11 +639,13 @@ export class HubSync {
         this.config.checkoutRules?.().varianceThreshold ?? REGISTER_VARIANCE_THRESHOLD
       const large = (d: number) => isLargeVariance(d, threshold)
       // Money of the shift the hub did not apply (task 1.7b) also asks for a justification: the
-      // cashier says what happened with it (DINERO.md#caja).
+      // cashier says what happened with it (DINERO.md#caja). So does a payment void without its
+      // payment, which subtracted nothing.
       if (
         (large(event.data.variance) ||
           others.some((o) => large(o.variance)) ||
-          reconciliation.unapplied.length > 0) &&
+          reconciliation.unapplied.length > 0 ||
+          reconciliation.orphanVoids.length > 0) &&
         !event.data.justification
       )
         return 'missing_justification'
@@ -680,6 +775,13 @@ export class HubSync {
     // 6. Apply to each order and decide. A product event (sold out) does not touch orders.
     const isOrder = event.aggregate_type === 'order'
     const before = isOrder ? aggregates.map((orderId) => this.order(orderId)) : []
+    // A percentage discount travels with its amounts: they must be those of its rule on the order
+    // as the hub has it (DINERO.md#descuentos). The reducer reads them as they come.
+    if (event.type === 'DiscountApplied' && event.data.rule === 'percent') {
+      const order = before[0]
+      if (order && !percentMatches(order, event.data.scope, event.data.value, event.data.amounts))
+        return this.reject(connection, data, 'discount_mismatch', receivedAt)
+    }
     const results = before.map((order) => applyEvent(order, candidate))
     const issue = results.find((r) => r.issue && r.issue.type !== 'items_omitted')?.issue
     // Up to date: there is nothing from other devices in those orders that it did not know about.

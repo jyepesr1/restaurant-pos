@@ -316,8 +316,12 @@ const PERMISSION_BY_TYPE: Record<OrderEventType, Permission | null> = {
   ShiftOpened: 'open_register_shift',
   ShiftRegisterChanged: 'close_register_shift',
   CashMovementRecorded: 'cash_movement',
+  CashMovementVoided: 'cash_movement',
+  CashDrawerOpened: 'open_drawer_no_sale',
   CashCountRecorded: 'close_register_shift',
   ShiftClosed: 'close_register_shift',
+  // Only the hub records it, when it does the action (after checking that route's permission).
+  ActionAudited: null,
 }
 
 const sumExtras = (prices: readonly number[]) => prices.reduce((a, b) => a + b, 0)
@@ -329,6 +333,9 @@ const sumExtras = (prices: readonly number[]) => prices.reduce((a, b) => a + b, 
  */
 export function permissionFor(event: NewEvent, order: OrderState | null = null): Permission | null {
   if (event.type === 'DiscountApplied' && event.data.rule === 'comp') return 'comp'
+  // Removing a comp is undoing a comp: the same permission (the order says which one it is).
+  if (event.type === 'DiscountRemoved' && order?.discounts[event.data.discount_id]?.rule === 'comp')
+    return 'comp'
   if (event.type === 'ItemModifiedAfterSend' && event.data.modifiers) {
     const item = order?.items[event.data.item_id]
     const before = sumExtras(item?.modifiers.map((m) => m.extraPrice) ?? [])
@@ -343,6 +350,8 @@ export const ONLY_FROM_REGISTER: ReadonlySet<OrderEventType> = new Set([
   'ShiftOpened',
   'ShiftRegisterChanged',
   'CashMovementRecorded',
+  'CashMovementVoided',
+  'CashDrawerOpened',
   'CashCountRecorded',
   'ShiftClosed',
   'PaymentRecorded',

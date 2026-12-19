@@ -22,9 +22,10 @@ import type { Sql } from './sql'
 
 /**
  * The summary's shape (`PeriodSummary`): with another number, what is stored is computed again. Goes
- * up whenever `summarize`, `reportData` or the summary's fields change.
+ * up whenever `summarize`, `reportData` or the summary's fields change. 2: the payment voids without
+ * their payment (`orphanVoids`) and the tip payouts net of their voids («Caja y dinero»).
  */
-export const SUMMARY_FORMAT = 1
+export const SUMMARY_FORMAT = 2
 
 /** The lists of each table (voids, cancellations, discounts) only up to this many days. */
 export const MAX_DETAIL_DAYS = 31
@@ -114,7 +115,8 @@ export async function computeDays(
       await loadAggregates(tx, scope, store, store.allAggregates())
     }
     for (const { day, seen } of chunk) {
-      const { data } = await cloudReportData(tx, scope, day, day, { store })
+      // A day's summary does not carry the tip pool's opening balance (it is not summed).
+      const { data } = await cloudReportData(tx, scope, day, day, { store, tipPoolOpening: 0 })
       out.push({ day, seen, summary: periodSummary(data, config) })
     }
   }

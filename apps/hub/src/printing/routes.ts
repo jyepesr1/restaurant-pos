@@ -16,6 +16,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { ZodError, z } from 'zod'
 import { type Author, updateVersioned } from '../access/records'
 import { type AccessService, forbidden } from '../access/service'
+import { type Audit, auditedAction, recordAudit } from '../audit'
 import type { EarlierReport } from '../cloud/connection'
 import { EditRefused, OfflineError } from '../cloud/records'
 import { type CloudEditor, editRecords } from '../records/edit'
@@ -57,6 +58,13 @@ export interface PrintingOptions {
    * the cloud. Without it, the report covers only the days this PC has, and says so.
    */
   earlierReport?: (from: string, until: string) => Promise<EarlierReport>
+  /**
+   * Records a sensitive action without an event of its own (`ActionAudited`: the drawer tested, a
+   * ticket discarded, a Z report reprinted). Without it, nothing is recorded (tests).
+   */
+  audit?: Audit
+  /** The tip pool's balance now (the hub keeps it in memory); without it, read from the events. */
+  tipPool?: () => number
 }
 
 // The printer address rules are shared with the cloud (task 1.11b): they live in `@pos/core`.
@@ -190,6 +198,7 @@ export async function printingRoutes(
     drawer = new CashDrawer({ db, restaurantId }),
     windowsPrinters = () => listWindowsPrinters(),
     records,
+    audit,
   }: PrintingOptions,
 ) {
   const { connectionOf, withDevice, invalidData, who } = deviceGuards(access)
@@ -441,6 +450,20 @@ export async function printingRoutes(
       )
       .run(clock(), author.userId, author.deviceId, restaurantId, body.data.job_id)
     if (Number(r.changes) === 0) return invalidData(reply, 'Esa comanda ya salió o ya se descartó')
+    const job = db
+      .prepare(
+        `SELECT t.type, p.name FROM print_jobs t LEFT JOIN printers p ON p.id = t.printer_id
+         WHERE t.restaurant_id = ? AND t.id = ?`,
+      )
+      .get(restaurantId, body.data.job_id)
+    recordAudit(audit, () =>
+      auditedAction(
+        'print_job_discarded',
+        { ...author, sessionId: body.data.session_id, secret: body.data.secret },
+        { id: body.data.job_id, detail: job ? `${job.type} · ${job.name ?? ''}` : null },
+        clock(),
+      ),
+    )
     queue.wake()
     return reply.code(204).send()
   })
@@ -563,7 +586,8 @@ export async function printingRoutes(
   app.post('/api/register/cash-drawer/test', withDevice, async (req, reply) => {
     const body = Session.safeParse(req.body)
     if (!body.success) return invalidData(reply)
-    if (!who(req, reply, body.data, ['manage_devices'])) return reply
+    const author = who(req, reply, body.data, ['manage_devices'])
+    if (!author) return reply
     if (!drawer.connected())
       return invalidData(reply, 'Elige primero a qué impresora está conectado el cajón monedero')
     try {
@@ -572,6 +596,15 @@ export async function printingRoutes(
       if (!(error instanceof PrinterError)) throw error
       return reply.code(502).send({ error: 'printer_failed', message: error.message })
     }
+    // The drawer opened without a sale: it stays recorded with who opened it.
+    recordAudit(audit, () =>
+      auditedAction(
+        'cash_drawer_tested',
+        { ...author, sessionId: body.data.session_id, secret: body.data.secret },
+        { id: null },
+        clock(),
+      ),
+    )
     return reply.code(204).send()
   })
 
@@ -622,8 +655,33 @@ export async function printingRoutes(
       custom_methods: config.custom_methods,
       suggested_tip: config.suggested_tip,
       register_variance_threshold: config.register_variance_threshold,
+      checkout_order: config.checkout_order,
       cardTerminals: cardTerminals(),
     }
+  })
+
+  // The order of the methods at checkout: keys of the methods and ids of the custom ones. Repeats
+  // are dropped; an unknown key is refused (`settings.checkout_order`, through the cloud since
+  // 1.11b). What is not listed goes after, as usual.
+  app.post('/api/register/checkout-order', withDevice, async (req, reply) => {
+    const body = Session.extend({
+      order: z.array(z.string().min(1).max(40)).max(40),
+      base_version: BaseVersion,
+    }).safeParse(req.body)
+    if (!body.success) return invalidData(reply)
+    const author = who(req, reply, body.data, ['manage_devices'])
+    if (!author) return reply
+    const order = [...new Set(body.data.order)]
+    const r = await edit<{ changed: boolean }>(
+      reply,
+      'settings.checkout_order',
+      { order },
+      author,
+      body.data.base_version,
+    )
+    if (!r) return reply
+    if (r.changed) notify()
+    return { checkout_order: order }
   })
 
   app.post('/api/register/payment-methods', withDevice, async (req, reply) => {

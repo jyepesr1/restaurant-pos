@@ -32,8 +32,9 @@ export function reportOf(sales: Partial<Report['sales']> = {}, day = '2026-10-29
     voids: [],
     cancellations: [],
     discounts: [],
-    tipPool: { tips: 0, paidOut: 0, balance: 0 },
+    tipPool: { opening: 0, tips: 0, paidOut: 0, balance: 0 },
     unapplied: [],
+    orphanVoids: [],
   }
 }
 
@@ -220,12 +221,15 @@ export function reconciliationOf(over: Partial<ShiftReconciliation> = {}): Shift
     movements: [],
     cashCounts: [],
     unapplied: [],
+    drawerOpenings: [],
+    orphanVoids: [],
     cash: {
       charged: 480_000,
       refunds: 0,
       cashIn: 0,
       cashOut: 20_000,
       tipPayouts: 0,
+      withdrawals: 0,
       expected: 560_000,
     },
     closed: null,
@@ -260,7 +264,15 @@ export function registerAnswerOf(over: Partial<RegisterAnswer> = {}): RegisterAn
           base: 50_000,
           openedAt: '2026-10-28T23:00:00.000Z',
           byMethod: [],
-          cash: { charged: 0, refunds: 0, cashIn: 0, cashOut: 0, tipPayouts: 0, expected: 50_000 },
+          cash: {
+            charged: 0,
+            refunds: 0,
+            cashIn: 0,
+            cashOut: 0,
+            tipPayouts: 0,
+            withdrawals: 0,
+            expected: 50_000,
+          },
         }),
       },
       {

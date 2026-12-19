@@ -94,6 +94,18 @@ const MergedItem = z
   )
 
 const ItemIds = z.array(Ulid).min(1).max(200)
+
+/** The card terminal providers (task 1.8): each delivers a single close for all its terminals. */
+export const CardProvider = z.enum(['bold', 'redeban', 'credibanco', 'other'])
+export type CardProvider = z.infer<typeof CardProvider>
+
+/** The sensitive actions without an event of their own that the hub records (`ActionAudited`). */
+export const AuditedAction = z.enum([
+  'z_report_reprinted',
+  'cash_drawer_tested',
+  'print_job_discarded',
+])
+export type AuditedAction = z.infer<typeof AuditedAction>
 const EmptyState = z.strictObject({})
 
 const uniqueIds = (ids: readonly string[]) => new Set(ids).size === ids.length
@@ -360,11 +372,13 @@ const dataByType = {
   // the shift belongs to `register_id`, which is the device recording it.
   ShiftRegisterChanged: z.strictObject({ register_id: Ulid, previous_register_id: Ulid }),
   // Cash going into or out of the drawer during the shift (task 1.7), with its reason. A tip
-  // payout says who received them and which days of the pool they come from (docs/DINERO.md).
+  // payout says who received them and which days of the pool they come from (docs/DINERO.md). A
+  // withdrawal (`withdrawal`, retiro parcial) takes cash to the safe during the shift: it is not
+  // an expense, and the description says where it went.
   CashMovementRecorded: z
     .strictObject({
       movement_id: Ulid,
-      type: z.enum(['cash_in', 'cash_out', 'tip_payout']),
+      type: z.enum(['cash_in', 'cash_out', 'tip_payout', 'withdrawal']),
       amount: Pesos.min(1),
       description: LocalizedText,
       to_whom: LocalizedText.nullable(),
@@ -376,6 +390,13 @@ const dataByType = {
       if ((m.type === 'tip_payout') !== m.days.length > 0)
         ctx.addIssue({ code: 'custom', message: 'El pago de propinas dice de qué días sale' })
     }),
+  // A cash movement recorded by mistake is voided with a reason (the original is never erased):
+  // it stops counting in the expected cash and in the tip pool. To correct it, the right one is
+  // recorded again.
+  CashMovementVoided: z.strictObject({ movement_id: Ulid }),
+  // The drawer opened without a sale (change a bill, check the drawer), with a reason: it moves no
+  // money and stays in the shift's close.
+  CashDrawerOpened: EmptyState,
   // The cash count at close (blind cash count): bills and coins by value. Every count is kept,
   // even if it is counted again.
   CashCountRecorded: z
@@ -395,11 +416,31 @@ const dataByType = {
             custom_method_id: Ulid.nullable(),
             // Signed: a day with only refunds on a method closes negative.
             reported: SignedPesos,
+            /**
+             * The card with card terminals from several providers: what each provider's close
+             * says (Bold, Redeban), which add up to `reported`. Absent: a single line.
+             */
+            providers: z
+              .array(z.strictObject({ provider: CardProvider, reported: SignedPesos }))
+              .min(1)
+              .max(4)
+              .optional(),
           }),
         )
         .max(30)
         .optional(),
     })
+    .refine(
+      (a) =>
+        (a.others ?? []).every(
+          (o) =>
+            !o.providers ||
+            (o.method === 'card' &&
+              new Set(o.providers.map((p) => p.provider)).size === o.providers.length &&
+              o.providers.reduce((s, p) => s + p.reported, 0) === o.reported),
+        ),
+      'Lo de cada proveedor suma lo reportado de la tarjeta, sin repetir proveedor',
+    )
     .refine(
       (a) => a.tally.reduce((s, c) => s + c.value * c.quantity, 0) === a.counted_cash,
       'El total contado no coincide con el conteo',
@@ -457,6 +498,16 @@ const dataByType = {
         ),
       'Un medio propio dice cuál es, y solo ese medio lo dice',
     ),
+  /**
+   * A sensitive action that has no event of its own (task «Caja y dinero»), recorded by the hub
+   * when it does it: reprinting a Z report, opening the drawer from «Probar el cajón», discarding a
+   * ticket that did not print. `target_id` is what it acted on (the shift, the print job).
+   */
+  ActionAudited: z.strictObject({
+    action: AuditedAction,
+    target_id: Ulid.nullable(),
+    detail: z.string().max(200).nullable(),
+  }),
 } as const
 
 export type OrderEventType = keyof typeof dataByType
@@ -469,17 +520,23 @@ export const SHIFT_EVENT_TYPES: readonly OrderEventType[] = [
   'ShiftOpened',
   'ShiftRegisterChanged',
   'CashMovementRecorded',
+  'CashMovementVoided',
+  'CashDrawerOpened',
   'CashCountRecorded',
   'ShiftClosed',
 ]
-export type AggregateType = 'order' | 'product' | 'register_shift'
+/** The events whose aggregate is the system (an audited action): each one is its own aggregate. */
+export const SYSTEM_EVENT_TYPES: readonly OrderEventType[] = ['ActionAudited']
+export type AggregateType = 'order' | 'product' | 'register_shift' | 'system'
 /** Which aggregate each event type belongs to. */
 export const aggregateOf = (type: OrderEventType): AggregateType =>
   PRODUCT_EVENT_TYPES.includes(type)
     ? 'product'
     : SHIFT_EVENT_TYPES.includes(type)
       ? 'register_shift'
-      : 'order'
+      : SYSTEM_EVENT_TYPES.includes(type)
+        ? 'system'
+        : 'order'
 
 /** Events that require a reason in the envelope. */
 export const TYPES_WITH_REASON: readonly OrderEventType[] = [
@@ -490,13 +547,15 @@ export const TYPES_WITH_REASON: readonly OrderEventType[] = [
   'RefundRecorded',
   'OrderReopened',
   'OrderCanceled',
+  'CashMovementVoided',
+  'CashDrawerOpened',
 ]
 
 /** Envelope fields set by whoever creates the event (docs/SYNC.md#sobre-del-evento). */
 const envelope = {
   id: Ulid,
   schema_version: z.literal(1),
-  aggregate_type: z.enum(['order', 'product', 'register_shift']),
+  aggregate_type: z.enum(['order', 'product', 'register_shift', 'system']),
   aggregate_id: Ulid,
   related: z.array(Ulid).max(20),
   session_id: Ulid.nullable(),
@@ -582,7 +641,10 @@ export const NewOrderEvent = z.discriminatedUnion('type', variants).superRefine(
   }
   // A register shift does not touch orders either: if it named one, it would end up in its
   // history.
-  if (SHIFT_EVENT_TYPES.includes(event.type) && event.related.length > 0) {
+  if (
+    (SHIFT_EVENT_TYPES.includes(event.type) || SYSTEM_EVENT_TYPES.includes(event.type)) &&
+    event.related.length > 0
+  ) {
     ctx.addIssue({
       code: 'custom',
       path: ['related'],

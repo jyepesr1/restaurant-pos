@@ -152,6 +152,13 @@ describe('report routes', () => {
     expect(zReports()).toHaveLength(2)
     expect(zReports()[1]?.reprinted).not.toBeNull()
     expect((await request(newId())).statusCode).toBe(404)
+    // Only the reprint that happened is audited, with who asked for it.
+    expect(t.audits()).toEqual([
+      expect.objectContaining({
+        user_id: admin.session.user.id,
+        data: { action: 'z_report_reprinted', target_id: shift, detail: null },
+      }),
+    ])
   })
 
   it('without a pre-bill printer, the reprint says so', async () => {

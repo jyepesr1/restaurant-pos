@@ -1,4 +1,4 @@
-import type { OrderEvent, OrderState } from '@pos/core'
+import type { NewEvent, OrderEvent, OrderState } from '@pos/core'
 import {
   type CloudStatus,
   DeviceMessage,
@@ -110,6 +110,21 @@ export class FloorSync {
     const { results, acceptedEvents } = this.hub.receiveBatch(connection, events)
     this.broadcast(acceptedEvents)
     return results
+  }
+
+  /**
+   * A sensitive action the hub did for someone (`ActionAudited`): saved like any event and every
+   * connected device sees it.
+   */
+  audit(event: NewEvent): OrderEvent {
+    const saved = this.hub.recordAudit(event)
+    this.broadcast([saved])
+    return saved
+  }
+
+  /** The tip pool's balance now (DINERO.md#fondo-de-propinas). */
+  tipPool(): number {
+    return this.hub.tipPool()
   }
 
   /** The order as the hub has it now (task 1.11d: a remote request is described from it). */

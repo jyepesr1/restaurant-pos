@@ -72,6 +72,13 @@ async function until(condition: () => Promise<boolean> | boolean, maxMs = 20_000
   }
   throw new Error('Not met within the simulated time')
 }
+/** Opens the register and lets the simulated clock run until the hub confirms it. */
+async function openShift(f: { openShift: (base: number) => Promise<string> }, base: number) {
+  const r = await resolve(f.openShift(base))
+  if (!r.ok) throw r.error
+  return r.value
+}
+
 /** Lets the simulated clock run until the promise settles (resolved or rejected). */
 async function resolve<T>(
   promise: Promise<T>,
@@ -241,7 +248,7 @@ describe('end to end: open shift → split → cash and card → close', () => {
   it('everything is confirmed, the order is closed and the shift summary reconciles', async () => {
     const h = setupHub()
     const { floor, e } = await register(h)
-    const shift = await floor.openShift(200_000)
+    const shift = await openShift(floor, 200_000)
     await until(() => noPending(floor))
     expect(h.hub.openShift(e.deviceId)).toMatchObject({ id: shift, base: 200_000 })
 
@@ -305,7 +312,7 @@ describe('end to end: open shift → split → cash and card → close', () => {
   it('closing with a pending balance: the hub rejects it and recordConfirmed throws the reason in words', async () => {
     const h = setupHub()
     const { floor } = await register(h)
-    const shift = await floor.openShift(0)
+    const shift = await openShift(floor, 0)
     const order = await orderOfHundred(floor)
     const partial = paymentData(shift, null, 'nequi', 100_050, 0)
     const r = await resolve(
@@ -338,9 +345,10 @@ describe('end to end: open shift → split → cash and card → close', () => {
   it('a second shift of the same register is rejected (shift_already_open) and the first one continues', async () => {
     const h = setupHub()
     const { floor, e } = await register(h)
-    const firstShift = await floor.openShift(100)
+    const firstShift = await openShift(floor, 100)
     await until(() => noPending(floor))
-    await floor.openShift(999)
+    // The register waits for the hub: the second one fails with its reason, never shows open.
+    await expect(openShift(floor, 999)).rejects.toMatchObject({ reason: 'shift_already_open' })
     await until(() => noPending(floor))
     expect(h.hub.openShift(e.deviceId)).toMatchObject({ id: firstShift, base: 100 })
     const rejectedList = (await locals(floor)).filter((l) => l.status === 'rejected')
@@ -352,7 +360,7 @@ describe('end to end: open shift → split → cash and card → close', () => {
   it('a card with a card terminal that no longer exists is rejected with its message', async () => {
     const h = setupHub()
     const { floor } = await register(h)
-    const shift = await floor.openShift(0)
+    const shift = await openShift(floor, 0)
     const order = await orderOfHundred(floor)
     const payment = paymentData(shift, null, 'card', 100_050, 0)
     const r = await resolve(
@@ -367,7 +375,7 @@ describe('end to end: open shift → split → cash and card → close', () => {
   it('the same payment resent (same payment_id) is not charged twice', async () => {
     const h = setupHub()
     const { floor } = await register(h)
-    const shift = await floor.openShift(0)
+    const shift = await openShift(floor, 0)
     const order = await orderOfHundred(floor)
     const partial = { ...paymentData(shift, null, 'nequi', 100_050, 0), amount: 30_000 }
     await resolve(floor.recordConfirmed('PaymentRecorded', order, partial))
@@ -380,7 +388,7 @@ describe('end to end: open shift → split → cash and card → close', () => {
   it('without the hub answering, recordConfirmed fails saying it stayed pending (do not charge again)', async () => {
     const h = setupHub()
     const { floor } = await register(h)
-    const shift = await floor.openShift(0)
+    const shift = await openShift(floor, 0)
     const order = await orderOfHundred(floor)
     floor.simulateOffline(true)
     const r = await resolve(

@@ -185,6 +185,8 @@ describe('the hub hands each saved event to the drawer (the wiring of main.ts)',
 
   it('every kind of cash movement opens it; a count or the close does not', async () => {
     const m = world()
+    // Tips charged by Nequi, so the pool can pay them out (it does not open the drawer).
+    m.submit(m.order, 'PaymentRecorded', { ...m.payment('nequi', 10_000), tip: 50_000 })
     m.submit(m.shift, 'CashMovementRecorded', m.movement('cash_in'), asShift)
     m.submit(m.shift, 'CashMovementRecorded', m.movement('cash_out'), asShift)
     m.submit(

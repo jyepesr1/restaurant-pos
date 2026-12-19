@@ -263,6 +263,53 @@ export interface RegisterConfig {
   /** From what variance the register close asks for a justification. */
   register_variance_threshold?: number
   cardTerminals: (CardTerminal & { id: string })[]
+  /** The order of the methods at checkout: method keys and custom method ids. */
+  checkout_order?: string[]
+}
+
+/** A money event of the shift the hub holds (quarantine) or refused: warned at the close. */
+export interface HeldPayment {
+  event_id: string
+  kind: 'quarantined' | 'rejected'
+  type: 'PaymentRecorded' | 'PaymentVoided' | 'RefundRecorded'
+  order_id: string
+  method: string | null
+  amount: number
+  tip: number
+  reason: string
+  received_at: string
+}
+
+/** A failed sign-in of today (PIN or password): never what was typed. */
+export interface SignInFailure {
+  at: string
+  kind: 'pin' | 'password'
+  label: string
+  user_name: string | null
+  device_name: string | null
+  locked: boolean
+}
+
+/** What another register close of today reported, to split the day's card terminal close. */
+export interface EarlierClose {
+  shift_id: string
+  register_id: string
+  closed_at: string
+  others: {
+    method: string
+    custom_method_id: string | null
+    reported: number
+    providers?: { provider: string; reported: number }[]
+  }[]
+}
+
+/** What the register needs from the hub beyond its events (`POST /api/register/status`). */
+export interface RegisterStatus {
+  /** The tip pool's balance carried from day to day: a payout cannot exceed it. */
+  tip_pool: number
+  held_payments: HeldPayment[]
+  sign_in_failures: SignInFailure[]
+  earlier_closes_today: EarlierClose[]
 }
 
 /** A register close of the period, with its reconciliation (`POST /api/reports`, task 1.9). */
@@ -1054,6 +1101,16 @@ export class Floor {
     await this.edit('/api/register/payment-methods', { methods })
   }
 
+  /** The order of the methods at checkout (keys of `checkoutOptions`, the card as `card`). */
+  async saveCheckoutOrder(order: string[]): Promise<void> {
+    await this.edit('/api/register/checkout-order', { order })
+  }
+
+  /** The tip pool, the held payments of the shift, today's failed sign-ins and earlier closes. */
+  registerStatus(shiftId: string | null): Promise<RegisterStatus> {
+    return this.withSession('/api/register/status', shiftId ? { shift_id: shiftId } : {})
+  }
+
   async saveCardTerminal(cardTerminal: CardTerminal): Promise<RegisterConfig['cardTerminals']> {
     const r = await this.edit<{ cardTerminals: RegisterConfig['cardTerminals'] }>(
       '/api/card-terminals',
@@ -1097,12 +1154,13 @@ export class Floor {
 
   /**
    * Opens this device's register with the cash base (`ShiftOpened`). The screen only allows it
-   * online, like checkout: the hub rejects a second shift of the same register.
+   * online, like checkout, and waits for the hub: it rejects a second shift of the same register,
+   * and the register is shown open only once the hub accepted it.
    */
   async openShift(base: number): Promise<string> {
     const device = this.currentDevice()
     const shiftId = newId()
-    await this.record('ShiftOpened', shiftId, { register_id: device.deviceId, base })
+    await this.recordConfirmed('ShiftOpened', shiftId, { register_id: device.deviceId, base })
     return shiftId
   }
 
@@ -1618,6 +1676,23 @@ export class Floor {
     waitMs = 10_000,
   ): Promise<NewEvent> {
     const event = await this.record(type, aggregateId, data as never, options)
+    return this.untilConfirmed(event, waitMs)
+  }
+
+  /**
+   * Saves the event a remote authorization approved and waits for the hub's verdict, as
+   * `recordConfirmed` does: money is shown as done only once the hub took it (the order may have
+   * changed since the request, and then the hub refuses it).
+   */
+  async recordRemotelyAuthorizedConfirmed(
+    id: string,
+    authorizationId: string,
+    waitMs = 10_000,
+  ): Promise<NewEvent> {
+    return this.untilConfirmed(await this.recordRemotelyAuthorized(id, authorizationId), waitMs)
+  }
+
+  private async untilConfirmed(event: NewEvent, waitMs: number): Promise<NewEvent> {
     const limit = Date.now() + waitMs
     for (;;) {
       const local = (await this.client?.locals())?.find((l) => l.event.id === event.id)
@@ -1707,6 +1782,12 @@ function reasonInWords(reason: string | undefined): string {
       'Falta explicar por qué no cuadra la caja o qué pasó con los movimientos no aplicados.',
     cash_count_not_latest: 'La caja se cierra con el último conteo: vuelve a contar.',
     stale_cash_count: 'Hubo pagos o movimientos después del conteo: vuelve a contar.',
+    movement_not_found: 'Ese movimiento no está en este turno: recarga la caja.',
+    movement_already_voided: 'Ese movimiento ya estaba anulado.',
+    movement_already_exists: 'Ese movimiento ya estaba registrado.',
+    tip_pool_exceeded: 'Es más de lo que hay en el fondo de propinas.',
+    discount_mismatch:
+      'La cuenta cambió mientras se daba el descuento: ciérrala, ábrela y dalo otra vez.',
     other_methods_mismatch:
       'Los demás medios no coinciden con lo que registró la caja: recarga la app (puede estar desactualizada) y vuelve a contar.',
   }

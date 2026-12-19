@@ -36,10 +36,32 @@ export interface CheckoutOption {
 }
 
 /**
- * What shows at checkout, in this order: the enabled methods (the card, as credit and as
- * debit) and then the restaurant's custom ones (task 1.6).
+ * The key a method goes by in the checkout order (`checkout_order`): the method, the id of a
+ * custom one. The card goes as `card` (credit and debit stay together).
+ */
+export const orderKeyOf = (o: Pick<CheckoutOption, 'method' | 'customMethodId'>) =>
+  o.method === 'other' && o.customMethodId ? o.customMethodId : o.method
+
+/**
+ * What shows at checkout: the enabled methods (the card, as credit and as debit) and the
+ * restaurant's custom ones (task 1.6), in the order the restaurant chose in «Caja y pagos»
+ * (`checkout_order`). What is not in that order goes after, as it comes.
  */
 export function checkoutOptions(rules: CheckoutRules): CheckoutOption[] {
+  const natural = naturalOptions(rules)
+  const order = rules.order ?? []
+  if (order.length === 0) return natural
+  const rank = (o: CheckoutOption) => {
+    const i = order.indexOf(orderKeyOf(o))
+    return i === -1 ? order.length : i
+  }
+  return natural
+    .map((o, i) => ({ o, i }))
+    .sort((a, b) => rank(a.o) - rank(b.o) || a.i - b.i)
+    .map(({ o }) => o)
+}
+
+function naturalOptions(rules: CheckoutRules): CheckoutOption[] {
   const options: CheckoutOption[] = []
   const base = { cardType: null, customMethodId: null }
   for (const method of rules.paymentMethods) {
@@ -247,13 +269,17 @@ export function byProducts(
   const lines = linesOf(order)
   // A product that another device voided while splitting no longer counts.
   const currentItemIds = new Set(lines.map((l) => l.id))
+  // A check listed twice for the same product pays two parts of it (2/3 of the bottle).
   const assignments = [...assignedChecks]
     .filter(([itemId]) => currentItemIds.has(itemId))
-    .flatMap(([itemId, src]) =>
-      src
-        .filter((c) => c < checks)
-        .map((check, _i, allRows) => ({ check, itemId, fraction: { n: 1, d: allRows.length } })),
-    )
+    .flatMap(([itemId, src]) => {
+      const valid = src.filter((c) => c < checks)
+      return [...new Set(valid)].map((check) => ({
+        check,
+        itemId,
+        fraction: { n: valid.filter((c) => c === check).length, d: valid.length },
+      }))
+    })
   const { amounts, unassigned } = splitByItems(
     lines.map((l) => ({ itemId: l.id, net: l.net })),
     assignments,
@@ -272,6 +298,58 @@ export function byProducts(
     })),
     unassigned,
   }
+}
+
+/**
+ * The balance split by free amounts (DINERO.md#división-de-la-cuenta): each check pays what was
+ * typed; what is left stays unassigned and is charged separately. The suggested tip of each one is
+ * the order's tip allocated in proportion to its amount. Null if the amounts add up to more than
+ * the balance.
+ */
+export function byAmounts(
+  order: OrderState,
+  amounts: readonly number[],
+  rules: CheckoutRules,
+  newId: () => string,
+): { checks: NewCheck[]; unassigned: number } | null {
+  const { balance } = orderTotals(order)
+  const total = amounts.reduce((a, m) => a + m, 0)
+  if (amounts.some((m) => !Number.isSafeInteger(m) || m < 0) || total > balance) return null
+  const tips = withTips(order, amounts, rules)
+  return {
+    checks: amounts.map((amount, i) => ({
+      check_id: newId(),
+      name: `Cuenta ${i + 1}`,
+      amount,
+      suggested_tip: tips[i] ?? 0,
+      items: [],
+    })),
+    unassigned: balance - total,
+  }
+}
+
+/**
+ * «Usar las personas del pedido»: each product to the check of the person (seat) it was ordered
+ * for, in one tap. Checks in seat order; what has no person stays unassigned. Null if fewer than
+ * two people have something.
+ */
+/** The most checks a split by products has (the «Cuentas» counter goes to 10). */
+export const MAX_GUEST_CHECKS = 10
+
+export function byGuests(
+  order: OrderState,
+): { checks: number; assigned: Map<string, number[]>; guests: number[] } | null {
+  const lines = Object.values(order.items).filter(
+    (i) => i.status !== 'voided' && i.quantity > i.voidedQuantity,
+  )
+  const guests = [...new Set(lines.flatMap((i) => (i.guest === null ? [] : [i.guest])))].sort(
+    (a, b) => a - b,
+  )
+  // At most 10 checks, as by hand: 10 checks × 9 parts keeps a fraction's denominator ≤ 100.
+  if (guests.length < 2 || guests.length > MAX_GUEST_CHECKS) return null
+  const assigned = new Map<string, number[]>()
+  for (const i of lines) if (i.guest !== null) assigned.set(i.id, [guests.indexOf(i.guest)])
+  return { checks: guests.length, assigned, guests }
 }
 
 /** When removing checks, what was in the ones that no longer exist goes back to «sin asignar». */
@@ -422,6 +500,7 @@ const SHIFT_MONEY: ReadonlySet<string> = new Set([
   'PaymentVoided',
   'RefundRecorded',
   'CashMovementRecorded',
+  'CashMovementVoided',
 ])
 
 /**
@@ -433,7 +512,7 @@ export function pendingMoneyOf(locals: readonly LocalEvent[], shiftId: string): 
   return locals.filter((l) => {
     if (!l.own || l.status !== 'pending' || !SHIFT_MONEY.has(l.event.type)) return false
     const e = l.event
-    return e.type === 'CashMovementRecorded'
+    return e.type === 'CashMovementRecorded' || e.type === 'CashMovementVoided'
       ? e.aggregate_id === shiftId
       : 'register_shift_id' in e.data && e.data.register_shift_id === shiftId
   }).length

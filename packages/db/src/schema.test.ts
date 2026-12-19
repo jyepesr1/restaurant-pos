@@ -123,21 +123,34 @@ describe('migrations', () => {
     expect(db.prepare('SELECT max(version) AS v FROM migrations').get()?.v).toBe(1)
   })
 
-  it('require numbering upwards, and apply each missing one when there are gaps', () => {
+  it('require numbering upward: repeated or going back is refused', () => {
     const db = openDatabase(':memory:')
-    const backwards = [
-      { version: 2, name: 'dos', sql: 'SELECT 1;' },
-      { version: 1, name: 'uno', sql: 'SELECT 1;' },
-    ]
-    expect(() => applyMigrations(db, backwards)).toThrow(/numbered/)
+    for (const migrations of [
+      [
+        { version: 2, name: 'dos', sql: 'SELECT 1;' },
+        { version: 1, name: 'uno', sql: 'SELECT 1;' },
+      ],
+      [
+        { version: 1, name: 'uno', sql: 'SELECT 1;' },
+        { version: 1, name: 'otra uno', sql: 'SELECT 1;' },
+      ],
+      [{ version: 0, name: 'cero', sql: 'SELECT 1;' }],
+    ])
+      expect(() => applyMigrations(db, migrations)).toThrow(/numbered/)
+  })
 
-    // Branches take their numbers ahead (task 1.11b): 1 and 3 now, 2 when it arrives.
+  it('accept a gap (two branches at once) and apply the missing one when it arrives', () => {
+    const db = openDatabase(':memory:')
     const one = { version: 1, name: 'uno', sql: 'CREATE TABLE a (x INTEGER) STRICT;' }
     const three = { version: 3, name: 'tres', sql: 'CREATE TABLE c (x INTEGER) STRICT;' }
     const two = { version: 2, name: 'dos', sql: 'CREATE TABLE b (x INTEGER) STRICT;' }
     expect(applyMigrations(db, [one, three])).toEqual([1, 3])
+    // The other branch's migration arrives after merging: it is applied, once.
     expect(applyMigrations(db, [one, two, three])).toEqual([2])
+    expect(applyMigrations(db, [one, two, three])).toEqual([])
     expect(tableNames(db)).toEqual(expect.arrayContaining(['a', 'b', 'c']))
+    // An app without the one already applied: the database is newer than it.
+    expect(() => applyMigrations(db, [one, three])).toThrow(/newer than this app/)
   })
 })
 

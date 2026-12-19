@@ -8,6 +8,7 @@ import {
   type ReportData,
   reportData,
   type ShiftClose,
+  TIP_POOL_EVENT_TYPES,
 } from '@pos/sync'
 import { aggregatesOf } from './cloud'
 import type { DaySales, DetailTotals } from './report-days'
@@ -33,6 +34,8 @@ export const PERIOD_TYPES = [
   'ItemVoided',
   'OrderCanceled',
   'CashMovementRecorded',
+  'CashMovementVoided',
+  'CashDrawerOpened',
 ]
 
 /** Whose events are read: a restaurant's location, optionally only up to a point. */
@@ -363,7 +366,7 @@ export async function cloudReportData(
   requested: Scope,
   from: string,
   until: string,
-  options: { store?: CloudStore; maxRounds?: number } = {},
+  options: { store?: CloudStore; maxRounds?: number; tipPoolOpening?: number } = {},
 ): Promise<{ data: ReportData; rounds: number; events: number; store: CloudStore }> {
   const scope: Scope =
     requested.asOf && (requested.upTo === null || requested.upTo === undefined)
@@ -382,13 +385,53 @@ export async function cloudReportData(
     await loadPeriod(tx, scope, store, PERIOD_TYPES, from, until)
     await loadAggregates(tx, scope, store, store.allAggregates())
   }
+  const tipPoolOpening = options.tipPoolOpening ?? (await tipPoolBefore(tx, scope, from))
   const { result: data, rounds } = await untilComplete(
     store,
     maxRounds,
-    () => reportData(store, from, until),
+    () => reportData(store, from, until, { tipPoolOpening }),
     (missing) => loadMissing(tx, scope, store, missing),
   )
   return { data, rounds, events: store.size, store }
+}
+
+/**
+ * The tip pool's balance at the start of `day` (DINERO.md#fondo-de-propinas), computed in Postgres
+ * instead of loading every earlier money event into the Worker: the same as `tipPoolBalance` of
+ * @pos/core over the events before that day. Tips recorded, minus the tips of voided payments and
+ * of refunds, minus the tip payouts, plus the payouts voided by mistake (each void once). What the
+ * hub saved without applying (`unapplied`) does not count.
+ */
+export async function tipPoolBefore(tx: Sql, scope: Scope, day: string): Promise<number> {
+  if (scope.hubIds.length === 0) return 0
+  const f = scopeFilter(scope, 5)
+  const [row] = await tx.query<{ balance: string | number | null }>(
+    `WITH m AS (
+       SELECT e.type, e.content -> 'data' AS d FROM events e
+       WHERE e.restaurant_id = $1 AND e.hub_id = ANY($2::text[]) AND e.type = ANY($3::text[])
+         AND e.business_day < $4::date
+         AND coalesce((e.content ->> 'unapplied')::boolean, false) = false${f.sql}
+     ),
+     payouts AS (
+       SELECT d ->> 'movement_id' AS id, max((d ->> 'amount')::bigint) AS amount FROM m
+       WHERE type = 'CashMovementRecorded' AND d ->> 'type' = 'tip_payout' GROUP BY 1
+     ),
+     tips AS (
+       SELECT d ->> 'payment_id' AS id, max((d ->> 'tip')::bigint) AS tip FROM m
+       WHERE type = 'PaymentRecorded' GROUP BY 1
+     )
+     SELECT
+       coalesce((SELECT sum((d ->> 'tip')::bigint) FROM m WHERE type = 'PaymentRecorded'), 0)
+       - coalesce((SELECT sum(t.tip) FROM m JOIN tips t ON t.id = m.d ->> 'payment_id'
+                   WHERE m.type = 'PaymentVoided'), 0)
+       - coalesce((SELECT sum((d ->> 'tip_amount')::bigint) FROM m WHERE type = 'RefundRecorded'), 0)
+       - coalesce((SELECT sum(amount) FROM payouts), 0)
+       + coalesce((SELECT sum(p.amount) FROM payouts p WHERE p.id IN (
+           SELECT d ->> 'movement_id' FROM m WHERE type = 'CashMovementVoided')), 0)
+       AS balance`,
+    [scope.restaurantId, scope.hubIds, TIP_POOL_EVENT_TYPES, day, ...f.params],
+  )
+  return Number(row?.balance ?? 0)
 }
 
 /**
@@ -523,9 +566,9 @@ export function summaryPeriodReport(
   period: { from: string; until: string },
   names: ReadonlyMap<string, string>,
   today: string,
-  extra: { detailTotals: DetailTotals | null; byDay: DaySales[] },
+  extra: { detailTotals: DetailTotals | null; byDay: DaySales[]; tipPoolOpening?: number },
 ): PeriodReport {
-  const result = summaryReport(summary.report, period.from, period.until)
+  const result = summaryReport(summary.report, period.from, period.until, extra.tipPoolOpening)
   const closings = summary.closings.map((c) => c.closing)
   const users = userNames(names, [
     ...result.byWaiter.map((m) => m.userId),

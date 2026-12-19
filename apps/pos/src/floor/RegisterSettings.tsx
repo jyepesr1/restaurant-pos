@@ -18,6 +18,7 @@ import type {
 } from './engine'
 import { FloorFrame } from './FloorFrame'
 import { blackShare, logoFromFile, logoPreview } from './logo'
+import { moved, type OrderedMethod, orderedMethods } from './register-cash'
 import { fieldClass } from './SignIn'
 
 // «Caja y pagos» (task 1.6): which payment methods the restaurant accepts, where the pre-bill
@@ -45,6 +46,8 @@ const message = (e: unknown) => (e instanceof Error ? e.message : 'Algo falló. 
 export function RegisterSettings() {
   const notify = useNotify()
   const [register, setRegister] = useState<RegisterConfig | null>(null)
+  // One move of «Orden al cobrar» at a time: each one starts from the order the previous one saved.
+  const [savingOrder, setSavingOrder] = useState(false)
   const [kitchen, setKitchen] = useState<KitchenConfig | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState<CardTerminal | null>(null)
@@ -90,6 +93,18 @@ export function RegisterSettings() {
       load()
     } catch (e) {
       notify(message(e))
+    }
+  }
+
+  const changeOrder = async (keys: string[]) => {
+    setSavingOrder(true)
+    try {
+      await floor.saveCheckoutOrder(keys)
+      setRegister((r) => (r ? { ...r, checkout_order: keys } : r))
+    } catch (e) {
+      notify(message(e))
+    } finally {
+      setSavingOrder(false)
     }
   }
 
@@ -230,6 +245,12 @@ export function RegisterSettings() {
               ))}
             </ul>
           </section>
+
+          <CheckoutOrder
+            methods={orderedMethods(register)}
+            saving={savingOrder}
+            onChange={changeOrder}
+          />
 
           <section aria-labelledby="title-tip" className="flex flex-col gap-3">
             <h2 id="title-tip" className="text-xl font-bold tracking-tight">
@@ -675,5 +696,55 @@ function EditMethod({
         />
       </label>
     </SidePanel>
+  )
+}
+
+/**
+ * The order of the methods at checkout: the most used go first (owner's choice per restaurant).
+ * Each move is saved at once.
+ */
+export function CheckoutOrder({
+  methods,
+  saving = false,
+  onChange,
+}: {
+  methods: readonly OrderedMethod[]
+  /** While a move is saved the buttons wait: two quick taps would start from the same order. */
+  saving?: boolean
+  onChange: (keys: string[]) => void
+}) {
+  const keys = methods.map((m) => m.key)
+  return (
+    <section aria-labelledby="title-order" className="flex flex-col gap-3">
+      <h2 id="title-order" className="text-xl font-bold tracking-tight">
+        Orden al cobrar
+      </h2>
+      <p className="text-muted">Así aparecen al cobrar. Pon primero los que más se usan.</p>
+      <ol className="flex flex-col gap-2">
+        {methods.map((m, i) => (
+          <li
+            key={m.key}
+            className="flex min-h-14 items-center gap-2 rounded-xl border border-divider bg-surface px-3"
+          >
+            <span className="figures w-6 text-muted">{i + 1}</span>
+            <span className="flex-1 font-semibold">{m.name}</span>
+            <Button
+              disabled={i === 0 || saving}
+              aria-label={`Subir ${m.name}`}
+              onClick={() => onChange(moved(keys, i, -1))}
+            >
+              Subir
+            </Button>
+            <Button
+              disabled={i === methods.length - 1 || saving}
+              aria-label={`Bajar ${m.name}`}
+              onClick={() => onChange(moved(keys, i, 1))}
+            >
+              Bajar
+            </Button>
+          </li>
+        ))}
+      </ol>
+    </section>
   )
 }

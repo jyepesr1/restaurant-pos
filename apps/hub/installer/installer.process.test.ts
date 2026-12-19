@@ -35,7 +35,7 @@ import {
 // is reset, when the data folder was left by another version or by the unbundled hub, and how a
 // new register PC waits for the owner's Faro account (FARO_SETUP=cloud, task 1.12).
 
-const LATEST = MIGRATIONS.at(-1)?.version
+const LATEST = MIGRATIONS.at(-1)?.version ?? 0
 const HUB_DIR = fileURLToPath(new URL('..', import.meta.url))
 
 let dir: string

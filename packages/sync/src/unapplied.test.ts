@@ -215,6 +215,7 @@ describe('two registers: B charges an order A already closed (task 1.7b)', () =>
       cashIn: 0,
       cashOut: 0,
       tipPayouts: 0,
+      withdrawals: 0,
       expected: 100_000,
     })
     expect(open.byMethod).toEqual([])

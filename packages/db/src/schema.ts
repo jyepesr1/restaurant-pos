@@ -31,6 +31,8 @@ export const IMMUTABLE_TABLES = [
   'event_aggregates',
   'rejected_events',
   'catalog_changes',
+  // Failed sign-ins on this PC (task «Caja y dinero»): local, never synced.
+  'sign_in_failures',
 ] as const
 
 /** State computed from the events; it can be deleted and rebuilt. */

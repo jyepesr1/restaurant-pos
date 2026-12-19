@@ -65,7 +65,17 @@ const reconciliation = (unapplied: UnappliedMovement[] = []): ShiftReconciliatio
   movements: [],
   cashCounts: [],
   unapplied,
-  cash: { charged: 0, refunds: 0, cashIn: 0, cashOut: 0, tipPayouts: 0, expected: 100_000 },
+  drawerOpenings: [],
+  orphanVoids: [],
+  cash: {
+    charged: 0,
+    refunds: 0,
+    cashIn: 0,
+    cashOut: 0,
+    tipPayouts: 0,
+    withdrawals: 0,
+    expected: 100_000,
+  },
   closed: null,
 })
 
@@ -181,7 +191,7 @@ describe('the register close', () => {
 
   it('without the hub it says to check the network and that the register PC is on', () => {
     expect(NO_NETWORK).toBe(
-      'Sin conexión con el hub del local: no se pueden registrar movimientos ni cerrar la caja hasta que vuelva. Revisa el cable o el Wi-Fi, o que el PC de caja esté encendido.',
+      'Sin conexión con el PC de caja: no se pueden registrar movimientos ni cerrar la caja hasta que vuelva. Revisa el cable o el Wi-Fi, o que el PC de caja esté encendido.',
     )
   })
 

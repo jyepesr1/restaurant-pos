@@ -1,4 +1,12 @@
-import { newId, type OrderState, orderTaxes, orderTotals } from '@pos/core'
+import {
+  discountData,
+  newId,
+  type OrderDiscount,
+  type OrderState,
+  orderTaxes,
+  orderTotals,
+  reapplyDiscount,
+} from '@pos/core'
 import type { Catalog } from '@pos/sync'
 import { useEffect, useState } from 'react'
 import { Button } from '../ui/Button'
@@ -8,11 +16,24 @@ import { Group, Option } from '../ui/Options'
 import { navigate, useRoute } from '../ui/route'
 import { SidePanel } from '../ui/SidePanel'
 import { useNotify } from '../ui/toasts'
+import {
+  type DiscountChoice,
+  DiscountList,
+  DiscountPanel,
+  discountPermission,
+  RefundPanel,
+  RemoveDiscountPanel,
+  ReopenPanel,
+  refundable,
+} from './CheckActions'
 import { type Charging, CheckoutPanel, type NewPayment } from './Checkout'
 import {
+  byAmounts,
+  byGuests,
   byProducts,
   inEqualParts,
   linesOf,
+  methodInSentence,
   methodName,
   outstanding,
   rulesOf,
@@ -23,6 +44,7 @@ import {
 import { floor, useFloor, useLocalView } from './context'
 import { FloorFrame, focusUnappliedNotice } from './FloorFrame'
 import { CHANNELS, unitsToSend } from './order'
+import type { RemoteAsk } from './RemoteAuthorization'
 import { fieldClass } from './SignIn'
 import { NOT_CHARGED, NOT_VOIDED, UnappliedError } from './unapplied'
 
@@ -31,7 +53,10 @@ import { NOT_CHARGED, NOT_VOIDED, UnappliedError } from './unapplied'
 // paid stays aside. Charging only works on a register device with the register open and connected
 // to the hub; when the balance reaches 0, the order closes itself and the table becomes free.
 
-type Mode = 'single' | 'even' | 'products'
+type Mode = 'single' | 'even' | 'products' | 'amounts'
+
+/** Most parts one check can take of a shared product (the fraction's denominator stays ≤ 100). */
+const MAX_PARTS = 9
 
 const PAYMENT_VOID_REASONS = ['Se registró por error', 'Pagó con otro medio'] as const
 
@@ -62,6 +87,39 @@ export function Check() {
   const [people, setPeople] = useState(2)
   const [checks, setChecks] = useState(2)
   const [assignedChecks, setAssignedChecks] = useState<Map<string, number[]>>(new Map())
+  // «Por monto»: what each check pays, typed by the cashier.
+  const [amounts, setAmounts] = useState<number[]>([0, 0])
+  // Discounts and comps (task «Caja y dinero»): the panel open, and the one being removed.
+  const [discounting, setDiscounting] = useState<{ itemId: string | null } | null>(null)
+  const [removing, setRemoving] = useState<OrderDiscount | null>(null)
+  const [reopening, setReopening] = useState(false)
+  const [refunding, setRefunding] = useState<{ paymentId: string; refundId: string } | null>(null)
+  // A closed order is not among the open ones: it is read from what is saved here, to reopen it.
+  const [closedOrder, setClosedOrder] = useState<OrderState | null>(null)
+  const isOpenHere = view?.orders.some((p) => p.status.id === orderId) ?? false
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `view` signals the events changed
+  useEffect(() => {
+    if (!orderId || isOpenHere) {
+      setClosedOrder(null)
+      return
+    }
+    let current = true
+    floor.sync
+      ?.order(orderId)
+      .then((o) => current && setClosedOrder(o?.status === 'closed' ? o : null))
+      .catch(() => {})
+    return () => {
+      current = false
+    }
+  }, [orderId, isOpenHere, view])
+  // «Ver descuentos» from a notice: the list of discounts is where to look.
+  const toDiscounts = params.get('discounts') === '1'
+  const hasDiscounts = view?.orders.find((p) => p.status.id === orderId)?.status.discounts ?? {}
+  const discountCount = Object.keys(hasDiscounts).length
+  useEffect(() => {
+    if (toDiscounts && discountCount > 0)
+      document.getElementById('descuentos')?.scrollIntoView({ block: 'center' })
+  }, [toDiscounts, discountCount])
   const [charging, setCharging] = useState<Charging | null>(null)
   const [voiding, setVoiding] = useState<string | null>(null)
   const [taken, setTaken] = useState(false)
@@ -98,7 +156,8 @@ export function Check() {
 
   if (!catalog || !view) return null
   const visibleOrder = view.orders.find((p) => p.status.id === orderId)
-  if (!visibleOrder)
+  const order = visibleOrder?.status ?? closedOrder
+  if (!order)
     return (
       <FloorFrame title="Cuenta" back="/">
         <div className="flex flex-col gap-3 p-6">
@@ -107,7 +166,7 @@ export function Check() {
         </div>
       </FloorFrame>
     )
-  const order = visibleOrder.status
+  const isClosed = order.status === 'closed'
   const title = titleOf(catalog, order)
   const backToOrder = `/order?order=${order.id}${order.tableId ? `&table=${order.tableId}` : ''}`
   const rules = rulesOf(catalog)
@@ -127,6 +186,9 @@ export function Check() {
   const canCharge = isRegister && permissions.includes('record_payment')
   const canVoidPayment = isRegister && permissions.includes('void_payment')
   const canClose = isRegister && permissions.includes('close_table')
+  const canReopen = isRegister && permissions.includes('reopen_check')
+  // Discounts change while the check is open and not split (the reducer's rules).
+  const canDiscount = !isClosed && !order.checks
   const shift = view.shift
   const totals = orderTotals(order)
   const lines = linesOf(order)
@@ -157,6 +219,7 @@ export function Check() {
       if (e instanceof UnappliedError) {
         setCharging(null)
         setVoiding(null)
+        setRefunding(null)
         setNotApplied(whenUnapplied)
       } else notify(message(e))
     } finally {
@@ -234,28 +297,185 @@ export function Check() {
       notify('Pago anulado')
     }, NOT_VOIDED)
 
+  /** The PIN goes with the event only when whoever is here lacks the permission. */
+  const withPin = (pin: string | null, permission: string) =>
+    pin ? { authorizes: { pin, permission } } : {}
+
+  /**
+   * The discount data with the saved order (another device may have changed it) and the rules'
+   * rounding: what the panel previewed is computed again, the same way, right before saving.
+   */
+  const discountDataOf = async (c: Omit<DiscountChoice, 'pin'>) => {
+    const saved = (await floor.sync?.order(order.id)) ?? order
+    const r = discountData(saved, c.spec, newId(), rules.roundingMode)
+    if (!r.ok) throw new Error(r.reason)
+    return r.data
+  }
+
+  // Not inside `act`: the panel shows the error itself (a wrong PIN, a value too large).
+  const applyDiscount = async (c: DiscountChoice) => {
+    const data = await discountDataOf(c)
+    await floor.recordConfirmed('DiscountApplied', order.id, data, {
+      reason: c.reason,
+      ...withPin(c.pin, discountPermission(data.rule)),
+    })
+    setDiscounting(null)
+    const total = data.amounts.reduce((a, m) => a + m.amount, 0)
+    notify(`${data.rule === 'comp' ? 'Cortesía' : 'Descuento'} de ${pesos(total)} en la cuenta`)
+  }
+
+  const discountRemotely = (c: Omit<DiscountChoice, 'pin'>): RemoteAsk => ({
+    follower: floor,
+    ask: async () =>
+      floor.requestRemoteAuthorization('DiscountApplied', order.id, await discountDataOf(c), {
+        reason: c.reason,
+      }),
+    onApproved: async (r) => {
+      await floor.recordRemotelyAuthorizedConfirmed(r.id, r.authorizationId as string)
+      setDiscounting(null)
+      notify(`Descuento dado: lo autorizó ${r.decidedBy ?? 'el panel'}`)
+    },
+  })
+
+  const removeDiscount =
+    (d: OrderDiscount) => async (r: { reason: string; pin: string | null }) => {
+      await floor.recordConfirmed(
+        'DiscountRemoved',
+        order.id,
+        { discount_id: d.id },
+        { reason: r.reason, ...withPin(r.pin, discountPermission(d.rule)) },
+      )
+      setRemoving(null)
+      notify(d.rule === 'comp' ? 'Cortesía quitada' : 'Descuento quitado')
+    }
+
+  const removeRemotely =
+    (d: OrderDiscount) =>
+    (r: { reason: string }): RemoteAsk => ({
+      follower: floor,
+      ask: () =>
+        floor.requestRemoteAuthorization(
+          'DiscountRemoved',
+          order.id,
+          { discount_id: d.id },
+          { reason: r.reason },
+        ),
+      onApproved: async (x) => {
+        await floor.recordRemotelyAuthorizedConfirmed(x.id, x.authorizationId as string)
+        setRemoving(null)
+        notify(`Descuento quitado: lo autorizó ${x.decidedBy ?? 'el panel'}`)
+      },
+    })
+
+  /**
+   * An order discount given again on everything there is now (DINERO.md#descuentos): it is
+   * removed and given with the same rule and value. Only with the permission (at the register).
+   */
+  const reapply = (d: OrderDiscount) =>
+    act(async () => {
+      if (!permissions.includes(discountPermission(d.rule)))
+        throw new Error('Para reaplicar el descuento hace falta el permiso «Dar descuentos»')
+      const saved = (await floor.sync?.order(order.id)) ?? order
+      const r = reapplyDiscount(saved, d.id, newId(), rules.roundingMode)
+      if (!r.ok) throw new Error(r.reason)
+      await floor.recordConfirmed(
+        'DiscountRemoved',
+        order.id,
+        { discount_id: d.id },
+        { reason: 'Reaplicar sobre todo' },
+      )
+      try {
+        await floor.recordConfirmed('DiscountApplied', order.id, r.data, {
+          reason: d.reason ?? 'Reaplicado sobre todo',
+        })
+      } catch (e) {
+        // The new one was refused (the order changed in between): the original is given back as
+        // it was, so the customer never loses the discount.
+        await floor
+          .recordConfirmed(
+            'DiscountApplied',
+            order.id,
+            {
+              discount_id: newId(),
+              scope: d.scope,
+              rule: d.rule,
+              value: d.value,
+              unit_count: null,
+              amounts: Object.entries(d.amounts).map(([item_id, amount]) => ({ item_id, amount })),
+            },
+            { reason: d.reason ?? 'Reaplicar sobre todo' },
+          )
+          .catch(() => {
+            throw new Error(
+              'No se pudo reaplicar y el descuento quedó quitado: dalo otra vez con «Descuento o cortesía».',
+            )
+          })
+        throw new Error(`No se pudo reaplicar; el descuento sigue como estaba. ${message(e)}`)
+      }
+      notify(`Descuento reaplicado: ${pesos(r.data.amounts.reduce((a, m) => a + m.amount, 0))}`)
+    })
+
+  const reopen = (reason: string) =>
+    act(async () => {
+      await floor.recordConfirmed('OrderReopened', order.id, {}, { reason })
+      setReopening(false)
+      notify(`${title}: cuenta reabierta`)
+    })
+
+  const refund = (
+    paymentId: string,
+    refundId: string,
+    d: { sale: number; tip: number; reason: string },
+  ) =>
+    act(async () => {
+      if (!shift) throw new Error('Abre la caja para devolver dinero')
+      const p = order.payments[paymentId]
+      if (!p) throw new Error('Ese pago ya no está en la cuenta')
+      await floor.recordConfirmed(
+        'RefundRecorded',
+        order.id,
+        {
+          payment_id: paymentId,
+          refund_id: refundId,
+          sale_amount: d.sale,
+          tip_amount: d.tip,
+          method: p.method,
+          register_shift_id: shift.id,
+        },
+        { reason: d.reason },
+      )
+      setRefunding(null)
+      notify(`Devolución de ${pesos(d.sale + d.tip)} registrada`)
+    }, NOT_VOIDED)
+
   // Why checkout is not possible here, if it is not.
   const noCheckout = !canCharge
     ? null
     : !online
-      ? 'Sin conexión con el hub: para cobrar hace falta la red. Revisa el cable o el Wi-Fi.'
+      ? 'Sin conexión con el PC de caja: para cobrar hace falta la red. Revisa el cable o el Wi-Fi.'
       : !shift
         ? 'La caja está cerrada: ábrela con la base para empezar a cobrar.'
         : shift.pendingConfirmation
-          ? 'La caja se está abriendo: espera a que el hub lo confirme.'
+          ? 'La caja se está abriendo: espera a que el PC de caja lo confirme.'
           : null
   const openCheckout = (c: Charging) => {
     if (!noCheckout) setCharging(c)
   }
 
+  const byAmountsView = mode === 'amounts' ? byAmounts(order, amounts, rules, newId) : null
   const viewAmounts =
     mode === 'even'
       ? inEqualParts(order, people, rules, newId)
       : mode === 'products'
         ? byProducts(order, assignedChecks, checks, rules, newId).checks
-        : []
+        : mode === 'amounts'
+          ? (byAmountsView?.checks ?? [])
+          : []
   const unassignedView =
-    mode === 'products' ? byProducts(order, assignedChecks, checks, rules, newId).unassigned : 0
+    mode === 'products'
+      ? byProducts(order, assignedChecks, checks, rules, newId).unassigned
+      : (byAmountsView?.unassigned ?? 0)
+  const guestsSplit = byGuests(order)
   // By products only before the first payment: afterwards what is left is split into equal parts.
   const byProductsPossible = totals.paid === 0
 
@@ -268,6 +488,21 @@ export function Check() {
         : [...currentChecks, check].sort((x, y) => x - y)
       if (nextChecks.length === 0) b.delete(id)
       else b.set(id, nextChecks)
+      return b
+    })
+  /** One part more or less of a shared product for that check (2/3 of the bottle). */
+  const changeParts = (id: string, check: number, delta: 1 | -1) =>
+    setAssignedChecks((a) => {
+      const b = new Map(a)
+      const current = b.get(id) ?? []
+      const mine = current.filter((c) => c === check).length
+      if (delta === 1 && mine >= MAX_PARTS) return a
+      if (delta === -1 && mine <= 1) return a
+      const next =
+        delta === 1
+          ? [...current, check].sort((x, y) => x - y)
+          : current.filter((c, i) => c !== check || i !== current.indexOf(check))
+      b.set(id, next)
       return b
     })
 
@@ -306,6 +541,16 @@ export function Check() {
                     ))}
                   </Group>
                 )}
+                {mode === 'products' &&
+                  byProductsPossible &&
+                  !order.checks &&
+                  new Set(assignedChecks.get(l.id) ?? []).size >= 2 && (
+                    <Parts
+                      name={l.name}
+                      assigned={assignedChecks.get(l.id) ?? []}
+                      onChange={(c, delta) => changeParts(l.id, c, delta)}
+                    />
+                  )}
               </li>
             ))}
             {lines.length === 0 && (
@@ -347,7 +592,7 @@ export function Check() {
                     : 'Propina (voluntaria)'}
                   <Button
                     variant="ghost"
-                    className="min-h-10! px-2! text-sm"
+                    className="px-2! text-sm"
                     onClick={() => setEditingTip((v) => !v)}
                   >
                     Cambiar
@@ -409,6 +654,16 @@ export function Check() {
               </label>
             </div>
           )}
+          <DiscountList
+            order={order}
+            lines={lines}
+            canChange={canDiscount}
+            canReapply={permissions.includes('apply_discount')}
+            online={online}
+            taken={taken}
+            onRemove={setRemoving}
+            onReapply={reapply}
+          />
           {payments.length > 0 && (
             <div className="border-t border-divider p-4">
               <h2 className="mb-2 font-semibold">Pagos</h2>
@@ -425,15 +680,42 @@ export function Check() {
                       {p.tip > 0 && ` + propina ${pesos(p.tip)}`}
                       {p.roundingAdjustment !== 0 &&
                         ` (redondeo ${p.roundingAdjustment > 0 ? '+' : ''}${pesos(p.roundingAdjustment)})`}
-                      {canVoidPayment && shift && online && (
-                        <Button variant="ghost" onClick={() => setVoiding(p.id)}>
-                          Anular
-                        </Button>
+                      {(p.refundedSale > 0 || p.refundedTip > 0) && (
+                        <span className="text-sm text-muted">{`devuelto ${pesos(p.refundedSale + p.refundedTip)}`}</span>
+                      )}
+                      {canVoidPayment && shift && online && !isClosed && (
+                        <>
+                          {p.refundedSale === 0 && p.refundedTip === 0 && (
+                            <Button variant="ghost" onClick={() => setVoiding(p.id)}>
+                              Anular
+                            </Button>
+                          )}
+                          {/* A split check's payment is voided, not refunded: the split cannot
+                              be undone with payments and nothing else could charge it again. */}
+                          {refundable(p).sale + refundable(p).tip > 0 && !p.checkId && (
+                            <Button
+                              variant="ghost"
+                              onClick={() => setRefunding({ paymentId: p.id, refundId: newId() })}
+                            >
+                              Devolver
+                            </Button>
+                          )}
+                        </>
                       )}
                     </span>
                   </li>
                 ))}
               </ul>
+              {isClosed && canVoidPayment && (
+                <p className="mt-2 text-sm text-muted">
+                  Para anular un pago o devolver dinero, primero reabre la cuenta.
+                </p>
+              )}
+              {!isClosed && canVoidPayment && shift && !online && (
+                <p className="mt-2 text-sm text-muted">
+                  Sin conexión: para anular o devolver hace falta el PC de caja.
+                </p>
+              )}
               {lastChange !== null && lastChange > 0 && (
                 <p className="mt-3 rounded-xl bg-free-soft p-3 text-free-text">
                   <span className="block">Cambio a entregar</span>
@@ -449,172 +731,237 @@ export function Check() {
           className="order-first flex flex-col gap-3 md:order-none"
           aria-label="Cómo se paga"
         >
-          <Button
-            variant="secondary"
-            large
-            icon="receipt"
-            disabled={taken || balance === 0}
-            onClick={() => print(null, balance, shownTip)}
-          >
-            {rules.printsPreBill ? 'Imprimir precuenta' : 'Pidió la cuenta'}
-          </Button>
-          {!rules.printsPreBill && (
-            <p className="text-sm text-muted">
-              Sin impresora de precuentas: muéstrale esta pantalla al cliente.
-            </p>
-          )}
-
-          {balance === 0 && canClose && (
-            <Button
-              variant="main"
-              large
-              icon="check"
-              disabled={taken || !online}
-              onClick={() => act(() => close(lastChange))}
-            >
-              Cerrar la mesa
-            </Button>
-          )}
-
-          {unsent > 0 && (
-            <div className="rounded-xl bg-progress-soft p-3 text-progress-text">
+          {isClosed && (
+            <div className="flex flex-col gap-3 rounded-2xl bg-free-soft p-4 text-free-text">
               <p>
-                {unsent === 1
-                  ? 'Hay 1 producto que no se ha enviado a cocina.'
-                  : `Hay ${unsent} productos que no se han enviado a cocina.`}
+                <span className="block text-lg font-semibold">Cuenta cerrada</span>
+                {order.closedAt &&
+                  `Se cerró a las ${new Intl.DateTimeFormat('es-CO', { hour: 'numeric', minute: '2-digit' }).format(new Date(order.closedAt))}.`}
               </p>
-              <Button className="mt-2" onClick={() => navigate(backToOrder)}>
-                Volver al pedido
-              </Button>
-            </div>
-          )}
-
-          {!canCharge && balance > 0 && (
-            <p className="text-sm text-muted">El cobro lo hace la caja.</p>
-          )}
-
-          {noCheckout && (
-            <div className="rounded-xl bg-progress-soft p-3 text-progress-text">
-              <p>{noCheckout}</p>
-              {!shift && online && (
-                <Button
-                  className="mt-2"
-                  onClick={() =>
-                    navigate(`/register?back=${encodeURIComponent(`/check?order=${order.id}`)}`)
-                  }
-                >
-                  Abrir la caja
-                </Button>
-              )}
-            </div>
-          )}
-
-          {order.checks ? (
-            <SplitChecks
-              checks={splitChecks}
-              unassigned={unassigned}
-              canCharge={canCharge && !noCheckout}
-              canUndo={canSplit && !payments.some((p) => p.checkId !== null)}
-              taken={taken}
-              onCharge={openCheckout}
-              onPrint={(c) => print(c.id, c.balance, c.pendingTip)}
-              onUndo={undo}
-            />
-          ) : (
-            <>
-              {canSplit && balance > 0 && (
-                <Group label="Cómo se paga" className="grid grid-cols-3 gap-2">
-                  {(
-                    [
-                      ['single', 'Una cuenta'],
-                      ['even', 'Partes iguales'],
-                      ['products', 'Por productos'],
-                    ] as const
-                  ).map(([m, text]) => (
-                    <Option key={m} shape="card" selected={mode === m} onChoose={() => setMode(m)}>
-                      {text}
-                    </Option>
-                  ))}
-                </Group>
-              )}
-              {mode === 'single' && canCharge && balance > 0 && (
+              {canReopen ? (
                 <Button
                   variant="main"
                   large
-                  icon="bill"
-                  disabled={!!noCheckout || taken}
-                  onClick={() =>
-                    openCheckout({
-                      checkId: null,
-                      name: title,
-                      available: balance,
-                      check: null,
-                      initialTip: selectedTip,
-                    })
-                  }
+                  icon="undo"
+                  disabled={taken || !online}
+                  onClick={() => setReopening(true)}
                 >
-                  {`Cobrar ${pesos(balance)}`}
+                  Reabrir la cuenta
+                </Button>
+              ) : (
+                <p className="text-sm">
+                  Para corregirla, quien tenga el permiso «Reabrir una cuenta cerrada» la reabre en
+                  caja.
+                </p>
+              )}
+            </div>
+          )}
+          {!isClosed && (
+            <>
+              <Button
+                variant="secondary"
+                large
+                icon="receipt"
+                disabled={taken || balance === 0}
+                onClick={() => print(null, balance, shownTip)}
+              >
+                {rules.printsPreBill ? 'Imprimir precuenta' : 'Pidió la cuenta'}
+              </Button>
+              {!rules.printsPreBill && (
+                <p className="text-sm text-muted">
+                  Sin impresora de precuentas: muéstrale esta pantalla al cliente.
+                </p>
+              )}
+
+              {balance === 0 && canClose && (
+                <Button
+                  variant="main"
+                  large
+                  icon="check"
+                  disabled={taken || !online}
+                  onClick={() => act(() => close(lastChange))}
+                >
+                  Cerrar la mesa
                 </Button>
               )}
-              {mode === 'even' && (
-                <Accountant
-                  name="Personas"
-                  value={people}
-                  minimum={2}
-                  maximum={20}
-                  onChange={setPeople}
-                />
-              )}
-              {mode === 'products' &&
-                (byProductsPossible ? (
-                  <>
-                    <Accountant
-                      name="Cuentas"
-                      value={checks}
-                      minimum={2}
-                      maximum={10}
-                      onChange={(n) => {
-                        setChecks(n)
-                        setAssignedChecks((a) => trimAssignments(a, n))
-                      }}
-                    />
-                    <p className="text-sm text-muted">
-                      Toca en cada producto quién lo paga. Si lo tocan dos o más, se reparte entre
-                      ellos.
-                    </p>
-                  </>
-                ) : (
-                  <p className="rounded-xl bg-progress-soft p-3 text-progress-text">
-                    Ya hay pagos: divide lo que queda en partes iguales.
+
+              {unsent > 0 && (
+                <div className="rounded-xl bg-progress-soft p-3 text-progress-text">
+                  <p>
+                    {unsent === 1
+                      ? 'Hay 1 producto que no se ha enviado a cocina.'
+                      : `Hay ${unsent} productos que no se han enviado a cocina.`}
                   </p>
-                ))}
-              {mode !== 'single' && (mode === 'even' || byProductsPossible) && (
-                <>
-                  <ul className="flex flex-col gap-2">
-                    {viewAmounts.map((c) => (
-                      <li
-                        key={c.check_id}
-                        className="figures flex justify-between rounded-xl border border-divider bg-surface p-3"
-                      >
-                        <span className="font-semibold">{c.name}</span>
-                        <span>{`${pesos(c.amount)} + propina ${pesos(c.suggested_tip)}`}</span>
-                      </li>
-                    ))}
-                    {unassignedView > 0 && (
-                      <li className="figures flex justify-between rounded-xl bg-progress-soft p-3 text-progress-text">
-                        <span>Sin asignar (se cobra aparte)</span>
-                        <span className="font-semibold">{pesos(unassignedView)}</span>
-                      </li>
-                    )}
-                  </ul>
-                  <Button
-                    variant="main"
-                    large
-                    disabled={taken || viewAmounts.every((c) => c.amount === 0)}
-                    onClick={() => split(viewAmounts)}
-                  >
-                    {`Dividir en ${viewAmounts.length}`}
+                  <Button className="mt-2" onClick={() => navigate(backToOrder)}>
+                    Volver al pedido
                   </Button>
+                </div>
+              )}
+
+              {!canCharge && balance > 0 && (
+                <p className="text-sm text-muted">El cobro lo hace la caja.</p>
+              )}
+
+              {noCheckout && (
+                <div className="rounded-xl bg-progress-soft p-3 text-progress-text">
+                  <p>{noCheckout}</p>
+                  {!shift && online && (
+                    <Button
+                      className="mt-2"
+                      onClick={() =>
+                        navigate(`/register?back=${encodeURIComponent(`/check?order=${order.id}`)}`)
+                      }
+                    >
+                      Abrir la caja
+                    </Button>
+                  )}
+                </div>
+              )}
+
+              {canDiscount && lines.length > 0 && (
+                <Button
+                  icon="pencil"
+                  disabled={taken}
+                  onClick={() => setDiscounting({ itemId: null })}
+                >
+                  Descuento o cortesía
+                </Button>
+              )}
+
+              {order.checks ? (
+                <SplitChecks
+                  checks={splitChecks}
+                  unassigned={unassigned}
+                  canCharge={canCharge && !noCheckout}
+                  canUndo={canSplit && !payments.some((p) => p.checkId !== null)}
+                  taken={taken}
+                  onCharge={openCheckout}
+                  onPrint={(c) => print(c.id, c.balance, c.pendingTip)}
+                  onUndo={undo}
+                />
+              ) : (
+                <>
+                  {canSplit && balance > 0 && (
+                    <Group label="Cómo se paga" className="grid grid-cols-2 gap-2">
+                      {(
+                        [
+                          ['single', 'Una cuenta'],
+                          ['even', 'Partes iguales'],
+                          ['products', 'Por productos'],
+                          ['amounts', 'Por monto'],
+                        ] as const
+                      ).map(([m, text]) => (
+                        <Option
+                          key={m}
+                          shape="card"
+                          selected={mode === m}
+                          onChoose={() => setMode(m)}
+                        >
+                          {text}
+                        </Option>
+                      ))}
+                    </Group>
+                  )}
+                  {mode === 'single' && canCharge && balance > 0 && (
+                    <Button
+                      variant="main"
+                      large
+                      icon="bill"
+                      disabled={!!noCheckout || taken}
+                      onClick={() =>
+                        openCheckout({
+                          checkId: null,
+                          name: title,
+                          available: balance,
+                          check: null,
+                          initialTip: selectedTip,
+                        })
+                      }
+                    >
+                      {`Cobrar ${pesos(balance)}`}
+                    </Button>
+                  )}
+                  {mode === 'even' && (
+                    <Accountant
+                      name="Personas"
+                      value={people}
+                      minimum={2}
+                      maximum={20}
+                      onChange={setPeople}
+                    />
+                  )}
+                  {mode === 'products' &&
+                    (byProductsPossible ? (
+                      <>
+                        <Accountant
+                          name="Cuentas"
+                          value={checks}
+                          minimum={2}
+                          maximum={10}
+                          onChange={(n) => {
+                            setChecks(n)
+                            setAssignedChecks((a) => trimAssignments(a, n))
+                          }}
+                        />
+                        {guestsSplit && (
+                          <Button
+                            icon="people"
+                            onClick={() => {
+                              setChecks(guestsSplit.checks)
+                              setAssignedChecks(guestsSplit.assigned)
+                            }}
+                          >
+                            {`Usar las personas del pedido (${guestsSplit.checks})`}
+                          </Button>
+                        )}
+                        <p className="text-sm text-muted">
+                          Toca en cada producto quién lo paga. Si lo tocan dos o más, se reparte
+                          entre ellos; con el − y el + de cada cuenta, uno paga más partes (2 de 3
+                          partes de la botella).
+                        </p>
+                      </>
+                    ) : (
+                      <p className="rounded-xl bg-progress-soft p-3 text-progress-text">
+                        Ya hay pagos: divide lo que queda en partes iguales.
+                      </p>
+                    ))}
+                  {mode === 'amounts' && (
+                    <AmountsEditor amounts={amounts} balance={balance} onChange={setAmounts} />
+                  )}
+                  {mode !== 'single' && (mode !== 'products' || byProductsPossible) && (
+                    <>
+                      <ul className="flex flex-col gap-2">
+                        {viewAmounts.map((c) => (
+                          <li
+                            key={c.check_id}
+                            className="figures flex justify-between rounded-xl border border-divider bg-surface p-3"
+                          >
+                            <span className="font-semibold">{c.name}</span>
+                            <span>{`${pesos(c.amount)} + propina ${pesos(c.suggested_tip)}`}</span>
+                          </li>
+                        ))}
+                        {unassignedView > 0 && (
+                          <li className="figures flex justify-between rounded-xl bg-progress-soft p-3 text-progress-text">
+                            <span>Sin asignar (se cobra aparte)</span>
+                            <span className="font-semibold">{pesos(unassignedView)}</span>
+                          </li>
+                        )}
+                      </ul>
+                      <Button
+                        variant="main"
+                        large
+                        disabled={
+                          taken ||
+                          viewAmounts.every((c) => c.amount === 0) ||
+                          (mode === 'amounts' &&
+                            (!byAmountsView || viewAmounts.some((c) => c.amount === 0)))
+                        }
+                        onClick={() => split(viewAmounts)}
+                      >
+                        {`Dividir en ${viewAmounts.length}`}
+                      </Button>
+                    </>
+                  )}
                 </>
               )}
             </>
@@ -631,6 +978,53 @@ export function Check() {
         onClose={() => setCharging(null)}
         onCharge={charge}
       />
+      {discounting && canDiscount && (
+        <DiscountPanel
+          order={order}
+          lines={lines}
+          permissions={permissions}
+          online={online}
+          roundingMode={rules.roundingMode}
+          initialItemId={discounting.itemId}
+          onClose={() => setDiscounting(null)}
+          onApply={applyDiscount}
+          remote={discountRemotely}
+        />
+      )}
+      {removing && order.discounts[removing.id] && (
+        <RemoveDiscountPanel
+          discount={removing}
+          withPermission={permissions.includes(discountPermission(removing.rule))}
+          online={online}
+          onClose={() => setRemoving(null)}
+          onRemove={removeDiscount(removing)}
+          remote={removeRemotely(removing)}
+        />
+      )}
+      {reopening && isClosed && (
+        <ReopenPanel
+          title={title}
+          taken={taken}
+          onClose={() => setReopening(false)}
+          onReopen={reopen}
+        />
+      )}
+      {refunding && order.payments[refunding.paymentId] && (
+        <RefundPanel
+          key={refunding.refundId}
+          payment={
+            order.payments[refunding.paymentId] as NonNullable<OrderState['payments'][string]>
+          }
+          methodName={methodInSentence(
+            order.payments[refunding.paymentId]?.method ?? 'cash',
+            order.payments[refunding.paymentId]?.customMethodId,
+            rules,
+          )}
+          taken={taken}
+          onClose={() => setRefunding(null)}
+          onRefund={(d) => refund(refunding.paymentId, refunding.refundId, d)}
+        />
+      )}
       <VoidPaymentPanel
         key={voiding ?? 'ninguno'}
         paymentId={voiding}
@@ -746,6 +1140,107 @@ function SplitChecks({
   )
 }
 
+/** How many parts of a shared product each check pays: 1 each by default. */
+function Parts({
+  name,
+  assigned,
+  onChange,
+}: {
+  name: string
+  assigned: readonly number[]
+  onChange: (check: number, delta: 1 | -1) => void
+}) {
+  const checks = [...new Set(assigned)]
+  const total = assigned.length
+  return (
+    <fieldset className="m-0 mt-2 flex flex-col gap-1 border-0 p-0 pl-9">
+      <legend className="sr-only">{`Partes de ${name}`}</legend>
+      {checks.map((c) => {
+        const mine = assigned.filter((x) => x === c).length
+        return (
+          <div key={c} className="flex items-center gap-2">
+            <span className="flex-1 text-sm">{`Cuenta ${c + 1}: ${mine} de ${total} partes`}</span>
+            <Button
+              icon="minus"
+              aria-label={`Una parte menos para la cuenta ${c + 1}`}
+              disabled={mine <= 1}
+              onClick={() => onChange(c, -1)}
+            />
+            <Button
+              icon="more"
+              aria-label={`Una parte más para la cuenta ${c + 1}`}
+              disabled={mine >= MAX_PARTS}
+              onClick={() => onChange(c, 1)}
+            />
+          </div>
+        )
+      })}
+    </fieldset>
+  )
+}
+
+/** «Por monto»: what each check pays; what is left stays unassigned and is charged apart. */
+function AmountsEditor({
+  amounts,
+  balance,
+  onChange,
+}: {
+  amounts: number[]
+  balance: number
+  onChange: (a: number[]) => void
+}) {
+  const total = amounts.reduce((a, m) => a + m, 0)
+  return (
+    <div className="flex flex-col gap-2">
+      <Accountant
+        name="Cuentas"
+        value={amounts.length}
+        minimum={2}
+        maximum={10}
+        onChange={(n) =>
+          onChange(
+            n > amounts.length
+              ? [...amounts, ...Array.from({ length: n - amounts.length }, () => 0)]
+              : amounts.slice(0, n),
+          )
+        }
+      />
+      {amounts.map((m, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: the checks are positions
+        <label key={i} className="flex items-center gap-3">
+          <span className="flex-1 font-semibold">{`Cuenta ${i + 1}`}</span>
+          <input
+            inputMode="numeric"
+            className={`${fieldClass} figures w-40! text-right`}
+            value={m ? withDots(m) : ''}
+            placeholder="0"
+            onChange={(e) =>
+              onChange(amounts.map((x, j) => (j === i ? digitsOnly(e.target.value) : x)))
+            }
+          />
+        </label>
+      ))}
+      {total > balance ? (
+        <p className="rounded-xl bg-alert-soft p-3 text-alert-text">
+          {`Suman ${pesos(total)}: es más que el saldo (${pesos(balance)}).`}
+        </p>
+      ) : (
+        <Button
+          variant="ghost"
+          className="self-start"
+          disabled={balance - total === 0}
+          onClick={() => {
+            const last = amounts.length - 1
+            onChange(amounts.map((x, j) => (j === last ? x + balance - total : x)))
+          }}
+        >
+          {`Lo que falta (${pesos(balance - total)}) en la última cuenta`}
+        </Button>
+      )}
+    </div>
+  )
+}
+
 function Accountant({
   name,
   value,
@@ -807,7 +1302,7 @@ function VoidPaymentPanel({
           disabled={!final || taken}
           onClick={() => paymentId && final && onVoid(paymentId, final)}
         >
-          Anular el pago
+          {taken ? 'Anulando…' : final ? 'Anular el pago' : 'Elige el motivo'}
         </Button>
       }
     >

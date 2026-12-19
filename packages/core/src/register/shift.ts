@@ -26,10 +26,33 @@ export interface ChargedByMethod {
 
 export interface ShiftMovement {
   id: string
-  type: 'cash_in' | 'cash_out' | 'tip_payout'
+  /** `withdrawal`: a partial withdrawal to the safe during the shift. */
+  type: 'cash_in' | 'cash_out' | 'tip_payout' | 'withdrawal'
   amount: number
   description: string
   toWhom: string | null
+  time: string
+  /** Voided by mistake (`CashMovementVoided`): it stays listed but no longer moves the cash. */
+  voided: { reason: string | null; userId: string; time: string } | null
+}
+
+/** The drawer opened without a sale (`CashDrawerOpened`): it moves no money, it is in the close. */
+export interface DrawerOpening {
+  eventId: string
+  reason: string | null
+  userId: string
+  time: string
+}
+
+/**
+ * A payment void whose payment is not among the events (it should not happen): it cannot say how
+ * much it returns, so instead of subtracting nothing in silence it is warned about at the close.
+ */
+export interface OrphanVoid {
+  eventId: string
+  orderId: string
+  paymentId: string
+  userId: string
   time: string
 }
 
@@ -117,6 +140,10 @@ export interface ShiftReconciliation {
   cashCounts: ShiftCashCount[]
   /** Money events of the shift the hub did not apply: outside `cash` and `byMethod`. */
   unapplied: UnappliedMovement[]
+  /** The drawer opened without a sale in the shift. */
+  drawerOpenings: DrawerOpening[]
+  /** Payment voids of the shift whose payment is not among the events: warned at the close. */
+  orphanVoids: OrphanVoid[]
   cash: {
     /** What was charged in cash: amount, rounding and tip. */
     charged: number
@@ -125,6 +152,8 @@ export interface ShiftReconciliation {
     cashIn: number
     cashOut: number
     tipPayouts: number
+    /** Partial withdrawals to the safe during the shift. */
+    withdrawals: number
     expected: number
   }
   closed: {
@@ -332,8 +361,10 @@ export function shiftReconciliation(
   const opening = events.find((e) => e.type === 'ShiftOpened' && e.aggregate_id === shiftId)
   if (opening?.type !== 'ShiftOpened') return null
   const payments = paymentsById(events)
-  const cash = { charged: 0, refunds: 0, cashIn: 0, cashOut: 0, tipPayouts: 0 }
+  const cash = { charged: 0, refunds: 0, cashIn: 0, cashOut: 0, tipPayouts: 0, withdrawals: 0 }
   const movements: ShiftMovement[] = []
+  const drawerOpenings: DrawerOpening[] = []
+  const orphanVoids: OrphanVoid[] = []
   const cashCounts: ShiftCashCount[] = []
   let closed: ShiftReconciliation['closed'] = null
   // The register it belongs to now: another one may have gone on with it (task 1.12).
@@ -348,8 +379,17 @@ export function shiftReconciliation(
           cash.charged += e.data.amount + e.data.rounding_adjustment + e.data.tip
         break
       case 'PaymentVoided': {
+        if (e.data.register_shift_id !== shiftId) break
         const payment = payments.get(e.data.payment_id)
-        if (e.data.register_shift_id === shiftId && payment?.method === 'cash')
+        if (!payment)
+          orphanVoids.push({
+            eventId: e.id,
+            orderId: e.aggregate_id,
+            paymentId: e.data.payment_id,
+            userId: e.user_id,
+            time: timeOf(e),
+          })
+        else if (payment.method === 'cash')
           cash.refunds += payment.amount + payment.adjustment + payment.tip
         break
       }
@@ -360,9 +400,8 @@ export function shiftReconciliation(
       case 'CashMovementRecorded': {
         if (e.aggregate_id !== shiftId) break
         const d = e.data
-        if (d.type === 'cash_in') cash.cashIn += d.amount
-        else if (d.type === 'cash_out') cash.cashOut += d.amount
-        else cash.tipPayouts += d.amount
+        // The same movement twice (it should not happen: the hub rejects the repeated id).
+        if (movements.some((m) => m.id === d.movement_id)) break
         movements.push({
           id: d.movement_id,
           type: d.type,
@@ -370,9 +409,25 @@ export function shiftReconciliation(
           description: d.description,
           toWhom: d.to_whom,
           time: timeOf(e),
+          voided: null,
         })
         break
       }
+      case 'CashMovementVoided': {
+        if (e.aggregate_id !== shiftId) break
+        const m = movements.find((x) => x.id === e.data.movement_id)
+        if (m && !m.voided) m.voided = { reason: e.reason, userId: e.user_id, time: timeOf(e) }
+        break
+      }
+      case 'CashDrawerOpened':
+        if (e.aggregate_id === shiftId)
+          drawerOpenings.push({
+            eventId: e.id,
+            reason: e.reason,
+            userId: e.user_id,
+            time: timeOf(e),
+          })
+        break
       case 'ShiftRegisterChanged':
         if (e.aggregate_id === shiftId) registerId = e.data.register_id
         break
@@ -410,6 +465,15 @@ export function shiftReconciliation(
     }
   }
 
+  // What the movements move: the voided ones no longer count.
+  for (const m of movements) {
+    if (m.voided) continue
+    if (m.type === 'cash_in') cash.cashIn += m.amount
+    else if (m.type === 'cash_out') cash.cashOut += m.amount
+    else if (m.type === 'tip_payout') cash.tipPayouts += m.amount
+    else cash.withdrawals += m.amount
+  }
+
   const base = opening.data.base
   return {
     shiftId,
@@ -420,6 +484,8 @@ export function shiftReconciliation(
     movements,
     cashCounts,
     unapplied: unappliedMoney(events, (e) => e.data.register_shift_id === shiftId),
+    drawerOpenings,
+    orphanVoids,
     cash: {
       ...cash,
       expected: expectedCash({
@@ -429,7 +495,7 @@ export function shiftReconciliation(
         cashIn: [cash.cashIn],
         cashOut: [cash.cashOut],
         tipPayouts: [cash.tipPayouts],
-        partialWithdrawals: [],
+        partialWithdrawals: [cash.withdrawals],
       }),
     },
     closed,

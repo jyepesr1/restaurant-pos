@@ -73,8 +73,22 @@ Reglas generales:
 | Arqueo | cash count | `ArqueoRegistrado` → `CashCountRecorded` |
 | Cuadre | reconciliation | `CuadreTurno` → `ShiftReconciliation` |
 | Diferencia | variance | diferencia del turno |
-| Movimiento de caja | cash movement | `MovimientoCajaRegistrado` → `CashMovementRecorded`; entrada → `cash_in`, salida → `cash_out`, pago de propinas → `tip_payout` |
+| Movimiento de caja | cash movement | `MovimientoCajaRegistrado` → `CashMovementRecorded`; entrada → `cash_in`, salida → `cash_out`, pago de propinas → `tip_payout`, retiro parcial → `withdrawal` |
+| Anular un movimiento de caja | void a cash movement | `CashMovementVoided` (con motivo; el original no se borra) |
+| Retiro parcial | withdrawal | dinero que va del cajón a la caja fuerte durante el turno |
+| Abrir el cajón sin venta | open the drawer without a sale | `CashDrawerOpened`, permiso `open_drawer_no_sale` |
+| Cajón (de dinero) | cash drawer | |
+| Borrador del conteo | count draft | lo escrito del arqueo antes de guardarlo, en el equipo |
+| Anulación de pago sin su pago | orphan void | `orphanVoids` en el cuadre |
 | Fondo de propinas | tip pool | |
+| Saldo anterior (del fondo) | tip pool opening | `tipPool.opening`; saldo acumulado → `tipPoolBalance` |
+| Pagos en revisión o rechazados | held payments | `held_payments` en `/api/register/status` |
+| Orden de los medios al cobrar | checkout order | `checkout_order` en la configuración |
+| Proveedor del datáfono | card provider | `CardProvider`: `bold`, `redeban`, `credibanco`, `other` |
+| Cortesía | comp | regla `comp` de `DiscountApplied`, permiso `comp` |
+| Reabrir la cuenta | reopen the check | `OrderReopened`, permiso `reopen_check` |
+| Pasar la mesa a otro mesero | reassign the table | `WaiterAssigned`, permiso `reassign_table` |
+| Dividir por monto / por partes / por personas | split by amounts / by parts / by guests | `byAmounts`, fracciones en `byProducts`, `byGuests` |
 | Precuenta | `PreBill` | `PrecuentaImpresa` → `PreBillPrinted`, ruta `pre-bill` |
 | Cuenta (división del pedido) | `Check` | `CuentaDividida` → `CheckSplit` |
 | Dividir | split | |
@@ -161,6 +175,8 @@ Reglas generales:
 | Firma / firmar | signature / sign | |
 | Cuarentena | quarantine | |
 | Rechazado | rejected | |
+| Acción auditada | audited action | `ActionAudited` (agregado `system`, lo crea el hub): reimprimir el Z, probar el cajón, descartar una impresión |
+| Intento fallido de entrar | sign-in failure | tabla `sign_in_failures` (migración 0008) |
 | Conflicto | conflict | |
 | Proyección | projection | |
 | Instantánea | snapshot | |

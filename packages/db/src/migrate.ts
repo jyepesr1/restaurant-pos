@@ -27,27 +27,31 @@ export function currentVersion(db: SqliteDatabase): number {
 }
 
 /**
- * Numbered upwards from 1, with gaps allowed (task 1.11b): branches developed at the same time
- * take their numbers ahead, and a database gets each migration it has not applied, in order.
+ * Migrations go numbered upward, from 1. A gap is allowed: two branches worked on at the same time
+ * each take their own number (0007 in one, 0008 in the other), and the one that arrives first does
+ * not have to wait for the other. Each migration is applied once, by its number.
  */
 function verifyNumbering(migrations: readonly Migration[]) {
   migrations.forEach((migration, index) => {
-    const previous = index === 0 ? 0 : (migrations[index - 1] as Migration).version
-    if (!Number.isInteger(migration.version) || migration.version <= previous) {
+    const previous = index === 0 ? 0 : (migrations[index - 1]?.version ?? 0)
+    if (!Number.isSafeInteger(migration.version) || migration.version <= previous) {
       throw new Error(
-        `Migrations must be numbered upwards from 1: "${migration.name}" is out of order`,
+        `Migrations must be numbered upward from 1 (1, 2, 3…): "${migration.name}" is out of order`,
       )
     }
   })
 }
 
-const appliedVersions = (db: SqliteDatabase): Set<number> =>
-  new Set(
+/** The versions already applied to the database. */
+function appliedVersions(db: SqliteDatabase): Set<number> {
+  db.exec(CREATE_REGISTRY)
+  return new Set(
     db
       .prepare('SELECT version FROM migrations')
       .all()
-      .map((row) => Number(row.version)),
+      .map((r) => Number(r.version)),
   )
+}
 
 function verifyApplied(db: SqliteDatabase, migrations: readonly Migration[]) {
   const appliedMigrations = db
@@ -98,10 +102,13 @@ export function applyMigrations(
   verifyNumbering(migrations)
 
   const current = currentVersion(db)
-  const latest = migrations.at(-1)?.version ?? 0
-  if (current > latest) {
+  const known = new Set(migrations.map((m) => m.version))
+  // A migration this app does not know (a later one, or one from another branch): the database is
+  // newer than the app.
+  const unknown = [...appliedVersions(db)].filter((v) => !known.has(v))
+  if (unknown.length > 0) {
     throw new Error(
-      `The database is at version ${current}, newer than this app (${latest}). Update the hub.`,
+      `The database is at version ${current}, newer than this app (${migrations.at(-1)?.version ?? 0}). Update the hub.`,
     )
   }
   verifyApplied(db, migrations)
