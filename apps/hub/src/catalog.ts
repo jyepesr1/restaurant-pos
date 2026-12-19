@@ -35,7 +35,17 @@ export function readCatalog(db: SqliteDatabase, restaurantId: string): Catalog {
     .prepare('SELECT name, config FROM restaurants WHERE id = ?')
     .get(restaurantId)
   const config = fullConfig(JSON.parse(String(restaurant?.config ?? '{}')))
-  const taxes = new Map(activeRows('taxes', 'name').map((f) => [text(f.id), f]))
+  // Archived taxes too: the rules do not archive a tax that active products use, but a product
+  // that still points to one (data from before the rules, two locations' menus joined) stays on
+  // the menu with the last rate it had instead of vanishing without a word (pending from 0.10).
+  // Each sale of it is a `price_mismatch` for the register to review (`CatalogHistory.variance`):
+  // that is the warning until someone gives it an active tax.
+  const taxes = new Map(
+    allRows('SELECT * FROM taxes WHERE restaurant_id = ? ORDER BY name').map((f) => [
+      text(f.id),
+      f,
+    ]),
+  )
   const variants = activeRows('variants')
   const links = activeRows('product_modifier_groups', 'position')
   const groups = new Map(activeRows('modifier_groups', 'name').map((f) => [text(f.id), f]))

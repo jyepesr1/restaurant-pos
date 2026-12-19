@@ -1,6 +1,7 @@
 import { newId } from '@pos/core'
 import { describe, expect, it } from 'vitest'
 import { type Author, insertVersioned, updateVersioned } from './access/records'
+import { readCatalog } from './catalog'
 import { setupMenu } from './catalog-fixtures'
 import { CatalogHistory, priceChecker } from './prices'
 
@@ -376,6 +377,23 @@ describe('price_mismatch with the catalog changed afterwards', () => {
     const after = m.patch('taxes', taxId, { active: 0 })
     expect(m.variance(m.data(pizza, { catalog_version: before }))).toBeNull()
     expect(m.variance(m.data(pizza, { catalog_version: after }))).toMatch(/impuesto/)
+  })
+
+  it('a product whose tax is archived stays on the menu with that tax, and its sale is reviewed', () => {
+    const m = setup()
+    const pizza = m.product('Burrata Spritz')
+    const taxId = String(
+      m.db.prepare('SELECT tax_id FROM products WHERE id = ?').get(pizza.id)?.tax_id,
+    )
+    // Not through the editing rules (they refuse it): data that arrived inconsistent.
+    m.patch('taxes', taxId, { active: 0 })
+    const onMenu = readCatalog(m.db, m.restaurantId)
+      .categories.flatMap((c) => c.products)
+      .find((p) => p.id === pizza.id)
+    // It used to vanish from the menu without a word (pending from task 0.10).
+    expect(onMenu?.tax).toEqual(pizza.tax)
+    // Sold with it, the register gets a price_mismatch to review: that is the warning.
+    expect(m.variance(m.data(pizza))).toMatch(/impuesto/)
   })
 
   it('an option from an archived group, or from a product without that group, is flagged', () => {
