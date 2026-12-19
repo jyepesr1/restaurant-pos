@@ -1184,11 +1184,11 @@ pnpm --filter @pos/app build && pnpm --filter @pos/hub start
 ```
 
 2. En el celular, entra con el PIN de un mesero, abre la mesa 3, agrega 2 Aperol y toca **Enviar 2**.
-3. Abre otra vez la mesa 3 y el pedido, y toca la línea de Aperol. Debe decir que ya salió a cocina, con **Anular**. Tócalo: elige 1, el motivo «El cliente cambió», y en **PIN de quien autoriza** escribe el PIN para autorizar del administrador. Toca **Anular 1**. Debe quedar 1 Aperol; en la barra sale una comanda «ANULAR».
+3. Abre otra vez la mesa 3 y el pedido, y toca la línea de Aperol. Debe decir que ya salió a cocina, con **Anular**. Tócalo: elige 1, el motivo «El cliente cambió», y en **PIN de quien autoriza** escribe el PIN del supervisor (desde la 1.15 el administrador no tiene PIN). Toca **Anular 1**. Debe quedar 1 Aperol; en la barra sale una comanda «ANULAR».
 4. Toca **Mesa y pedido → Unir mesas**, elige la 4 y toca **Guardar**. El título debe decir «Mesa 3 + 4». En el salón, la 3 y la 4 tienen un halo naranja y una franja las une; la 3 tiene el total y la 4 dice «con la 3».
 5. **Mesa y pedido → Cambiar de mesa**, elige la 10 y toca **Pasar a la mesa 10**. El título dice «Mesa 10 + 4»; la 3 queda libre y la barra recibe «CAMBIO DE MESA».
 6. Agrega y envía otro producto, y luego **Mesa y pedido → Mover productos**: elígelo, elige la mesa 8 y toca **Mover 1 a la mesa 8**. La mesa 8 debe mostrarlo.
-7. Abre la mesa 8, **Mesa y pedido → Cancelar el pedido**, elige un motivo, escribe el PIN del administrador y toca **Cancelar el pedido**. La mesa 8 queda libre.
+7. Abre la mesa 8, **Mesa y pedido → Cancelar el pedido**, elige un motivo, escribe el PIN del supervisor y toca **Cancelar el pedido**. La mesa 8 queda libre.
 8. Toca un plato enviado, cambia su nota y toca **Enviar el cambio a cocina**: sale una comanda «CAMBIO».
 
 ### Código en inglés (26-oct-2026) ✅
@@ -1976,6 +1976,8 @@ Revisado por `revisor-codigo`, `qa-pruebas` y `revisor-ux`. Se corrigieron, entr
 
 **Cómo probarlo:**
 
+Desde la [1.15](#115--una-sola-forma-de-entrar-) quien no es mesero ni supervisor entra con su correo (el botón dice «Caja, administración o reportes: entrar con correo») y nadie nuevo recibe usuario: los pasos al día para entrar con correo están en la 1.15. Estos siguen sirviendo para el PIN de los meseros y para retirar un equipo.
+
 1. Cierra el hub si está abierto (**Ctrl+C**). Escribe `pnpm seed` y anota lo que muestra:
    - **Administrador**: usuario y contraseña;
    - **Caja** y **Reportes**: usuario y contraseña;
@@ -1994,7 +1996,7 @@ pnpm --filter @pos/app build && pnpm --filter @pos/hub start
 5. En **Personas**, toca **Persona nueva**, escribe «Pedro», deja el rol Mesero y «Con su PIN», y toca **Guardar**. Debe salir el PIN de Pedro en grande. Toca **Ya lo anoté**.
 6. Toca otra vez **Persona nueva**, escribe «Laura» y elige el rol **Cajero**. Debe pasar sola a «Con usuario y contraseña», con el usuario «laura». Escribe una contraseña de al menos 8 caracteres y guarda. Debe salir su PIN, explicado como PIN para aprobar anulaciones y descuentos.
 7. En el celular, conectado al Wi-Fi del local, abre la misma dirección. Debes ver el teclado del PIN. Escribe el de Pedro: debes ver el salón, sin los botones de la carta ni de personal.
-8. En el celular toca **Salir**, luego «Caja, administración o reportes: entrar con usuario y contraseña», y entra como «laura». Debe entrar. Este celular ahora cuenta como caja.
+8. En el celular toca **Salir**, luego «Caja, administración o reportes: entrar con correo», y entra como «laura». Debe entrar. Este celular ahora cuenta como caja.
 9. En la caja, abre **Personal y roles → Equipos**. Debes ver el celular con «Último uso: Laura». Toca **Retirar** y confirma. En el celular, la app debe decir que el equipo no puede entrar.
 10. Abre a Pedro y toca **Archivar**: debe preguntar antes. Confirma. En el celular su PIN ya no entra.
 
@@ -2050,7 +2052,7 @@ pnpm --filter @pos/app build && pnpm --filter @pos/hub start
 ```
 
    Debes ver `Hub running` y las direcciones.
-3. En la caja, entra con el PIN del administrador o del cajero y toca una mesa libre. Debes ver **¿Cuántas personas?** con botones del 1 al 6. Toca **2**: arriba del ticket debe decir «2 personas» y aparecen **Para: Mesa, P1, P2**.
+3. En la caja, entra con el correo del cajero (o de quien administra) y toca una mesa libre. Debes ver **¿Cuántas personas?** con botones del 1 al 6. Toca **2**: arriba del ticket debe decir «2 personas» y aparecen **Para: Mesa, P1, P2**.
 4. Toca **P1**, luego **Entrada**, y toca dos veces un producto. En el ticket, bajo «Entrada», debe quedar una línea con 2 y «P1 · sin enviar».
 5. Toca **P2**, luego **Fuerte**, y toca otro producto. Debe aparecer bajo «Fuerte».
 6. En la línea de la entrada toca **−**: debe quedar en 1. En «Fuerte» toca **Retener**: debe decir «Fuerte · espera» y, abajo, que «Enviar» no lo manda.
@@ -2256,11 +2258,11 @@ pnpm --filter @pos/app build && pnpm --filter @pos/hub start
 ```
 
    Debes ver `Hub running` y una dirección como `http://192.168…:4000`.
-3. En la caja (o en tu computador), abre esa dirección. Debes ver **Emparejar este equipo**.
-4. Toca **Es el primer equipo**, deja el nombre «Caja» y el tipo **Caja**, y escribe el PIN del administrador: el que mostró el hub la primera vez que arrancó (si arrancó sin ventana, está en `apps/hub/data/admin-pin.txt`). Debes pasar a **Escribe tu PIN**.
-5. Escribe tu PIN (o el del administrador). Debes ver **Salón** con las 25 mesas libres y, arriba, **Solo red local**.
-6. Toca **Aprobar un equipo**, escribe «Celular» como nombre, deja **Celular o tablet de mesero** y escribe el PIN del administrador. Debes ver un código de 8 letras.
-7. En el celular, conectado al mismo Wi-Fi, abre la misma dirección, toca **Tengo un código**, escríbelo y toca **Emparejar**. Debes ver **Escribe tu PIN**. Escribe el PIN de un mesero. Debes ver el mismo salón.
+3. En la caja (o en tu computador), abre esa dirección. Debes ver **Escribe tu PIN**. Los equipos ya no se emparejan: cada uno entra directamente ([ADR-019](DECISIONES.md#adr-019--una-sola-forma-de-entrar-correo-para-todos-menos-los-meseros)).
+4. Toca **Caja, administración o reportes: entrar con correo**. Escribe el usuario `admin` y la contraseña que mostró el hub la primera vez que arrancó (si arrancó sin ventana, están en `apps/hub/data/admin-pin.txt`) y toca **Entrar**. Si pide **«Pon tu contraseña nueva»**, escribe una de al menos 10 caracteres.
+5. Debes ver **Salón** con las mesas libres y, arriba, **Solo red local**. Si no hay mesas, carga las del piloto con `pnpm seed` (con el hub cerrado) y vuelve al paso 2: el seed muestra los PIN de los meseros de ejemplo.
+6. En **Personal y roles**, si no tienes un mesero, toca **Persona nueva**, ponle un nombre, el rol **Mesero** y «Con su PIN», y toca **Guardar**. Debes ver su PIN en grande: anótalo y toca **Ya lo anoté**.
+7. En el celular, conectado al mismo Wi-Fi, abre la misma dirección. Debes ver **Escribe tu PIN**. Escribe el PIN del mesero. Debes ver el mismo salón.
 8. En el celular, toca **Simular corte**. Arriba debe aparecer **Sin conexión** en rojo.
 9. Toca la mesa 5, agrega dos productos y toca **Enviar**. Debes ver «Guardado (2): llega a cocina cuando vuelva la conexión», la mesa 5 en ámbar con «sin confirmar» y, arriba, **4 sin confirmar** (abrir el pedido, los dos productos y el envío).
 10. En la caja, mientras tanto, toma un pedido en la mesa 6. La mesa 5 debe seguir libre en la caja.
@@ -2447,9 +2449,9 @@ pnpm --filter @pos/hub test
 DATA_DIR=/tmp/hub-nuevo pnpm --filter @pos/hub start
 ```
 
-   En la ventana debes ver `PIN to authorize: ` seguido de 4 dígitos, y `Hub running`.
+   En la ventana debes ver `Admin (to sign in at the register):` con `Username:` (`admin`) y `Password:`, y `Hub running`. Desde la 1.15 el administrador entra con usuario y contraseña, sin PIN.
 
-3. Detén ese hub con Ctrl+C y repite el mismo comando. Esta vez **no** debe aparecer el PIN: se muestra una sola vez.
+3. Detén ese hub con Ctrl+C y repite el mismo comando. Esta vez **no** debe aparecer la contraseña: se muestra una sola vez.
 
 ### 0.6 — Motor de sincronización ✅
 

@@ -89,12 +89,12 @@ CLOUD_URL=https://faro-api.johanyepes.workers.dev pnpm --filter @pos/cloud admin
 10. Sale **«Esa sede ya tiene un PC de caja»**, con el nombre del Mac y cuándo se conectó. Toca **Reemplazar ese PC de caja**. Desde ahí el Mac queda desconectado de la nube.
 11. Espera **«Bajando La Spritzzería…»** (menos de un minuto). Si se corta el internet, sale **«La instalación quedó a medias»**: revisa el internet y toca **Seguir bajando los datos**. Debes ver **«Listo: este PC de caja quedó instalado»**, con cuántos productos, mesas, personas e impresoras bajaron.
     - Si dice que **una impresora no responde**, revisa que esté prendida y con su cable en el router. Si cambió de dirección, corrígela en **Cocina e impresoras** (paso 5, «Las impresoras»).
-    - Si sale tu **PIN para autorizar** (solo en un restaurante nuevo), anótalo.
+    - En un restaurante nuevo sale **«Entras a la caja con:»** y tu correo: tu contraseña es la de tu cuenta de Faro.
     - **«En este PC los reportes van desde el …»**: los días anteriores se ven en el panel del dueño (paso 8).
-12. Toca **Entrar**. Debes ver la pantalla de entrar a Faro. Entra con tu usuario y contraseña de la caja de siempre (no los de la cuenta): son los mismos que en el Mac.
+12. Toca **Entrar**. Debes ver la pantalla de entrar a Faro. Toca **Caja, administración o reportes: entrar con correo** y entra con tu correo y la contraseña de tu cuenta de Faro. Si en el Mac todavía entrabas con tu usuario de antes, entra con ese usuario y su contraseña (son los mismos que en el Mac) y pásalo a correo en «Solo el piloto: pasar a entrar con correo» (paso 5).
 13. **Si la caja quedó abierta en el PC anterior,** abre **Caja**. Debes ver «Hay un turno abierto desde…» con su base. Toca **Seguir este turno aquí**: cobras y cierras con lo que ya tenía, y el cierre de caja da lo mismo.
 
-**En un restaurante nuevo**, en el paso 9 dice que el restaurante todavía no tiene datos: escribe el nombre de la sede (por ejemplo «Principal») y toca **Instalar aquí**. En **«Listo»** sale tu **usuario** de la caja (lo de tu correo antes de la @), tu contraseña es la misma de la cuenta, y un **PIN para autorizar**: anótalo, no se vuelve a mostrar. La carta y el plano se arman en la caja.
+**En un restaurante nuevo**, en el paso 9 dice que el restaurante todavía no tiene datos: escribe el nombre de la sede (por ejemplo «Principal») y toca **Instalar aquí**. En **«Listo»** sale **«Entras a la caja con:»** con tu **correo**; la contraseña es la misma de tu cuenta de Faro. El administrador no tiene PIN: para autorizar anulaciones y descuentos en el salón, crea un **Supervisor** en Personal y roles (él entra con PIN). La carta y el plano se arman en la caja o en el panel.
 
 **Si la instalación se corta** (se fue el internet después del paso 10), al volver a abrir Faro sale **«La instalación quedó a medias»**: toca **Seguir bajando los datos**.
 
@@ -189,7 +189,7 @@ El administrador, «Caja» y «Reportes» del piloto entraban con usuario. Sigue
 3. El mesero escribe su PIN. Debe ver el salón.
 4. **Primera vez en un celular nuevo (opcional):** abre la misma dirección agregando `/diagnostics` y sigue los pasos de la pantalla. Revisa que la conexión con la caja aguante al bloquear la pantalla.
 
-Quien cobra desde un celular o tablet toca «Caja, administración o reportes: entrar con usuario y contraseña». Ese equipo queda como caja y aparece en **Personal y roles → Equipos**, donde se puede retirar.
+Quien cobra desde un celular o tablet toca «Caja, administración o reportes: entrar con correo» y entra con su correo y su contraseña. No hay que emparejar nada. Ese equipo queda como caja y aparece en **Personal y roles → Equipos**, donde se puede retirar.
 
 ## 7. Revisar la conexión con la nube
 
