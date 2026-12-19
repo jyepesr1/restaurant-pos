@@ -257,15 +257,21 @@ const contents = (rows: { content: unknown }[]) => rows.map((r) => r.content as 
  * What the scope adds to a query over `events e` whose next parameter is `$n`: `AND
  * e.hub_sequence <= …` when it stops at a sequence, and only what is live with `live`.
  */
-export function scopeFilter(scope: Scope, n: number): { sql: string; params: unknown[] } {
+export function scopeFilter(
+  scope: Scope,
+  n: number,
+  /** The alias of the `events` table in the query (`e` by default). */
+  alias = 'e',
+): { sql: string; params: unknown[] } {
   let sql = ''
   const params: unknown[] = []
+  const e = alias
   if (scope.upTo !== null && scope.upTo !== undefined) {
-    sql += ` AND e.hub_sequence <= $${n + params.length}::bigint`
+    sql += ` AND ${e}.hub_sequence <= $${n + params.length}::bigint`
     params.push(scope.upTo)
   }
   if (scope.live) {
-    sql += ` AND (e.hub_id = ANY($${n + params.length}::text[]) OR e.hub_sequence <= $${n + params.length + 1}::bigint)`
+    sql += ` AND (${e}.hub_id = ANY($${n + params.length}::text[]) OR ${e}.hub_sequence <= $${n + params.length + 1}::bigint)`
     params.push(scope.live.activeHubIds, scope.live.acknowledged)
   }
   return { sql, params }
