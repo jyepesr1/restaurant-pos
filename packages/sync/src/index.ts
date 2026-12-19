@@ -66,6 +66,7 @@ export {
   type HubMessage,
   PAGE_SIZE,
   type PrinterStatus,
+  parseHubMessage,
 } from './protocol'
 export {
   currentItems,

@@ -28,7 +28,7 @@ interface Call {
   body: Record<string, any>
 }
 
-function fakeHub(respond: (c: Call) => Response) {
+function fakeHub(respond: (c: Call) => Response | Promise<Response>) {
   const calls: Call[] = []
   vi.stubGlobal(
     'fetch',
@@ -78,7 +78,7 @@ async function open(s: Session = session()) {
   const setVerdict = (v: Verdict) => {
     verdict = v
   }
-  return { floor, session: s, say, connect, setVerdict }
+  return { floor, session: s, say, connect, setVerdict, db }
 }
 
 const VOID_ITEM = { item_id: newId(), quantity: 1, already_prepared: false, ticket_id: newId() }
@@ -233,5 +233,100 @@ describe('Floor: sessions closed from the panel', () => {
     await new Promise((r) => setTimeout(r, 5))
     await floor.remoteAuthorization(REQUEST)
     expect(floor.snapshot().session?.lastUsed).toBe(before)
+  })
+})
+
+describe('Floor: signing out without connection (closing of phase 1)', () => {
+  it('the session is closed in the hub as soon as it answers again; once', async () => {
+    let up = false
+    const calls = fakeHub((c) => {
+      if (!up && c.url === '/api/sessions/close') throw new TypeError('fetch failed')
+      return c.url === '/api/sessions/close' ? new Response(null, { status: 204 }) : json({}, 404)
+    })
+    const { floor, session: s, connect, db } = await open()
+    await floor.exit()
+    expect(floor.snapshot().session).toBeNull()
+    const closes = () => calls.filter((c) => c.url === '/api/sessions/close')
+    expect(closes()).toHaveLength(1)
+    expect(await db.readSetting('closeLater')).toEqual([
+      { session_id: s.sessionId, secret: 'secreto-ana' },
+    ])
+    // The connection comes back: the hub is told, and it is not kept for later.
+    up = true
+    connect()
+    await vi.waitFor(() => expect(closes()).toHaveLength(2))
+    expect(closes()[1]?.body).toEqual({ session_id: s.sessionId, secret: 'secreto-ana' })
+    await vi.waitFor(async () => expect(await db.readSetting('closeLater')).toBeUndefined())
+  })
+
+  it('a hub that answers with an error (already closed) is the end of it', async () => {
+    fakeHub((c) =>
+      c.url === '/api/sessions/close'
+        ? json({ error: 'invalid_session', message: 'La sesión ya se cerró' }, 401)
+        : json({}, 404),
+    )
+    const { floor, db } = await open()
+    await floor.exit()
+    expect(await db.readSetting('closeLater')).toBeUndefined()
+  })
+})
+
+/** Web Locks as a browser has them, for one lock name: `ifAvailable` and `steal`. */
+function fakeLocks(): LockManager {
+  let holder: { reject: (e: unknown) => void } | null = null
+  return {
+    request: (
+      _name: string,
+      options: { ifAvailable?: boolean; steal?: boolean },
+      job: (lock: object | null) => Promise<void> | undefined,
+    ) =>
+      new Promise<void>((resolve, reject) => {
+        if (holder && options.ifAvailable) {
+          void job(null)
+          resolve()
+          return
+        }
+        if (holder && options.steal) {
+          const stolen = holder
+          holder = null
+          stolen.reject(new DOMException('Lock broken by another request', 'AbortError'))
+        }
+        holder = { reject }
+        const held = job({})
+        void held?.then(resolve, reject)
+      }),
+  } as unknown as LockManager
+}
+
+describe('Floor: two tabs on the same device (closing of phase 1)', () => {
+  it('the second tab waits; «Usar aquí» takes over and the first one waits', async () => {
+    const locks = fakeLocks()
+    fakeHub(() => json({}, 404))
+    const db = new DeviceDatabase(`prueba-${newId()}`)
+    databases.push(db)
+    await db.saveSetting('device', device)
+    await db.saveSetting('session', session())
+    await db.saveSetting('catalog', testCatalog())
+    const tab = () => {
+      const f = new Floor({ db, open: () => ({ send: () => {}, close: () => {} }), locks })
+      floors.push(f)
+      return f
+    }
+    const first = tab()
+    await first.load()
+    expect(first.snapshot().otherTab).toBe(false)
+    const second = tab()
+    await second.load()
+    expect(second.snapshot()).toMatchObject({ otherTab: true, connection: 'disconnected' })
+    await second.takeOverTab()
+    expect(second.snapshot()).toMatchObject({ otherTab: false, device, catalog: expect.anything() })
+    await vi.waitFor(() => expect(first.snapshot().otherTab).toBe(true))
+    expect(first.snapshot().connection).toBe('disconnected')
+  })
+
+  it('without Web Locks (an old browser) every tab works as before', async () => {
+    fakeHub(() => json({}, 404))
+    const { floor } = await open()
+    expect(floor.snapshot().otherTab).toBe(false)
   })
 })
