@@ -140,7 +140,7 @@ Los cinco roles de fábrica ([ADR-013](DECISIONES.md#adr-013--acceso-por-rol-mes
 | `open_register_shift`, `close_register_shift` | ✓ | | ✓ | | |
 | `cash_movement` | ✓ | | ✓ | | |
 | `open_drawer_no_sale` |
-| `ActionAudited` | system | `action` (`z_report_reprinted`, `cash_drawer_tested`, `print_job_discarded`), `target_id`, `detail`. Lo crea **solo el hub**, para acciones sensibles que no tienen evento propio; nunca lleva `related` | — (lo crea el hub) | ✓ | | | | |
+| `ActionAudited` | system | `action` (`z_report_reprinted`, `cash_drawer_tested`, `print_job_discarded`, `conflict_reviewed`, `quarantine_discarded`), `target_id`, `detail`. Lo crea **solo el hub**, para acciones sensibles que no tienen evento propio; nunca lleva `related` | — (lo crea el hub) | ✓ | | | | |
 | `mark_preparation` (en preparación, listo, entregado) | ✓ | ✓ | | | ✓ |
 | `mark_product_sold_out` | ✓ | | ✓ | | |
 | `edit_catalog`, `edit_prices` | ✓ | | | | |

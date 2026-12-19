@@ -183,6 +183,18 @@ Cuando el hub guarda un evento como conflicto **que su pedido no aplica** (uno d
 - **El equipo avisa**: cuando el hub le confirma un evento propio con la marca (`onUnapplied` de `SyncClient`), el equipo muestra un aviso que **no se quita solo**, con lo que hay que hacer (sobre todo con el dinero), hasta que alguien toca «Entendido»; vuelve si se cierra la app antes, y se quita solo si la copia del hub llega después sin la marca (un hub restaurado de un respaldo que esta vez sí lo aplicó). Un cobro o una anulación de pago que espera la confirmación (`recordConfirmed`) falla con ese texto: la pantalla no dice «Pago registrado» ni cierra la mesa sola. Cerrar un pedido que ya estaba cerrado no avisa (no cambia nada).
 - **Riesgo**: un hub restaurado de un respaldo vuelve a juzgar lo que se reenvía y el veredicto puede cambiar; la nube conserva la primera copia y la otra va a `divergent_events`.
 
+### «Para revisar» en la caja (cierre de la Fase 1)
+
+Lo que el hub guardó como conflicto, apartó en cuarentena o rechazó se ve en la caja, en el menú **Administración → Para revisar**, explicado en palabras del restaurante (qué cambio era, quién y desde qué equipo, por qué quedó así y qué hacer). Rutas del hub, con la sesión y el token del equipo como las demás:
+
+| Ruta | Permiso | Qué hace |
+|---|---|---|
+| `POST /api/review` | `close_register_shift` o `view_reports` | Lista los conflictos sin revisar y los revisados en los últimos 7 días (con su evento, el pedido reconstruido y si quedó `unapplied`), la cuarentena sin resolver y la resuelta en 7 días (marcando si mueve dinero: `PaymentRecorded`, `PaymentVoided`, `RefundRecorded`), y los rechazos de los últimos 7 días (uno por evento, sin los que después se aceptaron). Devuelve `pending` (conflictos sin revisar + cuarentena sin resolver) y `can_discard`. Hasta 200 de cada uno. |
+| `POST /api/review/conflicts/reviewed` | el mismo | Marca un conflicto como revisado (`resolved_at`, `resolution = 'reviewed'` en `conflicts`) y lo registra con `ActionAudited` (`conflict_reviewed`, `target_id` = el evento). No cambia el pedido: lo que el conflicto hizo queda como está. Dos veces: `409 already_reviewed`. |
+| `POST /api/review/quarantine/discard` | `manage_devices` | Descarta un evento en cuarentena que **no mueve dinero** (`resolution = 'discarded'`, con quién) y lo registra con `ActionAudited` (`quarantine_discarded`). Nunca se aplica. Un cobro apartado responde `409 money_event`: se revisa al cerrar la caja ([DINERO.md](DINERO.md)). |
+
+Los rechazos solo se consultan: el equipo que los mandó ya los mostró en su pantalla y no hay nada que resolver. **Aceptar** (aplicar) un evento en cuarentena no existe todavía: quien lo necesite lo rehace desde un equipo de ahora y descarta el apartado.
+
 ## Catálogo y configuración
 
 - **Desde la tarea 1.11b los escribe la nube** ([ADR-021](DECISIONES.md#adr-021--la-nube-es-la-dueña-de-la-carta-la-configuración-el-personal-y-el-plano)); ver «Registros de la nube» abajo. Un hub sin cuenta en la nube (desarrollo y pruebas) los sigue escribiendo él solo, con las mismas reglas (`@pos/core`, `packages/core/src/records`).

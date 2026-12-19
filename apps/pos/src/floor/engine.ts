@@ -28,6 +28,7 @@ import {
   SyncClient,
 } from '@pos/sync'
 import { ApiError, makeCall, NO_HUB } from './api'
+import type { Review } from './review-text'
 import { DeviceDatabase, IndexedDbStore } from './store'
 import { needsNotice, UnappliedError, unappliedText } from './unapplied'
 
@@ -1242,6 +1243,23 @@ export class Floor {
     await this.withSession(`/api/devices/${encodeURIComponent(deviceId)}/revoke`, {})
   }
 
+  // ── What the register PC put aside (closing of phase 1) ──────────────
+
+  /** Conflicts, quarantine and what was rejected lately (`close_register_shift` or reports). */
+  review(): Promise<Review> {
+    return this.withSession('/api/review', {})
+  }
+
+  /** A conflict looked at: it leaves «Por revisar» (what it did stays as it was). */
+  async markConflictReviewed(conflictId: string): Promise<void> {
+    await this.withSession('/api/review/conflicts/reviewed', { conflict_id: conflictId })
+  }
+
+  /** An event in quarantine that moves no money, discarded (`manage_devices`). */
+  async discardQuarantined(eventId: string): Promise<void> {
+    await this.withSession('/api/review/quarantine/discard', { event_id: eventId })
+  }
+
   /** Where the phones open the hub on the local network (`http://<ip>:<port>`), task 1.13. */
   async phoneAddresses(): Promise<string[]> {
     const r = await this.api<{ addresses?: unknown }>('GET', '/api/addresses')
@@ -1794,7 +1812,8 @@ export class RejectedError extends Error {
   }
 }
 
-function reasonInWords(reason: string | undefined): string {
+/** Why the hub did not take an event, in words (also for the review screen). */
+export function reasonInWords(reason: string | undefined): string {
   const texts: Record<string, string> = {
     no_shift: 'La caja no tiene turno abierto: ábrela en «Caja».',
     other_register_shift: 'Ese turno es de otra caja: cobra desde la caja donde se abrió.',

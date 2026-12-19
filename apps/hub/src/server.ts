@@ -13,6 +13,7 @@ import { type PrintingOptions, printingRoutes } from './printing/routes'
 import type { RemoteActions } from './remote/actions'
 import { remoteRoutes } from './remote/routes'
 import { reportRoutes } from './reports/routes'
+import { reviewRoutes } from './review/routes'
 import { type SyncOptions, syncRoutes } from './sync'
 
 export interface ServerOptions {
@@ -87,6 +88,7 @@ export function createAppServer({
     app.register(printingRoutes, printOptions)
     app.register(reportRoutes, printOptions)
     app.register(registerStatusRoutes, printOptions)
+    app.register(reviewRoutes, printOptions)
   }
   if (cloud) {
     app.register(cloudRoutes, cloud)

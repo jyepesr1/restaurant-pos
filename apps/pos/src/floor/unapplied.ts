@@ -49,7 +49,7 @@ function why(conflict: string | null | undefined, order: OrderState | null): str
 }
 
 /** «la Mesa 5», «el pedido Para llevar #12», «el pedido #12» or «el pedido». */
-function orderName(order: OrderState | null, catalog: Catalog | null): string {
+export function orderName(order: OrderState | null, catalog: Catalog | null): string {
   if (order?.tableId) {
     const names = [order.tableId, ...order.mergedTables].map(
       (id) => catalog?.tables.find((m) => m.id === id)?.name ?? '?',
@@ -62,7 +62,8 @@ function orderName(order: OrderState | null, catalog: Catalog | null): string {
 }
 
 /** «de la Mesa 5», «del pedido #12». */
-const ofOrder = (name: string) => (name.startsWith('el ') ? `del ${name.slice(3)}` : `de ${name}`)
+export const ofOrder = (name: string) =>
+  name.startsWith('el ') ? `del ${name.slice(3)}` : `de ${name}`
 
 /** What to do with food that did not reach the kitchen. */
 const NOT_COOKED = 'Esa comida no fue a cocina. Reabre la cuenta y envíala otra vez.'

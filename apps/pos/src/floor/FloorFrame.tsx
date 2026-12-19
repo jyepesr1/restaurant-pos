@@ -76,6 +76,12 @@ const SECTIONS: readonly { group: string; sections: readonly Section[] }[] = [
     sections: [
       { route: '/reports', name: 'Reportes', icon: 'chart', permissions: ['view_reports'] },
       {
+        route: '/review',
+        name: 'Para revisar',
+        icon: 'warning',
+        permissions: ['close_register_shift', 'view_reports'],
+      },
+      {
         route: '/menu',
         name: 'Carta',
         icon: 'menu',
