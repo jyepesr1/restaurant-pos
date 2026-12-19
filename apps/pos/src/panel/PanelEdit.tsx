@@ -149,11 +149,6 @@ export function PanelEdit({
     <EditingProvider value={editing}>
       {/* Another person or restaurant: nothing of what the editors loaded stays. */}
       <div key={`${me.restaurant.id}:${me.user.id}`} className="mx-auto max-w-7xl">
-        <p className="px-3 pt-3 text-muted">
-          Lo que guardes aquí llega a todos los PC de caja del restaurante en segundos; si alguno
-          está sin internet, lo recibe al volver. La carta y el personal son los mismos en todas las
-          sedes; el plano, las impresoras y los datáfonos son de esta sede.
-        </p>
         {tabs.length > 1 && (
           <Tabs
             label="Qué editar"
@@ -164,6 +159,11 @@ export function PanelEdit({
             tabs={tabs.map((t) => ({ key: t.tab, name: t.name }))}
           />
         )}
+        {/* Below the tabs and short: on a phone the editor stays in view (UX review). */}
+        <p className="px-3 pt-3 text-sm text-muted">
+          Llega a los PC de caja en segundos (al que está sin internet, al volver). El plano, las
+          impresoras y los datáfonos son de esta sede.
+        </p>
         {tabs.length > 1 ? (
           <TabPanel idBase={idTabs} selected={tab}>
             {editor}

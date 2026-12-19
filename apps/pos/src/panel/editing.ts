@@ -129,6 +129,12 @@ const listOf = (value: unknown): string[] => {
     return []
   }
 }
+/** A TCP port, or null for anything else (empty, text, out of range). */
+const portOf = (value: unknown): number | null => {
+  if (value === null || value === undefined || value === '') return null
+  const n = Number(value)
+  return Number.isInteger(n) && n > 0 && n <= 65_535 ? n : null
+}
 const byActiveThenName = (a: { active: boolean; name: string; id: string }, b: typeof a) =>
   Number(b.active) - Number(a.active) ||
   a.name.localeCompare(b.name, 'es') ||
@@ -159,7 +165,7 @@ export function kitchenConfigOf(
       name: text(r.content.name),
       connection: r.content.connection === 'usb' ? 'usb' : 'network',
       address: text(r.content.address),
-      port: r.content.port === null || r.content.port === undefined ? null : Number(r.content.port),
+      port: portOf(r.content.port),
       width: Number(r.content.width) === 58 ? 58 : 80,
       code_page:
         r.content.code_page === 'wpc1252' || r.content.code_page === 'no_accents'
@@ -226,7 +232,15 @@ const ACCOUNT_LINKS: readonly AccountLink[] = ['local', 'pending', 'linked', 'ne
  * a PIN or a password verifier.
  */
 export function staffOf(records: readonly PanelRecord[]): Staff {
-  const users = entityOf(records, 'users').filter((r) => !on(r.content.screen))
+  // A hidden role is the kitchen screens' technical one: its people are not staff either.
+  const hidden = new Set(
+    entityOf(records, 'roles')
+      .filter((r) => on(r.content.hidden))
+      .map((r) => r.id),
+  )
+  const users = entityOf(records, 'users').filter(
+    (r) => !on(r.content.screen) && !hidden.has(text(r.content.role_id)),
+  )
   const credentials = new Map(entityOf(records, 'user_credentials').map((r) => [r.id, r.content]))
   const grants = entityOf(records, 'role_permissions').filter((r) => on(r.content.active))
   const roles = entityOf(records, 'roles')
@@ -305,8 +319,27 @@ export function panelSources(
       throw asEditorError(e)
     }
   }
-  /** A save of an editor: with the version it is at, given back if it fails. */
-  const checked = async (operation: string, data: object) => {
+  /** Tells the screens to read again; one that fails does not stop the others nor the error. */
+  const conflicted = () => {
+    for (const listener of conflictListeners)
+      try {
+        listener()
+      } catch {
+        // The editor still gets its «Esto cambió…».
+      }
+  }
+  /**
+   * A save of an editor: with the version it is at, given back if it fails. Saves go one after
+   * the other: a second one started before the first answered takes the version the first gave,
+   * instead of going without any.
+   */
+  let saving: Promise<unknown> = Promise.resolve()
+  const checked = (operation: string, data: object) => {
+    const run = saving.then(() => checkedNow(operation, data))
+    saving = run.catch(() => undefined)
+    return run
+  }
+  const checkedNow = async (operation: string, data: object) => {
     const after = take()
     try {
       const saved = await edit(operation, data, after)
@@ -316,8 +349,7 @@ export function panelSources(
       return saved
     } catch (e) {
       if (base === null && after !== undefined) base = after
-      if (e instanceof ApiError && e.code === 'conflict')
-        for (const listener of conflictListeners) listener()
+      if (e instanceof ApiError && e.code === 'conflict') conflicted()
       throw e
     }
   }
@@ -386,7 +418,7 @@ export function panelSources(
       // The list as the save left it (the cloud answers with the records it changed and the
       // rest stays): the version stays the save's, since the screen did not read everything again.
       const r = await api.records()
-      if (r.version !== saved.version) for (const listener of conflictListeners) listener()
+      if (r.version !== saved.version) conflicted()
       return cardTerminalsOf(r.records)
     },
     async saveCustomMethod(method) {

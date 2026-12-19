@@ -34,6 +34,8 @@ export function Tabs<T extends string>({
   className?: string
 }) {
   const move = (e: KeyboardEvent<HTMLDivElement>) => {
+    // With a modifier the keys are the browser's or the system's (Alt+← is «atrás»).
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
     const at = tabs.findIndex((t) => t.key === selected)
     const next =
       e.key === 'Home'

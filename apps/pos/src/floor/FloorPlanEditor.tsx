@@ -478,7 +478,8 @@ export function FloorPlanEditor() {
                   usedNames={usedNames}
                 />
               ) : (
-                <ZoneProperties c={c} b={b} onChange={edit} />
+                // Its own state (the archive question) is of this zone: another zone starts without it.
+                <ZoneProperties key={b.id} c={c} b={b} onChange={edit} />
               )}
             </aside>
           </div>
@@ -949,7 +950,9 @@ export function ZoneProperties({
   onChange: (b: ZoneDraft) => void
 }) {
   const tables = b.tables.filter((m) => m.active).length
-  const [archiving, setArchiving] = useState(false)
+  // The zone the question is for: another zone on view never inherits it.
+  const [archivingId, setArchiving] = useState<string | null>(null)
+  const archiving = archivingId === b.id
   // What is archived can be put back (with its name and its place).
   const inDraft = new Set(b.tables.filter((m) => m.active).map((m) => m.id))
   const archivedStaff = c.tables.filter((m) => m.zone_id === b.id && !inDraft.has(m.id))
@@ -1022,15 +1025,15 @@ export function ZoneProperties({
           yes="Sí, archivarla"
           taken={false}
           onConfirm={() => {
-            setArchiving(false)
+            setArchiving(null)
             onChange({ ...b, active: false })
           }}
-          onCancel={() => setArchiving(false)}
+          onCancel={() => setArchiving(null)}
         />
       ) : (
         !b.fresh && (
           <Button
-            onClick={() => (b.active ? setArchiving(true) : onChange({ ...b, active: true }))}
+            onClick={() => (b.active ? setArchiving(b.id) : onChange({ ...b, active: true }))}
           >
             {b.active ? 'Archivar esta zona (y sus mesas)' : 'Mejor no archivarla'}
           </Button>

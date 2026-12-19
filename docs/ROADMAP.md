@@ -132,6 +132,13 @@ Cierra los pendientes de pantallas del panel del dueño y de la caja que quedaba
 - La demora se ve distinta en la caja y en el panel (anillo con minutos en la caja, «Cocina demorada» en el panel): **para el dueño**.
 - En el celular, «Impresoras listas» sigue sin verse (no cabe junto a la conexión); solo se ve cuando una falla. El mesero no necesita verlo cuando todo está bien.
 - Juntar y mover productos siguen con sus toques (mueven dinero): para revisarlo con el dueño, como quedó en «Salón y cocina».
+- **Lo que no se corrigió de la revisión** (Codex, `revisor-ux` y `qa-pruebas`; lo demás quedó corregido):
+  - un cobro apartado (cuarentena) sigue «por revisar» después de cerrar la caja: marcarlo resuelto al cerrar es de la tarea de dinero que trabaja el rescate de pagos en el cierre;
+  - en la caja, un segundo guardado sin recargar todavía no se revisa contra lo que otro cambió (en el panel ya sí: cada guardado sigue con la versión que dio el anterior);
+  - archivar una impresora, una persona o un rol sigue pidiendo confirmar (se puede volver a poner); cambiarlo por «Deshacer» queda para revisarlo con el dueño;
+  - en «Caja y pagos», tocar un medio de pago espera a la nube antes de verse cambiado (sin «Deshacer»);
+  - en el celular del panel, «Personal» sigue en «Más» (bloquear son 5 toques) y los nombres de la barra van a 14 px;
+  - «Para revisar» no muestra cuántos hay en el menú (decisión de abajo).
 
 **Decisiones para validar con el dueño:**
 - El panel no bloquea personas, no da contraseñas temporales, no maneja equipos ni pantallas de cocina, ni imprime pruebas: eso queda en la caja (bloquear también en **Personal** del panel).
@@ -172,6 +179,8 @@ Prepara la caja y un celular como en [Antes de probar cualquier tarea](#antes-de
 *Soporte*
 20. Pon el número con `admin support-whatsapp` (pasos en [PUESTA_EN_MARCHA.md](PUESTA_EN_MARCHA.md#el-whatsapp-de-soporte-de-faro)). En el PC de caja, en **Copia en la nube**, cuando haya un cambio rechazado, debe salir **Escribir a Faro por WhatsApp**; al tocarlo se abre WhatsApp con «Hola, necesito ayuda con Faro.».
 21. Quita el número con `admin support-whatsapp none`: las pantallas dicen solo «avisa a Faro», sin botón.
+
+**De la revisión, corregido:** «Para revisar» ya no muestra la sesión de otros equipos ni la firma; descartar es final (si el equipo lo reenvía, se rechaza «discarded»); un pedido que el PC nunca tomó se nombra por su apertura; un conflicto con un segundo problema (precio distinto) lo muestra; «al pedido» y «del pedido»; ids como «constructor» no rompen los textos; el número de soporte guardado se relee igual (también uno de Islandia, +354, o uno guardado con «+»); «Editar» quita al instante el editor de un permiso perdido; el panel lee la cocina y la caja de una sola versión, encadena la versión de cada guardado y no deja salir dos guardados a la vez sin versión; las flechas con Alt o Ctrl ya no cambian de pestaña; la pregunta de archivar no pasa a otra zona; «Imprimiendo» va en ámbar; en el panel, una estación sin impresora dice que la pantalla de cocina se ve en la caja; «Ir a la caja» solo para quien cierra la caja.
 
 **Pruebas:** en la app, la fuente del panel para cocina, caja y personal (configuración unida de restaurante y sede, conflictos, versión que se devuelve si falla), pestañas y teclado, barra del celular, salir con cambios, archivar una zona, la nota al cerrar, el timbre sin internet, el borde con más categorías y que ningún texto se desvanezca; las de «Para revisar» y del soporte en el hub, la nube y la app.
 

@@ -134,6 +134,26 @@ describe('ReviewList', () => {
     expect(t).not.toMatch(/Descartar(?!lo)/)
   })
 
+  it('with only the reports, a payment put aside says who reviews it, without «Ir a la caja»', () => {
+    const r = review({
+      quarantined: [quarantined({ money: true, type: 'PaymentRecorded' })],
+      pending: 1,
+    })
+    const t = text(
+      renderToStaticMarkup(
+        <ReviewList
+          review={r}
+          catalog={null}
+          closesRegister={false}
+          onReviewed={() => {}}
+          onDiscard={() => {}}
+        />,
+      ),
+    )
+    expect(t).not.toContain('Ir a la caja')
+    expect(t).toContain('Lo revisa quien cierra la caja.')
+  })
+
   it('what was not taken goes apart, with no action', () => {
     const t = render(review({ rejected: [rejected()] }))
     expect(t).toContain('No aceptado en los últimos 7 días')

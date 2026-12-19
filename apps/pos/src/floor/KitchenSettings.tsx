@@ -153,7 +153,8 @@ export function KitchenSettings() {
                   ))}
                   {noPrinter ? (
                     <Label tone="progress" icon="warning">
-                      Sin impresora: si tampoco tiene pantalla de cocina, no le llega nada
+                      Sin impresora. Si tampoco tiene pantalla de cocina (se ve en la caja), no le
+                      llega nada
                     </Label>
                   ) : (
                     nothing && (
@@ -223,7 +224,11 @@ export function KitchenSettings() {
                         {status.pendingList > 0 && ` (${status.pendingList} esperando)`}
                       </span>
                     ) : (
-                      <Label tone="free" icon="check">
+                      // Green is «lista»; printing is in progress (amber), never the same color.
+                      <Label
+                        tone={status?.pendingList ? 'progress' : 'free'}
+                        icon={status?.pendingList ? 'clock' : 'check'}
+                      >
                         {status?.pendingList ? `Imprimiendo (${status.pendingList})` : 'Lista'}
                       </Label>
                     )}

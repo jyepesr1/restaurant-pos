@@ -32,7 +32,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : 'Algo falló. 
 
 export function Review() {
   const notify = useNotify()
-  const { catalog } = useFloor()
+  const { catalog, session } = useFloor()
   const [review, setReview] = useState<ReviewData | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -82,6 +82,7 @@ export function Review() {
             review={review}
             catalog={catalog}
             busy={busy}
+            closesRegister={session?.permissions.includes('close_register_shift') ?? false}
             onReviewed={(c) =>
               void act(c.id, () => floor.markConflictReviewed(c.id), 'Quedó como revisado')
             }
@@ -104,11 +105,14 @@ export function ReviewList({
   review,
   catalog,
   busy = null,
+  closesRegister = true,
   onReviewed,
   onDiscard,
 }: {
   review: ReviewData
   catalog: Catalog | null
+  /** «Ir a la caja» only for whoever can close it (with only the reports, the close is not theirs). */
+  closesRegister?: boolean
   /** The entry whose action is being saved. */
   busy?: string | null
   onReviewed: (c: ReviewConflict) => void
@@ -165,9 +169,13 @@ export function ReviewList({
               text={quarantineText(q, catalog)}
               actions={
                 q.money ? (
-                  <Button icon="bill" onClick={() => navigate('/register')}>
-                    Ir a la caja
-                  </Button>
+                  closesRegister ? (
+                    <Button icon="bill" onClick={() => navigate('/register')}>
+                      Ir a la caja
+                    </Button>
+                  ) : (
+                    <p className="text-sm text-muted">Lo revisa quien cierra la caja.</p>
+                  )
                 ) : review.can_discard ? (
                   <Discard
                     what={quarantineText(q, catalog).what}

@@ -95,7 +95,11 @@ export function ProductPanel({
     setNotes('')
     setLeaving(false)
   }
-  if (!product) return null
+  // Closed by the parent (without `onClose`): the same product opened again starts from scratch.
+  if (!product) {
+    if (openFor !== null) setOpenFor(null)
+    return null
+  }
 
   const [single, ...others] = product.groups
   const addsOnTap =

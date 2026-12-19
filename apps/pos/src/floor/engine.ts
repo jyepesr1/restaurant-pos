@@ -1859,5 +1859,9 @@ export function reasonInWords(reason: string | undefined): string {
     other_methods_mismatch:
       'Los demás medios no coinciden con lo que registró la caja: recarga la app (puede estar desactualizada) y vuelve a contar.',
   }
-  return (reason && texts[reason]) ?? `La caja no lo aceptó (${reason ?? 'sin motivo'}).`
+  // `hasOwn`: a reason such as «constructor» is not one of these texts.
+  return (
+    (reason && Object.hasOwn(texts, reason) ? texts[reason] : undefined) ??
+    `La caja no lo aceptó (${reason ?? 'sin motivo'}).`
+  )
 }

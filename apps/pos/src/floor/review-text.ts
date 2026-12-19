@@ -88,7 +88,9 @@ export function changeOf(entry: ReviewEntry, catalog: Catalog | null): string {
   const order = entry.order
   const place = placeOf(entry, catalog)
   const item = (id: unknown) =>
-    (typeof id === 'string' ? order?.items[id]?.name : undefined) ?? 'un producto'
+    (typeof id === 'string' && order && Object.hasOwn(order.items, id)
+      ? order.items[id]?.name
+      : undefined) ?? 'un producto'
   const rules = rulesOf(catalog)
   const method = (m: unknown, custom: unknown) =>
     typeof m === 'string' && Object.hasOwn(METHOD_NAME, m)
@@ -125,7 +127,10 @@ export function changeOf(entry: ReviewEntry, catalog: Catalog | null): string {
     case 'PaymentRecorded':
       return `Cobro de ${pesos(num(d.amount) + num(d.rounding_adjustment) + num(d.tip))} en ${method(d.method, d.custom_method_id)} ${ofOrder(place)}`
     case 'PaymentVoided': {
-      const p = typeof d.payment_id === 'string' ? order?.payments[d.payment_id] : undefined
+      const p =
+        typeof d.payment_id === 'string' && order && Object.hasOwn(order.payments, d.payment_id)
+          ? order.payments[d.payment_id]
+          : undefined
       return p
         ? `Anular el pago de ${pesos(p.amount + p.roundingAdjustment + p.tip)} en ${method(p.method, p.customMethodId)} ${ofOrder(place)}`
         : `Anular un pago ${ofOrder(place)}`
@@ -209,7 +214,9 @@ export function conflictText(c: ReviewConflict, catalog: Catalog | null): Review
         todo:
           c.order?.status === 'open'
             ? 'Abre la mesa y, en «Mesa y pedido», usa «Juntar con otra mesa» para dejarlos en una sola cuenta.'
-            : 'Ya no está abierta: no hay que hacer nada.',
+            : c.order
+              ? 'Ya no está abierta: no hay que hacer nada.'
+              : 'El PC de caja no encuentra ese pedido: revisa la mesa en el salón y, si quedaron dos pedidos, júntalos.',
       }
     case 'table_locked':
       return {
@@ -267,7 +274,7 @@ const QUARANTINE_REASON: Record<string, string> = {
 export function quarantineText(q: ReviewQuarantine, catalog: Catalog | null): ReviewText {
   return {
     what: changeOf(q, catalog),
-    why: `${QUARANTINE_REASON[q.reason] ?? 'El PC de caja no pudo comprobar quién lo hizo.'} Por eso no se aplicó.`,
+    why: `${(Object.hasOwn(QUARANTINE_REASON, q.reason) ? QUARANTINE_REASON[q.reason] : null) ?? 'El PC de caja no pudo comprobar quién lo hizo.'} Por eso no se aplicó.`,
     todo: q.money
       ? 'Ese dinero se revisa al cerrar la caja: allí se explica qué pasó con él.'
       : 'Si todavía hace falta, hazlo otra vez desde un equipo de ahora (por ejemplo, vuelve a agregar el producto). Luego descártalo aquí.',
