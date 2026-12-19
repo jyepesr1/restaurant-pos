@@ -13,7 +13,7 @@ describe('migration 0008: sign-in failures', () => {
     const db = openDatabase(':memory:')
     applyMigrations(db, MIGRATIONS.slice(0, 6))
     const { restaurant } = seed(db)
-    expect(applyMigrations(db)).toEqual([8])
+    expect(applyMigrations(db)).toEqual(MIGRATIONS.map((m) => m.version).filter((v) => v > 6))
     const insert = (fields: Record<string, unknown> = {}) => {
       const row = {
         restaurant_id: restaurant,

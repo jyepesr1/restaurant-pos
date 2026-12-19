@@ -1,7 +1,13 @@
 import { report, summarize, summaryReport, sumSummaries } from '@pos/core'
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
-import { closingJson, periodSummary, reportData, sumPeriodSummaries } from './hub/report'
+import {
+  closingJson,
+  periodSummary,
+  reportData,
+  sumPeriodSummaries,
+  tipPoolBefore,
+} from './hub/report'
 import { MemoryStore } from './hub/store'
 import { DAYS, load } from './testing/histories'
 import { storyEvents as eventsOf, reportStory as story } from './testing/report-stories'
@@ -47,7 +53,9 @@ describe('summing the business days gives the report of the whole period (task 1
           .map((summary, i) => ({ summary, key: s.shuffle[i] ?? 0 }))
           .sort((a, b) => a.key - b.key)
           .map((x) => x.summary)
-        const summed = summaryReport(sumSummaries(order, config), from, until)
+        // The tip pool's opening is not a sum of days: it goes in at the end (as `report` does).
+        const opening = tipPoolBefore(store, from)
+        const summed = summaryReport(sumSummaries(order, config), from, until, opening)
         expect(summed).toEqual(whole)
         if (whole.sales.net !== 0) seen.sales++
         if (perDay.filter((d) => d.sales.net !== 0).length > 1) seen.days++
@@ -58,9 +66,14 @@ describe('summing the business days gives the report of the whole period (task 1
         if (whole.byMethod.length > 1) seen.methods++
         // One day on its own is the day's report.
         for (const d of days(from, until))
-          expect(summaryReport(sumSummaries([perDay[days(from, until).indexOf(d)]]), d, d)).toEqual(
-            report({ ...reportData(store, d, d), config }),
-          )
+          expect(
+            summaryReport(
+              sumSummaries([perDay[days(from, until).indexOf(d)]]),
+              d,
+              d,
+              tipPoolBefore(store, d),
+            ),
+          ).toEqual(report({ ...reportData(store, d, d), config }))
       }),
       CONFIG,
     )
