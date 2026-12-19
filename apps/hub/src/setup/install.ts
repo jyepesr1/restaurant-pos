@@ -105,6 +105,21 @@ export class SetupCloud {
     throw new SetupError(response.status >= 500 ? 502 : response.status, code, message, extra)
   }
 
+  /**
+   * Faro's WhatsApp number for «Escribir a Faro por WhatsApp» (public in the cloud), or null if it
+   * is not set or the cloud did not answer: the screen then only says «avisa a Faro».
+   */
+  async support(): Promise<string | null> {
+    try {
+      const r = await this.request<{ whatsapp?: unknown }>('GET', '/v1/support')
+      return typeof r.whatsapp === 'string' && /^[1-9]\d{7,14}$/.test(r.whatsapp)
+        ? r.whatsapp
+        : null
+    } catch {
+      return null
+    }
+  }
+
   signIn(email: string, password: string) {
     return this.request<SignedIn>('POST', '/v1/accounts/sign-in', { email, password })
   }

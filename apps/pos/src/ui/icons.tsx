@@ -66,6 +66,7 @@ const strokes = {
   arrowUp: 'M12 19V5M5 12l7-7 7 7',
   arrowDown: 'M12 5v14M5 12l7 7 7-7',
   gauge: 'M3 16a9 9 0 0 1 18 0M12 16l4-5M3 20h18',
+  chat: 'M4 5h16v11H10l-6 4zM8 9h8M8 12h5',
 } as const
 
 export type IconName = keyof typeof strokes

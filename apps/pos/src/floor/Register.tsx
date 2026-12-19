@@ -21,6 +21,7 @@ import { digitsOnly, pesos, withDots } from '../ui/format'
 import { Group, Option } from '../ui/Options'
 import { navigate } from '../ui/route'
 import { SidePanel } from '../ui/SidePanel'
+import { SupportLink } from '../ui/support'
 import { useNotify } from '../ui/toasts'
 import {
   type CheckoutRules,
@@ -1608,6 +1609,9 @@ export function Closeout({
                 <p id="confirm-close-cloud" className="mb-3">
                   {cloudPending}
                 </p>
+              )}
+              {cloudPending && cloud?.state === 'stuck' && (
+                <SupportLink whatsapp={cloud.support_whatsapp} className="mb-3" />
               )}
               <div className="grid grid-cols-[2fr_3fr] gap-2">
                 <Button onClick={() => setConfirming(false)}>Volver</Button>

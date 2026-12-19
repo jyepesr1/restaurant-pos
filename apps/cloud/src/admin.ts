@@ -23,6 +23,9 @@ import { secret } from './console'
 //   rebuild-reports [restaurant_id]
 //                     computes again every business day's report summary of the restaurant (this
 //                     hub's if no id is given; task 1.11c-3)
+//   support-whatsapp <number|none>
+//                     Faro's WhatsApp number for «Escribir a Faro por WhatsApp» on every screen that
+//                     says «avisa a Faro» (with the country code: +57 300 123 4567); `none` removes it
 //
 // Needs CLOUD_URL (the Worker's address) and the admin token (asks for it without showing it).
 
@@ -35,6 +38,7 @@ const COMMANDS = [
   'code',
   'revoke',
   'rebuild-reports',
+  'support-whatsapp',
 ]
 const cloud = process.env.CLOUD_URL?.replace(/\/$/, '')
 if (!cloud || !COMMANDS.includes(command ?? '')) {
@@ -48,6 +52,7 @@ if (!cloud || !COMMANDS.includes(command ?? '')) {
       '  code',
       '  revoke <hub_id>',
       '  rebuild-reports [restaurant_id]',
+      '  support-whatsapp <number|none>',
     ].join('\n'),
   )
   process.exit(1)
@@ -58,6 +63,12 @@ if (command === 'new-restaurant' && !argument) {
 }
 if (command === 'account' && (!argument || !second)) {
   console.error('Missing the email or the name: admin account <email> "<name>" [restaurant_id]')
+  process.exit(1)
+}
+if (command === 'support-whatsapp' && !argument) {
+  console.error(
+    'Missing the number: admin support-whatsapp "+57 300 123 4567" (or none to remove it)',
+  )
   process.exit(1)
 }
 if (command === 'reset-password' && !argument) {
@@ -156,6 +167,14 @@ if (command === 'restaurant') {
   }).format(new Date(r.expires_at))
   console.log(`Code to register the cash register PC for "${rest.name}": ${r.code}`)
   console.log(`It can be used only once and expires on ${expiry}.`)
+} else if (command === 'support-whatsapp') {
+  const none = argument?.trim().toLowerCase() === 'none'
+  const r = await request('/v1/admin/support', { whatsapp: none ? null : argument })
+  console.log(
+    r.whatsapp
+      ? `Done: the screens show «Escribir a Faro por WhatsApp» to +${r.whatsapp}. The register PCs get it in a few minutes.`
+      : 'Done: no WhatsApp number; the screens only say «avisa a Faro».',
+  )
 } else if (command === 'rebuild-reports') {
   const restaurantId = argument ?? localRestaurant().id
   const r = await request('/v1/admin/reports/rebuild', { restaurant_id: restaurantId })

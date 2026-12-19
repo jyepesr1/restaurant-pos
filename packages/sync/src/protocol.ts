@@ -91,6 +91,11 @@ export interface CloudStatus {
    * that may fail). Missing in a hub from before task 1.15: taken as no.
    */
   reachable?: boolean
+  /**
+   * Faro's WhatsApp number (digits with the country code), as the cloud last said it, for
+   * «Escribir a Faro por WhatsApp». Missing while Faro has not set one, and in an older hub.
+   */
+  support_whatsapp?: string | null
 }
 
 /**

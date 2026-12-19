@@ -108,6 +108,14 @@ export function createSetupServer(o: SetupServerOptions): FastifyInstance {
       })
   })
 
+  // Faro's support number, for the screens that say «avisa a Faro»: asked once it is needed, and
+  // kept once the cloud says it (an unset one is asked again next time).
+  let support: string | null = null
+  app.get('/api/setup/support', async () => {
+    support ??= await o.cloud.support()
+    return { whatsapp: support }
+  })
+
   app.post('/api/setup/sign-in', async (req, reply) => {
     const data = SignIn.safeParse(req.body)
     if (!data.success)

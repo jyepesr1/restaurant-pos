@@ -10,6 +10,7 @@ import {
   REPEAT_LABEL,
   SHOW_PASSWORD,
 } from '../ui/password'
+import { asksForFaro } from '../ui/support'
 import { ThemeButton } from '../ui/ThemeChoice'
 import { type Me, type PanelApi, PanelError, type PanelRestaurant, waitInWords } from './api'
 import {
@@ -20,6 +21,7 @@ import {
   rememberedRestaurantId,
   rememberRestaurant,
 } from './restaurant'
+import { PanelSupport } from './support'
 
 // «Entrar» to the owner's panel (docs/PANEL.md, ADR-019): the email and password of the Faro
 // account, the same at the register. No restaurant is typed: an account with several chooses one
@@ -339,6 +341,7 @@ function Outcome({
       <p key={attempt} className="min-h-6 text-alert-text" role="alert">
         {message}
       </p>
+      {asksForFaro(message) && <PanelSupport />}
       {remaining > 0 && (
         <p className="figures text-muted" aria-hidden="true">
           {waitInWords(remaining)}

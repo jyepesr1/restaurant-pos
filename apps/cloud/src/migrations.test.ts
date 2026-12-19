@@ -205,6 +205,8 @@ describe('apply', () => {
     expect(src('photos')).toEqual(['INSERT', 'SELECT'])
     // The business days' report summaries (task 1.11c-3): recomputed, never deleted.
     expect(src('report_days')).toEqual(['INSERT', 'SELECT'])
+    // Faro's own settings (the support number): changed in place, never deleted.
+    expect(src('faro_settings')).toEqual(['INSERT', 'SELECT'])
     // The hubs are read by column: never the credential fingerprint.
     expect(src('hubs')).toEqual(['INSERT'])
     expect(src('migrations')).toEqual([])
@@ -240,6 +242,8 @@ describe('apply', () => {
       'authorization_requests.reason',
       'authorization_requests.status',
       'authorization_requests.updated_at',
+      'faro_settings.updated_at',
+      'faro_settings.value',
       'hubs.contiguous_sequence',
       'hubs.credential_hash',
       'hubs.hub_max_sequence',

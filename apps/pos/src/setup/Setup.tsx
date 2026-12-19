@@ -4,6 +4,7 @@ import { fieldClass } from '../ui/field'
 import { Logo } from '../ui/Logo'
 import { Group, Option } from '../ui/Options'
 import { FORGOT_PASSWORD, newPasswordProblem, PASSWORD_HINT, REPEAT_LABEL } from '../ui/password'
+import { asksForFaro, SupportLink } from '../ui/support'
 
 // Installing a register PC from the cloud (task 1.12, ADR-018). A hub without a restaurant serves
 // only this: the person signs in with their Faro account, chooses the restaurant and the location,
@@ -128,10 +129,41 @@ function Card({
 
 function Message({ text }: { text: string | null }) {
   return (
-    <p id="setup-message" className="min-h-6 text-alert-text" role="alert">
-      {text ?? ''}
-    </p>
+    <>
+      <p id="setup-message" className="min-h-6 text-alert-text" role="alert">
+        {text ?? ''}
+      </p>
+      {asksForFaro(text) && <SetupSupport />}
+    </>
   )
+}
+
+/** Faro's number, asked to this PC (which asks the cloud) only when a screen needs it. */
+export async function readSupport(): Promise<string | null> {
+  try {
+    const r = await fetch('/api/setup/support', {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!r.ok) return null
+    const whatsapp = ((await r.json()) as { whatsapp?: unknown } | null)?.whatsapp
+    return typeof whatsapp === 'string' ? whatsapp : null
+  } catch {
+    return null
+  }
+}
+
+/** «Escribir a Faro por WhatsApp» once the number comes; nothing while Faro has not set one. */
+function SetupSupport() {
+  const [whatsapp, setWhatsapp] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    readSupport().then((n) => live && setWhatsapp(n))
+    return () => {
+      live = false
+    }
+  }, [])
+  return <SupportLink whatsapp={whatsapp} />
 }
 
 export function Setup({ initial }: { initial: SetupState }) {
@@ -425,6 +457,7 @@ function Choose({
           Tu cuenta todavía no tiene restaurantes. Pídele a quien te vendió Faro que te agregue al
           tuyo.
         </p>
+        <SetupSupport />
       </Card>
     )
 

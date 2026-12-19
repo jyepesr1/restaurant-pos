@@ -55,6 +55,7 @@ import {
 import { locationScopes } from './reports'
 import { isSnapshotKind, MAX_SNAPSHOT_BYTES, readConfig, saveSnapshot } from './snapshots'
 import type { Sql } from './sql'
+import { normalizeWhatsapp, SUPPORT_HEADER, Support } from './support'
 
 // The cloud HTTP API (task 1.10, ADR-016), as a standard `fetch`: the same function runs on
 // Cloudflare Workers and in the Node tests. Everything goes over HTTPS with a token in
@@ -231,6 +232,18 @@ export async function handle(req: Request, environment: ApiEnv): Promise<Respons
   return r.status === 101 ? r : withSecurityHeaders(r)
 }
 
+/**
+ * The support number for a hub's answer. A failed read leaves the header out (the hub keeps the
+ * number it had) instead of saying it is not set.
+ */
+async function supportHeader(environment: ApiEnv): Promise<string | undefined> {
+  try {
+    return (await new Support(environment.sql, environment.clock).whatsapp()) ?? ''
+  } catch {
+    return undefined
+  }
+}
+
 async function respond(req: Request, environment: ApiEnv): Promise<Response> {
   const cloud = new Cloud(environment.sql, environment.clock)
   const clock = environment.clock ?? (() => new Date())
@@ -239,6 +252,9 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
 
   try {
     if (route === 'GET /v1/health') return json(200, { ok: true })
+    // Faro's support line (public: the screens before signing in show it too).
+    if (route === 'GET /v1/support')
+      return json(200, { whatsapp: await new Support(environment.sql, clock).whatsapp() })
 
     // ── Faro administration ──
     if (pathname.startsWith('/v1/admin/')) {
@@ -313,6 +329,20 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
           channels.closeHub(roomOf(place.restaurantId, place.locationId), data.data.hub_id),
         )
         return noContent()
+      }
+      if (route === 'POST /v1/admin/support') {
+        // Faro's WhatsApp number for «Escribir a Faro por WhatsApp»; null clears it.
+        const data = z.strictObject({ whatsapp: z.string().max(40).nullable() }).safeParse(body)
+        if (!data.success) return error(400, 'invalid_data', 'Falta el número')
+        const digits = data.data.whatsapp === null ? null : normalizeWhatsapp(data.data.whatsapp)
+        if (data.data.whatsapp !== null && digits === null)
+          return error(
+            400,
+            'invalid_data',
+            'Escribe el número con el indicativo del país, por ejemplo +57 300 123 4567',
+          )
+        await new Support(environment.sql, clock).setWhatsapp(digits)
+        return json(200, { whatsapp: digits })
       }
       if (route === 'POST /v1/admin/reports/rebuild') {
         // Every day's report summary of the restaurant is computed again (task 1.11c-3).
@@ -573,10 +603,13 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
         (seen === null ||
           (seen instanceof Date && clock().getTime() - seen.getTime() > BACK_ONLINE_AFTER_MS))
       // Whether the restaurant's passwords changed (ADR-019): the hub reads the list if it differs.
-      const members = {
+      // Faro's support number: the hub keeps the last one for its screens (empty: not set).
+      const support = await supportHeader(environment)
+      const members: Record<string, string> = {
         'x-faro-members': await new Members(environment.sql, environment.clock)
           .stamp(hub.restaurantId)
           .catch(() => ''),
+        ...(support !== undefined ? { [SUPPORT_HEADER]: support } : {}),
       }
       if (route === 'GET /v1/events/last') {
         const answer = json(200, { last_sequence: await cloud.lastSequence(hub) }, members)
