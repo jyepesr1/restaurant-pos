@@ -23,6 +23,10 @@ import { secret } from './console'
 //   rebuild-reports [restaurant_id]
 //                     computes again every business day's report summary of the restaurant (this
 //                     hub's if no id is given; task 1.11c-3)
+//   review-menu [restaurant_id]
+//                     reviews the restaurant's menu with the editor's rules (after merging two
+//                     locations, before opening a second one): fixes what has a single right answer
+//                     (a product with variants costs its cheapest one) and lists the rest
 //
 // Needs CLOUD_URL (the Worker's address) and the admin token (asks for it without showing it).
 
@@ -35,6 +39,7 @@ const COMMANDS = [
   'code',
   'revoke',
   'rebuild-reports',
+  'review-menu',
 ]
 const cloud = process.env.CLOUD_URL?.replace(/\/$/, '')
 if (!cloud || !COMMANDS.includes(command ?? '')) {
@@ -48,6 +53,7 @@ if (!cloud || !COMMANDS.includes(command ?? '')) {
       '  code',
       '  revoke <hub_id>',
       '  rebuild-reports [restaurant_id]',
+      '  review-menu [restaurant_id]',
     ].join('\n'),
   )
   process.exit(1)
@@ -171,6 +177,21 @@ if (command === 'restaurant') {
     }
   }
   console.log('Done: the reports of every period are up to date.')
+} else if (command === 'review-menu') {
+  const restaurantId = argument ?? localRestaurant().id
+  const r = await request('/v1/admin/menu/review', { restaurant_id: restaurantId })
+  const problems = r.problems as {
+    entity: string
+    id: string
+    name: string | null
+    problem: string
+  }[]
+  console.log(`${r.fixed} menu records of restaurant ${restaurantId} fixed.`)
+  if (problems.length === 0) console.log('Nothing else to fix: the menu follows the rules.')
+  else {
+    console.log(`${problems.length} to fix by hand in the menu editor (panel or register):`)
+    for (const p of problems) console.log(`  ${p.entity} ${p.id} «${p.name ?? ''}»: ${p.problem}`)
+  }
 } else {
   if (!argument) {
     console.error('Missing the hub id: pnpm --filter @pos/cloud admin revoke <hub_id>')

@@ -14,7 +14,7 @@ import {
   sha256,
 } from './cloud'
 import { MAX_COPY_BYTES, readCopy, saveCopy } from './copies'
-import { copyFromRecords, importHubCopy } from './copy-import'
+import { copyFromRecords, importHubCopy, reviewRestaurantMenu } from './copy-import'
 import { HUB_HEADER, type HubChannels } from './hub-channel-protocol'
 import {
   EXPIRES_HEADER,
@@ -323,6 +323,15 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
         const data = z.strictObject({ restaurant_id: z.string().length(26) }).safeParse(body)
         if (!data.success) return error(400, 'invalid_data', 'Falta el restaurante')
         return json(200, { days: await staleAllDays(environment.sql, data.data.restaurant_id) })
+      }
+      if (route === 'POST /v1/admin/menu/review') {
+        // The menu with the editor's rules (1.11b review): what has one answer is fixed and goes
+        // down to the hubs; the rest is listed for someone to fix in the editor.
+        const data = z.strictObject({ restaurant_id: z.string().length(26) }).safeParse(body)
+        if (!data.success) return error(400, 'invalid_data', 'Falta el restaurante')
+        const r = await reviewRestaurantMenu(environment.sql, data.data.restaurant_id, clock())
+        if (r.fixed > 0) await tellHubs(environment, data.data.restaurant_id, r.version, null)
+        return json(200, { fixed: r.fixed, problems: r.problems })
       }
       if (route === 'POST /v1/admin/reports/prepare') {
         const data = z.strictObject({ restaurant_id: z.string().length(26) }).safeParse(body)

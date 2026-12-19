@@ -1,4 +1,9 @@
-import { lenientConfig } from '@pos/core'
+import {
+  lenientConfig,
+  percentText,
+  SUGGESTED_TIP_OPTIONS,
+  VARIANCE_THRESHOLD_OPTIONS,
+} from '@pos/core'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Brand } from '../floor/Brand'
 import { type Editing, EditingProvider, type FrameProps } from '../floor/editing'
@@ -182,7 +187,7 @@ function RegisterRules({ api }: { api: Pick<PanelApi, 'records' | 'edit'> }) {
             voluntaria: el cajero la quita o la cambia en cada cobro.
           </p>
           <Group label="Propina sugerida" className="flex flex-wrap gap-2">
-            {[0, 500, 800, 1000].map((p) => (
+            {SUGGESTED_TIP_OPTIONS.map((p) => (
               <Option
                 key={p}
                 selected={tip === p}
@@ -190,11 +195,11 @@ function RegisterRules({ api }: { api: Pick<PanelApi, 'records' | 'edit'> }) {
                   void save(
                     'settings.tip',
                     { points: p },
-                    p === 0 ? 'Sin propina sugerida' : `Propina sugerida: ${p / 100} %`,
+                    p === 0 ? 'Sin propina sugerida' : `Propina sugerida: ${percentText(p)}`,
                   )
                 }
               >
-                {p === 0 ? 'Sin propina' : `${p / 100} %`}
+                {p === 0 ? 'Sin propina' : percentText(p)}
               </Option>
             ))}
           </Group>
@@ -207,7 +212,7 @@ function RegisterRules({ api }: { api: Pick<PanelApi, 'records' | 'edit'> }) {
             Desde qué diferencia (sobrante o faltante) el cajero debe explicar por qué no cuadra.
           </p>
           <Group label="Justificar desde" className="flex flex-wrap gap-2">
-            {[0, 1000, 5000, 10_000].map((v) => (
+            {VARIANCE_THRESHOLD_OPTIONS.map((v) => (
               <Option
                 key={v}
                 selected={threshold === v}

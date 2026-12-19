@@ -1,4 +1,12 @@
-import { METHOD_NAME, type PaymentMethod, type PrintLogo } from '@pos/core'
+import {
+  DEFAULT_VARIANCE_THRESHOLD,
+  METHOD_NAME,
+  type PaymentMethod,
+  type PrintLogo,
+  percentText,
+  SUGGESTED_TIP_OPTIONS,
+  VARIANCE_THRESHOLD_OPTIONS,
+} from '@pos/core'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
 import { pesos } from '../ui/format'
@@ -121,7 +129,7 @@ export function RegisterSettings() {
   const changeTip = async (points: number) => {
     try {
       await floor.suggestedTip(points)
-      notify(points === 0 ? 'Sin propina sugerida' : `Propina sugerida: ${points / 100} %`)
+      notify(points === 0 ? 'Sin propina sugerida' : `Propina sugerida: ${percentText(points)}`)
       load()
     } catch (e) {
       notify(message(e))
@@ -261,13 +269,13 @@ export function RegisterSettings() {
               Es voluntaria: el cajero la quita o la cambia en cada cobro.
             </p>
             <Group label="Propina sugerida" className="flex flex-wrap gap-2">
-              {[0, 500, 800, 1000].map((p) => (
+              {SUGGESTED_TIP_OPTIONS.map((p) => (
                 <Option
                   key={p}
                   selected={register.suggested_tip === p}
                   onChoose={() => changeTip(p)}
                 >
-                  {p === 0 ? 'Sin propina' : `${p / 100} %`}
+                  {p === 0 ? 'Sin propina' : percentText(p)}
                 </Option>
               ))}
             </Group>
@@ -281,10 +289,12 @@ export function RegisterSettings() {
               Desde qué diferencia (sobrante o faltante) el cajero debe explicar por qué no cuadra.
             </p>
             <Group label="Justificar desde" className="flex flex-wrap gap-2">
-              {[0, 1000, 5000, 10_000].map((v) => (
+              {VARIANCE_THRESHOLD_OPTIONS.map((v) => (
                 <Option
                   key={v}
-                  selected={(register.register_variance_threshold ?? 1000) === v}
+                  selected={
+                    (register.register_variance_threshold ?? DEFAULT_VARIANCE_THRESHOLD) === v
+                  }
                   onChoose={() => changeThreshold(v)}
                 >
                   {v === 0 ? 'Cualquier diferencia' : `Desde ${pesos(v)}`}

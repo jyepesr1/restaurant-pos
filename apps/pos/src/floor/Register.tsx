@@ -1,6 +1,7 @@
 import {
   businessDay,
   type CardProvider,
+  DEFAULT_VARIANCE_THRESHOLD,
   DENOMINATIONS,
   isLargeVariance,
   type MethodReconciliation,
@@ -1202,7 +1203,7 @@ export function Closeout({
     m.method === 'card'
       ? cardReport(reports, m.providers ?? [], earlier, m.key)
       : { reported: withSign(reports[m.key] ?? '') }
-  const threshold = rules?.varianceThreshold ?? 1000
+  const threshold = rules?.varianceThreshold ?? DEFAULT_VARIANCE_THRESHOLD
   const large = (d: number) => isLargeVariance(d, threshold)
   // What the hub did not apply is always explained (task 1.7b): it stays out of the expected amount.
   // So is what it holds or refused, and a payment void without its payment (it subtracted nothing).

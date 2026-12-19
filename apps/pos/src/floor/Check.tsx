@@ -5,6 +5,7 @@ import {
   type OrderState,
   orderTaxes,
   orderTotals,
+  percentText,
   reapplyDiscount,
 } from '@pos/core'
 import type { Catalog } from '@pos/sync'
@@ -622,7 +623,7 @@ export function Check() {
               <>
                 <dt className="flex items-center gap-2 text-muted">
                   {selectedTip === null
-                    ? `Propina sugerida (${rules.suggestedTip / 100} %, voluntaria)`
+                    ? `Propina sugerida (${percentText(rules.suggestedTip)}, voluntaria)`
                     : 'Propina (voluntaria)'}
                   <Button
                     variant="ghost"
@@ -652,7 +653,7 @@ export function Check() {
                     setEditingTip(false)
                   }}
                 >
-                  {`${rules.suggestedTip / 100} % (sugerida) · ${pesos(balanceTip)}`}
+                  {`${percentText(rules.suggestedTip)} (sugerida) · ${pesos(balanceTip)}`}
                 </Option>
                 {rules.suggestedTip !== 500 && (
                   <Option

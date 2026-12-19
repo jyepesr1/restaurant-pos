@@ -1,6 +1,14 @@
 import { z } from 'zod'
 import { canonicalJson } from '../canonical'
-import { BRANDS, fullConfig, lenientConfig, PrintLogo, RestaurantConfig } from '../config'
+import {
+  BRANDS,
+  fullConfig,
+  lenientConfig,
+  MAX_SUGGESTED_TIP,
+  MAX_VARIANCE_THRESHOLD,
+  PrintLogo,
+  RestaurantConfig,
+} from '../config'
 import { PaymentMethod } from '../events/common'
 import { newId } from '../id'
 import { LOCATION_CONFIG_KEYS, type RecordRow } from './entities'
@@ -327,11 +335,12 @@ export const SETTINGS_OPERATIONS: Record<string, AnyOperation> = {
   ),
   // The suggested tip in basis points (1000 = 10 %). Capped at 10 % — (validate) with the
   // accountant (Ley 1935 de 2018).
-  'settings.tip': configOperation(z.strictObject({ points: z.int().min(0).max(1000) }), (d) => ({
-    suggested_tip: d.points,
-  })),
+  'settings.tip': configOperation(
+    z.strictObject({ points: z.int().min(0).max(MAX_SUGGESTED_TIP) }),
+    (d) => ({ suggested_tip: d.points }),
+  ),
   'settings.threshold': configOperation(
-    z.strictObject({ pesos: z.int().min(0).max(1_000_000) }),
+    z.strictObject({ pesos: z.int().min(0).max(MAX_VARIANCE_THRESHOLD) }),
     (d) => ({ register_variance_threshold: d.pesos }),
   ),
   /** The brand the POS shows on every device (task 1.3c): whoever manages the staff picks it. */

@@ -58,6 +58,32 @@ export const DEFAULT_QUICK_NOTES = [
   'Para llevar',
 ] as const
 
+/**
+ * The suggested tip's cap, in basis points: 10 % (Ley 1935 de 2018) — (validate) with the
+ * accountant. The config, the editing rules, the hub's route and the screens all take it from here.
+ */
+export const MAX_SUGGESTED_TIP = 1000
+/**
+ * A percentage in basis points as it is written in Colombia, with a decimal comma and without
+ * float arithmetic: 1000 → «10 %», 750 → «7,5 %», 825 → «8,25 %».
+ */
+export function percentText(points: number): string {
+  if (!Number.isSafeInteger(points) || points < 0)
+    throw new RangeError(`Porcentaje inválido: ${points}`)
+  const whole = Math.trunc(points / 100)
+  const cents = points % 100
+  if (cents === 0) return `${whole} %`
+  return `${whole},${String(cents).padStart(2, '0').replace(/0$/, '')} %`
+}
+/** The suggested tips the screens offer (basis points). */
+export const SUGGESTED_TIP_OPTIONS = [0, 500, 800, MAX_SUGGESTED_TIP] as const
+/** From what variance (pesos) the register close asks for a reason, unless the restaurant changes it. */
+export const DEFAULT_VARIANCE_THRESHOLD = 1000
+/** The highest threshold that can be set (pesos). */
+export const MAX_VARIANCE_THRESHOLD = 1_000_000
+/** The thresholds the screens offer (pesos). */
+export const VARIANCE_THRESHOLD_OPTIONS = [0, DEFAULT_VARIANCE_THRESHOLD, 5000, 10_000] as const
+
 export const RestaurantConfig = z.strictObject({
   business_day_start: TimeOfDay.default('06:00'),
   table_lock_by_waiter: z.boolean().default(false),
@@ -68,7 +94,7 @@ export const RestaurantConfig = z.strictObject({
   /**
    * Basis points: 1000 = 10 %. 10 % cap (Ley 1935 de 2018) — (validate) with the accountant.
    */
-  suggested_tip: z.int().min(0).max(1000).default(1000),
+  suggested_tip: z.int().min(0).max(MAX_SUGGESTED_TIP).default(MAX_SUGGESTED_TIP),
   /** On the base before INC (owner's decision). (validate) legal cap with the accountant. */
   tip_base: z.literal('pre_tax').default('pre_tax'),
   /**
@@ -137,7 +163,11 @@ export const RestaurantConfig = z.strictObject({
    * From what variance (over or short, in pesos) the register close asks for a reason
    * (task 1.7). Below it, it just closes.
    */
-  register_variance_threshold: z.int().min(0).max(1_000_000).default(1000),
+  register_variance_threshold: z
+    .int()
+    .min(0)
+    .max(MAX_VARIANCE_THRESHOLD)
+    .default(DEFAULT_VARIANCE_THRESHOLD),
   /** Where the printed pre-bill comes out; without a printer, the pre-bill is only on screen. */
   pre_bill_printer_id: Ulid.nullable().default(null),
   /** What goes at the top of the printed pre-bill: the restaurant's name or its logo. */

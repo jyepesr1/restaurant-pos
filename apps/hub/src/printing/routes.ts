@@ -2,10 +2,13 @@ import {
   EditConflict,
   EditError,
   fullConfig,
+  MAX_SUGGESTED_TIP,
+  MAX_VARIANCE_THRESHOLD,
   newId,
   PaymentMethod,
   type Permission,
   PrintLogo,
+  percentText,
   SETTINGS_OPERATIONS,
   type Secrets,
 } from '@pos/core'
@@ -777,10 +780,11 @@ export async function printingRoutes(
   // with the accountant (Ley 1935 de 2018).
   app.post('/api/register/tip', withDevice, async (req, reply) => {
     const body = Session.extend({
-      points: z.int().min(0).max(1000),
+      points: z.int().min(0).max(MAX_SUGGESTED_TIP),
       base_version: BaseVersion,
     }).safeParse(req.body)
-    if (!body.success) return invalidData(reply, 'La propina sugerida va de 0 % a 10 %')
+    if (!body.success)
+      return invalidData(reply, `La propina sugerida va de 0 % a ${percentText(MAX_SUGGESTED_TIP)}`)
     const author = who(req, reply, body.data, ['manage_devices'])
     if (!author) return reply
     const { points, base_version } = body.data
@@ -790,10 +794,14 @@ export async function printingRoutes(
   // From what variance the register close asks for a justification (task 1.7).
   app.post('/api/register/threshold', withDevice, async (req, reply) => {
     const body = Session.extend({
-      pesos: z.int().min(0).max(1_000_000),
+      pesos: z.int().min(0).max(MAX_VARIANCE_THRESHOLD),
       base_version: BaseVersion,
     }).safeParse(req.body)
-    if (!body.success) return invalidData(reply, 'Escribe un valor entre 0 y 1.000.000')
+    if (!body.success)
+      return invalidData(
+        reply,
+        `Escribe un valor entre 0 y ${MAX_VARIANCE_THRESHOLD.toLocaleString('es-CO')}`,
+      )
     const author = who(req, reply, body.data, ['manage_devices'])
     if (!author) return reply
     const { pesos, base_version } = body.data

@@ -2,11 +2,16 @@ import {
   CATALOG_ENTITIES,
   contentOf,
   DEFAULT_ROLES,
+  isMenuEntity,
   LOCATION_ENTITIES,
+  type MenuProblem,
+  menuRecordProblem,
+  menuReferences,
   newId,
   RECORD_ENTITIES,
   type RecordEntity,
   type RecordRow,
+  reviewMenu,
   sameContent,
   splitConfig,
 } from '@pos/core'
@@ -20,6 +25,7 @@ import {
   readRecords,
   type StoredRecord,
   saveRecord,
+  setOf,
 } from './records'
 import { readSnapshot } from './snapshots'
 import type { Sql } from './sql'
@@ -54,10 +60,68 @@ async function lastOrigins(
 
 const time = (v: unknown) => (typeof v === 'string' ? Date.parse(v) : Number.NaN)
 
+/** What bringing a copy did, for the log. */
+export interface CopyImport {
+  /** Records that changed. */
+  changed: number
+  /** The copy's menu records left out because the editor would refuse them (the cloud keeps its own). */
+  skipped: string[]
+  /**
+   * A price or a tax rate that another location's copy had different (two locations merged into one
+   * menu): the one changed last stays, and someone checks it.
+   */
+  collisions: string[]
+}
+
+/** The fields of the menu that move money: two locations' copies that differ here are reported. */
+const MONEY_FIELDS: Partial<Record<RecordEntity, readonly string[]>> = {
+  taxes: ['type', 'rate'],
+  products: ['price'],
+  variants: ['price'],
+  modifiers: ['extra_price'],
+}
+
+/**
+ * The copy's active menu records the editor would refuse, alone or because what they point to is
+ * neither in the cloud nor among the copy's good records (an option of a skipped group goes with
+ * it). Archived records pass: archiving never puts anything wrong on the menu.
+ */
+function refusedMenuRecords(
+  rows: readonly { entity: RecordEntity; id: string; content: RecordRow }[],
+  existing: ReadonlyMap<string, StoredRecord>,
+): Map<string, string> {
+  const refused = new Map<string, string>()
+  const menu = rows.filter((r) => isMenuEntity(r.entity) && r.content.active === 1)
+  for (const r of menu) {
+    const problem = menuRecordProblem(
+      r.entity as Parameters<typeof menuRecordProblem>[0],
+      r.content,
+    )
+    if (problem) refused.set(`${r.entity}:${r.id}`, problem)
+  }
+  const incoming = new Set(rows.map((r) => `${r.entity}:${r.id}`))
+  for (let again = true; again; ) {
+    again = false
+    for (const r of menu) {
+      const key = `${r.entity}:${r.id}`
+      if (refused.has(key)) continue
+      for (const ref of menuReferences(r.content)) {
+        const target = `${ref.entity}:${ref.id}`
+        if (existing.has(target) || (incoming.has(target) && !refused.has(target))) continue
+        refused.set(key, `${ref.field} ${ref.id} is not in the cloud nor valid in the copy`)
+        again = true
+        break
+      }
+    }
+  }
+  return refused
+}
+
 /**
  * Brings a location's copy into the restaurant's records, inside the caller's transaction (with
- * the restaurant's row-level security context, or as the owner in the migration). Returns how many
- * records changed.
+ * the restaurant's row-level security context, or as the owner in the migration). With `validate`
+ * (a copy a hub uploads), its menu records go through the editor's rules first and what they refuse
+ * is left out; migration 8 brings everything, as each location had it, and reviews afterwards.
  */
 export async function importCopy(
   tx: Sql,
@@ -66,7 +130,8 @@ export async function importCopy(
   copy: CopyContent,
   hubId: string | null,
   now: string,
-): Promise<number> {
+  options: { validate?: boolean } = {},
+): Promise<CopyImport> {
   await lockCounter(tx, restaurantId)
   const existing = new Map(
     (await readRecords(tx, restaurantId, null)).map((r) => [`${r.entity}:${r.id}`, r]),
@@ -75,6 +140,8 @@ export async function importCopy(
   const restaurant = (copy.tables.restaurants ?? []).find((r) => r.id === restaurantId)
   const locationConfig = splitConfig(restaurant?.config).location
   let changed = 0
+  const skipped: string[] = []
+  const collisions: string[] = []
 
   const bring = async (
     entity: RecordEntity,
@@ -94,10 +161,20 @@ export async function importCopy(
       // A PC with its clock ahead does not win forever: no change is later than now.
       const mine = Math.min(time(content.updated_at), Date.parse(now))
       const theirs = time(current.content.updated_at)
+      let wins = true
       if (!samePc) {
-        if (last.origin !== 'copy' && !(mine > theirs)) return
-        if (last.origin === 'copy' && mine < theirs) return
+        if (last.origin !== 'copy' && !(mine > theirs)) wins = false
+        if (last.origin === 'copy' && mine < theirs) wins = false
       }
+      // Two locations' copies with another price or rate for the same record (one menu per
+      // restaurant): the union keeps the one changed last; the other is reported to check it.
+      if (last.origin === 'copy' && !samePc && last.hubId !== null)
+        for (const field of MONEY_FIELDS[entity] ?? [])
+          if (current.content[field] !== content[field])
+            collisions.push(
+              `${entity} ${id} «${String(content.name ?? current.content.name ?? '')}»: ${field} ${String(current.content[field])} (another register PC's copy) and ${String(content[field])} (this copy); kept ${String(wins ? content[field] : current.content[field])}`,
+            )
+      if (!wins) return
     }
     const version = await saveRecord(tx, restaurantId, {
       entity,
@@ -122,8 +199,8 @@ export async function importCopy(
     changed++
   }
 
-  for (const entity of TABLES) {
-    for (const row of copy.tables[entity] ?? []) {
+  const rows = TABLES.flatMap((entity) =>
+    (copy.tables[entity] ?? []).map((row) => {
       const id = String(row.id)
       const content = contentOf(
         entity,
@@ -138,8 +215,17 @@ export async function importCopy(
             : LOCATION_ENTITIES.has(entity)
               ? locationId
               : null
-      await bring(entity, id, content, recordLocation)
+      return { entity, id, content, recordLocation }
+    }),
+  )
+  const refused = options.validate ? refusedMenuRecords(rows, existing) : new Map<string, string>()
+  for (const r of rows) {
+    const problem = refused.get(`${r.entity}:${r.id}`)
+    if (problem) {
+      skipped.push(`${r.entity} ${r.id}: ${problem}`)
+      continue
     }
+    await bring(r.entity, r.id, r.content, r.recordLocation)
   }
   for (const c of copy.credentials) {
     const content = contentOf('user_credentials', c)
@@ -147,7 +233,75 @@ export async function importCopy(
     // location) uploads it with the members (ADR-019).
     await bring('user_credentials', c.user_id, content, null)
   }
-  return changed
+  return { changed, skipped, collisions }
+}
+
+/**
+ * Reviews the restaurant's whole menu with the editor's rules (`reviewMenu` of @pos/core) and saves
+ * the fixes that have one right answer, as the system (newer than the copies that caused them, so
+ * an old copy does not bring the mistake back). Returns how many it fixed and what someone must fix
+ * in the editor.
+ */
+export async function repairMenu(
+  tx: Sql,
+  restaurantId: string,
+  now: string,
+): Promise<{ fixed: number; problems: MenuProblem[] }> {
+  await lockCounter(tx, restaurantId)
+  const records = await readRecords(tx, restaurantId, null)
+  const stored = new Map(records.map((r) => [`${r.entity}:${r.id}`, r]))
+  const { fixes, problems } = reviewMenu(setOf(restaurantId, records))
+  for (const f of fixes) {
+    const current = stored.get(`${f.entity}:${f.id}`)
+    if (!current) continue
+    await saveRecord(tx, restaurantId, {
+      entity: f.entity,
+      id: f.id,
+      locationId: current.location_id,
+      content: { ...current.content, ...f.fields, updated_at: now },
+      before: current.content,
+      userId: null,
+      origin: 'system',
+      hubId: null,
+      now,
+    })
+  }
+  return { fixed: fixes.length, problems }
+}
+
+/**
+ * `admin review-menu`: the same review on demand (before opening a second location, or after
+ * merging two), as the restaurant. Returns what it fixed, what is left and the counter after.
+ */
+export async function reviewRestaurantMenu(
+  sql: Sql,
+  restaurantId: string,
+  now: Date,
+): Promise<{ fixed: number; problems: MenuProblem[]; version: number }> {
+  return inRestaurant(sql, restaurantId, async (tx) => {
+    const r = await repairMenu(tx, restaurantId, now.toISOString())
+    return { ...r, version: await counterOf(tx, restaurantId) }
+  })
+}
+
+/** What the import and the review found, in the Worker's (or the migration's) log. */
+function logReview(
+  where: string,
+  restaurantId: string,
+  found: { skipped?: string[]; collisions?: string[]; fixed?: number; problems?: MenuProblem[] },
+) {
+  const problems = (found.problems ?? []).map(
+    (p) => `${p.entity} ${p.id} «${p.name ?? ''}»: ${p.problem}`,
+  )
+  const skipped = found.skipped ?? []
+  const collisions = found.collisions ?? []
+  if (skipped.length + collisions.length + problems.length + (found.fixed ?? 0) === 0) return
+  console.warn(`${where}: the menu of restaurant ${restaurantId} needs a look`, {
+    fixed: found.fixed ?? 0,
+    skipped: skipped.slice(0, 50),
+    collisions: collisions.slice(0, 50),
+    problems: problems.slice(0, 50),
+  })
 }
 
 /**
@@ -222,10 +376,15 @@ export async function importAllCopies(tx: Sql): Promise<void> {
       })
       continue
     }
-    await importCopy(tx, c.restaurant_id, c.location_id, copy.data, c.hub_id, now)
+    const imported = await importCopy(tx, c.restaurant_id, c.location_id, copy.data, c.hub_id, now)
+    logReview('Migration 8', c.restaurant_id, imported)
     restaurants.add(c.restaurant_id)
   }
-  for (const r of restaurants) await grantCashierPermissions(tx, r, now)
+  for (const r of restaurants) {
+    await grantCashierPermissions(tx, r, now)
+    // Two locations' menus merged into one: the same rules as the editor, once over the union.
+    logReview('Migration 8', r, await repairMenu(tx, r, now))
+  }
 }
 
 const CopyBody = z.object({ content: z.unknown() })
@@ -243,15 +402,17 @@ export async function importHubCopy(
   const copy = CopyContent.safeParse(CopyBody.safeParse(body).data?.content)
   if (!copy.success) return { changed: 0, version: 0 }
   return inRestaurant(sql, hub.restaurantId, async (tx) => {
-    const changed = await importCopy(
-      tx,
-      hub.restaurantId,
-      hub.locationId,
-      copy.data,
-      hub.id,
-      now.toISOString(),
-    )
-    return { changed, version: await counterOf(tx, hub.restaurantId) }
+    const at = now.toISOString()
+    // An old hub's copy did not go through the cloud's rules: what they refuse stays out.
+    const imported = await importCopy(tx, hub.restaurantId, hub.locationId, copy.data, hub.id, at, {
+      validate: true,
+    })
+    const review = imported.changed > 0 ? await repairMenu(tx, hub.restaurantId, at) : null
+    logReview('Copy from a hub', hub.restaurantId, { ...imported, ...review })
+    return {
+      changed: imported.changed + (review?.fixed ?? 0),
+      version: await counterOf(tx, hub.restaurantId),
+    }
   })
 }
 

@@ -37,12 +37,18 @@ export {
 export {
   BRANDS,
   DEFAULT_QUICK_NOTES,
+  DEFAULT_VARIANCE_THRESHOLD,
   fullConfig,
   LOGO_MAX_HEIGHT,
   LOGO_MAX_WIDTH,
   lenientConfig,
+  MAX_SUGGESTED_TIP,
+  MAX_VARIANCE_THRESHOLD,
   PrintLogo,
+  percentText,
   RestaurantConfig,
+  SUGGESTED_TIP_OPTIONS,
+  VARIANCE_THRESHOLD_OPTIONS,
 } from './config'
 export * from './events/common'
 export {
