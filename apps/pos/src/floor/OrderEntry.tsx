@@ -1,4 +1,13 @@
-import { itemTotals, newId, type OrderItem, type OrderState, pendingChanges } from '@pos/core'
+import {
+  DEFAULT_QUICK_NOTES,
+  itemTotals,
+  newId,
+  type OrderItem,
+  type OrderState,
+  orderTotals,
+  pendingChanges,
+  pricePerUnit,
+} from '@pos/core'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
 import { pesos } from '../ui/format'
@@ -8,7 +17,9 @@ import { navigate, useRoute } from '../ui/route'
 import { SidePanel } from '../ui/SidePanel'
 import { search } from '../ui/search'
 import { useNotify } from '../ui/toasts'
+import { categoryIcon } from './category-icon'
 import { floor, useFloor, useLocalView } from './context'
+import { NotConfirmedError } from './engine'
 import { FloorFrame } from './FloorFrame'
 import {
   CancelPanel,
@@ -17,6 +28,7 @@ import {
   JoinOrdersPanel,
   MergeTablesPanel,
   MovePanel,
+  type MoveSelection,
   OrderActionsPanel,
   theTable,
   VoidPanel,
@@ -47,6 +59,7 @@ import {
   currentItems,
   occupiesTable,
   soldOutKey,
+  type TableMark,
   unsentChangeCount,
   type VisibleOrder,
 } from './projection'
@@ -124,6 +137,22 @@ export function OrderEntry() {
   const permissions = session?.permissions ?? []
   const staffName = (id: string) =>
     catalog?.staff.find((u) => u.id === id)?.name ?? 'el otro mesero'
+  // On the phone the order is a panel: a panel opened from it (a line, the note, the actions) takes
+  // its place instead of stacking on top, and the order comes back when that one closes.
+  const backToOrder = useRef(false)
+  const nested = editing !== null || editingNote || action !== null || voiding !== null
+  const fromOrder = (open: () => void) => () => {
+    if (viewOrder) {
+      backToOrder.current = true
+      setViewOrder(false)
+    }
+    open()
+  }
+  useEffect(() => {
+    if (nested || !backToOrder.current) return
+    backToOrder.current = false
+    setViewOrder(true)
+  }, [nested])
 
   // "/" goes to the search (register shortcut, brief §5, rule 8).
   useEffect(() => {
@@ -145,9 +174,12 @@ export function OrderEntry() {
   }
 
   // The order: the chosen one, the one opened here or the table's first one.
+  // An order left empty after moving everything away no longer takes its table (review, closing
+  // of phase 1): the table is free for anyone, also with the lock by waiter.
   const candidates = (orders ?? []).filter((p) =>
     tableId
-      ? p.status.tableId === tableId || p.status.mergedTables.includes(tableId)
+      ? (p.status.tableId === tableId || p.status.mergedTables.includes(tableId)) &&
+        occupiesTable(p.status)
       : p.status.id === params.get('order'),
   )
   const selectedId =
@@ -162,15 +194,40 @@ export function OrderEntry() {
     ? `Mesa ${[table.name, ...merged].join(' + ')}`
     : `${channel === 'dine_in' ? 'Pedido' : CHANNELS[channel]}${order?.status.dayNumber ? ` #${order.status.dayNumber}` : ''}`
   const products = catalog.categories.flatMap((c) => c.products)
-  // Where each product goes out (kitchen or bar): gives its icon when it has no photo.
-  const stationOf = new Map(
-    catalog.categories.flatMap((c) =>
-      c.products.map((p) => [p.id, catalog.stations.find((e) => e.id === c.stationId)?.name ?? '']),
-    ),
+  // Its category (or else where it goes out, kitchen or bar) gives its icon when it has no photo.
+  const iconOfProduct = new Map(
+    catalog.categories.flatMap((c) => {
+      const icon = categoryIcon(
+        c.name,
+        catalog.stations.find((e) => e.id === c.stationId)?.name ?? '',
+      )
+      return c.products.map((p) => [p.id, icon] as const)
+    }),
   )
   const soldOut = (p: CatalogProduct) => soldOutIds.has(soldOutKey(p.id))
 
-  const inOrder = (job: () => Promise<void>) => {
+  // The table lock by waiter (ADR-011): someone else's table is seen, not changed. Serving, voiding
+  // and canceling are not part of it (the hub stops the same events).
+  const owner = order
+    ? (catalog.staff.find((u) => u.id === order.status.assignedWaiterId)?.name ?? 'otro mesero')
+    : null
+  const lockedBy =
+    catalog.restaurant.tableLockByWaiter &&
+    order &&
+    session &&
+    order.status.assignedWaiterId !== session.user.id &&
+    !permissions.includes('reassign_table')
+      ? owner
+      : null
+  const lockText = lockedBy
+    ? `Esta mesa es de ${lockedBy}: solo ${lockedBy} la cambia. Si la vas a atender tú, pídele a caja que te la pase.`
+    : ''
+
+  const inOrder = (job: () => Promise<void>, takesOrder = true) => {
+    if (takesOrder && lockedBy) {
+      notify(lockText)
+      return
+    }
     queue.current = queue.current.then(job).catch((e) => {
       console.error(e)
       notify(e instanceof Error ? e.message : 'No se pudo guardar')
@@ -181,6 +238,7 @@ export function OrderEntry() {
    * to the button: a wrong PIN, no connection) instead of a notice.
    */
   const inOrderWithError = (job: () => Promise<void>): Promise<void> => {
+    if (lockedBy) return Promise.reject(new Error(lockText))
     const done = queue.current.then(job)
     queue.current = done.catch(() => {})
     return done
@@ -377,13 +435,23 @@ export function OrderEntry() {
       changes: unsentChangeCount(p.status),
       block: whyNotJoin(order.status, p.status, label),
       discounted: Object.keys(p.status.discounts).length > 0,
+      zone: (() => {
+        const zoneId = catalog.tables.find((m) => m.id === p.status.tableId)?.zoneId
+        return catalog.zones.find((z) => z.id === zoneId)?.name ?? null
+      })(),
     })
   }
-  joinOptions.sort((a, b) => a.label.localeCompare(b.label, 'es', { numeric: true }))
+  // By zone (in the plan's order) and, inside it, by table name.
+  const zoneOrder = (o: JoinOption) => catalog.zones.findIndex((z) => z.name === o.zone)
+  joinOptions.sort(
+    (a, b) =>
+      zoneOrder(a) - zoneOrder(b) || a.label.localeCompare(b.label, 'es', { numeric: true }),
+  )
 
   /** Join another table's check into this one (`joinChecks`): its table becomes free. */
   const joinOrders = (sourceId: string) =>
     withoutBlockingQueue(async () => {
+      if (lockedBy) throw new Error(lockText)
       const status = await savedOrder()
       if (!status) throw new Error('El pedido cambió: ciérralo y ábrelo de nuevo')
       const label = theTable(await joinChecks(floor, catalog, status.id, sourceId))
@@ -566,29 +634,59 @@ export function OrderEntry() {
       notify(`Cambio de ${item.name} guardado: sale a cocina al tocar «Enviar»`)
     })
 
-  /** Move products to another table: to the order it has, or to a new one if it is free. */
-  const moveTo = (itemIds: string[], targetTable: string) =>
+  /**
+   * Move products to another table: to the order it has, or to a new one if it is free. Some units
+   * of a line of several: the line is split here first (`ItemSplit`) and the new one moves whole.
+   */
+  const moveTo = (selection: MoveSelection[], targetTable: string) =>
     inOrderWithError(async () => {
       const status = await savedOrder()
       if (!status) return
-      const items = itemIds.map((id) => status.items[id]).filter((i): i is OrderItem => !!i)
-      if (items.length === 0) throw new Error('El pedido cambió: ciérralo y ábrelo de nuevo')
+      const chosen = selection
+        .map((x) => ({ item: status.items[x.itemId], units: x.units }))
+        .filter((x): x is { item: OrderItem; units: number } => !!x.item)
+      if (chosen.length === 0) throw new Error('El pedido cambió: ciérralo y ábrelo de nuevo')
       // What the hub would reject is warned about before opening anything on the other table.
       if (status.checks) throw new Error('La cuenta está dividida: primero deshaz la división')
       if (
-        items.some((i) =>
-          Object.values(status.discounts).some((d) => d.amounts[i.id] !== undefined),
+        chosen.some((x) =>
+          Object.values(status.discounts).some((d) => d.amounts[x.item.id] !== undefined),
         )
       ) {
         setAction(null)
         discountsFirst(status.id, 'Algo tiene descuento: primero quítalo en la cuenta')
         return
       }
-      let target = (orders ?? []).find(
+      const partial = chosen.filter((x) => x.units < x.item.quantity - x.item.voidedQuantity)
+      if (partial.some((x) => status.unsentChanges.includes(x.item.id)))
+        throw new Error('Esa línea tiene un cambio sin enviar: toca «Enviar» y luego muévela')
+      // What stays here cannot be less than what was already paid here (the hub would refuse it).
+      const totals = orderTotals(status)
+      const leaving = chosen.reduce((a, x) => a + x.units * pricePerUnit(x.item), 0)
+      if (totals.paid > 0 && totals.net - leaving < totals.paid)
+        throw new Error(
+          `Esta mesa ya tiene un abono de ${pesos(totals.paid)}: lo que queda sería menos. Mueve menos productos, o cobra o anula el abono en caja primero.`,
+        )
+      const destination = (orders ?? []).find(
         (p) =>
           p.status.id !== status.id &&
+          occupiesTable(p.status) &&
           (p.status.tableId === targetTable || p.status.mergedTables.includes(targetTable)),
-      )?.status.id
+      )?.status
+      // With the lock by waiter, someone else's table does not take products either.
+      if (
+        destination &&
+        catalog.restaurant.tableLockByWaiter &&
+        session &&
+        destination.assignedWaiterId !== session.user.id &&
+        !permissions.includes('reassign_table')
+      ) {
+        const who = catalog.staff.find((u) => u.id === destination.assignedWaiterId)?.name
+        throw new Error(
+          `Esa mesa es de ${who ?? 'otro mesero'}: solo ${who ?? 'ese mesero'} la cambia. Pídele a caja que te la pase.`,
+        )
+      }
+      let target = destination?.id
       if (!target) {
         target = newId()
         await floor.record('OrderOpened', target, {
@@ -597,14 +695,54 @@ export function OrderEntry() {
           guests: 0,
         })
       }
-      await floor.record(
-        'ItemsMoved',
-        status.id,
-        { target_order_id: target, items: items.map(movedFrom) },
-        { related: [target] },
-      )
-      setAction(null)
+      const ids: string[] = []
+      for (const x of chosen) {
+        if (x.units >= x.item.quantity - x.item.voidedQuantity) {
+          ids.push(x.item.id)
+          continue
+        }
+        const unit = newId()
+        await floor.record('ItemSplit', status.id, {
+          item_id: x.item.id,
+          new_item_id: unit,
+          quantity: x.units,
+        })
+        ids.push(unit)
+      }
+      const split = await savedOrder()
+      const items = ids.map((id) => split?.items[id]).filter((i): i is OrderItem => !!i)
+      // A split the reducer refused (a discount arrived meanwhile) is not moved: said, not hidden.
+      if (items.length < ids.length)
+        throw new Error(
+          'El pedido cambió mientras tanto: ciérralo, ábrelo de nuevo y vuelve a moverlo',
+        )
       const name = catalog?.tables.find((m) => m.id === targetTable)?.name
+      // The waiter is told it moved only once the register accepted it (review, closing of phase 1).
+      try {
+        await floor.recordConfirmed(
+          'ItemsMoved',
+          status.id,
+          { target_order_id: target, items: items.map(movedFrom) },
+          { related: [target] },
+        )
+      } catch (e) {
+        if (e instanceof NotConfirmedError)
+          throw new Error(
+            `La caja no confirmó a tiempo el paso a la mesa ${name ?? ''}. Quedó guardado en este celular y se hace solo cuando la caja conteste: no lo repitas.`,
+          )
+        throw e
+      }
+      setAction(null)
+      const after = await savedOrder()
+      // Everything went: this table is free now (the order stays empty and does not take it). Said
+      // in words, and the waiter goes where the products are.
+      if (after && currentItems(after).length === 0) {
+        notify(
+          `Pasaste todo a la mesa ${name ?? ''}: ${table ? `la mesa ${table.name}` : 'esta mesa'} quedó libre`,
+        )
+        navigate(`/order?table=${targetTable}&order=${target}`)
+        return
+      }
       notify(`Pasaste ${unitsOf(items)} a la mesa ${name ?? ''}`)
     })
 
@@ -724,6 +862,8 @@ export function OrderEntry() {
       const data = now ? courseTickets(catalog, now, c) : null
       if (now && data) {
         await floor.record('ItemsSent', now.id, data)
+        // As with «Enviar»: a short vibration and no sound (owner, closing of phase 1).
+        navigator.vibrate?.(60)
         notifySent(
           data.tickets.reduce((s, x) => s + x.item_ids.length, 0),
           courseName(c),
@@ -743,9 +883,9 @@ export function OrderEntry() {
       notify(`Entregado: ${what}`, () =>
         inOrder(async () => {
           await floor.record('ItemReturnedToQueue', status.id, { item_ids: ids })
-        }),
+        }, false),
       )
-    })
+    }, false)
 
   /** Marks the whole product or a variant as sold out or available (the bottle, not the glass). */
   const toggleSoldOut = (
@@ -764,7 +904,7 @@ export function OrderEntry() {
       const text = markSoldOut ? `${name}: agotado` : `${name} vuelve a estar disponible`
       if (undoable) notify(text, () => toggleSoldOut(p, variantId, !markSoldOut, false))
       else notify(text)
-    })
+    }, false)
 
   const tapProduct = (p: CatalogProduct) => {
     if (markingSoldOut) {
@@ -809,6 +949,13 @@ export function OrderEntry() {
   const editedItem = order && editing ? (order.status.items[editing] ?? null) : null
 
   const inKitchen = order ? currentItems(order.status).filter((i) => IN_KITCHEN.has(i.status)) : []
+  // With courses, what waits: if nothing else is left to send, the phone's bar offers to fire the
+  // first held course instead of a dead «Enviar» (closing of phase 1).
+  const heldItems = order ? currentItems(order.status).filter((i) => i.status === 'held') : []
+  const firstHeld =
+    COURSES.map((c) => c.course).find(
+      (c): c is Course => c !== null && heldItems.some((i) => i.course === c),
+    ) ?? null
   const sendButton = (
     <Button
       variant="main"
@@ -858,13 +1005,13 @@ export function OrderEntry() {
       guests={guests}
       dineIn={channel === 'dine_in'}
       onGuestsChange={changeGuests}
-      onItemTap={(i) => setEditing(i.id)}
+      onItemTap={(i) => fromOrder(() => setEditing(i.id))()}
       onIncrement={(i, delta) => increment(i.id, delta)}
       onHold={hold}
       onFire={fire}
       onServe={canServe ? serve : null}
-      onEditNote={() => setEditingNote(true)}
-      onActions={order || tableId ? () => setAction('menu') : null}
+      onEditNote={fromOrder(() => setEditingNote(true))}
+      onActions={order || tableId ? fromOrder(() => setAction('menu')) : null}
     />
   )
 
@@ -872,6 +1019,44 @@ export function OrderEntry() {
     <FloorFrame title={title} back="/">
       <div className="mx-auto flex max-w-[96rem] gap-5 p-3 pb-28 md:p-5 md:pb-5">
         <section className="min-w-0 flex-1" aria-label="Carta">
+          {table && !order && (
+            <TableMarkBar
+              tableId={table.id}
+              mark={view?.tableMarks.get(table.id) ?? null}
+              onMark={(type, note) => {
+                const before = view?.tableMarks.get(table.id) ?? null
+                const mark = (t: MarkType, n: string | null) =>
+                  t === 'TableReserved'
+                    ? floor.record(t, table.id, { table_id: table.id, note: n })
+                    : floor.record(t, table.id, { table_id: table.id })
+                // Deshacer puts the mark back as it was (brief §5, rule 5; UX review).
+                const [back, backNote]: [MarkType, string | null] = before
+                  ? before.kind === 'dirty'
+                    ? ['TableMarkedDirty', null]
+                    : ['TableReserved', before.note]
+                  : type === 'TableReserved'
+                    ? ['TableReservationCanceled', null]
+                    : ['TableCleaned', null]
+                inOrder(async () => {
+                  await mark(type, note)
+                  notify(MARK_DONE[type](table.name), () =>
+                    inOrder(async () => {
+                      await mark(back, backNote)
+                    }, false),
+                  )
+                }, false)
+              }}
+            />
+          )}
+          {lockedBy && (
+            <p
+              role="status"
+              className="mb-3 flex items-start gap-2 rounded-xl border-2 border-alert-strong bg-alert-soft p-3 font-semibold text-alert-text"
+            >
+              <Icon name="key" className="mt-0.5 size-5 shrink-0" />
+              {lockText}
+            </p>
+          )}
           {tableId && candidates.length > 1 && (
             <Group label="Pedidos de la mesa" className="mb-3 flex flex-wrap gap-2">
               {candidates.map((p, i) => (
@@ -1013,7 +1198,7 @@ export function OrderEntry() {
                     >
                       <PhotoOrIcon
                         photo={p.photo ?? null}
-                        icon={iconOf(stationOf.get(p.id) ?? '')}
+                        icon={iconOfProduct.get(p.id) ?? 'dish'}
                         off={outOfStock}
                       />
                       {quantity > 0 && (
@@ -1097,7 +1282,20 @@ export function OrderEntry() {
         </Button>
         {/* With everything sent, the thumb delivers what is in the kitchen at once (ADR-015). */}
         <div className="flex-1">
-          {toSend === 0 && canServe && inKitchen.length > 0 ? (
+          {toSend === 0 && firstHeld ? (
+            <Button
+              variant="main"
+              large
+              icon="fire"
+              className="w-full flex-col gap-0! leading-tight"
+              onClick={() => fire(firstHeld)}
+            >
+              <span>{`Marchar ${courseName(firstHeld)}`}</span>
+              <span className="text-sm font-semibold">
+                {`${unitsOf(heldItems.filter((i) => i.course === firstHeld))} en espera`}
+              </span>
+            </Button>
+          ) : toSend === 0 && canServe && inKitchen.length > 0 ? (
             <Button
               variant="success"
               large
@@ -1163,6 +1361,7 @@ export function OrderEntry() {
         <OrderActionsPanel
           withTable={order ? order.status.tableId !== null : !!tableId}
           withOrder={!!order}
+          canJoin={joinOptions.length > 0}
           onClose={() => setAction(null)}
           onChoose={setAction}
         />
@@ -1255,6 +1454,21 @@ export function OrderEntry() {
           onIncrement={(delta) => increment(editedItem.id, delta)}
           coursesEnabled={coursesEnabled}
           onVoid={() => setVoiding(editedItem.id)}
+          onReturnToKitchen={
+            canServe && editedItem.status === 'served'
+              ? () => {
+                  const id = editedItem.id
+                  const name = editedItem.name
+                  setEditing(null)
+                  inOrder(async () => {
+                    const status = await savedOrder()
+                    if (!status) return
+                    await floor.record('ItemReturnedToQueue', status.id, { item_ids: [id] })
+                    notify(`${name} volvió a cocina: sale otra vez en «Pedidos en cocina»`)
+                  }, false)
+                }
+              : null
+          }
           onSentNoteChange={(notes) => changeSentNote(editedItem.id, notes)}
           onDuplicate={() => {
             duplicateSelected(editedItem.id)
@@ -1287,13 +1501,13 @@ function PhotoOrIcon({ photo, icon, off }: { photo: string | null; icon: IconNam
 }
 
 /** Without a photo, the product shows an icon: a glass if it goes out at the bar, a dish if not. */
-const iconOf = (station: string): IconName => (/barra|bar|bebida/i.test(station) ? 'glass' : 'dish')
 
 const guestName = (c: number | null) => (c === null ? 'Mesa' : `P${c}`)
 const guestLabel = (c: number | null) => (c === null ? 'Mesa, para todos' : `P${c}, persona ${c}`)
 const peopleFor = (guests: number) => [null, ...Array.from({ length: guests }, (_, i) => i + 1)]
 /** What gets tapped most when seating a table; more than 6 is raised with + in the order. */
 const QUICK_GUEST_COUNTS = [1, 2, 3, 4, 5, 6]
+const MANY_GUEST_COUNTS = Array.from({ length: 14 }, (_, i) => i + 7)
 
 /** Who it is for and which course what gets added goes in: it applies to what comes next. */
 function SelectFor({
@@ -1317,16 +1531,21 @@ function SelectFor({
 }) {
   // On the phone each row is a single line that scrolls; on wide screens everything fits.
   const row = '-mx-3 flex items-center gap-2 overflow-x-auto px-3 pb-1 md:flex-wrap'
+  const [manyGuests, setManyGuests] = useState(false)
   return (
     <div className="mt-3 flex flex-col gap-2">
       {askGuestCount && (
         <Group label="Cuántas personas hay en la mesa" className={row}>
           <span className="shrink-0 font-semibold text-muted">¿Cuántas personas?</span>
-          {QUICK_GUEST_COUNTS.map((n) => (
+          {(manyGuests ? MANY_GUEST_COUNTS : QUICK_GUEST_COUNTS).map((n) => (
             <Option key={n} selected={false} onChoose={() => onGuestCount(n)}>
               {String(n)}
             </Option>
           ))}
+          {/* A long table: 7 to 20 with one more tap (closing of phase 1); beyond, with + above. */}
+          <Option selected={manyGuests} onChoose={() => setManyGuests(!manyGuests)}>
+            {manyGuests ? 'Menos' : 'Más de 6'}
+          </Option>
         </Group>
       )}
       {guests > 0 && (
@@ -1571,14 +1790,15 @@ function TicketLine({
   const unsent = i.status === 'pending' || i.status === 'held'
   const pendingConfirmation = order.itemsToConfirm.has(i.id)
   return (
-    <li className="flex min-h-14 items-center gap-1 border-b border-divider pr-2">
+    // With «Entregar», the line wraps it below instead of squeezing the name into a narrow column.
+    <li className="flex min-h-14 flex-wrap items-center gap-1 border-b border-divider pr-2">
       <button
         type="button"
         onClick={onTap}
-        className="flex min-h-14 flex-1 items-start gap-3 px-3 py-2 text-left hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus"
+        className="flex min-h-14 min-w-0 flex-1 basis-56 items-start gap-3 px-3 py-2 text-left hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus"
       >
         <span className="figures w-6 font-semibold">{i.quantity - i.voidedQuantity}</span>
-        <span className="flex-1">
+        <span className="min-w-0 flex-1 break-words">
           <span className="font-semibold">{i.name}</span>
           {i.modifiers.length > 0 && (
             <span className="block text-sm font-semibold text-progress-text">
@@ -1631,7 +1851,7 @@ function TicketLine({
           variant={i.status === 'ready' ? 'success' : 'secondary'}
           icon="serve"
           aria-label={`Entregar: ${i.name}`}
-          className="px-3"
+          className="mb-2 ml-auto px-3 sm:mb-0"
           onClick={onServe}
         >
           Entregar
@@ -1841,17 +2061,12 @@ function ProductPanel({
       <Section title="Cantidad">
         <Quantity value={quantity} onChange={setQuantity} />
       </Section>
-      <label className="flex flex-col gap-1">
-        <span className="font-semibold">Nota para cocina (opcional)</span>
-        <textarea
-          rows={2}
-          maxLength={200}
-          value={notes}
-          placeholder="Sin cebolla, salsa aparte…"
-          onChange={(e) => setNotes(e.target.value)}
-          className={noteClass}
-        />
-      </label>
+      <NoteField
+        title="Nota para cocina (opcional)"
+        value={notes}
+        placeholder="Sin cebolla, salsa aparte…"
+        onChange={setNotes}
+      />
     </SidePanel>
   )
 }
@@ -1866,6 +2081,7 @@ function PanelItem({
   onIncrement,
   coursesEnabled,
   onVoid,
+  onReturnToKitchen,
   onSentNoteChange,
   onDuplicate,
   onRemove,
@@ -1883,6 +2099,11 @@ function PanelItem({
   onIncrement: (delta: number) => void
   /** Already sent: void with a reason (and PIN if needed). */
   onVoid: () => void
+  /**
+   * Delivered by mistake, after the 5 s of «Deshacer»: back to the kitchen (`ItemReturnedToQueue`).
+   * Only for whoever can mark it; null hides it.
+   */
+  onReturnToKitchen: (() => void) | null
   /** Already sent: change its note; it waits for «Enviar», which takes it out as «CAMBIO». */
   onSentNoteChange: (notes: string | null) => void
   onDuplicate: () => void
@@ -1968,9 +2189,17 @@ function PanelItem({
       }
     >
       {!unsent && item.status === 'served' && (
-        <p className="rounded-xl bg-neutral-soft p-3 text-neutral-text">
-          Ya se entregó en la mesa. Si hay que anularlo, toca «Anular».
-        </p>
+        <div className="flex flex-col gap-3">
+          <p className="rounded-xl bg-neutral-soft p-3 text-neutral-text">
+            Ya se entregó en la mesa. Si se marcó por error, vuelve a cocina; si hay que anularlo,
+            toca «Anular».
+          </p>
+          {onReturnToKitchen && (
+            <Button icon="undo" className="w-max" onClick={onReturnToKitchen}>
+              Volver a cocina
+            </Button>
+          )}
+        </div>
       )}
       {!unsent && item.status !== 'served' && (
         <div className="flex flex-col gap-4">
@@ -1978,16 +2207,7 @@ function PanelItem({
             Ya salió a cocina. Al guardar un cambio en la nota, queda pendiente y sale como «CAMBIO»
             cuando toques «Enviar».
           </p>
-          <label className="flex flex-col gap-1">
-            <span className="font-semibold">Nota para cocina</span>
-            <textarea
-              rows={2}
-              maxLength={200}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              className={noteClass}
-            />
-          </label>
+          <NoteField title="Nota para cocina" value={notes} onChange={setNotes} />
         </div>
       )}
       {unsent && (
@@ -2024,24 +2244,187 @@ function PanelItem({
               ))}
             </Group>
           )}
-          <label className="flex flex-col gap-1">
-            <span className="font-semibold">Nota para cocina</span>
-            <textarea
-              rows={2}
-              maxLength={200}
-              value={notes}
-              placeholder={
-                item.quantity - item.voidedQuantity > 1
-                  ? '1 sin hielo, salsa aparte…'
-                  : 'Sin hielo, salsa aparte…'
-              }
-              onChange={(e) => setNotes(e.target.value)}
-              className={noteClass}
-            />
-          </label>
+          <NoteField
+            title="Nota para cocina"
+            value={notes}
+            placeholder={
+              item.quantity - item.voidedQuantity > 1
+                ? '1 sin hielo, salsa aparte…'
+                : 'Sin hielo, salsa aparte…'
+            }
+            onChange={setNotes}
+          />
         </>
       )}
     </SidePanel>
+  )
+}
+
+type MarkType = 'TableMarkedDirty' | 'TableCleaned' | 'TableReserved' | 'TableReservationCanceled'
+
+const MARK_DONE: Record<MarkType, (name: string) => string> = {
+  TableMarkedDirty: (n) => `Mesa ${n}: sucia`,
+  TableCleaned: (n) => `Mesa ${n}: limpia`,
+  TableReserved: (n) => `Mesa ${n}: reservada`,
+  TableReservationCanceled: (n) => `Mesa ${n}: sin reserva`,
+}
+
+/**
+ * A free table can be marked dirty (a group just left) or reserved, with who and when (closing of
+ * phase 1). Opening an order on it takes the mark off: someone sat.
+ */
+function TableMarkBar({
+  tableId,
+  mark,
+  onMark,
+}: {
+  tableId: string
+  mark: TableMark | null
+  onMark: (type: MarkType, note: string | null) => void
+}) {
+  const [reserving, setReserving] = useState(false)
+  const [note, setNote] = useState('')
+  // A different table: the form starts again.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset when the table changes
+  useEffect(() => {
+    setReserving(false)
+    setNote('')
+  }, [tableId])
+  if (mark?.kind === 'dirty')
+    return (
+      <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border-2 border-neutral-strong bg-neutral-soft p-3 text-neutral-text">
+        <Icon name="broom" className="size-5 shrink-0" />
+        <span className="flex-1 font-semibold">Esta mesa está sucia</span>
+        <Button variant="main" icon="check" onClick={() => onMark('TableCleaned', null)}>
+          Ya está limpia
+        </Button>
+      </div>
+    )
+  if (mark?.kind === 'reserved')
+    return (
+      <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border-2 border-action-strong bg-action-soft p-3 text-action-text">
+        <Icon name="calendar" className="size-5 shrink-0" />
+        <span className="flex-1 font-semibold">
+          {mark.note ? `Reservada: ${mark.note}` : 'Reservada'}
+          <span className="block text-sm font-normal">
+            Cuando lleguen, empieza el pedido: la reserva se quita sola.
+          </span>
+        </span>
+        <Button onClick={() => onMark('TableReservationCanceled', null)}>Quitar reserva</Button>
+      </div>
+    )
+  if (reserving)
+    return (
+      <form
+        className="mb-3 flex flex-wrap items-end gap-2 rounded-xl border border-divider bg-surface p-3"
+        onSubmit={(e) => {
+          e.preventDefault()
+          onMark('TableReserved', note.trim() || null)
+          setReserving(false)
+        }}
+      >
+        <label className="flex min-w-48 flex-1 flex-col gap-1">
+          <span className="font-semibold">Para quién y a qué hora (opcional)</span>
+          <input
+            value={note}
+            maxLength={100}
+            placeholder="Ana, 8 p. m., 6 personas"
+            onChange={(e) => setNote(e.target.value)}
+            className={noteClass}
+          />
+        </label>
+        <Button variant="main" type="submit" icon="calendar">
+          Reservar
+        </Button>
+        <Button variant="ghost" onClick={() => setReserving(false)}>
+          Volver
+        </Button>
+      </form>
+    )
+  return (
+    <div className="mb-3 flex flex-wrap gap-2">
+      <Button variant="ghost" icon="broom" onClick={() => onMark('TableMarkedDirty', null)}>
+        Marcar sucia
+      </Button>
+      <Button variant="ghost" icon="calendar" onClick={() => setReserving(true)}>
+        Reservar
+      </Button>
+    </div>
+  )
+}
+
+/**
+ * Adds the quick note to the text, or takes it out if it is there («sin hielo, salsa aparte»).
+ * `null` if adding it does not fit in the 200 letters of a note: nothing is cut off a kitchen
+ * instruction (review, closing of phase 1); what was written is not touched.
+ */
+export function toggleQuickNote(text: string, note: string): string | null {
+  const parts = text
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean)
+  const same = (x: string) => x.toLocaleLowerCase('es') === note.toLocaleLowerCase('es')
+  if (parts.some(same)) return parts.filter((x) => !same(x)).join(', ')
+  const written = text.trim().replace(/,\s*$/, '')
+  const next = written ? `${written}, ${note}` : note
+  return next.length > NOTE_MAX ? null : next
+}
+
+const NOTE_MAX = 200
+
+/**
+ * The note of a line, with the restaurant's quick notes as buttons («Sin hielo»): one tap adds it,
+ * another takes it out (closing of phase 1). The free text is still there.
+ */
+function NoteField({
+  title,
+  value,
+  placeholder,
+  onChange,
+}: {
+  title: string
+  value: string
+  placeholder?: string
+  onChange: (text: string) => void
+}) {
+  const { catalog } = useFloor()
+  const notify = useNotify()
+  const quick = catalog?.restaurant.quickNotes ?? [...DEFAULT_QUICK_NOTES]
+  const parts = value.split(',').map((x) => x.trim().toLocaleLowerCase('es'))
+  return (
+    <div className="flex flex-col gap-2">
+      <label className="flex flex-col gap-1">
+        <span className="font-semibold">{title}</span>
+        <textarea
+          rows={2}
+          maxLength={NOTE_MAX}
+          value={value}
+          placeholder={placeholder}
+          onChange={(e) => onChange(e.target.value)}
+          className={noteClass}
+        />
+      </label>
+      {quick.length > 0 && (
+        <Group label="Notas rápidas" className="flex flex-wrap gap-2">
+          {quick.map((n) => (
+            <Option
+              key={n}
+              selected={parts.includes(n.toLocaleLowerCase('es'))}
+              onChoose={() => {
+                const next = toggleQuickNote(value, n)
+                if (next === null)
+                  notify(
+                    `«${n}» no cabe: la nota llega hasta ${NOTE_MAX} letras. Acórtala primero.`,
+                  )
+                else onChange(next)
+              }}
+            >
+              {n}
+            </Option>
+          ))}
+        </Group>
+      )}
+    </div>
   )
 }
 

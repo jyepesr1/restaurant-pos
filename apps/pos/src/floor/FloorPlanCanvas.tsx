@@ -97,9 +97,20 @@ export function Seats({
   cssClass: string
 }) {
   if (places <= 0) return null
-  const length = Math.max(8, Math.min(26, Math.min(width, height) * 0.32))
-  const background = Math.max(5, length * 0.42)
-  const gap = Math.max(3, length * 0.18)
+  const preferred = Math.max(8, Math.min(26, Math.min(width, height) * 0.32))
+  // On a large plan seen on a phone, or a bar with many places, the seats shrink to fit side by
+  // side instead of overlapping (closing of phase 1): at most 80 % of the room each one has.
+  const room = (() => {
+    if (shape === 'round') return (Math.PI * (Math.max(width, height) + preferred)) / places
+    if (shape === 'bar') return width / places
+    const horizontal = width >= height
+    const [side, head] = horizontal ? [width, height] : [height, width]
+    const headers = places >= 6 && head >= preferred * 1.3 ? 2 : 0
+    return side / Math.max(1, Math.ceil((places - headers) / 2))
+  })()
+  const length = Math.max(2, Math.min(preferred, room * 0.8))
+  const background = Math.max(3, Math.min(Math.max(5, preferred * 0.42), length))
+  const gap = Math.max(3, preferred * 0.18)
   const seats: { x: number; y: number; angle: number }[] = []
   if (shape === 'round') {
     const radio = Math.max(width, height) / 2 + gap + background / 2
@@ -117,7 +128,7 @@ export function Seats({
   } else {
     const horizontal = width >= height
     const [side, head] = horizontal ? [width, height] : [height, width]
-    const headers = places >= 6 && head >= length * 1.3 ? 2 : 0
+    const headers = places >= 6 && head >= preferred * 1.3 ? 2 : 0
     const onSides = places - headers
     const above = Math.ceil(onSides / 2)
     const below = onSides - above

@@ -1,6 +1,11 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
-import { ORDER_EVENT_TYPES, PRODUCT_EVENT_TYPES, SHIFT_EVENT_TYPES } from '../events/order'
+import {
+  ORDER_EVENT_TYPES,
+  PRODUCT_EVENT_TYPES,
+  SHIFT_EVENT_TYPES,
+  TABLE_EVENT_TYPES,
+} from '../events/order'
 import { shuffle } from '../testing/freeze'
 import { type Action, actionArb, Service } from '../testing/simulator'
 import { applyEvent, rebuild, unappliedEvents } from './apply'
@@ -133,6 +138,7 @@ describe('reducer properties with two orders', () => {
         !PRODUCT_EVENT_TYPES.includes(type) &&
         !SHIFT_EVENT_TYPES.includes(type) &&
         type !== 'ActionAudited' &&
+        !TABLE_EVENT_TYPES.includes(type) &&
         !seenSet.has(type),
     )
     expect(missing).toEqual([])

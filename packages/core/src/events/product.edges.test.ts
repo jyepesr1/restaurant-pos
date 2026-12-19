@@ -18,6 +18,7 @@ import {
   ORDER_EVENT_TYPES,
   PRODUCT_EVENT_TYPES,
   SHIFT_EVENT_TYPES,
+  TABLE_EVENT_TYPES,
   validateNewEvent,
 } from './order'
 
@@ -125,7 +126,9 @@ describe('ProductSoldOut and ProductAvailable: data', () => {
             ? 'register_shift'
             : type === 'ActionAudited'
               ? 'system'
-              : 'order',
+              : TABLE_EVENT_TYPES.includes(type)
+                ? 'table'
+                : 'order',
       )
   })
 
@@ -145,7 +148,7 @@ describe('no order event accepts aggregate_type product', () => {
         for (const a of actions) service.step(a)
         for (const e of service.log) if (!seenSet.has(e.type)) seenSet.set(e.type, e)
       }),
-      { seed: 20_261_024, numRuns: 300 },
+      { seed: 20_261_024, numRuns: 1000 },
     )
 
     const orderTypes = ORDER_EVENT_TYPES.filter((t) => aggregateOf(t) === 'order')

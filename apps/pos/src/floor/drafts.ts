@@ -406,3 +406,47 @@ export function rebase<T>(base: T, mine: T, theirs: T): T {
   }
   return mine
 }
+
+/**
+ * «Deshacer» after saving a product (closing of phase 1): the changes that leave it as it was
+ * before, read against the menu after the save. A new product is archived; sizes added meanwhile
+ * are archived too.
+ */
+export function productUndo(
+  after: EditableCatalog,
+  before: ProductDraft | null,
+  id: string,
+): CatalogChange[] {
+  if (!before) {
+    if (!after.products.some((p) => p.id === id)) return []
+    return productChanges(after, { ...productDraft(after, id), active: false })
+  }
+  const known = new Set(before.variants.map((v) => v.id))
+  const added = after.variants
+    .filter((v) => v.product_id === id && v.active && !known.has(v.id))
+    .map((v) => ({ id: v.id, fresh: false, name: v.name, price: v.price, active: false }))
+  return productChanges(after, { ...before, variants: [...before.variants, ...added] })
+}
+
+/** The same for an option group. */
+export function groupUndo(
+  after: EditableCatalog,
+  before: GroupDraft | null,
+  id: string,
+): CatalogChange[] {
+  if (!before) {
+    if (!after.groups.some((g) => g.id === id)) return []
+    return groupChanges(after, { ...groupDraft(after, id), active: false })
+  }
+  const known = new Set(before.options.map((o) => o.id))
+  const added = after.modifiers
+    .filter((o) => o.group_id === id && o.active && !known.has(o.id))
+    .map((o) => ({
+      id: o.id,
+      fresh: false,
+      name: o.name,
+      extraPrice: o.extra_price,
+      active: false,
+    }))
+  return groupChanges(after, { ...before, options: [...before.options, ...added] })
+}

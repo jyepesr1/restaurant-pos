@@ -117,7 +117,11 @@ export const SECRET_FIELDS: Partial<Record<RecordEntity, readonly string[]>> = {
  * `restaurants.config` is the restaurant's. In the cloud they live in the location's record
  * (`config`); in the hub, whose database has a single location, both are in `restaurants.config`.
  */
-export const LOCATION_CONFIG_KEYS = ['pre_bill_printer_id', 'cash_drawer_printer_id'] as const
+export const LOCATION_CONFIG_KEYS = [
+  'pre_bill_printer_id',
+  'cash_drawer_printer_id',
+  'printer_beep_ids',
+] as const
 
 /** A value as a hub's STRICT table holds it. */
 export type FieldValue = string | number | null

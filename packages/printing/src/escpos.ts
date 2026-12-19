@@ -62,12 +62,18 @@ function fromBase64(text: string): number[] {
   return bytes
 }
 
-/** The document as bytes for the printer, with feed and cut at the end. */
+/**
+ * `ESC B 3 2`: the buzzer, three times of 200 ms (Epson-compatible printers: Jaltech, Xprinter). A
+ * printer without one ignores it and prints the same.
+ */
+export const BEEP = [ESC, 0x42, 3, 2] as const
+
+/** The document as bytes for the printer, with feed and cut at the end; `beep` sounds it first. */
 export function escpos(
   lines: readonly Line[],
-  format: { columns: number; page: CodePage },
+  format: { columns: number; page: CodePage; beep?: boolean },
 ): Uint8Array {
-  const bytes: number[] = [...begin]
+  const bytes: number[] = [...begin, ...(format.beep ? BEEP : [])]
   const n = CODE_PAGE_NUMBER[format.page]
   if (n !== null) bytes.push(...codePageTable(n))
   for (const line of lines) {

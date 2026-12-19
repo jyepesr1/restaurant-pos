@@ -1,3 +1,4 @@
+import { fullConfig } from '@pos/core'
 import type { Row, SqliteDatabase } from '@pos/db'
 import {
   COLUMNS,
@@ -328,7 +329,18 @@ export class PrintQueue {
           : job.type === 'report'
             ? zReportLines(content as ZReport, format)
             : ticketLines(content as Ticket, format)
-    return escpos(lines, format)
+    // A kitchen ticket sounds the buzzer of the printers that have it on (closing of phase 1).
+    return escpos(lines, {
+      ...format,
+      beep: job.type === 'ticket' && this.beeps(String(printer.id)),
+    })
+  }
+
+  private beeps(printerId: string): boolean {
+    const row = this.o.db
+      .prepare('SELECT config FROM restaurants WHERE id = ?')
+      .get(this.o.restaurantId)
+    return fullConfig(JSON.parse(String(row?.config ?? '{}'))).printer_beep_ids.includes(printerId)
   }
 
   /** The next pass: when the shortest wait of a printer with work expires. */

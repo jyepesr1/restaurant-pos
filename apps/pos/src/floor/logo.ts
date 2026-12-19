@@ -1,4 +1,5 @@
 import { LOGO_MAX_HEIGHT, LOGO_MAX_WIDTH, type PrintLogo } from '@pos/core'
+import { isSvg, sanitizeSvg } from './svg'
 
 // The restaurant's logo for the pre-bill: thermal printers only print black dots, so the image is
 // turned into black and white on the device when uploaded, at the size it will print. What the
@@ -72,7 +73,7 @@ const MAX_FILE_BYTES = 15 * 1024 * 1024
 /** Reads the chosen image file and converts it on a canvas. */
 export async function logoFromFile(file: File): Promise<PrintLogo> {
   if (file.size > MAX_FILE_BYTES) throw new Error('La imagen es muy pesada')
-  const bitmap = await createImageBitmap(file)
+  const bitmap = isSvg(file) ? await svgBitmap(file) : await createImageBitmap(file)
   const { width, height } = logoSize(bitmap.width, bitmap.height)
   // A very thin strip would come out deformed: better to refuse it than to print it wrong.
   if (
@@ -103,4 +104,22 @@ export function logoPreview(logo: PrintLogo): string {
     .getContext('2d')
     ?.putImageData(new ImageData(printLogoPixels(logo), logo.width, logo.height), 0, 0)
   return canvas.toDataURL('image/png')
+}
+
+/**
+ * An SVG logo (closing of phase 1), cleaned first (`sanitizeSvg`) and drawn by the browser as an
+ * image (where nothing in it runs anyway). Some browsers do not decode SVG in `createImageBitmap`:
+ * it goes through an `<img>`.
+ */
+async function svgBitmap(file: File): Promise<ImageBitmap> {
+  const clean = sanitizeSvg(await file.text())
+  const url = URL.createObjectURL(new Blob([clean], { type: 'image/svg+xml' }))
+  try {
+    const image = new Image()
+    image.src = url
+    await image.decode()
+    return await createImageBitmap(image)
+  } finally {
+    URL.revokeObjectURL(url)
+  }
 }

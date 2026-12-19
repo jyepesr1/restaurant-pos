@@ -480,7 +480,7 @@ function PreBillHeader({
       converted = await logoFromFile(file)
     } catch {
       setBusy(null)
-      notify('No pudimos leer esa imagen. Prueba con una foto en JPG o PNG.')
+      notify('No pudimos leer esa imagen. Prueba con un PNG, un JPG o un SVG.')
       return
     }
     await save('logo', converted, 'La precuenta saldrá con el logo')
@@ -581,7 +581,7 @@ function PreBillHeader({
       <input
         ref={entry}
         type="file"
-        accept="image/png,image/jpeg,image/webp"
+        accept="image/png,image/jpeg,image/webp,image/svg+xml,.svg"
         className="hidden"
         onChange={(e) => {
           void upload(e.target.files?.[0])

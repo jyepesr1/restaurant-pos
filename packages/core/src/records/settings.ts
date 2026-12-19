@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { canonicalJson } from '../canonical'
-import { BRANDS, fullConfig, lenientConfig, PrintLogo, type RestaurantConfig } from '../config'
+import { BRANDS, fullConfig, lenientConfig, PrintLogo, RestaurantConfig } from '../config'
 import { PaymentMethod } from '../events/common'
 import { newId } from '../id'
 import { LOCATION_CONFIG_KEYS, type RecordRow } from './entities'
@@ -260,6 +260,28 @@ export const SETTINGS_OPERATIONS: Record<string, AnyOperation> = {
     (d) => {
       if (d.red <= d.yellow) throw new EditError('«Muy demorada» debe llegar después de «demorada»')
       return { kitchen_yellow_min: d.yellow, kitchen_red_min: d.red }
+    },
+  ),
+  /** The notes a line takes with one tap («sin hielo»), in order (closing of phase 1). */
+  'settings.quick_notes': configOperation(
+    z.strictObject({ notes: z.array(z.string()).max(12) }),
+    (d) => {
+      const notes = RestaurantConfig.shape.quick_notes.safeParse(d.notes)
+      if (!notes.success) throw new EditError('Cada nota lleva de 1 a 30 letras y no se repite')
+      return { quick_notes: notes.data }
+    },
+  ),
+  /** The table lock by waiter (ADR-011). */
+  'settings.table_lock': configOperation(z.strictObject({ enabled: z.boolean() }), (d) => ({
+    table_lock_by_waiter: d.enabled,
+  })),
+  /** Whether a printer of the location sounds its buzzer when a ticket arrives (phase 1). */
+  'settings.printer_beep': configOperation(
+    z.strictObject({ printer_id: Id, enabled: z.boolean() }),
+    (d, set, ctx) => {
+      if (!isActivePrinter(set, d.printer_id)) throw new EditError('Esa impresora ya no está')
+      const others = configOf(set, ctx).printer_beep_ids.filter((x) => x !== d.printer_id)
+      return { printer_beep_ids: d.enabled ? [...others, d.printer_id] : others }
     },
   ),
   'settings.pre_bill_printer': configOperation(printerChoice, (d, set) => ({

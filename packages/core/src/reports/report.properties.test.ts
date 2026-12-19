@@ -4,6 +4,7 @@ import type { OrderEvent } from '../events/order'
 import { rebuild } from '../order/apply'
 import type { OrderState } from '../order/state'
 import { pricePerUnit } from '../order/totals'
+import { WAITER } from '../testing/factory'
 import { type Action, actionArb, Service } from '../testing/simulator'
 import { type ReportInput, report } from './report'
 
@@ -204,7 +205,9 @@ describe('report: KPIS.md identities with random histories', () => {
           ...inputOf(hist, DAYS[0], DAYS[2]),
           config: { ...hist.config, sales_by_waiter: 'assigned_waiter' },
         })
-        for (const m of adds.byWaiter) expect(WAITERS).toContain(m.userId)
+        // A moved line keeps the simulator's own author (`added_by` of its copy): only `ItemAdded`
+        // is reassigned to the three waiters here.
+        for (const m of adds.byWaiter) expect([...WAITERS, WAITER]).toContain(m.userId)
         const assignedWaiters = new Set(closedIds.map((p) => p.assignedWaiterId))
         for (const m of assigned.byWaiter) expect(assignedWaiters).toContain(m.userId)
         for (const r of [adds, assigned]) {

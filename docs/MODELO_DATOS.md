@@ -183,7 +183,7 @@ Agotado (86) no es un campo editable: son los eventos `ProductSoldOut` / `Produc
 | Parámetro | Por defecto | Notas |
 |---|---|---|
 | `business_day_start` | `"06:00"` | En la zona horaria de la sede. |
-| `table_lock_by_waiter` | `false` | ADR-011. |
+| `table_lock_by_waiter` | `false` | ADR-011. Desde el cierre de la Fase 1 se cumple: con él prendido, el hub rechaza (`table_locked`) lo que cambia el pedido de otro mesero (eventos con permiso `take_order` o `remove_unsent_item`, salvo abrirlo), menos para quien tiene `reassign_table`. Entregar, anular y cobrar no entran. La app muestra el pedido solo para ver, con el aviso. Se prende en «Cocina e impresoras → Mesas por mesero». |
 | `cash_rounding` | `100` | Múltiplo en pesos para cobros en efectivo (ADR-004). |
 | `suggested_tip` | `1000` (10 %) | Puntos básicos. |
 | `tip_base` | `'pre_tax'` | Sobre la base sin INC (decisión del dueño) — **(validar)** tope legal con contador. |
@@ -199,6 +199,8 @@ Agotado (86) no es un campo editable: son los eventos `ProductSoldOut` / `Produc
 | `pre_bill_printer_id` | `null` | Dónde sale la precuenta; sin impresora, solo se ve en pantalla (tarea 1.6). |
 | `pre_bill_header` | `'name'` | Qué sale arriba de la precuenta impresa: el nombre del restaurante o su logo (`'logo'`) (2-nov-2026). |
 | `cash_drawer_printer_id` | `null` | A qué impresora va conectado el cajón monedero (tarea 1.13). El hub lo abre solo, con el pulso `ESC p 0 25 250`, al guardar un `PaymentRecorded` o un `RefundRecorded` en efectivo y todo `CashMovementRecorded`; nunca por un evento `unapplied` ni por uno creado hace más de 2 minutos (`hub_estimated_time`: lo que llega tarde tras estar sin red no abre el cajón horas después). No es un trabajo de `print_jobs`: un intento y un reintento a los 1,5 s; si falla, queda en el registro del hub. Sin impresora, o con la elegida archivada, no se abre solo. Se elige y se prueba en «Caja y pagos». Solo sube a la nube cuando hay cajón. |
+| `quick_notes` | «Sin hielo», «Sin sal», «Sin cebolla», «Sin picante», «Término medio», «Bien asado», «Para llevar» | Notas rápidas (cierre de la Fase 1): botones en la nota de cada línea; un toque la agrega, otro la quita. Hasta 12, de 1 a 30 letras, sin repetir. Se editan en «Cocina e impresoras». Solo suben a la nube si cambian. |
+| `printer_beep_ids` | `[]` | Impresoras que suenan su timbre (`ESC B 3 2`) al llegar una comanda de cocina (cierre de la Fase 1); la precuenta, el cierre Z y la prueba no suenan. Se prende por impresora en «Cocina e impresoras». Solo sube a la nube si hay alguna. |
 | `print_logo` | `null` | El logo para imprimir, ya en blanco y negro: `{ width, height, data }`, raster de 1 bit para `GS v 0` (ancho múltiplo de 8, hasta 384 × 240 puntos, `data` en base64). Lo convierte el equipo al subirlo. Solo sube a la nube cuando hay logo. |
 | `register_variance_threshold` | `1000` | Desde qué diferencia (sobrante o faltante) el cierre de caja pide justificación (tarea 1.7). |
 | `custom_methods` | `[]` | Medios que crea el restaurante, con `id`, `name` y `active` (hasta 20). Un pago con uno de ellos va con `method: 'other'` y `custom_method_id`. |
@@ -232,7 +234,8 @@ Cada tipo tiene su esquema Zod en `packages/core` (tarea 0.5). Los montos que sa
 | `TicketReprinted` | `ticket_id` | `take_order` |
 | `CourseHeld` / `CourseFired` | `course` | `take_order` |
 | `ItemInPreparation` / `ItemReady` / `ItemServed` | `item_ids` | `mark_preparation` |
-| `ItemReturnedToQueue` | `item_ids` (recuperar algo marcado listo por error) | `mark_preparation` |
+| `ItemReturnedToQueue` | `item_ids` (recuperar algo marcado listo por error; desde el cierre de la Fase 1, también algo entregado, pasado el Deshacer) | `mark_preparation` |
+| `ItemSplit` | `item_id`, `new_item_id` (distinto), `quantity`: separa unidades de una línea en otra igual (mismo precio, modificadores, nota, persona, curso y estado), para mover una sola unidad de una línea de varias (cierre de la Fase 1). Solo si quedan más unidades vigentes que las que se separan, sin descuentos, sin división y sin cambios sin enviar. La comanda de la línea nueva es la de su origen (`lineage`): un cambio de mesa o una reimpresión la encuentran | `take_order` |
 | `ItemVoided` | `item_id`, `quantity` (anulación parcial: 1 de 3), `already_prepared` (si es merma), `ticket_id` de anulación | `void_sent_item` |
 | `ItemsMoved` | `target_order_id`, **copia completa** de los ítems movidos (incluido `added_by`); va en el pedido origen con el destino en `related`. Los ítems conservan su `item_id`. | `take_order` |
 | `OrderMovedTable` | `target_table_id` | `take_order` |
@@ -255,7 +258,8 @@ Cada tipo tiene su esquema Zod en `packages/core` (tarea 0.5). Los montos que sa
 
 | Evento | Agregado | Datos principales | Permiso |
 |---|---|---|---|
-| `MesaMarcadaSucia` / `MesaLimpia` | table | — | `take_order` |
+| `TableMarkedDirty` / `TableCleaned` | table | `table_id` (igual al `aggregate_id`, sin `related`). Desde el cierre de la Fase 1: se marca a mano desde una mesa libre («Marcar sucia», «Ya está limpia»). No es automático al cerrar la cuenta. Abrir un pedido en la mesa, pasarle uno o unirla quita la marca. `TableCleaned` solo quita «sucia» | `take_order` |
+| `TableReserved` / `TableReservationCanceled` | table | `table_id`; `TableReserved` lleva `note` (para quién y a qué hora, hasta 100 letras, o `null`). Igual que la anterior: la marca la decide el último evento de la mesa, y sentar a alguien la quita. `TableReservationCanceled` solo quita «reservada» | `take_order` |
 | `ProductSoldOut` / `ProductAvailable` | product | `product_id`, `variant_id` | `mark_product_sold_out` |
 | `ShiftOpened` | register_shift | `register_id`, `base` (pesos). Desde la tarea 1.6 la caja es el equipo de caja donde se abre (`register_id` = su `device_id`). El hub no deja abrir un segundo turno en una caja que ya tiene uno, y un pago, anulación o reembolso solo cae en un turno abierto de la caja que lo registra | `open_register_shift` |
 | `ShiftRegisterChanged` | register_shift | `register_id` (la caja que lo sigue, que es el equipo que lo registra), `previous_register_id`. Desde la tarea 1.12: otra caja sigue un turno abierto cuyo equipo de caja ya no está en el hub (el PC de caja se reemplazó y los equipos no viajan, o el equipo se retiró). El hub lo rechaza si esa caja sigue en uso (`register_in_use`) o si la caja nueva ya tiene un turno abierto. Desde ahí, los pagos, movimientos y el cierre de ese turno salen de la caja nueva | `close_register_shift` |

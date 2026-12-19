@@ -331,6 +331,9 @@ export async function printingRoutes(
         })),
       timers: { yellow: config.kitchen_yellow_min, red: config.kitchen_red_min },
       courses_enabled: config.courses_enabled,
+      quick_notes: config.quick_notes,
+      table_lock_by_waiter: config.table_lock_by_waiter,
+      printer_beep_ids: config.printer_beep_ids,
       pre_bill_printer_id: config.pre_bill_printer_id,
       pre_bill_header: config.pre_bill_header,
       print_logo: config.print_logo,
@@ -538,6 +541,46 @@ export async function printingRoutes(
     if (!author) return reply
     const { enabled, base_version } = body.data
     return editConfig(reply, 'settings.courses', { enabled }, author, base_version)
+  })
+
+  // The notes a line takes with one tap («sin hielo»), in order (closing of phase 1).
+  app.post('/api/kitchen/quick-notes', withDevice, async (req, reply) => {
+    const body = Session.extend({
+      notes: z.array(z.string()).max(12),
+      base_version: BaseVersion,
+    }).safeParse(req.body)
+    if (!body.success) return invalidData(reply, 'Hasta 12 notas')
+    const author = who(req, reply, body.data, ['manage_devices'])
+    if (!author) return reply
+    const { notes, base_version } = body.data
+    return editConfig(reply, 'settings.quick_notes', { notes }, author, base_version)
+  })
+
+  // The table lock by waiter (ADR-011): only the order's waiter changes it; whoever may reassign
+  // tables passes it to another.
+  app.post('/api/floor/table-lock', withDevice, async (req, reply) => {
+    const body = Session.extend({ enabled: z.boolean(), base_version: BaseVersion }).safeParse(
+      req.body,
+    )
+    if (!body.success) return invalidData(reply)
+    const author = who(req, reply, body.data, ['manage_devices'])
+    if (!author) return reply
+    const { enabled, base_version } = body.data
+    return editConfig(reply, 'settings.table_lock', { enabled }, author, base_version)
+  })
+
+  // Whether a printer sounds its buzzer when a ticket arrives (closing of phase 1).
+  app.post('/api/printers/beep', withDevice, async (req, reply) => {
+    const body = Session.extend({
+      printer_id: Id,
+      enabled: z.boolean(),
+      base_version: BaseVersion,
+    }).safeParse(req.body)
+    if (!body.success) return invalidData(reply)
+    const author = who(req, reply, body.data, ['manage_devices'])
+    if (!author) return reply
+    const { printer_id, enabled, base_version } = body.data
+    return editConfig(reply, 'settings.printer_beep', { printer_id, enabled }, author, base_version)
   })
 
   // Minutes for amber and red on what is running late in the kitchen.

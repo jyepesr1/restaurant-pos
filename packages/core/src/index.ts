@@ -36,6 +36,7 @@ export {
 } from './catalog/menu'
 export {
   BRANDS,
+  DEFAULT_QUICK_NOTES,
   fullConfig,
   LOGO_MAX_HEIGHT,
   LOGO_MAX_WIDTH,
@@ -61,6 +62,7 @@ export {
   PRODUCT_EVENT_TYPES,
   SHIFT_EVENT_TYPES,
   SYSTEM_EVENT_TYPES,
+  TABLE_EVENT_TYPES,
   TYPES_WITH_REASON,
   type ValidationResult,
   validateNewEvent,

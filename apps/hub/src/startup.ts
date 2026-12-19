@@ -163,6 +163,20 @@ export function prepareSync(
           'SELECT 1 FROM devices WHERE restaurant_id = ? AND id = ? AND active = 1 AND revoked_at IS NULL',
         )
         .get(restaurantId, deviceId) !== undefined,
+    tableState: (tableId) => {
+      const row = db
+        .prepare('SELECT active FROM dining_tables WHERE restaurant_id = ? AND id = ?')
+        .get(restaurantId, tableId)
+      return row === undefined ? null : Number(row.active) === 1 ? 'active' : 'archived'
+    },
+    // Read on every event: the admin turns it on or off while the hub is running (ADR-011).
+    tableLock: {
+      enabled: () => {
+        const row = db.prepare('SELECT config FROM restaurants WHERE id = ?').get(restaurantId)
+        return fullConfig(JSON.parse(String(row?.config ?? '{}'))).table_lock_by_waiter
+      },
+      exempt: (userId) => access.permissionsOf(userId).includes('reassign_table'),
+    },
     ...extra,
   })
   return new FloorSync(hub, access.authenticate)

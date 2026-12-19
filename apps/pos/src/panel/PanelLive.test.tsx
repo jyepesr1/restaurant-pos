@@ -104,7 +104,9 @@ describe('«Salón»', () => {
     expect(t).toContain('Terraza')
     // Mesa 1: a lemonade ready in the kitchen; opened 20 minutes ago; the courtesy is discounted.
     // The pizza has been in the kitchen 20 minutes («demorada» from 15, task 1.11c-3).
-    expect(t).toMatch(/1 Listo para llevar Cocina demorada Ana Gómez · 20 min \$40\.000/)
+    expect(t).toMatch(
+      /1 Listo para llevar Cocina demorada Ana Gómez · 20 min · 3 personas \$40\.000/,
+    )
     expect(t).toContain('Libre')
     // How many tables are in each state.
     expect(t).toMatch(/Libre 2 /)

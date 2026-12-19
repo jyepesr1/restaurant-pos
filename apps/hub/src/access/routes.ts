@@ -11,6 +11,8 @@ export interface AccessRoutesOptions {
   access: AccessService
   /** The people's Faro accounts in the cloud (ADR-019); without it, only what this PC has. */
   members?: MembersCloud
+  /** After a device changes what it is (a screen that stops being one): the others are told. */
+  onDevicesChange?: () => void
 }
 
 const STATUS: Record<AccessCode, number> = {
@@ -51,6 +53,7 @@ const Bodies = {
     // Only while someone from before ADR-019 still has a username (the hub decides).
     z.strictObject({ user: z.string().max(100), password: z.string().max(200) }),
   ]),
+  leaveScreen: z.strictObject({ email: z.string().max(254), password: z.string().max(200) }),
   close: z.strictObject({ session_id: Id, secret: Secret }),
   authorization: z.strictObject({
     session_id: Id,
@@ -86,7 +89,10 @@ function read<T>(schema: z.ZodType<T>, req: FastifyRequest, reply: FastifyReply)
   return null
 }
 
-export async function accessRoutes(app: FastifyInstance, { access, members }: AccessRoutesOptions) {
+export async function accessRoutes(
+  app: FastifyInstance,
+  { access, members, onDevicesChange }: AccessRoutesOptions,
+) {
   const fromToken = (req: FastifyRequest): Connection | null => {
     const [schema, token] = (req.headers.authorization ?? '').split(' ')
     return schema === 'Bearer' && token ? access.authenticate(token) : null
@@ -135,6 +141,30 @@ export async function accessRoutes(app: FastifyInstance, { access, members }: Ac
 
   // Sign in from any browser on the network (ADR-013). Without a token, on success the hub
   // registers the browser as a device and returns its token, which is shown only this once.
+  // «Dejar de ser pantalla» from the kitchen tablet itself (closing of phase 1): whoever manages the
+  // devices signs in there with email and password, and it becomes a register or a phone again.
+  app.post('/api/screens/leave', async (req, reply) => {
+    const connection = device(req, reply)
+    if (!connection) return reply
+    const body = read(Bodies.leaveScreen, req, reply)
+    if (!body) return reply
+    const r = access.signIn(body, connection, req.ip, { leaveScreen: true })
+    if (!r.ok && r.code === 'invalid_credentials' && members)
+      void members.refresh(body.email, body.password).catch(() => false)
+    if (!r.ok) return sendError(reply, r)
+    onDevicesChange?.()
+    return reply.code(201).send({
+      device: null,
+      type: r.type,
+      session_id: r.sessionId,
+      secret: r.secret,
+      user: r.user,
+      permissions: r.permissions,
+      must_change_password: r.mustChangePassword,
+      needs_confirmation: r.needsConfirmation,
+    })
+  })
+
   app.post('/api/sign-in', async (req, reply) => {
     const authorization = req.headers.authorization
     const connection = authorization ? device(req, reply) : null

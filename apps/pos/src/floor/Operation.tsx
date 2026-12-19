@@ -8,7 +8,7 @@ import { CloudSettings } from './CloudSettings'
 import { floor, useFloor } from './context'
 import { FloorFrame, signedInWithPassword } from './FloorFrame'
 import { FloorPlanEditor } from './FloorPlanEditor'
-import { KitchenScreen, OrdersInKitchen, ReadyAlert } from './Kitchen'
+import { JoinAlert, KitchenScreen, OrdersInKitchen, ReadyAlert } from './Kitchen'
 import { KitchenSettings } from './KitchenSettings'
 import { Menu } from './Menu'
 import { OrderEntry } from './OrderEntry'
@@ -63,6 +63,7 @@ export function Operation({ route, params }: { route: string; params: URLSearchP
   return (
     <>
       <ReadyAlert />
+      <JoinAlert />
       <Screen route={route} params={params} permissions={status.session.permissions} />
     </>
   )

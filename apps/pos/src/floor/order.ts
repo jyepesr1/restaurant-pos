@@ -398,6 +398,12 @@ export async function joinChecks(
       waitMs,
     )
   } catch (e) {
+    // The hub did not answer in 10 s: the join is saved on this phone and shows «sin confirmar».
+    // Said in words, so the waiter does not repeat it (by name: the error lives in `engine.ts`).
+    if (e instanceof Error && e.name === 'NotConfirmedError')
+      throw new Error(
+        `La caja no confirmó a tiempo la unión con la ${now.label.toLowerCase()}. Quedó guardada en este celular («sin confirmar») y se hace sola cuando la caja conteste: no la repitas. Si la caja no la acepta, las dos cuentas vuelven a verse separadas.`,
+      )
     if (!sent) throw e
     const why = e instanceof Error ? e.message : ''
     throw new Error(

@@ -29,6 +29,7 @@ function itemsOf({ event }: LocalEvent): string[] {
   if (event.type === 'ItemsSent') return event.data.tickets.flatMap((c) => c.item_ids)
   if (event.type === 'ItemModifiedAfterSend') return [event.data.item_id]
   if (event.type === 'ChangesSent') return event.data.item_ids
+  if (event.type === 'ItemSplit') return [event.data.new_item_id]
   return []
 }
 
@@ -100,3 +101,38 @@ export function tableStatus(orders: readonly VisibleOrder[]): TableStatus {
 export const occupiesTable = (p: OrderState) =>
   p.status === 'open' &&
   (currentItems(p).length > 0 || (Object.keys(p.items).length === 0 && !p.emptiedOnMove))
+
+/** What a free table says besides being free: dirty after a table left, or reserved. */
+export type TableMark = { kind: 'dirty' } | { kind: 'reserved'; note: string | null }
+
+/**
+ * Dirty and reserved tables (closing of phase 1), from the table events in order: the last one
+ * decides. Opening an order on a table, or moving one onto it, takes its mark off: someone sat.
+ */
+export function tableMarks(locals: readonly LocalEvent[]): Map<string, TableMark> {
+  const ordered = [...locals]
+    .filter(isCurrent)
+    .sort(
+      (a, b) =>
+        Number(a.status === 'pending') - Number(b.status === 'pending') ||
+        (a.status === 'pending'
+          ? a.position - b.position
+          : (a.event.sequence ?? 0) - (b.event.sequence ?? 0)),
+    )
+  const marks = new Map<string, TableMark>()
+  for (const { event: e } of ordered) {
+    // Saved by the hub as a conflict it did not apply: nobody sat, nothing changed.
+    if (e.unapplied) continue
+    if (e.type === 'TableMarkedDirty') marks.set(e.data.table_id, { kind: 'dirty' })
+    else if (e.type === 'TableReserved')
+      marks.set(e.data.table_id, { kind: 'reserved', note: e.data.note })
+    else if (e.type === 'TableCleaned' || e.type === 'TableReservationCanceled') {
+      const mark = marks.get(e.data.table_id)
+      if (mark?.kind === (e.type === 'TableCleaned' ? 'dirty' : 'reserved'))
+        marks.delete(e.data.table_id)
+    } else if (e.type === 'OrderOpened' && e.data.table_id) marks.delete(e.data.table_id)
+    else if (e.type === 'OrderMovedTable') marks.delete(e.data.target_table_id)
+    else if (e.type === 'TablesMerged') for (const id of e.data.table_ids) marks.delete(id)
+  }
+  return marks
+}

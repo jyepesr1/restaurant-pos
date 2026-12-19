@@ -19,6 +19,13 @@ Reglas generales:
 | Pedidos unidos / unir mesas | merged orders / merge tables | `PedidosUnidos` → `OrdersMerged`, mesas unidas → `mergedTables` |
 | Juntar cuentas (dos mesas con pedido) | join orders | pantalla `JoinOrdersPanel`; el evento es `OrdersMerged` y las notas juntas, `joinOrderNotes` |
 | Ítem (línea del pedido) | `Item` · tabla `order_items` | `ItemAgregado` → `ItemAdded`, `ItemCambiado` → `ItemChanged`, `ItemQuitado` → `ItemRemoved`, `ItemBorrado` → `ItemDeleted`, `ItemsMovidos` → `ItemsMoved` |
+| Separar unidades de una línea (para mover una sola) | split a line | `ItemSeparado` → `ItemSplit` (`item_id`, `new_item_id`, `quantity`) |
+| Mesa sucia / limpiar | dirty table / clean | `MesaMarcadaSucia` → `TableMarkedDirty`, `MesaLimpia` → `TableCleaned`; marca de la mesa → `TableMark` (`tableMarks`) |
+| Mesa reservada / reservar | reserved table / reserve | `MesaReservada` → `TableReserved` (con `note`), `ReservaCancelada` → `TableReservationCanceled` |
+| Mesa bloqueada por mesero | table lock by waiter | configuración `table_lock_by_waiter`; el hub rechaza con `table_locked` |
+| Notas rápidas | quick notes | configuración `quick_notes`, `DEFAULT_QUICK_NOTES`, campo `NoteField` |
+| Marchar (un curso) | fire (a course) | `CursoMarchado` → `CourseFired`; retener → `CourseHeld` |
+| Volver a cocina | return to the queue | `ItemReturnedToQueue` |
 | Anulación / anular | void | `ItemAnulado` → `ItemVoided`, `PagoAnulado` → `PaymentVoided` |
 | Cancelación / cancelar | cancellation / cancel | |
 | Comanda | `Ticket` (comanda de cocina) | `comandas` → `tickets`; tipos de comanda: nueva → `new`, reimpresión → `reprint`, cambio → `modification`, anular → `void`, nota → `note`, cambio de mesa → `move` |
@@ -41,7 +48,7 @@ Reglas generales:
 | Agotado / agotar | sold out / mark sold out | `ProductoAgotado` → `ProductSoldOut`, `ProductoDisponible` → `ProductAvailable` |
 | Mesero | `Waiter` | No `server`, para no confundirlo con el servidor HTTP |
 | Cocina | `Kitchen` | |
-| Pantalla de cocina (KDS) | kitchen screen / KDS | |
+| Pantalla de cocina (KDS) | kitchen screen / KDS | dejar de ser pantalla → `leaveScreen` (ruta `/api/screens/leave`) |
 | Estación | `Station` | |
 | Borrador | draft | |
 
@@ -195,6 +202,10 @@ Reglas generales:
 | Trabajo de impresión | print job | tabla `print_jobs` |
 | Cola | queue | |
 | Respaldo | fallback | impresora de respaldo |
+| Timbre (zumbador de la impresora) | beep / buzzer | configuración `printer_beep_ids`, comando `BEEP` (`ESC B`) |
+| Modo de pantalla (claro, oscuro, según el equipo) | theme | `Theme`: `light`, `dark`, `system`; `ThemeChoice`, `ThemeButton` |
+| Atajo de teclado | hotkey / shortcut | `useHotkeys` |
+| Saltar al contenido | skip to content | |
 | Aviso | alert / toast | `avisos.tsx` (avisos con Deshacer) → `toasts.tsx`; los demás avisos → `alert` |
 | Diagnóstico | diagnostics | |
 | Arranque | startup | |

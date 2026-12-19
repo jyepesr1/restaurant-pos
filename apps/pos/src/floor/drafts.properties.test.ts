@@ -6,12 +6,14 @@ import {
   groupChanges,
   groupDraft,
   groupIssues,
+  groupUndo,
   newGroup,
   newProduct,
   type ProductDraft,
   productChanges,
   productDraft,
   productIssues,
+  productUndo,
   readPesos,
 } from './drafts'
 import type { CatalogChange, EditableCatalog } from './engine'
@@ -663,6 +665,49 @@ function editGroup(c: EditableCatalog, e: GroupEdit): GroupDraft {
   if (!g.active) g.options = groupDraft(c, g.id).options
   return g
 }
+
+describe('«Deshacer» after saving (closing of phase 1)', () => {
+  it('undoing a product edit leaves it as it was before, with what was added archived', () => {
+    fc.assert(
+      fc.property(arbSeed, arbProductEdit, (seedValue, editView) => {
+        const c = editOf(seedValue)
+        const b = editProduct(c, editView)
+        fc.pre(productIssues(b).length === 0)
+        const before = productDraft(c, b.id)
+        fc.pre(before.active)
+        const after = apply(c, productChanges(c, b))
+        const back = apply(after, productUndo(after, before, b.id))
+        expect(productDraft(back, b.id)).toEqual(before)
+      }),
+      { seed: SEED, numRuns: RUNS },
+    )
+  })
+
+  it('undoing a new product archives it', () => {
+    const c = editOf(fc.sample(arbSeed, { seed: SEED, numRuns: 1 })[0] as never)
+    const category = c.categories.find((x) => x.active)?.id as string
+    const b = { ...newProduct(c, category), name: 'Nuevo', price: 1000 }
+    const after = apply(c, productChanges(c, b))
+    const back = apply(after, productUndo(after, null, b.id))
+    expect(back.products.find((p) => p.id === b.id)?.active).toBe(false)
+  })
+
+  it('undoing a group edit leaves it as before', () => {
+    fc.assert(
+      fc.property(arbSeed, arbGroupEdit, (seedValue, editView) => {
+        const c = editOf(seedValue)
+        const g = editGroup(c, editView)
+        fc.pre(groupIssues(g).length === 0)
+        const before = groupDraft(c, g.id)
+        fc.pre(before.active)
+        const after = apply(c, groupChanges(c, g))
+        const back = apply(after, groupUndo(after, before, g.id))
+        expect(groupDraft(back, g.id)).toEqual(before)
+      }),
+      { seed: SEED, numRuns: RUNS },
+    )
+  })
+})
 
 describe('option group: what is saved is what was edited', () => {
   it('applying the changes leaves a draft equal to the edited one', () => {

@@ -4,7 +4,7 @@ import { Icon, type IconName } from '../ui/icons'
 import { BrandMark } from '../ui/Logo'
 import { navigate } from '../ui/route'
 import { SidePanel } from '../ui/SidePanel'
-import { useTheme } from '../ui/theme'
+import { ThemeButton } from '../ui/ThemeChoice'
 import type { Me, PanelRestaurant } from './api'
 import { type LiveState, useLiveState } from './live'
 import { PanelPasswordForm } from './PanelAccount'
@@ -79,7 +79,6 @@ export function PanelFrame({
   onChangePassword?: (current: string, password: string) => Promise<void>
   children: ReactNode
 }) {
-  const { dark, select } = useTheme()
   const liveState = useLiveState()
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
@@ -125,6 +124,13 @@ export function PanelFrame({
 
   return (
     <div className="flex min-h-dvh flex-col">
+      <button
+        type="button"
+        onClick={() => document.getElementById('content')?.focus()}
+        className="sr-only z-50 rounded-xl bg-action-strong px-4 py-3 font-semibold text-white focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
+      >
+        Saltar al contenido
+      </button>
       <header className="sticky top-0 z-30 border-b border-divider bg-sidebar">
         <div className="mx-auto flex min-h-16 max-w-6xl items-center gap-2 px-3 py-2 md:px-6">
           {/* The restaurant and who entered, where the logo with name says «con Faro». */}
@@ -166,13 +172,7 @@ export function PanelFrame({
           <nav aria-label="Secciones" className="hidden gap-1 md:flex">
             {sections.map((s) => tab(s, false))}
           </nav>
-          <Button
-            variant="ghost"
-            icon={dark ? 'sun' : 'moon'}
-            aria-label="Modo oscuro"
-            aria-pressed={dark}
-            onClick={() => select(dark ? 'light' : 'dark')}
-          />
+          <ThemeButton />
           <Button variant="ghost" icon="exit" onClick={onSignOut} className="max-sm:px-2">
             Salir
           </Button>
@@ -180,7 +180,11 @@ export function PanelFrame({
         <div className="brand-signature" aria-hidden="true" />
       </header>
 
-      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 p-4 pb-28 md:p-6 md:pb-6">
+      <main
+        id="content"
+        tabIndex={-1}
+        className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 p-4 pb-28 outline-none md:p-6 md:pb-6"
+      >
         {/* A waiter's request for authorization shows on every tab (task 1.11d). */}
         <PendingRequests />
         <div className="flex flex-wrap items-center justify-between gap-3">

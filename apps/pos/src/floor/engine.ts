@@ -216,6 +216,10 @@ export interface KitchenConfig {
   }[]
   timers: { yellow: number; red: number }
   courses_enabled?: boolean
+  /** Closing of phase 1; an older hub does not send them. */
+  quick_notes?: string[]
+  table_lock_by_waiter?: boolean
+  printer_beep_ids?: string[]
   /** Where the pre-bill prints (task 1.6); an older hub does not send it. */
   pre_bill_printer_id?: string | null
   /** The pre-bill's header: the name or the logo; an older hub does not send them. */
@@ -533,6 +537,8 @@ function openWebSocket(m: Handlers): Channel {
 }
 
 export class Floor {
+  /** The brand chosen on this device, until a menu newer than the one it was chosen on arrives. */
+  private chosenBrand: { brand: string; since: number } | null = null
   private readonly db: DeviceDatabase
   private readonly store: IndexedDbStore
   private readonly open: (m: Handlers) => Channel
@@ -649,7 +655,7 @@ export class Floor {
    * catalog. A browser without a device is not paired beforehand: on success, the hub registers it
    * and gives it its token (ADR-013). With a temporary password, the session asks for a new one.
    */
-  async signIn(data: SignInData) {
+  async signIn(data: SignInData, route: '/api/sign-in' | '/api/screens/leave' = '/api/sign-in') {
     const device = this.status.device
     const r = await this.api<{
       device: {
@@ -665,7 +671,7 @@ export class Floor {
       permissions: string[]
       must_change_password?: boolean
       needs_confirmation?: boolean
-    }>('POST', '/api/sign-in', {
+    }>('POST', route, {
       body: typeof data === 'string' ? { pin: data } : data,
       token: device?.token,
     })
@@ -746,6 +752,12 @@ export class Floor {
       )
     // Two menu requests at once: the response that arrives late does not overwrite a newer one.
     if (!replace && catalog.version < (this.status.catalog?.version ?? -1)) return
+    // The brand just chosen here is shown before its menu arrives: a menu from before that change,
+    // arriving late, does not bring the previous brand back for a moment (closing of phase 1).
+    const chosen = this.chosenBrand
+    if (chosen && catalog.version <= chosen.since)
+      catalog.restaurant = { ...catalog.restaurant, brand: chosen.brand }
+    else this.chosenBrand = null
     const completed = completeCatalog(catalog)
     await this.db.saveSetting(KEYS.catalog, completed)
     this.patch({ catalog: completed })
@@ -800,8 +812,10 @@ export class Floor {
     await this.withSession('/api/restaurant/brand', { brand })
     // Here it shows at once, even if the new menu takes a while; the other devices, with it.
     const { catalog } = this.status
-    if (catalog)
+    if (catalog) {
+      this.chosenBrand = { brand, since: catalog.version }
       this.patch({ catalog: { ...catalog, restaurant: { ...catalog.restaurant, brand } } })
+    }
     await this.updateCatalog().catch(notifyFailure)
   }
 
@@ -1071,6 +1085,18 @@ export class Floor {
     await this.edit('/api/kitchen/courses', { enabled })
   }
 
+  async quickNotes(notes: string[]): Promise<void> {
+    await this.edit('/api/kitchen/quick-notes', { notes })
+  }
+
+  async tableLock(enabled: boolean): Promise<void> {
+    await this.edit('/api/floor/table-lock', { enabled })
+  }
+
+  async printerBeep(printerId: string, enabled: boolean): Promise<void> {
+    await this.edit('/api/printers/beep', { printer_id: printerId, enabled })
+  }
+
   async kitchenTimers(yellow: number, red: number): Promise<void> {
     await this.edit('/api/kitchen/timers', { yellow, red })
   }
@@ -1200,6 +1226,15 @@ export class Floor {
     await this.db.saveSetting(KEYS.session, session)
     this.patch({ device, session, sessionClosedBy: null })
     await this.updateCatalog().catch(() => {})
+  }
+
+  /**
+   * «Dejar de ser pantalla» from the kitchen tablet itself (closing of phase 1): whoever manages
+   * the devices signs in with email and password, and the tablet becomes a register or a phone
+   * again, with their session.
+   */
+  leaveScreen(email: string, password: string): Promise<void> {
+    return this.signIn({ email, password }, '/api/screens/leave')
   }
 
   /** Removes a device (lost, stolen): it stops syncing and nobody can sign in on it. */
@@ -1706,7 +1741,7 @@ export class Floor {
       }
       if (local?.status === 'rejected') throw new RejectedError(local.reason)
       if (Date.now() > limit)
-        throw new Error(
+        throw new NotConfirmedError(
           'La caja no confirmó a tiempo. Quedó pendiente: revisa la cuenta en un momento antes de cobrar otra vez.',
         )
       await new Promise((r) => setTimeout(r, 150))
@@ -1724,6 +1759,14 @@ export class Floor {
       throw new Error('Este equipo todavía no ha entrado: escribe tu PIN o tu contraseña')
     return this.status.device
   }
+}
+
+/**
+ * `recordConfirmed` fails with this when the hub did not answer in time: the event stays saved
+ * here and goes out by itself when the hub answers.
+ */
+export class NotConfirmedError extends Error {
+  override readonly name = 'NotConfirmedError'
 }
 
 /** Why the hub rejected a money event, phrased for the register. */
@@ -1766,6 +1809,12 @@ function reasonInWords(reason: string | undefined): string {
     no_permission: 'No tienes permiso para hacerlo.',
     register_only: 'Esto solo se hace desde un equipo de caja.',
     order_closed: 'El pedido ya estaba cerrado.',
+    table_locked: 'Esa mesa es de otro mesero: pídele a caja que te la pase.',
+    table_occupied: 'Esa mesa ya tiene otro pedido.',
+    negative_balance:
+      'En la mesa quedaría menos de lo que ya se pagó: cobra o anula el abono primero.',
+    unknown_table: 'Esa mesa ya no está en el plano.',
+    table_archived: 'Esa mesa ya no está en el plano.',
     // Joining two checks (owner, 10-nov-2026): what the reducer may still refuse at the hub.
     has_payments: 'Ese pedido ya tiene pagos: primero hay que anularlos en caja.',
     has_discounts: 'Tiene descuentos: primero hay que quitarlos en caja.',

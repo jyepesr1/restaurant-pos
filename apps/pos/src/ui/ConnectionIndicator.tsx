@@ -18,6 +18,7 @@ export function ConnectionIndicator({
   status,
   pendingList = 0,
   failingPrinters = 0,
+  printers = 0,
   compact = false,
   hideStatus = false,
 }: {
@@ -25,6 +26,12 @@ export function ConnectionIndicator({
   /** Events saved here that the hub has not confirmed yet. */
   pendingList?: number
   failingPrinters?: number
+  /**
+   * How many printers the restaurant has: with all of them fine it says so too, so the register and
+   * the kitchen see the printers' status always, not only when one fails. On the phone it is left
+   * out while they are fine (it does not fit, and the waiter does not need it).
+   */
+  printers?: number
   /**
    * On the phone, the normal state («Solo red local») is shortened to «Local», so the header fits
    * on one row. What needs attention (no connection, pending) always shows its full text.
@@ -56,12 +63,20 @@ export function ConnectionIndicator({
       {pendingList > 0 && (
         <Label tone="progress" icon="clock">{`${pendingList} sin confirmar`}</Label>
       )}
-      {failingPrinters > 0 && (
+      {failingPrinters > 0 ? (
         <Label tone="warning" icon="printer">
           {failingPrinters === 1
             ? 'Una impresora no responde'
             : `${failingPrinters} impresoras no responden`}
         </Label>
+      ) : (
+        printers > 0 && (
+          <span className={compact ? 'max-md:hidden' : ''}>
+            <Label tone="free" icon="printer">
+              {printers === 1 ? 'Impresora lista' : 'Impresoras listas'}
+            </Label>
+          </span>
+        )
       )}
     </div>
   )

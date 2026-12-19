@@ -319,4 +319,24 @@ describe('seats: no overlapping', () => {
       SEED,
     )
   })
+
+  // Closing of phase 1: a large plan on a phone (a small scale) or a bar with many places used to
+  // draw the seats touching; now they shrink to fit.
+  it('a bar with up to 12 places and a long table on a phone-sized plan do not overlap', () => {
+    for (let places = 1; places <= 12; places++)
+      for (const scale of [0.1, 0.15, 0.2, 0.3, 0.5, 1]) {
+        expect(
+          overlapping(seatsOf('bar', 300 * scale, 50 * scale, places)),
+          `barra ${places} a ${scale}`,
+        ).toEqual([])
+        expect(
+          overlapping(seatsOf('rectangular', 240 * scale, 80 * scale, places)),
+          `mesa larga ${places} a ${scale}`,
+        ).toEqual([])
+        expect(
+          overlapping(seatsOf('round', 90 * scale, 90 * scale, Math.min(places, 8))),
+          `redonda ${places} a ${scale}`,
+        ).toEqual([])
+      }
+  })
 })

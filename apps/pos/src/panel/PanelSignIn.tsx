@@ -10,7 +10,7 @@ import {
   REPEAT_LABEL,
   SHOW_PASSWORD,
 } from '../ui/password'
-import { useTheme } from '../ui/theme'
+import { ThemeButton } from '../ui/ThemeChoice'
 import { type Me, type PanelApi, PanelError, type PanelRestaurant, waitInWords } from './api'
 import {
   cleanSlug,
@@ -197,18 +197,11 @@ export function PanelSignIn({
 }
 
 function Page({ children }: { children: ReactNode }) {
-  const { dark, select } = useTheme()
   return (
     <div className="flex min-h-dvh flex-col">
       <header className="flex items-center justify-between px-4 pt-4 sm:px-6">
         <Logo />
-        <Button
-          variant="ghost"
-          icon={dark ? 'sun' : 'moon'}
-          aria-label="Modo oscuro"
-          aria-pressed={dark}
-          onClick={() => select(dark ? 'light' : 'dark')}
-        />
+        <ThemeButton />
       </header>
       <main className="flex flex-1 items-start justify-center px-4 py-6 sm:items-center">
         {children}

@@ -1,6 +1,7 @@
 import { newId } from '@pos/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
+import { Icon } from '../ui/icons'
 import { Group, Option } from '../ui/Options'
 import { useNotify } from '../ui/toasts'
 import { ApiError } from './api'
@@ -21,6 +22,7 @@ import {
   newTable,
   newZone,
   nextName,
+  overlapWarning,
   rotate,
   SHAPES,
   severalTables,
@@ -49,6 +51,32 @@ type Drag = {
 
 const field =
   'min-h-12 w-full rounded-xl border border-border bg-surface px-3 text-lg focus-visible:outline-3 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-60'
+
+/**
+ * The draft of the zone being edited, kept on this device while it has changes (closing of phase
+ * 1): if the tablet runs out of battery or the page reloads, it can be recovered.
+ */
+const DRAFT_KEY = 'pos-floor-plan-draft'
+type SavedDraft = { draft: ZoneDraft; initialName: string; savedAt: number }
+
+function readDraft(): SavedDraft | null {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY)
+    if (!raw) return null
+    const d = JSON.parse(raw) as SavedDraft
+    return d && typeof d.savedAt === 'number' && d.draft && Array.isArray(d.draft.tables) ? d : null
+  } catch {
+    return null
+  }
+}
+function writeDraft(d: SavedDraft | null) {
+  try {
+    if (d) localStorage.setItem(DRAFT_KEY, JSON.stringify(d))
+    else localStorage.removeItem(DRAFT_KEY)
+  } catch {
+    // Without storage (private mode) there is simply no draft to recover.
+  }
+}
 
 export function FloorPlanEditor() {
   const notify = useNotify()
@@ -124,6 +152,44 @@ export function FloorPlanEditor() {
       b.name.trim() !== initialName
     : changes.length > 0
 
+  // The draft with changes stays on this device; without them, it is not kept.
+  const [recoverable, setRecoverable] = useState<SavedDraft | null>(readDraft)
+  useEffect(() => {
+    if (!b) return
+    if (recoverable) {
+      // Editing something else while the notice is up: the new changes win over the old draft.
+      if (!dirty) return
+      setRecoverable(null)
+    }
+    writeDraft(dirty ? { draft: b, initialName, savedAt: Date.now() } : null)
+  }, [b, dirty, initialName, recoverable])
+  const recover = () => {
+    if (!recoverable || !c) return
+    const z = c.zones.find((x) => x.id === recoverable.draft.id)
+    // A zone archived or changed meanwhile: the draft still opens, and saving tells what is wrong.
+    if (!recoverable.draft.fresh && !z) {
+      notify('Esa zona ya no existe: el borrador se descartó')
+    } else {
+      setHistory(b ? [b] : [])
+      setB(recoverable.draft)
+      setInitialName(recoverable.initialName)
+      setSelection(null)
+      notify(`Recuperaste el borrador de ${recoverable.draft.name.trim() || 'la zona nueva'}`)
+    }
+    setRecoverable(null)
+  }
+  // With Deshacer (UX review): the discarded draft comes back while the notice is there.
+  const dropDraft = () => {
+    const dropped = recoverable
+    writeDraft(null)
+    setRecoverable(null)
+    if (dropped)
+      notify('Descartaste el borrador', () => {
+        writeDraft(dropped)
+        setRecoverable(dropped)
+      })
+  }
+
   // Reloading or closing the tab with changes: the browser asks.
   useEffect(() => {
     if (!dirty) return
@@ -168,6 +234,7 @@ export function FloorPlanEditor() {
     setSaving(true)
     try {
       await source.editCatalog(changes)
+      writeDraft(null)
       notify(b.active ? `Guardaste ${b.name.trim()}` : `Archivaste ${b.name.trim()}`)
       await load(b.active ? b.id : undefined)
       return true
@@ -198,6 +265,16 @@ export function FloorPlanEditor() {
     )
 
   const zones = c.zones.filter((z) => z.active)
+  const archivedZones = c.zones.filter((z) => !z.active)
+  const warning = overlapWarning(b)
+  /** An archived zone can be shown again (closing of phase 1); its tables come back one by one. */
+  const restoreZone = (id: string) =>
+    ifPossible(() => {
+      setB({ ...zoneDraft(c, id), active: true })
+      setInitialName('')
+      setSelection(null)
+      setHistory([])
+    })
   const differentLevels = new Set(zones.map((z) => z.level)).size > 1
   const usedNames = [
     ...c.tables.filter((m) => m.active && m.zone_id !== b.id).map((m) => m.name),
@@ -259,6 +336,45 @@ export function FloorPlanEditor() {
           </Button>
         </Group>
         <LockNotice lock={lock} />
+        {archivedZones.length > 0 && (
+          <details className="rounded-2xl border border-divider bg-surface px-3">
+            <summary className="flex min-h-12 cursor-pointer items-center font-semibold">
+              {`Zonas archivadas (${archivedZones.length})`}
+            </summary>
+            <ul className="flex flex-col gap-2 pb-3">
+              {archivedZones.map((z) => (
+                <li key={z.id} className="flex flex-wrap items-center justify-between gap-2">
+                  <span>{z.name}</span>
+                  <Button
+                    icon="undo"
+                    variant={b.id === z.id ? 'main' : 'secondary'}
+                    disabled={b.id === z.id}
+                    onClick={() => restoreZone(z.id)}
+                  >
+                    {b.id === z.id ? 'Guárdala para mostrarla' : 'Volver a mostrar'}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        {recoverable && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center gap-3 rounded-2xl border-2 border-progress-strong bg-progress-soft p-3 text-progress-text"
+          >
+            <Icon name="pencil" className="size-5 shrink-0" />
+            <span className="flex-1 font-semibold">
+              {`Hay un borrador sin guardar de ${recoverable.draft.name.trim() || 'una zona nueva'}, de las ${new Intl.DateTimeFormat('es-CO', { hour: 'numeric', minute: '2-digit' }).format(recoverable.savedAt)}.`}
+            </span>
+            <Button variant="main" onClick={recover}>
+              Recuperarlo
+            </Button>
+            <Button variant="ghost" onClick={dropDraft}>
+              Descartarlo
+            </Button>
+          </div>
+        )}
 
         <Editable lock={lock} className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -374,6 +490,12 @@ export function FloorPlanEditor() {
             >
               {exit ? 'Tienes cambios sin guardar en esta zona.' : (error ?? issues[0] ?? '')}
             </p>
+            {!exit && !error && issues.length === 0 && warning && (
+              <p className="flex w-full items-start gap-2 text-progress-text" role="status">
+                <Icon name="warning" className="mt-0.5 size-5 shrink-0" />
+                {warning}
+              </p>
+            )}
             {exit ? (
               <>
                 <Button
@@ -381,6 +503,7 @@ export function FloorPlanEditor() {
                     const action = exit
                     setExit(null)
                     setError(null)
+                    writeDraft(null)
                     action()
                   }}
                 >

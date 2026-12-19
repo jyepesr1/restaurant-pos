@@ -295,6 +295,46 @@ export function zoneIssues(c: EditableCatalog, b: ZoneDraft): string[] {
   return issues
 }
 
+/** The box that holds a shape turned around its center (cm). */
+function box(g: Geometry) {
+  const angle = (g.rotation * Math.PI) / 180
+  const cos = Math.abs(Math.cos(angle))
+  const sin = Math.abs(Math.sin(angle))
+  const halfWidth = (g.width * cos + g.height * sin) / 2
+  const halfHeight = (g.width * sin + g.height * cos) / 2
+  const cx = g.x + g.width / 2
+  const cy = g.y + g.height / 2
+  return { x0: cx - halfWidth, y0: cy - halfHeight, x1: cx + halfWidth, y1: cy + halfHeight }
+}
+
+/**
+ * Tables that sit one on top of another (closing of phase 1): a warning, not an error, because a
+ * plan is a drawing and it can be saved like that. Touching edges do not count.
+ */
+export function overlappingTables(b: ZoneDraft): [string, string][] {
+  const tables = b.tables.filter((m) => m.active)
+  const pairs: [string, string][] = []
+  for (let i = 0; i < tables.length; i++)
+    for (let j = i + 1; j < tables.length; j++) {
+      // A round table looks the same turned: its box does not grow.
+      const shapeBox = (m: FloorPlanTable) => box(m.shape === 'round' ? { ...m, rotation: 0 } : m)
+      const a = shapeBox(tables[i] as FloorPlanTable)
+      const c = shapeBox(tables[j] as FloorPlanTable)
+      if (a.x0 < c.x1 - 1 && c.x0 < a.x1 - 1 && a.y0 < c.y1 - 1 && c.y0 < a.y1 - 1)
+        pairs.push([(tables[i] as FloorPlanTable).name, (tables[j] as FloorPlanTable).name])
+    }
+  return pairs
+}
+
+/** The warning in words: «La mesa 3 y la 4 quedan una encima de otra». */
+export function overlapWarning(b: ZoneDraft): string | null {
+  const pairs = overlappingTables(b)
+  const first = pairs[0]
+  if (!first) return null
+  const more = pairs.length > 1 ? ` (y ${pairs.length - 1} más)` : ''
+  return `La mesa ${first[0]} y la ${first[1]} quedan una encima de otra${more}: sepáralas para que se vean bien en el salón.`
+}
+
 /** The changes to make the zone match the draft. Archiving the zone archives what it holds. */
 export function zoneChanges(c: EditableCatalog, b: ZoneDraft): CatalogChange[] {
   const changes: CatalogChange[] = []

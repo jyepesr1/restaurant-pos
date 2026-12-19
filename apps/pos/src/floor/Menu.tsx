@@ -17,6 +17,7 @@ import {
   groupIssues,
   groupOptionNames,
   groupProducts,
+  groupUndo,
   newGroup,
   newProduct,
   type ProductDraft,
@@ -24,6 +25,7 @@ import {
   productDraft,
   productIssues,
   productsWithGroup,
+  productUndo,
   readPesos,
   rebase,
 } from './drafts'
@@ -55,26 +57,61 @@ export function Menu() {
   const canDoAll = permissions.includes('edit_catalog')
 
   const load = useCallback(
-    () =>
+    (): Promise<EditableCatalog | null> =>
       source
         .catalogForEditing()
         .then((x) => {
           setC(x)
           setError(null)
+          return x
         })
-        .catch((e) => setError(e instanceof Error ? e.message : 'No se pudo traer la carta')),
+        .catch((e) => {
+          setError(e instanceof Error ? e.message : 'No se pudo traer la carta')
+          return null
+        }),
     [source],
   )
   useEffect(() => {
     void load()
   }, [load])
 
-  /** Saves to the hub; returns the error message, or `null` if it was saved. */
-  const save = async (changes: CatalogChange[], done: string) => {
+  /**
+   * Saves to the hub; returns the error message, or `null` if it was saved. With `undo`, the notice
+   * has «Deshacer» (closing of phase 1): it computes, against the menu after the save, the changes
+   * that leave it as before.
+   */
+  const save = async (
+    changes: CatalogChange[],
+    done: string,
+    undo?: (after: EditableCatalog) => CatalogChange[],
+  ) => {
     try {
       await source.editCatalog(changes)
-      await load()
-      notify(done)
+      const after = await load()
+      const back = after && undo ? undo(after) : []
+      // Undo only what this save did: if someone changed the same thing since (another register),
+      // the inverse against the fresh menu is not the same one, and nothing is undone (review).
+      const undoNow = async () => {
+        const fresh = await source.catalogForEditing()
+        if (!undo || JSON.stringify(undo(fresh)) !== JSON.stringify(back))
+          throw new Error(
+            'Alguien cambió eso mientras tanto: no se deshizo. Revísalo y corrígelo a mano.',
+          )
+        await source.editCatalog(back)
+        await load()
+      }
+      notify(
+        done,
+        back.length > 0
+          ? () =>
+              void undoNow()
+                .then(() => notify('Deshiciste el cambio'))
+                .catch((e) => {
+                  void load()
+                  notify(e instanceof Error ? e.message : 'No se pudo deshacer')
+                })
+          : undefined,
+      )
       return null
     } catch (e) {
       // Someone saved first (task 1.11b): what they saved comes in, to look at before saving.
@@ -139,7 +176,10 @@ export function Menu() {
           onPhotoChange={() => void load()}
           onClose={() => setProduct(null)}
           onSave={async (b) => {
-            const r = await save(productChanges(c, b), `Guardaste ${b.name.trim()}`)
+            const before = b.fresh ? null : productDraft(c, b.id)
+            const r = await save(productChanges(c, b), `Guardaste ${b.name.trim()}`, (after) =>
+              productUndo(after, before, b.id),
+            )
             if (!r) setProduct(null)
             return r
           }}
@@ -152,7 +192,10 @@ export function Menu() {
           canDoAll={canDoAll}
           onClose={() => setGroup(null)}
           onSave={async (g) => {
-            const r = await save(groupChanges(c, g), `Guardaste ${g.name.trim()}`)
+            const before = g.fresh ? null : groupDraft(c, g.id)
+            const r = await save(groupChanges(c, g), `Guardaste ${g.name.trim()}`, (after) =>
+              groupUndo(after, before, g.id),
+            )
             if (!r) setGroup(null)
             return r
           }}
@@ -437,6 +480,28 @@ function SaveFooter({
   onDiscard: () => void
 }) {
   const [saving, setSaving] = useState(false)
+  const run = async () => {
+    if (locked || saving || issues.length > 0 || noChanges) return
+    setSaving(true)
+    await onSave()
+    setSaving(false)
+  }
+  // Enter in a field of the panel saves, like the button (closing of phase 1); not in a text area
+  // (a new line) nor on a button (it does its own thing).
+  const runRef = useRef(run)
+  runRef.current = run
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null
+      if (e.key !== 'Enter' || e.isComposing || !(t instanceof HTMLInputElement)) return
+      if (['checkbox', 'radio', 'file', 'button', 'submit'].includes(t.type)) return
+      if (!t.closest('[role="dialog"]')) return
+      e.preventDefault()
+      void runRef.current()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   if (confirmingClose)
     return (
       <div className="flex flex-col gap-2">
@@ -470,11 +535,7 @@ function SaveFooter({
         large
         className="w-full"
         disabled={locked || saving || issues.length > 0 || noChanges}
-        onClick={async () => {
-          setSaving(true)
-          await onSave()
-          setSaving(false)
-        }}
+        onClick={() => void run()}
       >
         {saving ? 'Guardando…' : noChanges ? 'Sin cambios' : 'Guardar'}
       </Button>
@@ -754,6 +815,7 @@ function ProductPanel({
       {canDoAll && !initial.fresh && (
         <ProductPhoto
           productId={initial.id}
+          name={initial.name}
           photo={c.products.find((p) => p.id === initial.id)?.photo ?? null}
           onChange={onPhotoChange}
         />
@@ -1177,16 +1239,20 @@ function Categories({
  */
 function ProductPhoto({
   productId,
+  name,
   photo,
   onChange,
 }: {
   productId: string
+  name: string
   photo: string | null
   onChange: () => void
 }) {
   const { source } = useEditing()
   const [current, setCurrent] = useState(photo ? source.photoSrc(photo) : null)
   const [taken, setTaken] = useState(false)
+  // Removing it is not undone (the file goes away): it asks first (closing of phase 1).
+  const [confirmingRemoval, setConfirmingRemoval] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const entry = useRef<HTMLInputElement>(null)
   const upload = async (image: string | null) => {
@@ -1206,7 +1272,7 @@ function ProductPhoto({
       <div className="flex items-center gap-3">
         <span className="flex size-24 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-divider bg-surface-2">
           {current ? (
-            <img src={current} alt="Foto del producto" className="size-full object-cover" />
+            <img src={current} alt={`Foto de ${name}`} className="size-full object-cover" />
           ) : (
             <Icon name="photo" className="size-8 text-muted" />
           )}
@@ -1215,13 +1281,33 @@ function ProductPhoto({
           <Button icon="photo" disabled={taken} onClick={() => entry.current?.click()}>
             {taken ? 'Guardando…' : current ? 'Cambiar foto' : 'Subir foto'}
           </Button>
-          {current && (
-            <Button variant="ghost" disabled={taken} onClick={() => void upload(null)}>
+          {current && !confirmingRemoval && (
+            <Button variant="ghost" disabled={taken} onClick={() => setConfirmingRemoval(true)}>
               Quitar foto
             </Button>
           )}
         </span>
       </div>
+      {current && confirmingRemoval && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl bg-alert-soft p-3 text-alert-text">
+          <span className="w-full font-semibold" role="alert">
+            {`¿Quitar la foto de ${name}? En la carta se verá su ícono.`}
+          </span>
+          <Button
+            variant="danger"
+            disabled={taken}
+            onClick={() => {
+              setConfirmingRemoval(false)
+              void upload(null)
+            }}
+          >
+            Quitar foto
+          </Button>
+          <Button variant="main" autoFocus onClick={() => setConfirmingRemoval(false)}>
+            Dejarla
+          </Button>
+        </div>
+      )}
       <input
         ref={entry}
         type="file"

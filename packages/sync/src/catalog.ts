@@ -17,6 +17,10 @@ export interface Catalog {
     kitchenRedMin?: number
     /** Whether orders are taken by course (starter, main, dessert). Without the value, no. */
     coursesEnabled?: boolean
+    /** The table lock by waiter (ADR-011): only the order's waiter changes it. */
+    tableLockByWaiter?: boolean
+    /** Notes a line takes with one tap («sin hielo»); an older hub does not send them. */
+    quickNotes?: string[]
     /**
      * Checkout rules (task 1.6, docs/DINERO.md): accepted methods, suggested tip in basis
      * points, and rounding. A hub from before 1.6 does not send them: then there is no checkout.

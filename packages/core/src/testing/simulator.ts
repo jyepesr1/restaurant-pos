@@ -25,7 +25,7 @@ export interface Action {
   c: number
 }
 
-export const ACTION_TYPES = 28
+export const ACTION_TYPES = 29
 
 // More weight on adding, sending and charging to reach deep states; closing and canceling weigh
 // little because they end the order.
@@ -51,6 +51,7 @@ const WEIGHTS: readonly [number, number][] = [
   [19, 3],
   [20, 1],
   [25, 1],
+  [27, 2],
 ]
 const WEIGHTED_TYPES = WEIGHTS.flatMap(([type, weight]) => Array<number>(weight).fill(type))
 for (let t = 0; t < ACTION_TYPES; t++) if (!WEIGHTED_TYPES.includes(t)) WEIGHTED_TYPES.push(t)
@@ -591,6 +592,18 @@ export class Service {
           event(id, 'ChangesSent', {
             item_ids: changed,
             order_note: changed.length === 0 || b % 2 === 0,
+          }),
+        )
+      }
+      case 27: {
+        // Split units off a line (to move one of three); sometimes all of them, to test the refusal.
+        if (!item) return null
+        const live = item.quantity - item.voidedQuantity
+        return only(
+          event(id, 'ItemSplit', {
+            item_id: item.id,
+            new_item_id: newId(),
+            quantity: Math.max(1, b % 4 === 0 ? live : 1 + (c % Math.max(1, live - 1))),
           }),
         )
       }

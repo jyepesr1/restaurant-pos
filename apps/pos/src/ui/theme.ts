@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 
 // Light or dark mode (brief §5: dark mode for the bar and at night). By default it follows the
 // system; if the person picks one, it is remembered on this device. index.html applies the same
@@ -26,9 +26,33 @@ export function applyTheme(theme: Theme = read()) {
   document.documentElement.classList.toggle('dark', resolve(theme, query().matches))
 }
 
+// One choice for the whole page: the header button and the settings change the same one (review,
+// closing of phase 1), and every control shows it.
+const listeners = new Set<() => void>()
+let chosen: Theme | null = null
+const current = () => {
+  chosen ??= read()
+  return chosen
+}
+const subscribe = (listener: () => void) => {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
+function select(fresh: Theme) {
+  try {
+    if (fresh === 'system') localStorage.removeItem(KEY)
+    else localStorage.setItem(KEY, fresh)
+  } catch {
+    // No storage (private mode): it only lasts while the page is open.
+  }
+  chosen = fresh
+  for (const listener of listeners) listener()
+}
+
 /** The chosen theme, whether the screen is dark right now, and how to change it. */
 export function useTheme(): { theme: Theme; dark: boolean; select: (theme: Theme) => void } {
-  const [theme, setTheme] = useState<Theme>(read)
+  const theme = useSyncExternalStore(subscribe, current, () => 'system' as Theme)
   const [systemDark, setSystemDark] = useState(() => query().matches)
 
   useEffect(() => {
@@ -43,14 +67,5 @@ export function useTheme(): { theme: Theme; dark: boolean; select: (theme: Theme
     document.documentElement.classList.toggle('dark', dark)
   }, [dark])
 
-  const select = (fresh: Theme) => {
-    try {
-      if (fresh === 'system') localStorage.removeItem(KEY)
-      else localStorage.setItem(KEY, fresh)
-    } catch {
-      // No storage (private mode): it only lasts while the page is open.
-    }
-    setTheme(fresh)
-  }
   return { theme, dark, select }
 }

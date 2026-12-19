@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { Icon } from './icons'
+import { Icon, type IconName } from './icons'
 
 // Notices with "Deshacer" (brief §5, rule 5): what is neither destructive nor about money does not
 // ask for confirmation; it is done at once and can be undone for a few seconds. Up to three show
@@ -17,9 +17,13 @@ import { Icon } from './icons'
 export const TOAST_DURATION_MS = 5000
 const MAXIMUM = 3
 
-/** What a notice can lead to besides «Deshacer»: «Ver descuentos» takes you where to fix it. */
+/**
+ * What a notice can lead to besides «Deshacer»: «Ver descuentos» takes you where to fix it, «Abrir»
+ * the order that is ready.
+ */
 export interface ToastAction {
   label: string
+  icon?: IconName
   run: () => void
 }
 
@@ -97,6 +101,19 @@ function ToastCard({ alert, onFinish }: { alert: Toast; onFinish: () => void }) 
     >
       <Icon name="check" />
       <span className="flex-1">{alert.text}</span>
+      {alert.action && (
+        <button
+          type="button"
+          className="inline-flex min-h-12 items-center gap-2 rounded-xl px-3 font-bold hover:bg-white/10 focus-visible:outline-3 focus-visible:outline-focus"
+          onClick={() => {
+            alert.action?.run()
+            onFinish()
+          }}
+        >
+          {alert.action.icon && <Icon name={alert.action.icon} />}
+          {alert.action.label}
+        </button>
+      )}
       {alert.undo && (
         <button
           type="button"

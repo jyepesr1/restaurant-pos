@@ -8,7 +8,15 @@ import {
   type VisibleShift,
 } from './checks'
 import { Floor, type Snapshot } from './engine'
-import { moreOrders, openOrders, soldOutIds, type VisibleOrder } from './projection'
+import { type JoinNotice, joinNotices } from './joins'
+import {
+  moreOrders,
+  openOrders,
+  soldOutIds,
+  type TableMark,
+  tableMarks,
+  type VisibleOrder,
+} from './projection'
 import { type KitchenTicket, kitchenTickets } from './tickets'
 
 // A single floor per tab: the app opens it at startup and every screen shares it.
@@ -38,6 +46,45 @@ export interface LocalView {
   reconciliation: ShiftReconciliation | null
   /** That shift's money events this device still has to get confirmed by the hub (task 1.7b). */
   pendingMoney: number
+  /** Dirty and reserved tables, by table id. */
+  tableMarks: Map<string, TableMark>
+  /** Confirmed joins of tables, for the notice to the waiter whose table was joined. */
+  joins: JoinNotice[]
+}
+
+/**
+ * One reading for every screen that asks at the same time: the plan, «Pedidos en cocina» and the
+ * ready alert share it instead of each rereading the events (closing of phase 1).
+ */
+let shared: { key: string; view: Promise<LocalView | null> } | null = null
+
+function readView(changes: number, device: string | null): Promise<LocalView | null> {
+  const key = `${changes}|${device ?? ''}`
+  if (shared?.key === key) return shared.view
+  const sync = floor.sync
+  if (!sync) return Promise.resolve(null)
+  const view = sync.locals().then((locals) => {
+    const orders = openOrders(locals)
+    const shift = device ? shiftOfRegister(locals, device) : null
+    return {
+      orders,
+      soldOutIds: soldOutIds(locals),
+      moreOrders: moreOrders(locals),
+      tickets: kitchenTickets(locals, orders),
+      shift,
+      otherShifts: device && !shift ? otherRegistersShifts(locals, device) : [],
+      reconciliation: shift ? registerReconciliation(locals, shift.id) : null,
+      pendingMoney: shift ? pendingMoneyOf(locals, shift.id) : 0,
+      tableMarks: tableMarks(locals),
+      joins: joinNotices(locals),
+    }
+  })
+  shared = { key, view }
+  // A failed reading is not kept: the next change tries again.
+  view.catch(() => {
+    if (shared?.view === view) shared = null
+  })
+  return view
 }
 
 /** What comes out of the events saved here; it is reread every time something changes. */
@@ -45,25 +92,11 @@ export function useLocalView(): LocalView | null {
   const { changes, device: floorDevice } = useFloor()
   const device = floorDevice?.deviceId ?? null
   const [view, setView] = useState<LocalView | null>(null)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `changes` signals a reread is needed
   useEffect(() => {
     let current = true
-    floor.sync
-      ?.locals()
-      .then((locals) => {
-        if (!current) return
-        const orders = openOrders(locals)
-        const shift = device ? shiftOfRegister(locals, device) : null
-        setView({
-          orders,
-          soldOutIds: soldOutIds(locals),
-          moreOrders: moreOrders(locals),
-          tickets: kitchenTickets(locals, orders),
-          shift,
-          otherShifts: device && !shift ? otherRegistersShifts(locals, device) : [],
-          reconciliation: shift ? registerReconciliation(locals, shift.id) : null,
-          pendingMoney: shift ? pendingMoneyOf(locals, shift.id) : 0,
-        })
+    readView(changes, device)
+      .then((v) => {
+        if (current && v) setView(v)
       })
       .catch((error) => console.error('Could not read the orders:', error))
     return () => {

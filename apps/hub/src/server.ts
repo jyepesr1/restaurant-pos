@@ -60,7 +60,21 @@ export function createAppServer({
     app.register(diagnosticsRoutes, diagnostics)
   }
   if (access) {
-    app.register(accessRoutes, { access, members: catalog?.members })
+    app.register(accessRoutes, {
+      access,
+      members: catalog?.members,
+      // A screen that stops being one changes what the stations have: the devices hear it as with
+      // the screens of «Cocina e impresoras» (they read the catalog again).
+      onDevicesChange: printOptions?.onChange
+        ? () => {
+            const { db, restaurantId, onChange } = printOptions
+            const row = db
+              .prepare("SELECT value FROM counters WHERE restaurant_id = ? AND name = 'catalog'")
+              .get(restaurantId)
+            onChange?.(Number(row?.value ?? 0))
+          }
+        : undefined,
+    })
   }
   if (sync) {
     app.register(syncRoutes, sync)

@@ -399,6 +399,25 @@ describe('uploadPhoto', () => {
 })
 
 describe('changeBrand', () => {
+  it('a menu from before the change, arriving late, does not bring the old brand back (closing of phase 1)', async () => {
+    let served = 5
+    fakeHub((l) => {
+      if (l.route === '/api/restaurant/brand') return json({ brand: 'la-spritzzeria' })
+      // The first answers are a menu from before the change (same version), the last one the new.
+      if (l.route === '/api/catalog')
+        return json(served++ < 7 ? menu(5, 'faro') : menu(6, 'la-spritzzeria'))
+      return undefined
+    })
+    const { floor } = await open()
+    await floor.changeBrand('la-spritzzeria')
+    expect(floor.snapshot().catalog?.restaurant.brand).toBe('la-spritzzeria')
+    await floor.updateCatalog()
+    expect(floor.snapshot().catalog?.restaurant.brand).toBe('la-spritzzeria')
+    await floor.updateCatalog()
+    expect(floor.snapshot().catalog?.version).toBe(6)
+    expect(floor.snapshot().catalog?.restaurant.brand).toBe('la-spritzzeria')
+  })
+
   it('sends the brand with the session and the token, and the new menu brings the brand to this device', async () => {
     const hub = fakeHub((l) => {
       if (l.route === '/api/restaurant/brand') return json({ brand: 'la-spritzzeria' })

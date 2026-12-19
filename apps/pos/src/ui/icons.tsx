@@ -32,6 +32,8 @@ const strokes = {
   fire: 'M12 3c1 4 5 5 5 10a5 5 0 0 1-10 0c0-3 2-4 2-7 1 1 2 2 3 3 0-2 0-4 0-6z',
   sun: 'M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 1v2m0 18v2M4.2 4.2l1.4 1.4m12.8 12.8 1.4 1.4M1 12h2m18 0h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4',
   moon: 'M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z',
+  // Half light, half dark: «según el equipo».
+  contrast: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 3v18M12 7h4M12 11h5M12 15h4',
   card: 'M3 6h18v12H3zM3 10h18M7 15h4',
   bill: 'M3 7h18v10H3zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 10v.5M18 13.5v.5',
   back: 'M15 5l-7 7 7 7',
@@ -50,6 +52,13 @@ const strokes = {
     'M5 18a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm14 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM8 15h6l3-6h-4M15 6h3',
   glass: 'M7 3h10c0 5-2 8-5 8s-5-3-5-8zM12 11v8M8 21h8',
   dish: 'M3 14h18M5 14a7 7 0 0 1 14 0M12 5v2M2 18h20',
+  // By category, for products without a photo (closing of phase 1).
+  dessert: 'M8 10a4 4 0 0 1 8 0M7 10h10l-5 11z',
+  wine: 'M8 3h8l-1 6a3 3 0 0 1-6 0zM12 12v8M9 21h6',
+  coffee: 'M5 9h11v5a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5zM16 11h2a2 2 0 0 1 0 4h-2M8 3v3m4-3v3',
+  burger: 'M4 11a8 6 0 0 1 16 0zM4 15h16M5 18h14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z',
+  pizza: 'M12 21 3 6a14 14 0 0 1 18 0zM9 9h.5M13 12h.5',
+  bottle: 'M10 3h4v4l2 3v11H8V10l2-3z',
   brand:
     'M12 3a9 9 0 1 0 0 18c1.5 0 2-1 2-2s-1-1.5-1-2.5 1-1.5 2-1.5h2a4 4 0 0 0 4-4c0-4.4-4-8-9-8zM7.5 12h.01M10 7.5h.01M15 7.5h.01',
   seat: 'M7 3v9h10V3M7 12v9m10-9v9M7 16h10',
