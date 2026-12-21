@@ -252,6 +252,20 @@ Cierra los pendientes de sincronización, hub, nube y solidez interna que quedab
 - **Un PC de caja reinstalado desde la nube** baja también las reservas, las mesas sucias y los agotados que siguen vigentes aunque sean de antes.
 - **Panel en vivo:** una unión de pedidos que solo subió un PC de caja revocado ya no esconde nada.
 - **La prueba del logo** que fallaba al azar espera a que todo se quede quieto.
+- **La revisión de Codex de esta rama** (catorce hallazgos, todos corregidos menos el de la pantalla de conflictos):
+  - la pestaña que espera no carga la sesión, no la vence ni la toca; «Usar aquí» la vuelve a leer como está, y si otra pestaña se la quita a la vez se queda esperando;
+  - las pestañas se ponen de acuerdo también en `http://192.168…` (allí el navegador no tiene Web Locks): por un `BroadcastChannel`;
+  - salir guarda primero el cierre y después olvida la sesión; lo que guarda no es el secreto (que firma eventos) sino su huella, que solo sirve para cerrar esa sesión (`/api/sessions/close-later`). Lo que el hub no oyó se reintenta cada 30 s y al reconectar;
+  - un equipo que pasa a pantalla de cocina (o a caja) recibe por su conexión abierta lo que ve su tipo nuevo, sin reconectar;
+  - una caja nueva en un navegador que ya había bajado datos como celular baja todo otra vez; el cursor en 0 se guarda después de detener la conexión anterior;
+  - entrar, autorizar y abrir sesión miran otra vez si el equipo fue retirado o cambió de tipo mientras se calculaba scrypt;
+  - restablecer una contraseña vuelve a revisar la sesión y el permiso de quien la pidió justo antes de cambiarla o mandarla a la nube;
+  - al cerrar las sesiones de quien recibe una contraseña nueva de la nube, sus equipos se enteran de inmediato;
+  - sumar unidades a una línea de un producto agotado también queda con `sold_out`;
+  - el hub busca el `previous_until` una vez por tipo de equipo y evento, no una por conexión;
+  - una lista vacía de «Lo más pedido» del hub se respeta (no se cambia por la del celular);
+  - de dos revisiones de permisos seguidas vale solo la última respuesta;
+  - el equipo revisa también `affects`, `assignments`, `authorized_by_id` y `unapplied` de cada evento que llega.
 
 **Migraciones:** hub `0011_phase1_closing`:
 - cierra las sesiones de antes de la 0005 de quien tiene recuperación local;
@@ -266,6 +280,7 @@ La nube no tiene migración nueva (la 11 no se usó).
 - **`affects`:** sigue vacío. Solo lo necesitan el pedido de rescate y anular un ítem que otro movió sin conexión.
 - **Borrar `unappliedEvents`:** cuando pasen 14 días desde la publicación del hub (1.7b).
 - **Retirar no es para siempre:** un celular retirado que borra sus datos puede volver a entrar como equipo nuevo si alguien sabe un PIN válido. Para sacar a una persona: bloquearla o cambiarle el PIN.
+- **Ver los conflictos en la caja:** el hub los guarda (`sold_out`, `price_mismatch`, `order_closed`…) pero la caja todavía no tiene una pantalla que los liste. Es una pantalla, va con la rama de la caja y el panel.
 - Las pruebas Playwright quedan para la 1.14.
 
 **Decisiones para validar con el dueño:**
@@ -285,11 +300,13 @@ Antes: `nvm use 24`, cierra el hub y arráncalo con la versión nueva (`pnpm --f
 1. **Dos pestañas:** en el PC de caja abre el POS en una pestaña y luego en otra. La segunda debe decir «Faro está abierto en otra pestaña». Toca **Usar aquí**: la segunda queda trabajando y la primera muestra el mismo aviso.
 2. **Salir sin conexión:** en un celular entra con el PIN de un mesero y pon modo avión. Toca **Salir**. Quita el modo avión y en la caja abre **Personal y roles → Equipos**: en segundos el celular ya no tiene a nadie con la sesión abierta.
 3. **Permisos sin volver a entrar:** con un mesero dentro de un celular, en la caja abre **Personal y roles**, edita el rol Mesero y quítale «Anular» (o dáselo). Guarda. En el celular, sin salir, abre una mesa con algo enviado: el botón **Anular** debe aparecer o desaparecer en segundos.
-4. **Agotado sin conexión:** pon un celular en modo avión y agrega un producto a una mesa. En la caja, marca ese producto como agotado. Quita el modo avión: el pedido queda con el producto, y en la caja la alerta de conflictos lo muestra como «agotado».
+4. **Agotado sin conexión:** pon un celular en modo avión y agrega un producto a una mesa. En la caja, marca ese producto como agotado. Quita el modo avión: el pedido queda con el producto, sin rechazo. (El conflicto `sold_out` queda guardado en el hub; la caja todavía no tiene pantalla para verlo, ver «Queda pendiente».)
 5. **Lo más pedido:** en un celular nuevo (o en una ventana privada), entra con un PIN y abre una mesa. «Lo más pedido» debe mostrar los productos que más se piden en el local, no una lista vacía.
 6. **Impuesto archivado:** en **Editar → Carta**, archiva el impuesto de un producto (o pásalo a otro y archiva el viejo). El producto debe seguir en la carta del celular.
 7. **Un celular que no recibe la caja:** abre la caja con una base y registra una entrada de efectivo. El celular de un mesero debe seguir al día con los pedidos, sin avisos de cambios pendientes.
-8. **Reservas en un PC reinstalado:** reserva una mesa para pasado mañana. Instala el PC de caja de pruebas desde la nube (`pnpm test-register`, ver [PUESTA_EN_MARCHA.md](PUESTA_EN_MARCHA.md)): la mesa debe salir reservada. Esto requiere publicar el Worker con esta versión.
+8. **Dos pestañas en el celular:** en el celular abre el POS por la dirección `http://192.168…` en dos pestañas. La segunda debe decir «Faro está abierto en otra pestaña», igual que en el PC de caja.
+9. **Pantalla de cocina sin reconectar:** en una tablet con la sesión de un administrador, conviértela en pantalla de cocina. Desde un celular, envía un plato: la tablet lo muestra sin recargar, y una entrada de efectivo en la caja no le llega.
+10. **Reservas en un PC reinstalado:** reserva una mesa para pasado mañana. Instala el PC de caja de pruebas desde la nube (`pnpm test-register`, ver [PUESTA_EN_MARCHA.md](PUESTA_EN_MARCHA.md)): la mesa debe salir reservada. Esto requiere publicar el Worker con esta versión.
 
 **Pruebas:** ver el resultado de `pnpm check` en el commit de esta sección. Hay pruebas nuevas en cada punto. Las que comprueban un arreglo fallan con el código de antes.
 

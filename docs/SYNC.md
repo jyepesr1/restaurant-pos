@@ -131,6 +131,11 @@ sequenceDiagram
 - Los **meseros** reciben los eventos de pedidos, mesas, productos y catálogo; no la caja, la conciliación ni la auditoría.
 - El **KDS** no recibe eventos: recibe la proyección `Ticket` de sus estaciones (mensaje `comanda`) y envía eventos de preparación.
 - Cada mensaje `events` y `new` trae `until`: la secuencia máxima que el hub ya consideró para ese dispositivo, haya enviado o filtrado eventos. Así un dispositivo filtrado también sabe que no le falta nada.
+- Un equipo que cambia de tipo (un celular que pasa a caja o a pantalla de cocina) recibe por la misma conexión lo que ve su tipo nuevo desde el siguiente evento: el hub avisa a `FloorSync` (`deviceTypeChanged`) después de guardar el cambio. Uno que pasa a caja, o una caja nueva en un navegador que ya tenía datos de un celular, deja el cursor en 0 y baja todo otra vez (lo que ya tiene no se repite).
+
+**Una sola pestaña por navegador** (cierre de la Fase 1): dos pestañas del mismo navegador comparten la base del equipo, así que solo una sincroniza. La otra no carga la sesión y muestra «Faro está abierto en otra pestaña» con **Usar aquí**. Se ponen de acuerdo con Web Locks donde la página es segura y, en `http://` de la red local (donde el navegador no los tiene), por un `BroadcastChannel`.
+
+**Salir sin conexión:** el equipo guarda el cierre antes de olvidar la sesión. No guarda el secreto (firma eventos) sino su SHA-256, el mismo que guarda el hub, que solo sirve para `POST /api/sessions/close-later` de ese equipo. Lo manda al instante, al reconectar y cada 30 s hasta que el hub lo oiga; cualquier respuesta del hub (cerrada, vencida) termina el intento.
 
 ## Cursor, huecos y orden
 
