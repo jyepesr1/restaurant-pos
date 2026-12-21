@@ -546,6 +546,13 @@ const withPending = (list: PendingClose[], pending: PendingClose) =>
 /** How often a close the hub did not hear is tried again (besides on reconnecting). */
 const CLOSE_RETRY_MS = 30_000
 
+/** What a tab that lost the lock answers to a sign-in it had started. */
+const otherTab = () =>
+  new ApiError(
+    'other_tab',
+    'Otra pestaña está usando Faro en este navegador: entra desde esa, o toca «Usar aquí».',
+  )
+
 /** The same permissions, in any order. */
 const samePermissions = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && [...a].sort().join(',') === [...b].sort().join(',')
@@ -790,6 +797,9 @@ export class Floor {
    */
   async signIn(data: SignInData, route: '/api/sign-in' | '/api/screens/leave' = '/api/sign-in') {
     const device = this.status.device
+    // Another tab may take over while the hub answers: then this one saves nothing (the shared
+    // database holds the other tab's device and session) and starts no sync (Codex, closing).
+    const owned = this.tabLosses
     const r = await this.api<{
       device: {
         device_id: string
@@ -826,14 +836,6 @@ export class Floor {
     const fromZero =
       fresh?.type === 'register' &&
       (r.device !== null || (device !== null && device.type !== 'register'))
-    // The device first: without it, the session is useless.
-    if (fresh && fromZero) {
-      await this.stopSync()
-      await this.db.changeSettings([CURSOR], (c) => ({
-        [KEYS.device]: fresh,
-        [CURSOR]: { ...((c[CURSOR] as object | undefined) ?? { instance: null }), until: 0 },
-      }))
-    } else if (fresh) await this.db.saveSetting(KEYS.device, fresh)
     const session: Session = {
       sessionId: r.session_id,
       secret: r.secret,
@@ -845,7 +847,20 @@ export class Floor {
       mustChangePassword: r.must_change_password === true,
       needsConfirmation: r.needs_confirmation === true,
     }
-    await this.db.saveSetting(KEYS.session, session)
+    if (owned !== this.tabLosses) return this.dropLateSignIn(r, device)
+    if (fromZero) await this.stopSync()
+    if (owned !== this.tabLosses) return this.dropLateSignIn(r, device)
+    // The device and the session in one transaction (without the device, the session is useless).
+    await this.db.changeSettings(fromZero ? [CURSOR] : [], (c) => ({
+      ...(fresh ? { [KEYS.device]: fresh } : {}),
+      ...(fromZero
+        ? { [CURSOR]: { ...((c[CURSOR] as object | undefined) ?? { instance: null }), until: 0 } }
+        : {}),
+      [KEYS.session]: session,
+    }))
+    // Taken over during the write: the other tab reads what was just saved, so it stays valid on
+    // the hub; this tab only does not start syncing.
+    if (owned !== this.tabLosses) throw otherTab()
     // The temporary password stays in memory only, so «Pon tu contraseña nueva» does not ask for it.
     this.temporary = session.mustChangePassword && typeof data !== 'string' ? data.password : null
     this.patch({
@@ -857,6 +872,23 @@ export class Floor {
     // A freshly registered device may come from another hub (reinstalled, or a new one): its menu
     // wins even if its version is lower than the one saved here.
     await this.updateCatalog(r.device !== null).catch(() => {})
+  }
+
+  /**
+   * A sign-in answered after another tab took over: nothing of it is kept, and the session it
+   * opened on the hub is closed there (no tab has its secret). Then it says why.
+   */
+  private dropLateSignIn(
+    r: { session_id: string; secret: string; device: { token: string } | null },
+    device: Device | null,
+  ): never {
+    const token = r.device?.token ?? device?.token
+    if (token)
+      void this.api('POST', '/api/sessions/close', {
+        body: { session_id: r.session_id, secret: r.secret },
+        token,
+      }).catch(() => {})
+    throw otherTab()
   }
 
   /**
@@ -2123,6 +2155,12 @@ export function reasonInWords(reason: string | undefined): string {
       'La cuenta cambió mientras se daba el descuento: ciérrala, ábrela y dalo otra vez.',
     other_methods_mismatch:
       'Los demás medios no coinciden con lo que registró la caja: recarga la app (puede estar desactualizada) y vuelve a contar.',
+    // A copy settled at the register close or in «Para revisar», sent again by its device.
+    payment_already_exists: 'Ese pago ya estaba registrado.',
+    payment_already_voided: 'Ese pago ya estaba anulado.',
+    refund_already_exists: 'Esa devolución ya estaba registrada.',
+    recorded_at_close: 'Ya lo registraron en la caja al cerrarla: cuenta una sola vez.',
+    discarded: 'Lo descartaron al revisarlo: no se aplicará.',
   }
   // `hasOwn`: a reason such as «constructor» is not one of these texts.
   return (

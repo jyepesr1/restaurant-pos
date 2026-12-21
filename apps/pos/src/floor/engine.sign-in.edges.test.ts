@@ -231,13 +231,17 @@ describe('persist before showing on sign-in', () => {
   it('if the session cannot be saved on the device, it is not shown as open', async () => {
     fakeHub(() => json(entry(newDevice())))
     const { floor, db } = await open()
-    const original = db.saveSetting.bind(db)
-    db.saveSetting = async (key: string, value: unknown) => {
-      if (key === 'session') throw new Error('IndexedDB full')
-      return original(key, value as never)
-    }
+    const original = db.changeSettings.bind(db)
+    // The device and the session are saved in one transaction: it fails as a whole.
+    db.changeSettings = async (keys, change) =>
+      original(keys, (c) => {
+        const next = change(c)
+        if ('session' in next) throw new Error('IndexedDB full')
+        return next
+      })
     await expect(floor.signIn('4821')).rejects.toThrow('IndexedDB full')
     expect(floor.snapshot().session).toBeNull()
+    expect(await db.readSetting('session')).toBeUndefined()
   })
 
   it('two taps in a row when signing in without a device: in the end the saved device and session come from the same response', async () => {

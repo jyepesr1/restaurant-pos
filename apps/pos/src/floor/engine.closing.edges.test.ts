@@ -333,6 +333,73 @@ describe('tab lock going back and forth', () => {
     expect(a.sync).toBeFalsy()
   })
 
+  it('a sign-in answered after another tab took over saves nothing and starts no sync', async () => {
+    const locks = fakeLocks()
+    let answer: (r: Response) => void = () => {}
+    const calls = fakeHub((c) =>
+      c.url === '/api/sign-in'
+        ? new Promise<Response>((r) => {
+            answer = r
+          })
+        : json({}, 204),
+    )
+    const db = new DeviceDatabase(`prueba-${newId()}`)
+    databases.push(db)
+    const theirs = makeSession('Carla')
+    await db.saveSetting('catalog', testCatalog())
+    let opened = 0
+    const tab = () => {
+      const f = new Floor({
+        db,
+        locks,
+        open: () => {
+          opened++
+          return { send: vi.fn(), close: vi.fn() }
+        },
+      })
+      floors.push(f)
+      return f
+    }
+    // A browser not yet paired: tab A signs in and the hub would register it as a register.
+    const a = tab()
+    await a.load()
+    const pending = a.signIn({ email: 'carla@spritz.co', password: 'una-clave-larga' })
+    await vi.waitFor(() => expect(calls.some((c) => c.url === '/api/sign-in')).toBe(true))
+    // Meanwhile tab B takes over with the device and session it has.
+    await db.saveSetting('device', device)
+    await db.saveSetting('session', theirs)
+    const b = tab()
+    await b.load()
+    await b.takeOverTab()
+    await vi.waitFor(() => expect(a.snapshot().otherTab).toBe(true))
+    const before = opened
+    answer(
+      json(
+        {
+          device: { device_id: newId(), token: 'token-nuevo', name: 'Caja', type: 'register' },
+          type: 'register',
+          session_id: newId(),
+          secret: 'secreto-tarde',
+          user: { id: newId(), name: 'Carla', role: 'Cajero' },
+          permissions: ['record_payment'],
+        },
+        201,
+      ),
+    )
+    await expect(pending).rejects.toMatchObject({ code: 'other_tab' })
+    // The shared database keeps B's device and session; A connects nothing.
+    expect(await db.readSetting('device')).toEqual(device)
+    expect((await db.readSetting<Session>('session'))?.sessionId).toBe(theirs.sessionId)
+    expect(opened).toBe(before)
+    expect(a.snapshot().session).toBeNull()
+    // The session the hub opened for it is closed there, with the token it gave.
+    await vi.waitFor(() =>
+      expect(calls.find((c) => c.url === '/api/sessions/close')?.body).toMatchObject({
+        secret: 'secreto-tarde',
+      }),
+    )
+  })
+
   it('taking over reads again what the other tab saved in the shared database', async () => {
     const { tab, db } = await twoTabs()
     const a = tab()
