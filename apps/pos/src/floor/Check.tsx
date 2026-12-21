@@ -1376,7 +1376,7 @@ export function VoidPaymentPanel({
         {/* Allowed (the payment did not happen), but the pool goes below zero: say so first. */}
         {tip > 0 && tipPool !== null && tip > tipPool && (
           <p role="alert" className="rounded-xl bg-alert-soft p-3 text-alert-text">
-            {`Su propina ya se repartió: el fondo de propinas quedará en ${pesos(tipPool - tip)}. No se podrá pagar más propina hasta que entren propinas que lo cubran.`}
+            {`La propina de este pago ya se repartió: el fondo de propinas quedará en ${pesos(tipPool - tip)}. No se podrá pagar propina hasta que entren más.`}
           </p>
         )}
         <Group label="Motivo" className="flex flex-wrap gap-2">

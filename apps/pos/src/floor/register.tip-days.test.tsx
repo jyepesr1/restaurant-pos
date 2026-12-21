@@ -144,7 +144,7 @@ describe('the tip payout names its days', () => {
     expect(textOf(m.tree).replace(/\s+/g, ' ')).toContain('De esos días falta pagar $10.000.')
   })
 
-  it('only some days: the amount cannot pass what they have, and «Pagar» fills it in', async () => {
+  it('only some days: the amount cannot pass what they have, and «Poner» fills it in', async () => {
     const p = panel(DAYS)
     await p.tapDay('dom')
     await p.tapDay('lun')
@@ -152,7 +152,7 @@ describe('the tip payout names its days', () => {
     await p.type(3_001)
     expect(p.text()).toContain('Es más de lo que falta pagar de los días elegidos ($3.000)')
     expect(p.disabled()).toBe(true)
-    const fill = p.button('Pagar $3.000')
+    const fill = p.button('Poner $3.000')
     expect(fill).toBeDefined()
     await p.m.act(() =>
       ((fill as { props: Record<string, unknown> }).props.onClick as () => void)(),
@@ -170,17 +170,17 @@ describe('the tip payout names its days', () => {
     expect(p.disabled()).toBe(true)
   })
 
-  it('«Pagar» never offers more than the pool (a day can have more than the pool)', async () => {
+  it('«Poner» never offers more than the pool (a day can have more than the pool)', async () => {
     // A tip refunded after it was paid out left another day at −4.000: the pool is 6.000.
     const p = panel(DAYS, 6_000)
-    expect(p.button('Pagar $6.000')).toBeDefined()
+    expect(p.button('Poner $6.000')).toBeDefined()
     await p.type(6_001)
     expect(p.text()).toContain('Es más de lo que hay en el fondo de propinas')
   })
 
   it('a pool in negative says why and lets nothing be paid', async () => {
     const p = panel([], -2_000)
-    expect(p.text()).toContain('El fondo quedó en negativo')
+    expect(p.text()).toContain('El fondo de propinas está en -$')
     await p.type(1)
     expect(p.disabled()).toBe(true)
   })
@@ -260,7 +260,7 @@ describe('voiding a payment whose tip was already paid out', () => {
 
   it('is allowed, but it says the pool goes below zero', async () => {
     expect(await voiding(1_000, 4_000)).toContain(
-      'Su propina ya se repartió: el fondo de propinas quedará en -$3.000.',
+      'La propina de este pago ya se repartió: el fondo de propinas quedará en -$3.000.',
     )
   })
 

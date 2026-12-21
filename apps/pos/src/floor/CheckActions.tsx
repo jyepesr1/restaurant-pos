@@ -749,7 +749,7 @@ export function RefundPanel({
         {/* Allowed (the customer gets it back), but the pool goes below zero: say so first. */}
         {tip > 0 && !tooMuch && tipPool !== null && tip > tipPool && (
           <p role="alert" className="rounded-xl bg-alert-soft p-3 text-alert-text">
-            {`Esa propina ya se repartió: el fondo de propinas quedará en ${pesos(tipPool - tip)}. No se podrá pagar más propina hasta que entren propinas que lo cubran.`}
+            {`Esa propina ya se repartió: el fondo de propinas quedará en ${pesos(tipPool - tip)}. No se podrá pagar propina hasta que entren más.`}
           </p>
         )}
         {useVoid && (

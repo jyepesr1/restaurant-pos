@@ -991,8 +991,7 @@ export function MovementPanel({
             )}
             {tipPool !== null && tipPool < 0 && (
               <p role="alert" className="rounded-xl bg-alert-soft p-3 text-alert-text">
-                El fondo quedó en negativo: se devolvió una propina que ya se había repartido. No se
-                puede pagar más hasta que entren propinas que lo cubran.
+                {`El fondo de propinas está en ${pesos(tipPool)}: no se puede pagar propina hasta que entren más.`}
               </p>
             )}
             {knowsDays && (tipDays?.length ?? 0) > 0 && (
@@ -1018,7 +1017,7 @@ export function MovementPanel({
                         setConfirming(false)
                       }}
                     >
-                      {`Pagar ${pesos(payable)}`}
+                      {`Poner ${pesos(payable)}`}
                     </Button>
                   )}
                 </div>
@@ -2002,7 +2001,9 @@ export function HeldPayments({
               {onResolve && !here && (
                 <div className="flex flex-wrap gap-2">
                   <Button onClick={() => choose(h.event_id, 'record')}>Registrar</Button>
-                  <Button onClick={() => choose(h.event_id, 'discard')}>Descartar</Button>
+                  <Button variant="danger" onClick={() => choose(h.event_id, 'discard')}>
+                    Descartar
+                  </Button>
                 </div>
               )}
               {onResolve && here && (
@@ -2026,6 +2027,9 @@ export function HeldPayments({
                     <p role="alert" className="text-alert-text">
                       {error}
                     </p>
+                  )}
+                  {reason.trim().length < 3 && (
+                    <p className="text-sm text-muted">Escribe el motivo (al menos 3 letras).</p>
                   )}
                   <div className="grid grid-cols-[2fr_3fr] gap-2">
                     <Button disabled={busy} onClick={() => setOpen(null)}>
