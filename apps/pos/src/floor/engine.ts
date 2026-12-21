@@ -10,6 +10,7 @@ import {
   type PrintLogo,
   type Report,
   type ShiftReconciliation,
+  sessionCloseProof,
   signEvent,
 } from '@pos/core'
 import {
@@ -29,6 +30,7 @@ import {
 } from '@pos/sync'
 import { ApiError, makeCall, NO_HUB } from './api'
 import { DeviceDatabase, IndexedDbStore } from './store'
+import { tabLocks } from './tab-lock'
 import { needsNotice, UnappliedError, unappliedText } from './unapplied'
 
 // The app engine on the device: the device credentials, the session (PIN or password), the
@@ -508,6 +510,14 @@ export function completeCatalog(c: Catalog): Catalog {
 
 /** A background job failed (IndexedDB full or closed): it stays in the console. */
 const notifyFailure = (error: unknown) => console.error('Device:', error)
+/** A session closed here that the hub has not heard of yet: its id and `sessionCloseProof`. */
+interface PendingClose {
+  session_id: string
+  proof: string
+}
+/** How often a close the hub did not hear is tried again (besides on reconnecting). */
+const CLOSE_RETRY_MS = 30_000
+
 /** The same permissions, in any order. */
 const samePermissions = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && [...a].sort().join(',') === [...b].sort().join(',')
@@ -604,12 +614,7 @@ export class Floor {
     this.db = options.db ?? new DeviceDatabase()
     this.store = new IndexedDbStore(this.db)
     this.open = options.open ?? openWebSocket
-    this.locks =
-      options.locks !== undefined
-        ? options.locks
-        : options.open
-          ? null
-          : ((globalThis.navigator as Navigator | undefined)?.locks ?? null)
+    this.locks = options.locks !== undefined ? options.locks : options.open ? null : tabLocks()
   }
 
   // ── For React (useSyncExternalStore) ─────────────────────────────────
@@ -635,6 +640,12 @@ export class Floor {
   }
 
   private async doLoad() {
+    // Only one tab of this browser syncs: the others wait until they are asked to take over. The
+    // lock comes first, so a waiting tab never touches the session another tab is using.
+    if (!(await this.takeTab(false))) {
+      this.patch({ loaded: true, otherTab: true })
+      return
+    }
     const [device, session, catalog, seen] = await Promise.all([
       this.db.readSetting<Device>(KEYS.device),
       this.db.readSetting<Session>(KEYS.session),
@@ -649,11 +660,6 @@ export class Floor {
       catalog: catalog ? completeCatalog(catalog) : null,
     })
     this.expireSessionIfDue()
-    // Only one tab of this browser syncs: the others wait until they are asked to take over.
-    if (!(await this.takeTab(false))) {
-      this.patch({ otherTab: true })
-      return
-    }
     if (device) await this.connect(device)
   }
 
@@ -678,22 +684,32 @@ export class Floor {
         })
         .catch(() => {
           // Another tab took it over: this one stops syncing and says so.
+          this.tabLosses += 1
           this.connectionManager?.stop()
           this.connectionManager = null
           this.client = null
           this.channel = null
-          this.patch({ otherTab: true, connection: 'disconnected' })
+          // Its session is the other tab's now: this one forgets it in memory and writes nothing.
+          this.patch({ otherTab: true, connection: 'disconnected', session: null })
           resolve(false)
         })
     })
   }
 
+  /** Goes up every time this tab loses the lock: work started before it is dropped. */
+  private tabLosses = 0
+
   /** «Usar aquí»: this tab takes over the sync from the other one. */
   async takeOverTab() {
     if (!(await this.takeTab(true))) return
+    const owned = this.tabLosses
     const device = (await this.db.readSetting<Device>(KEYS.device)) ?? null
     const session = (await this.db.readSetting<Session>(KEYS.session)) ?? null
     const catalog = await this.db.readSetting<Catalog>(KEYS.catalog)
+    const seen = await this.db.readSetting<string[]>(KEYS.unappliedSeen)
+    // Another tab took it back while reading (two «Usar aquí» at once): this one stays waiting.
+    if (owned !== this.tabLosses) return
+    this.unappliedSeen = new Set(Array.isArray(seen) ? seen : [])
     // What the other tab did meanwhile is in the shared database: read it again.
     this.patch({
       otherTab: false,
@@ -701,6 +717,7 @@ export class Floor {
       session,
       catalog: catalog ? completeCatalog(catalog) : this.status.catalog,
     })
+    this.expireSessionIfDue()
     if (device) await this.connect(device)
   }
 
@@ -788,14 +805,14 @@ export class Floor {
       session,
       sessionClosedBy: null,
     })
-    if (r.device && fresh) await this.connect(fresh)
-    else if (fresh && device && device.type !== 'register' && fresh.type === 'register') {
-      // It became a register: it now sees the cash and the audit it did not receive as a phone
-      // (closing of phase 1). It pulls everything again from 0 (what it has is not repeated) on a
-      // new connection, which the hub opens with its new type.
-      await this.store.saveCursor({ ...(await this.store.cursor()), until: 0 })
-      await this.connect(fresh)
-    }
+    // A register sees the cash and the audit a phone did not receive (closing of phase 1): one that
+    // became a register, or a new register on data this browser synced as something else, pulls
+    // everything again from 0 (what it has is not repeated), on a new connection with its type.
+    const fromZero =
+      fresh?.type === 'register' &&
+      (r.device !== null || (device !== null && device.type !== 'register'))
+    if (fresh && fromZero) await this.syncFromZero()
+    if (fresh && (r.device || fromZero)) await this.connect(fresh)
     // A freshly registered device may come from another hub (reinstalled, or a new one): its menu
     // wins even if its version is lower than the one saved here.
     await this.updateCatalog(r.device !== null).catch(() => {})
@@ -820,48 +837,55 @@ export class Floor {
     this.temporary = null
     // On screen first: an expired session must not allow creating anything while it is cleared.
     this.patch({ session: null, sessionClosedBy: lookup })
+    // The close is kept before the secret is forgotten (closing of phase 1): if the hub does not
+    // hear it now (no connection, the tab closed meanwhile) it hears it later. What is kept only
+    // closes that session: not the secret, which signs events.
+    if (session && this.status.device)
+      await this.closeLater({
+        session_id: session.sessionId,
+        proof: sessionCloseProof(session.secret),
+      })
     await this.db.deleteSetting(KEYS.session)
-    if (!session || !this.status.device) return
-    const pending = { session_id: session.sessionId, secret: session.secret }
-    await this.api('POST', '/api/sessions/close', {
-      body: pending,
-      token: this.status.device.token,
-    }).catch(async (e: unknown) => {
-      // Without connection the session stayed open in the hub (closing of phase 1): it is closed
-      // there as soon as this device reaches it again. The hub answering anything else (already
-      // closed, expired) is the end of it.
-      if (e instanceof ApiError && e.code === 'offline') await this.closeLater(pending)
-    })
+    if (session && this.status.device) await this.closePending()
   }
 
-  /** Keeps a session to close in the hub when it answers again (several, if several left offline). */
-  private async closeLater(pending: { session_id: string; secret: string }) {
-    const list =
-      (await this.db.readSetting<{ session_id: string; secret: string }[]>(KEYS.closeLater)) ?? []
+  /** Keeps a session to close in the hub until it hears it (several, if several left offline). */
+  private async closeLater(pending: PendingClose) {
+    const list = (await this.db.readSetting<PendingClose[]>(KEYS.closeLater)) ?? []
     if (list.some((p) => p.session_id === pending.session_id)) return
     await this.db.saveSetting(KEYS.closeLater, [...list, pending].slice(-20))
   }
 
-  /** Tells the hub about the sessions closed here while there was no connection. */
+  private closeRetry: ReturnType<typeof setTimeout> | null = null
+
+  /**
+   * Tells the hub the sessions closed here. What it does not hear (no connection) is tried again
+   * on reconnecting and every `CLOSE_RETRY_MS`; any other answer (closed, expired) ends it.
+   */
   private async closePending() {
     const device = this.status.device
-    const list =
-      (await this.db.readSetting<{ session_id: string; secret: string }[]>(KEYS.closeLater)) ?? []
+    const list = (await this.db.readSetting<PendingClose[]>(KEYS.closeLater)) ?? []
     if (!device || list.length === 0) return
-    const left: typeof list = []
+    const left: string[] = []
     for (const pending of list) {
-      await this.api('POST', '/api/sessions/close', { body: pending, token: device.token }).catch(
-        (e: unknown) => {
-          if (e instanceof ApiError && e.code === 'offline') left.push(pending)
-        },
-      )
+      await this.api('POST', '/api/sessions/close-later', {
+        body: pending,
+        token: device.token,
+      }).catch((e: unknown) => {
+        if (e instanceof ApiError && e.code === 'offline') left.push(pending.session_id)
+      })
     }
-    // Only what was not told: another tab may have added one meanwhile.
-    const now = (await this.db.readSetting<typeof list>(KEYS.closeLater)) ?? []
-    const told = new Set(list.filter((p) => !left.includes(p)).map((p) => p.session_id))
+    // Only what was told: another tab may have added one meanwhile.
+    const told = new Set(list.map((p) => p.session_id).filter((id) => !left.includes(id)))
+    const now = (await this.db.readSetting<PendingClose[]>(KEYS.closeLater)) ?? []
     const keep = now.filter((p) => !told.has(p.session_id))
     if (keep.length > 0) await this.db.saveSetting(KEYS.closeLater, keep)
     else await this.db.deleteSetting(KEYS.closeLater)
+    if (left.length > 0 && !this.closeRetry)
+      this.closeRetry = setTimeout(() => {
+        this.closeRetry = null
+        void this.closePending().catch(notifyFailure)
+      }, CLOSE_RETRY_MS)
   }
 
   /** Fetches the menu from the hub. With `replace`, even if its version is lower than the saved. */
@@ -1460,8 +1484,9 @@ export class Floor {
   /** If the idle time passed, the session is closed: the next tap asks for the PIN. */
   expireSessionIfDue(now = Date.now()) {
     const { session, catalog, device } = this.status
-    // A kitchen screen always stays open: nobody signs in to it with dirty hands.
-    if (!session || device?.type === 'kds') return
+    // A kitchen screen always stays open: nobody signs in to it with dirty hands. A tab waiting
+    // for another one does not close the session someone is using there.
+    if (!session || device?.type === 'kds' || this.status.otherTab) return
     const minutes = catalog?.restaurant.sessionIdleMin ?? DEFAULT_MINUTES
     if (now - session.lastUsed >= minutes * 60_000) this.exit('inactivity').catch(notifyFailure)
   }
@@ -1469,7 +1494,7 @@ export class Floor {
   /** Marks use (every tap that does something): postpones the inactivity close. */
   markUsed(now = Date.now()) {
     const { session } = this.status
-    if (!session) return
+    if (!session || this.status.otherTab) return
     this.expireSessionIfDue(now)
     // Every tap counts, but there is no need to write to IndexedDB with each one.
     if (!this.status.session || now - session.lastUsed < 15_000) return
@@ -1479,6 +1504,19 @@ export class Floor {
   }
 
   // ── Sync ─────────────────────────────────────────────────────────────
+
+  /** Stops the client, waits for what it was saving, and leaves the cursor at 0. */
+  private async syncFromZero() {
+    this.connectionManager?.stop()
+    this.connectionManager = null
+    const client = this.client
+    this.client = null
+    this.channel = null
+    // A page or an event half processed must not write its cursor after this one.
+    client?.onDisconnect()
+    await client?.ready()
+    await this.store.saveCursor({ ...(await this.store.cursor()), until: 0 })
+  }
 
   private async connect(device: Device) {
     this.connectionManager?.stop()
@@ -1810,10 +1848,14 @@ export class Floor {
   }
 
   /** Asks the hub whether the saved session is still open; closed, out with the notice. */
+  private sessionChecks = 0
+
   private checkSessionIfAny() {
     const session = this.status.session
     const device = this.status.device
     if (!session || !device) return
+    // Two checks in a row (two role changes): only the last one's answer counts.
+    const asked = ++this.sessionChecks
     this.api<{ permissions?: unknown } | undefined>('POST', '/api/sessions/check', {
       body: { session_id: session.sessionId, secret: session.secret },
       token: device.token,
@@ -1824,7 +1866,7 @@ export class Floor {
         const permissions = r?.permissions
         if (!Array.isArray(permissions) || !permissions.every((p) => typeof p === 'string')) return
         const now = this.status.session
-        if (now?.sessionId !== session.sessionId) return
+        if (asked !== this.sessionChecks || now?.sessionId !== session.sessionId) return
         if (samePermissions(now.permissions, permissions)) return
         await this.updateSession(
           { permissions: permissions as Session['permissions'] },

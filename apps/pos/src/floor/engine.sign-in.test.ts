@@ -105,6 +105,32 @@ describe('Floor.signIn', () => {
     expect(another.snapshot().catalog?.version).toBe(testCatalog().version)
   })
 
+  it('a new register on a browser that synced as a phone pulls everything again (Codex, closing of phase 1)', async () => {
+    const fresh = { deviceId: newId(), token: 't', name: 'Caja', type: 'register' as const }
+    fakeHub(() => json(response(fresh)))
+    const { db } = await open()
+    // Data left by a phone of the same browser, synced up to 40 without the register cash.
+    await db.saveSetting('cursor', { instance: 'hub-1', until: 40 })
+    const another = new Floor({ db, open: noNetwork })
+    floors.push(another)
+    await another.load()
+    await another.signIn('4821')
+    expect(another.snapshot().device).toEqual(fresh)
+    expect(await db.readSetting('cursor')).toMatchObject({ until: 0 })
+  })
+
+  it('a new phone keeps what it has: it sees what the phone before it saw', async () => {
+    const fresh = { deviceId: newId(), token: 't', name: 'Celular', type: 'waiter' as const }
+    fakeHub(() => json(response(fresh)))
+    const { db } = await open()
+    await db.saveSetting('cursor', { instance: 'hub-1', until: 40 })
+    const another = new Floor({ db, open: noNetwork })
+    floors.push(another)
+    await another.load()
+    await another.signIn('4821')
+    expect(await db.readSetting('cursor')).toMatchObject({ until: 40 })
+  })
+
   it('with a device, uses its token and keeps the device; if it becomes a register, saves the new type', async () => {
     const device = {
       deviceId: newId(),

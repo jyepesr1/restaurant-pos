@@ -441,3 +441,39 @@ describe('the new notice reaches the other devices', () => {
 
 // Keeps the `stateIn` helper from going unused if the tests above are simplified.
 void stateIn
+
+describe('more units of a line whose product is sold out (Codex, closing of phase 1)', () => {
+  it('a larger quantity is accepted and flagged; fewer units, or notes, are not', () => {
+    const m = setupHub()
+    const register = m.pair('register')
+    const cashier = m.signIn(register.connection, 'cashier')
+    const order = newId()
+    const product = newId()
+    const line = { ...item(), product_id: product, variant_id: null, quantity: 1 }
+    const send = (type: string, data: unknown) =>
+      m.hub.receiveBatch(register.connection, [
+        m.event(
+          register.connection,
+          cashier,
+          type as never,
+          data as never,
+          type.startsWith('Product') ? FOR_PRODUCT(product) : { aggregate_id: order },
+        ),
+      ]).results[0]
+    send('OrderOpened', OPEN_ORDER)
+    expect(send('ItemAdded', line)).toMatchObject({ status: 'confirmed', conflict: null })
+    send('ProductSoldOut', { product_id: product, variant_id: null })
+    expect(send('ItemChanged', { item_id: line.item_id, quantity: 3 })).toMatchObject({
+      status: 'confirmed',
+      conflict: 'sold_out',
+    })
+    expect(send('ItemChanged', { item_id: line.item_id, quantity: 2 })).toMatchObject({
+      status: 'confirmed',
+      conflict: null,
+    })
+    expect(send('ItemChanged', { item_id: line.item_id, notes: 'sin hielo' })).toMatchObject({
+      status: 'confirmed',
+      conflict: null,
+    })
+  })
+})

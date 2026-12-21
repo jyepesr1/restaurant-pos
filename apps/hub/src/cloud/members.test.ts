@@ -667,6 +667,42 @@ describe('the temporary password of this PC dies when the cloud is reachable', (
   })
 })
 
+describe('a reset whose admin is gone while it is prepared (Codex, closing of phase 1)', () => {
+  it('nothing changes, nor goes to the cloud, when they are no longer allowed', async () => {
+    for (const down of [false, true]) {
+      const cloud = new PretendCloud()
+      const { m, sync } = hubWith(cloud)
+      const id = addPerson(m, 'cajera@spritz.test')
+      await sync.sync()
+      cloud.down = down
+      const before = hashOf(m, id)
+      const resets = () => cloud.calls.filter((c) => c.route.endsWith('/members/reset')).length
+      const asked = resets()
+      expect(await sync.resetPassword(id, 'temporal-nueva-1', () => false)).toMatchObject({
+        ok: false,
+        status: 403,
+        code: 'no_permission',
+      })
+      expect(hashOf(m, id)).toEqual(before)
+      expect(m.access.accountOf(id).onlyThisPc).toBe(false)
+      expect(resets()).toBe(asked)
+    }
+  })
+
+  it('someone not yet up: their pending password stays', async () => {
+    const cloud = new PretendCloud()
+    cloud.down = true
+    const { m, sync } = hubWith(cloud)
+    const id = addPerson(m, 'nueva@spritz.test')
+    const before = hashOf(m, id)
+    expect(await sync.resetPassword(id, 'temporal-nueva-1', () => false)).toMatchObject({
+      ok: false,
+      code: 'no_permission',
+    })
+    expect(hashOf(m, id)).toEqual(before)
+  })
+})
+
 describe('cuts halfway and retries', () => {
   it('a cut upload leaves the person pending; the retry links them, once', async () => {
     const cloud = new PretendCloud()

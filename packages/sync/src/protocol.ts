@@ -81,6 +81,12 @@ const HubEvent = z
     sequence: z.int().min(1),
     received_at: z.string(),
     business_day: z.string(),
+    // What the device reads from the hub's fields: with their kind, or a bad one would break the
+    // store (`affects` is iterated) or the verdict (Codex, closing of phase 1).
+    assignments: z.record(z.string(), z.unknown()).optional(),
+    affects: z.array(z.string()).optional(),
+    authorized_by_id: z.string().nullable().optional(),
+    unapplied: z.literal(true).optional(),
   })
   .loose()
 const Acceptance = z
@@ -91,6 +97,7 @@ const Acceptance = z
     assignments: z.record(z.string(), z.unknown()),
     affects: z.array(z.string()),
     authorized_by_id: z.string().nullable(),
+    unapplied: z.literal(true).optional(),
   })
   .loose()
 const Result = z.union([

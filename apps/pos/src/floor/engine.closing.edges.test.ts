@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto'
-import { newId } from '@pos/core'
+import { newId, sessionCloseProof } from '@pos/core'
 import type { Channel, Handlers, HubMessage } from '@pos/sync'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type Device, Floor, type Session } from './engine'
@@ -98,14 +98,14 @@ const signInAnswer = (s: Session) => ({
   permissions: s.permissions,
 })
 
-const closes = (calls: Call[]) => calls.filter((c) => c.url === '/api/sessions/close')
+const closes = (calls: Call[]) => calls.filter((c) => c.url === '/api/sessions/close-later')
 
 describe('sessions closed without connection', () => {
   it('several sessions left offline are all kept and all told when the hub answers', async () => {
     let up = false
     const calls = fakeHub((c) => {
       if (c.url === '/api/sign-in') return json(signInAnswer(nextSession as Session), 201)
-      if (c.url === '/api/sessions/close') {
+      if (c.url === '/api/sessions/close-later') {
         if (!up) throw new TypeError('fetch failed')
         return new Response(null, { status: 204 })
       }
@@ -119,8 +119,8 @@ describe('sessions closed without connection', () => {
     await signInAs(floor, b)
     await floor.exit()
     expect(await db.readSetting('closeLater')).toEqual([
-      { session_id: a.sessionId, secret: a.secret },
-      { session_id: b.sessionId, secret: b.secret },
+      { session_id: a.sessionId, proof: sessionCloseProof(a.secret) },
+      { session_id: b.sessionId, proof: sessionCloseProof(b.secret) },
     ])
     const before = closes(calls).length
     up = true
@@ -167,7 +167,7 @@ describe('sessions closed without connection', () => {
     const bad = makeSession('Ana')
     const calls = fakeHub((c) => {
       if (c.url === '/api/sign-in') return json(signInAnswer(nextSession as Session), 201)
-      if (c.url !== '/api/sessions/close') return json({}, 404)
+      if (c.url !== '/api/sessions/close-later') return json({}, 404)
       if (phase === 'offline') throw new TypeError('fetch failed')
       if (c.body.session_id === bad.sessionId)
         return json({ error: 'invalid_session', message: 'ya cerrada' }, 401)
@@ -184,7 +184,7 @@ describe('sessions closed without connection', () => {
     await vi.waitFor(() => expect(closes(calls).length - before).toBe(2))
     await vi.waitFor(async () =>
       expect(await db.readSetting('closeLater')).toEqual([
-        { session_id: other.sessionId, secret: other.secret },
+        { session_id: other.sessionId, proof: sessionCloseProof(other.secret) },
       ]),
     )
   })
@@ -197,7 +197,7 @@ describe('sessions closed without connection', () => {
     let up = false
     const a = makeSession('Ana')
     const calls = fakeHub(async (c) => {
-      if (c.url !== '/api/sessions/close') return json({}, 404)
+      if (c.url !== '/api/sessions/close-later') return json({}, 404)
       if (!up) throw new TypeError('fetch failed')
       await gate
       return new Response(null, { status: 204 })
@@ -208,7 +208,7 @@ describe('sessions closed without connection', () => {
     connect()
     await vi.waitFor(() => expect(closes(calls)).toHaveLength(2))
     // The other tab adds its own while this one waits for the hub.
-    const c = { session_id: newId(), secret: 'otro' }
+    const c = { session_id: newId(), proof: sessionCloseProof('otro') }
     const now = (await db.readSetting<object[]>('closeLater')) ?? []
     await db.saveSetting('closeLater', [...now, c])
     release()

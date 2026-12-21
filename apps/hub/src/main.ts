@@ -75,6 +75,8 @@ function prepareAll(db: SqliteDatabase) {
     // Sessions the access service closes by itself (a temporary password of this PC forgotten):
     // their devices leave them at once.
     access.access.onSessionsClosed((ids) => floor?.closeSessions(ids))
+    // A device that changes type (register, kitchen screen) receives what the new type sees.
+    access.access.onDeviceTypeChanged((id, type) => floor?.deviceTypeChanged(id, type))
     const timeZone = timeZoneOf(db, access.restaurantId)
     // Tickets left in the queue before the hub was closed are printed on startup.
     const queue = new PrintQueue({

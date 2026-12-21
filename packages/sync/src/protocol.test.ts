@@ -111,6 +111,11 @@ describe('parseHubMessage', () => {
       },
       { type: 'cloud', cloud: { state: 'flying', pending: 0, last_upload_at: null } },
       { type: 'welcome', hub_instance: 'i', max_sequence: 1.5, hub_time: 'x' },
+      // The hub's fields the device reads, with the wrong kind (Codex, closing of phase 1).
+      { type: 'new', event: { ...event, affects: {} }, previous_until: 0, until: 1 },
+      { type: 'new', event: { ...event, unapplied: 'yes' }, previous_until: 0, until: 1 },
+      { type: 'new', event: { ...event, assignments: [] }, previous_until: 0, until: 1 },
+      { type: 'events', events: [{ ...event, affects: 'x' }], until: 1, has_more: false },
     ]
     for (const m of bad) expect(parseHubMessage(m)).toBeNull()
   })

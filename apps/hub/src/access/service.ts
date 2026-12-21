@@ -276,6 +276,26 @@ export class AccessService implements AccessControl {
     this.sessionsClosed = listener
   }
 
+  private deviceTypeChanged: (deviceId: string, type: DeviceType) => void = () => {}
+
+  /**
+   * A device changed type (it became a register or a kitchen screen): its open sockets receive
+   * what the new type sees from then on (Codex, closing of phase 1).
+   */
+  onDeviceTypeChanged(listener: (deviceId: string, type: DeviceType) => void) {
+    this.deviceTypeChanged = listener
+  }
+
+  /** After the transaction it runs in: tells the new type only if it was saved. */
+  private typeChangedLater(deviceId: string) {
+    queueMicrotask(() => {
+      const row = this.db
+        .prepare('SELECT type FROM devices WHERE restaurant_id = ? AND id = ?')
+        .get(this.restaurantId, deviceId)
+      if (row) this.deviceTypeChanged(deviceId, String(row.type) as DeviceType)
+    })
+  }
+
   setCloudOnline(online: () => boolean) {
     this.cloudOnline = online
   }
@@ -468,7 +488,7 @@ export class AccessService implements AccessControl {
       return this.warmed(
         [who],
         () => this.warmPin(who, data.pin),
-        () => this.signIn(data, connection, source, options),
+        () => this.signIn(data, this.current(connection), source, options),
       )
     const email = 'email' in data
     const address = email ? normalizeEmail(data.email) : normalizeUsername(data.user)
@@ -492,7 +512,7 @@ export class AccessService implements AccessControl {
         if (!(await w.match(typed, saved)) && f?.local_override != null)
           await w.match(typed, String(f.local_override))
       },
-      () => this.signIn(data, connection, source, options),
+      () => this.signIn(data, this.current(connection), source, options),
     )
   }
 
@@ -502,7 +522,7 @@ export class AccessService implements AccessControl {
     return this.warmed(
       [who],
       () => this.warmPin(who, pin),
-      () => this.startSession(connection, pin),
+      () => this.startSession(this.current(connection), pin),
     )
   }
 
@@ -512,7 +532,7 @@ export class AccessService implements AccessControl {
     return this.warmed(
       [who],
       () => this.warmPin(who, data.pin),
-      () => this.authorize(connection, data),
+      () => this.authorize(this.current(connection), data),
     )
   }
 
@@ -605,6 +625,24 @@ export class AccessService implements AccessControl {
       type: String(row.type) as DeviceType,
       revokedAt: row.revoked_at === null ? null : String(row.revoked_at),
     }
+  }
+
+  /**
+   * The device as it is now (Codex, closing of phase 1): after waiting for scrypt it may have been
+   * retired or changed type. A device gone from the base keeps what it was, retired.
+   */
+  private current<C extends Connection | null>(connection: C): C {
+    if (!connection) return connection
+    const row = this.db
+      .prepare('SELECT type, revoked_at, active FROM devices WHERE restaurant_id = ? AND id = ?')
+      .get(this.restaurantId, connection.deviceId)
+    if (row?.active !== 1)
+      return { ...connection, revokedAt: connection.revokedAt ?? this.clock() } as C
+    return {
+      ...connection,
+      type: String(row.type) as DeviceType,
+      revokedAt: row.revoked_at === null ? null : String(row.revoked_at),
+    } as C
   }
 
   /**
@@ -780,6 +818,7 @@ export class AccessService implements AccessControl {
         author,
         now,
       )
+      this.typeChangedLater(connection.deviceId)
       const roleId = this.screenRole(author, now)
       let userId = this.screenUser(connection.deviceId)
       if (userId)
@@ -919,6 +958,7 @@ export class AccessService implements AccessControl {
             { userId: r.user.id, deviceId },
             now,
           )
+          this.typeChangedLater(deviceId)
           // Its technical user goes with it, as when it is retired; converting again brings it back.
           const screen = this.screenUser(deviceId)
           if (screen)
@@ -942,6 +982,7 @@ export class AccessService implements AccessControl {
             { userId: r.user.id, deviceId },
             now,
           )
+          this.typeChangedLater(deviceId)
         }
       } else {
         type = charges ? 'register' : 'waiter'
@@ -1075,6 +1116,26 @@ export class AccessService implements AccessControl {
     })
     if (!session.ok) return session
     this.closeSessions('id = ?', data.sessionId, this.clock())
+    return { ok: true }
+  }
+
+  /**
+   * Closes a session of this device that it closed without connection (closing of phase 1). The
+   * proof is the hash the hub keeps of the secret: it closes that session and nothing else. Already
+   * closed (expired, closed from the panel): fine, nothing to do.
+   */
+  closeSessionLater(
+    connection: Connection,
+    data: { sessionId: string; proof: string },
+  ): { ok: true } | AccessError {
+    const row = this.db
+      .prepare(
+        'SELECT secret_hash, closed_at FROM sessions WHERE restaurant_id = ? AND id = ? AND device_id = ?',
+      )
+      .get(this.restaurantId, data.sessionId, connection.deviceId)
+    if (!row || !sameHash(String(row.secret_hash), data.proof))
+      return error('invalid_session', 'Esa sesión no es de este equipo')
+    if (row.closed_at === null) this.closeSessions('id = ?', data.sessionId, this.clock())
     return { ok: true }
   }
 
@@ -1535,13 +1596,24 @@ export class AccessService implements AccessControl {
           this.restaurantId,
           userId,
         )
-      if (changed)
+      if (changed) {
+        // Their devices hear it now (Codex, closing of phase 1): collected before the close, which
+        // also takes the sessions of the temporary password `endOverrideSessions` would tell.
+        const closed = this.db
+          .prepare(
+            `SELECT id FROM sessions WHERE restaurant_id = ? AND user_id = ?
+               AND closed_at IS NULL AND id IS NOT ?`,
+          )
+          .all(this.restaurantId, userId, options.keepSession ?? null)
+          .map((r) => String(r.id))
         this.db
           .prepare(
             `UPDATE sessions SET closed_at = ? WHERE restaurant_id = ? AND user_id = ?
                AND closed_at IS NULL AND id IS NOT ?`,
           )
           .run(now, this.restaurantId, userId, options.keepSession ?? null)
+        if (closed.length > 0) queueMicrotask(() => this.sessionsClosed(closed))
+      }
       // The password of this PC alone was forgotten above: whoever came in with it is out.
       this.endOverrideSessions(userId, now, options.keepSession ?? null)
       return true

@@ -98,6 +98,38 @@ describe('the events each device type sees', () => {
     expect(pulls).toBe(0)
   })
 
+  it('a phone that becomes a kitchen screen is told by the hub: its open socket follows the new type', async () => {
+    const m = setup()
+    const register = m.network.device('caja')
+    const tablet = m.network.device('tablet', undefined, 'waiter')
+    await m.network.connectAll()
+    const order = await openOrder(register)
+    await m.network.settle()
+    m.network.floor.deviceTypeChanged(tablet.deviceId, 'register')
+    // As a register now it receives the register cash on the same socket.
+    await shift(register)
+    await m.network.settle()
+    expect((await tablet.client.locals()).map((l) => l.event.aggregate_type)).toContain(
+      'register_shift',
+    )
+    m.network.floor.deviceTypeChanged(tablet.deviceId, 'kds')
+    const other = m.network.device('caja2')
+    await other.connect()
+    await m.network.settle()
+    const before = (await tablet.client.locals()).length
+    await shift(other)
+    await m.network.settle()
+    await register.create(order, 'ItemAdded', item())
+    await m.network.settle()
+    // As a screen: the order line, not the other register's shift.
+    expect(
+      eventsOf(m).some(
+        (e) => e.aggregate_type === 'register_shift' && e.device_id === other.deviceId,
+      ),
+    ).toBe(true)
+    expect((await tablet.client.locals()).length).toBe(before + 1)
+  })
+
   it('previous_until skips what the type does not see; the register still gets sequence - 1', () => {
     const m = setup()
     const hub = m.hub()

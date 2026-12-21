@@ -21,7 +21,12 @@ export {
   type RoleKey,
   SCREEN_PERMISSIONS,
 } from './access/permissions'
-export { authorizableFingerprint, constantTimeEqual, signEvent } from './access/signature'
+export {
+  authorizableFingerprint,
+  constantTimeEqual,
+  sessionCloseProof,
+  signEvent,
+} from './access/signature'
 export { canonicalJson, MAX_DEPTH } from './canonical'
 export {
   convertMenu,

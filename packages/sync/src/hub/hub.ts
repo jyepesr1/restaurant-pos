@@ -387,16 +387,21 @@ export class HubSync {
     event: OrderEvent,
     deviceId: string | null = null,
     type: DeviceType = 'register',
+    previousUntil: number = this.previousUntil(event, type),
   ): Extract<HubMessage, { type: 'new' }> {
     return {
       type: 'new',
       event: forDevice(event, deviceId),
-      previous_until:
-        type === 'register'
-          ? event.sequence - 1
-          : this.store.lastSequenceBefore(event.sequence, ONLY_REGISTER_SEES),
+      previous_until: previousUntil,
       until: event.sequence,
     }
+  }
+
+  /** The last sequence before this event that the type sees (one lookup per type and event). */
+  previousUntil(event: OrderEvent, type: DeviceType): number {
+    return type === 'register'
+      ? event.sequence - 1
+      : this.store.lastSequenceBefore(event.sequence, ONLY_REGISTER_SEES)
   }
 
   /**
@@ -743,8 +748,27 @@ export class HubSync {
   }
 
   /** Why an added line was sold out, or null: the whole product, or the variant it was ordered in. */
-  private soldOutNotice(event: Extract<NewEvent, { type: 'ItemAdded' }>): string | null {
-    const { product_id, variant_id, name } = event.data
+  /** More units of a line whose product (or size) is sold out; fewer, or another field, nothing. */
+  private moreUnitsSoldOut(
+    event: Extract<NewEvent, { type: 'ItemChanged' }>,
+    order: OrderState | null,
+  ): string | null {
+    const line = order?.items[event.data.item_id]
+    const quantity = event.data.quantity
+    if (!line || quantity === undefined || quantity <= line.quantity) return null
+    return this.soldOutNotice({
+      product_id: line.productId,
+      variant_id: line.variantId,
+      name: line.name,
+    })
+  }
+
+  private soldOutNotice(data: {
+    product_id: string
+    variant_id: string | null
+    name: string
+  }): string | null {
+    const { product_id, variant_id, name } = data
     if (this.soldOut.has(`${product_id}:`)) return `«${name}» estaba agotado cuando se pidió`
     if (variant_id && this.soldOut.has(`${product_id}:${variant_id}`))
       return `«${name}» estaba agotado en ese tamaño cuando se pidió`
@@ -920,7 +944,15 @@ export class HubSync {
       })
     // A product sold out when it was added: accepted (it may already be on the table) and flagged,
     // so the register sees it (it was only a notice on the waiter's screen).
-    const soldOut = !issue && event.type === 'ItemAdded' ? this.soldOutNotice(event) : null
+    // Also one more unit of a line already there (`ItemChanged` with a larger quantity, which is how
+    // the app adds the same product again): Codex, closing of phase 1.
+    const soldOut = issue
+      ? null
+      : event.type === 'ItemAdded'
+        ? this.soldOutNotice(event.data)
+        : event.type === 'ItemChanged'
+          ? this.moreUnitsSoldOut(event, before[0] ?? null)
+          : null
     if (soldOut)
       conflicts.push({ type: 'sold_out', description: soldOut, aggregateId: event.aggregate_id })
 

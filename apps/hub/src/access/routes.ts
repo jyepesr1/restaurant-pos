@@ -55,6 +55,7 @@ const Bodies = {
   ]),
   leaveScreen: z.strictObject({ email: z.string().max(254), password: z.string().max(200) }),
   close: z.strictObject({ session_id: Id, secret: Secret }),
+  closeLater: z.strictObject({ session_id: Id, proof: z.string().regex(/^[0-9a-f]{64}$/) }),
   authorization: z.strictObject({
     session_id: Id,
     secret: Secret,
@@ -209,6 +210,21 @@ export async function accessRoutes(
       user: r.user,
       permissions: r.permissions,
     })
+  })
+
+  // A session closed on the device without connection (closing of phase 1): the device forgot
+  // its secret and proves it with the SHA-256 the hub keeps, which only closes it.
+  app.post('/api/sessions/close-later', async (req, reply) => {
+    const connection = device(req, reply)
+    if (!connection) return reply
+    const body = read(Bodies.closeLater, req, reply)
+    if (!body) return reply
+    const r = access.closeSessionLater(connection, {
+      sessionId: body.session_id,
+      proof: body.proof,
+    })
+    if (!r.ok) return sendError(reply, r)
+    return reply.code(204).send()
   })
 
   app.post('/api/sessions/close', async (req, reply) => {
