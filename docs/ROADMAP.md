@@ -245,9 +245,11 @@ Lo que quedó pendiente de dinero y caja al cerrar «Caja y dinero» y la 1.11b.
 **Decisiones para validar:**
 - Una devolución de propina después de pagarla a los meseros **se permite** y deja el fondo en negativo hasta que entren propinas; no se pueden pagar más mientras tanto. Quién repone ese dinero es una regla del local **(validar con contador)**.
 - Un pago de propinas toma de los días elegidos, del más viejo al más nuevo. Los pagos de antes de esta versión (que nombraban «hoy») toman de los días más viejos con propinas pendientes.
-- La lista de días ofrece los últimos 62 con algo pendiente; un pago nombra hasta 31.
+- La lista de días ofrece los 62 más viejos con algo pendiente (se paga del más viejo al más nuevo); un pago nombra hasta 31.
 - Rescatar un pago retenido pide «Cerrar la caja» (no solo «Cobrar») y un motivo de al menos 3 letras. «Registrar» crea un evento nuevo de quien cierra; el original queda retenido como estaba, marcado como rescatado.
 - Los intentos fallidos se ven en **Caja** del panel y solo los de hoy (la ruta acepta hasta 14 días atrás). Quien solo tiene «Cerrar la caja», sin «Ver todos los reportes», tiene permiso en la ruta pero no ve la pestaña **Caja**. Se muestran hasta 50 por día.
+- Anular un pago cuya propina ya se repartió también se permite, con el mismo aviso del fondo en negativo.
+- Un pago rescatado al cierre es del día y del turno del rescate (su propina queda pendiente en ese día), no del día en que llegó el retenido.
 - La revisión de la carta corrige sola solo dos cosas; lo inválido de un hub viejo se descarta y queda en el registro del Worker (el hub recibe 204).
 
 **Queda pendiente:**
@@ -255,6 +257,7 @@ Lo que quedó pendiente de dinero y caja al cerrar «Caja y dinero» y la 1.11b.
 - El hub sigue pidiendo `edit_catalog` para el precio de un producto que todavía no bajó (más estricto, no inseguro).
 - Lo que la revisión de la carta informa solo queda en el registro del Worker; la revisión no mira mesas con el mismo nombre en sedes distintas.
 - Las pruebas Playwright de estos flujos quedan para el final de la fase.
+- La nube calcula lo que baja al instalar con lo que respalda el PC activo y el saldo anterior de los resúmenes con todo lo subido (también lo de un PC revocado): si un PC revocado subió propinas que el activo no confirmó, dos informes seguidos no cuadran por esa diferencia. Queda escrito en DINERO.md para decidirlo con el contador.
 - Un PC de caja instalado desde la nube **antes** de la migración 0010 no bajó el fondo de propinas: sigue contando solo los eventos que tiene, como antes (no se le pone en 0 lo que sí tiene). Para que traiga los días de antes hay que reinstalarlo desde la nube o, más adelante, una bajada del fondo para los PC ya instalados.
 
 **Cómo probarlo a mano:**

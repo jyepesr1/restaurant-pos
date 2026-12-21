@@ -356,7 +356,7 @@ async function download(
     undefined,
     credential,
   )
-  const tipPoolDays = carriedDays(pool.days)
+  const tipPoolDays = carriedDays(pool.days, historyFrom)
   if (!tipPoolDays)
     throw new SetupError(
       502,
@@ -421,12 +421,15 @@ async function printersDown(
   return answers.filter((a) => !a.ok).map((a) => a.name)
 }
 
-/** The cloud's tip pool days, if they are what they must be: real days and whole pesos. */
-function carriedDays(raw: unknown): Record<string, number> | null {
+/**
+ * The cloud's tip pool days, if they are what they must be: real days before `before` (from it on
+ * the events that came down count them: a later day would count twice) and whole pesos.
+ */
+export function carriedDays(raw: unknown, before: string): Record<string, number> | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
   const days: Record<string, number> = {}
   for (const [day, n] of Object.entries(raw)) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isSafeInteger(n)) return null
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day >= before || !Number.isSafeInteger(n)) return null
     if (n !== 0) days[day] = n as number
   }
   return days

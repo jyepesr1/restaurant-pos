@@ -209,6 +209,19 @@ describe('the frontier of history_from', () => {
       summary: w.summaryOf(from, until),
     }))
     expect((await w.reports(d0, d2)).body.report.tipPool.opening).toBe(0)
+    // A PC that carried the pool from the cloud knows its balance only from the frontier on:
+    // without the cloud's opening it does not guess one (it would count those days twice).
+    w.t.db
+      .prepare(
+        "INSERT INTO hub_settings (restaurant_id, name, value) VALUES (?, 'tip_pool_carried', ?)",
+      )
+      .run(w.t.restaurantId, d1)
+    w.t.db
+      .prepare(
+        'INSERT INTO tip_pool_carried (restaurant_id, business_day, pending) VALUES (?, ?, ?)',
+      )
+      .run(w.t.restaurantId, d0, 5_000)
+    expect((await w.reports(d0, d2)).body.earlier).toBe('missing')
   })
 
   it('a period that is only before the frontier is exactly the cloud’s sum, nothing local', async () => {

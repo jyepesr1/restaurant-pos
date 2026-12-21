@@ -88,6 +88,18 @@ describe('a held payment rescued at the close', () => {
     expect(list().text()).toContain('llegó ')
   })
 
+  it('a void or refund to record says it takes the money out', async () => {
+    const m = mount(() =>
+      HeldPayments({
+        list: [{ ...held, type: 'RefundRecorded' }],
+        onResolve: async () => {},
+      }),
+    )
+    const record = byText(m.tree, 'Registrar') as { props: Record<string, unknown> }
+    await m.act(() => (record.props.onClick as () => unknown)())
+    expect(byText(m.tree, 'Registrar -$44.000')).toBeDefined()
+  })
+
   it('without the rescue (the count is saved), only the list and what to do', () => {
     const l = list()
     expect(l.text()).toContain('Pago · Nequi · $44.000 · en revisión')

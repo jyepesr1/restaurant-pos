@@ -51,7 +51,8 @@ export function dayBefore(day: string): string {
  * them, and they go through the `events_by_type_and_day` index. A hub installed from the cloud
  * starts from what the cloud gave it for the days before its history (`tipPoolCarried`) and adds
  * its own days from there; before that day it only knows that balance (the cloud's reports give
- * their own opening).
+ * their own opening): for a `day` before `since` it returns the balance at `since`, so callers
+ * must not use it there (the reports ask the cloud, or start at `since`).
  */
 export function tipPoolBefore(store: HubStore, day: string): number {
   const carried = store.tipPoolCarried?.() ?? null

@@ -285,6 +285,10 @@ const HELD_REASON: Record<string, string> = {
 }
 
 /** «Pago · Efectivo · $40.000 · en revisión (el equipo fue retirado)». */
+/** What a held one moves in the drawer if it is recorded: a payment enters, a void or refund leaves. */
+export const heldSigned = (h: HeldPayment) =>
+  h.type === 'PaymentRecorded' ? h.amount + h.tip : -(h.amount + h.tip)
+
 export function heldPaymentText(h: HeldPayment, pesos: (n: number) => string): string {
   const method =
     h.method && h.method in METHOD_NAME ? METHOD_NAME[h.method as PaymentMethod] : h.method

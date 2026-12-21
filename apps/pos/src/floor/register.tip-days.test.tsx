@@ -241,3 +241,32 @@ describe('giving back a tip already paid out', () => {
     expect(await refund(null, 4_000)).not.toContain('ya se repartió')
   })
 })
+
+describe('voiding a payment whose tip was already paid out', () => {
+  const voiding = async (tipPool: number | null, tip: number) => {
+    const { VoidPaymentPanel } = await import('./Check')
+    const m = mount(() =>
+      VoidPaymentPanel({
+        paymentId: 'P1',
+        tip,
+        tipPool,
+        taken: false,
+        onClose: () => {},
+        onVoid: () => {},
+      }),
+    )
+    return textOf(m.tree).replace(/\s+/g, ' ')
+  }
+
+  it('is allowed, but it says the pool goes below zero', async () => {
+    expect(await voiding(1_000, 4_000)).toContain(
+      'Su propina ya se repartió: el fondo de propinas quedará en -$3.000.',
+    )
+  })
+
+  it('within the pool, without a tip, or without knowing the pool, nothing is said', async () => {
+    expect(await voiding(4_000, 4_000)).not.toContain('ya se repartió')
+    expect(await voiding(0, 0)).not.toContain('ya se repartió')
+    expect(await voiding(null, 4_000)).not.toContain('ya se repartió')
+  })
+})

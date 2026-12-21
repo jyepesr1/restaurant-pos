@@ -82,6 +82,19 @@ describe('POST /api/register/status', () => {
     expect(body.tip_days).toEqual([{ day: '2026-10-24', pending: 2_000 }])
   })
 
+  it('with more than 62 days pending it lists the oldest 62: payouts go oldest first', async () => {
+    const w = world()
+    const days = new Map<string, number>()
+    for (let i = 0; i < 70; i++)
+      days.set(new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10), 1_000)
+    vi.spyOn(w.t.hub, 'tipPoolDays').mockReturnValue(days)
+    const body = (await w.status()).json()
+    expect(body.tip_pool).toBe(70_000)
+    expect(body.tip_days).toHaveLength(62)
+    expect(body.tip_days[0]).toEqual({ day: '2026-01-01', pending: 1_000 })
+    expect(body.tip_days.at(-1).day).toBe('2026-03-03')
+  })
+
   it('the money of the shift the hub did not take: rejected and in quarantine', async () => {
     const w = world()
     // Another register charges on this shift: rejected (other_register_shift).

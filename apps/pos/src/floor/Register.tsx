@@ -43,6 +43,7 @@ import {
   closedChecksOfShift,
   earlierOfToday,
   heldPaymentText,
+  heldSigned,
   loadCountDraft,
   PROVIDER_NAME,
   providerKey,
@@ -388,7 +389,7 @@ export function Register() {
                   ? 'Quedó descartado, con el motivo.'
                   : r.conflict
                     ? 'Quedó registrado, pero como conflicto: sale en lo no aplicado.'
-                    : `Quedó registrado en la caja: ${pesos(h.amount + h.tip)}`,
+                    : `Quedó registrado en la caja: ${pesos(heldSigned(h))}`,
               )
             }}
             earlier={earlierOfToday(status?.earlier_closes_today ?? [], new Date().toISOString())}
@@ -2034,7 +2035,7 @@ export function HeldPayments({
                       {busy
                         ? 'Guardando…'
                         : here.action === 'record'
-                          ? `Registrar ${pesos(h.amount + h.tip)}`
+                          ? `Registrar ${pesos(heldSigned(h))}`
                           : 'Sí, descartar'}
                     </Button>
                   </div>

@@ -373,8 +373,8 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
     for (const n of days.values()) pool += n
     return {
       tip_pool: pool,
-      // The days a payout can choose from, oldest first (at most the last 62 with something).
-      tip_days: pendingTipDays(days).slice(-62),
+      // The days a payout can choose from, oldest first (the 62 oldest with something: payouts go oldest first).
+      tip_days: pendingTipDays(days).slice(0, 62),
       held_payments: shiftId ? heldPayments(shiftId).map(({ content: _c, ...held }) => held) : [],
       sign_in_failures: seesFailures ? access.signInFailures(today, 50) : [],
       earlier_closes_today: earlierCloses(today, shiftId),
