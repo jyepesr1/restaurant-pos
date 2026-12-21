@@ -132,6 +132,42 @@ describe('sessions closed without connection', () => {
     expect(told.sort()).toEqual([a.sessionId, b.sessionId].sort())
   })
 
+  for (const up of [false, true])
+    it(`a close left by the version before (with the secret) goes as its proof; the secret is not kept (hub ${up ? 'up' : 'down'})`, async () => {
+      const calls = fakeHub((c) => {
+        if (c.url !== '/api/sessions/close-later') return json({}, 404)
+        if (!up) throw new TypeError('fetch failed')
+        return new Response(null, { status: 204 })
+      })
+      const { db, connect } = await open(makeSession('Ana'))
+      const old = { session_id: newId(), secret: 'secreto-de-antes' }
+      await db.saveSetting('closeLater', [old])
+      connect()
+      const sent = { session_id: old.session_id, proof: sessionCloseProof(old.secret) }
+      await vi.waitFor(() => expect(closes(calls).map((c) => c.body)).toEqual([sent]))
+      if (up)
+        await vi.waitFor(async () => expect(await db.readSetting('closeLater')).toBeUndefined())
+      else await vi.waitFor(async () => expect(await db.readSetting('closeLater')).toEqual([sent]))
+    })
+
+  it('signing out forgets the session and keeps the close in one step', async () => {
+    fakeHub(() => {
+      throw new TypeError('fetch failed')
+    })
+    const a = makeSession('Ana')
+    const { floor, db } = await open(a)
+    const writes: string[][] = []
+    const change = db.changeSettings.bind(db)
+    db.changeSettings = (keys, fn) =>
+      change(keys, (c) => {
+        const r = fn(c)
+        writes.push(Object.keys(r).sort())
+        return r
+      })
+    await floor.exit()
+    expect(writes[0]).toEqual(['closeLater', 'session'])
+  })
+
   it('the same session is not kept twice', async () => {
     fakeHub((c) => {
       if (c.url === '/api/sign-in') return json(signInAnswer(nextSession as Session), 201)

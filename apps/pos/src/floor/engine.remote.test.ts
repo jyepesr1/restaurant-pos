@@ -369,6 +369,40 @@ describe('Floor: two tabs on the same device (closing of phase 1)', () => {
     expect(await db.readSetting('session')).toEqual(fresh)
   })
 
+  it('taken over while it was still reading the database: it stays waiting, without the session', async () => {
+    const locks = fakeLocks()
+    fakeHub(() => json({}, 404))
+    const db = new DeviceDatabase(`prueba-${newId()}`)
+    databases.push(db)
+    await db.saveSetting('device', device)
+    await db.saveSetting('session', session())
+    await db.saveSetting('catalog', testCatalog())
+    let opened = 0
+    const tab = () => {
+      const f = new Floor({
+        db,
+        open: () => {
+          opened += 1
+          return { send: () => {}, close: () => {} }
+        },
+        locks,
+      })
+      floors.push(f)
+      return f
+    }
+    const first = tab()
+    const second = tab()
+    const loading = first.load()
+    // The lock is taken before the reads: the other tab takes it over in between.
+    await Promise.resolve()
+    await Promise.resolve()
+    await second.takeOverTab()
+    await loading
+    expect(first.snapshot()).toMatchObject({ otherTab: true, session: null, loaded: true })
+    expect(second.snapshot()).toMatchObject({ otherTab: false, session: expect.anything() })
+    expect(opened).toBe(1)
+  })
+
   it('without Web Locks (an old browser) every tab works as before', async () => {
     fakeHub(() => json({}, 404))
     const { floor } = await open()

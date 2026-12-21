@@ -29,7 +29,7 @@ import {
   SyncClient,
 } from '@pos/sync'
 import { ApiError, makeCall, NO_HUB } from './api'
-import { DeviceDatabase, IndexedDbStore } from './store'
+import { CURSOR, DeviceDatabase, IndexedDbStore } from './store'
 import { tabLocks } from './tab-lock'
 import { needsNotice, UnappliedError, unappliedText } from './unapplied'
 
@@ -515,6 +515,26 @@ interface PendingClose {
   session_id: string
   proof: string
 }
+/**
+ * The saved list of closes, as it is now: an entry of the version before (with the secret) becomes
+ * its proof, and anything else is dropped. At most the newest 20.
+ */
+function pendingCloses(saved: unknown): PendingClose[] {
+  if (!Array.isArray(saved)) return []
+  const list: PendingClose[] = []
+  for (const p of saved as { session_id?: unknown; proof?: unknown; secret?: unknown }[]) {
+    if (typeof p?.session_id !== 'string') continue
+    if (typeof p.proof === 'string') list.push({ session_id: p.session_id, proof: p.proof })
+    else if (typeof p.secret === 'string')
+      list.push({ session_id: p.session_id, proof: sessionCloseProof(p.secret) })
+  }
+  return list.slice(-20)
+}
+
+/** The list with one more session to close (once). */
+const withPending = (list: PendingClose[], pending: PendingClose) =>
+  list.some((p) => p.session_id === pending.session_id) ? list : [...list, pending].slice(-20)
+
 /** How often a close the hub did not hear is tried again (besides on reconnecting). */
 const CLOSE_RETRY_MS = 30_000
 
@@ -646,12 +666,18 @@ export class Floor {
       this.patch({ loaded: true, otherTab: true })
       return
     }
+    const owned = this.tabLosses
     const [device, session, catalog, seen] = await Promise.all([
       this.db.readSetting<Device>(KEYS.device),
       this.db.readSetting<Session>(KEYS.session),
       this.db.readSetting<Catalog>(KEYS.catalog),
       this.db.readSetting<string[]>(KEYS.unappliedSeen),
     ])
+    // Another tab took it over while reading: this one waits, without the session.
+    if (owned !== this.tabLosses) {
+      this.patch({ loaded: true })
+      return
+    }
     this.unappliedSeen = new Set(Array.isArray(seen) ? seen : [])
     this.patch({
       loaded: true,
@@ -784,8 +810,22 @@ export class Floor {
       : device && device.type !== r.type
         ? { ...device, type: r.type }
         : null
+    // A register sees the cash and the audit a phone did not receive (closing of phase 1): one that
+    // became a register, or a new register on data this browser synced as something else, pulls
+    // everything again from 0 (what it has is not repeated), on a new connection with its type.
+    // The new type and the cursor at 0 are saved together: closed in between, it would resume from
+    // the phone's cursor as a register and never get what it skipped.
+    const fromZero =
+      fresh?.type === 'register' &&
+      (r.device !== null || (device !== null && device.type !== 'register'))
     // The device first: without it, the session is useless.
-    if (fresh) await this.db.saveSetting(KEYS.device, fresh)
+    if (fresh && fromZero) {
+      await this.stopSync()
+      await this.db.changeSettings([CURSOR], (c) => ({
+        [KEYS.device]: fresh,
+        [CURSOR]: { ...((c[CURSOR] as object | undefined) ?? { instance: null }), until: 0 },
+      }))
+    } else if (fresh) await this.db.saveSetting(KEYS.device, fresh)
     const session: Session = {
       sessionId: r.session_id,
       secret: r.secret,
@@ -805,13 +845,6 @@ export class Floor {
       session,
       sessionClosedBy: null,
     })
-    // A register sees the cash and the audit a phone did not receive (closing of phase 1): one that
-    // became a register, or a new register on data this browser synced as something else, pulls
-    // everything again from 0 (what it has is not repeated), on a new connection with its type.
-    const fromZero =
-      fresh?.type === 'register' &&
-      (r.device !== null || (device !== null && device.type !== 'register'))
-    if (fresh && fromZero) await this.syncFromZero()
     if (fresh && (r.device || fromZero)) await this.connect(fresh)
     // A freshly registered device may come from another hub (reinstalled, or a new one): its menu
     // wins even if its version is lower than the one saved here.
@@ -837,23 +870,21 @@ export class Floor {
     this.temporary = null
     // On screen first: an expired session must not allow creating anything while it is cleared.
     this.patch({ session: null, sessionClosedBy: lookup })
-    // The close is kept before the secret is forgotten (closing of phase 1): if the hub does not
-    // hear it now (no connection, the tab closed meanwhile) it hears it later. What is kept only
-    // closes that session: not the secret, which signs events.
-    if (session && this.status.device)
-      await this.closeLater({
-        session_id: session.sessionId,
-        proof: sessionCloseProof(session.secret),
-      })
-    await this.db.deleteSetting(KEYS.session)
-    if (session && this.status.device) await this.closePending()
-  }
-
-  /** Keeps a session to close in the hub until it hears it (several, if several left offline). */
-  private async closeLater(pending: PendingClose) {
-    const list = (await this.db.readSetting<PendingClose[]>(KEYS.closeLater)) ?? []
-    if (list.some((p) => p.session_id === pending.session_id)) return
-    await this.db.saveSetting(KEYS.closeLater, [...list, pending].slice(-20))
+    // The close is kept and the session forgotten in one transaction (closing of phase 1): if the
+    // hub does not hear it now (no connection, the tab closed meanwhile) it hears it later, and a
+    // session signed out never comes back on the next start. What is kept only closes that
+    // session: not the secret, which signs events.
+    const pending =
+      session && this.status.device
+        ? { session_id: session.sessionId, proof: sessionCloseProof(session.secret) }
+        : null
+    await this.db.changeSettings([KEYS.closeLater], (c) => ({
+      [KEYS.session]: undefined,
+      ...(pending
+        ? { [KEYS.closeLater]: withPending(pendingCloses(c[KEYS.closeLater]), pending) }
+        : {}),
+    }))
+    if (pending) await this.closePending()
   }
 
   private closeRetry: ReturnType<typeof setTimeout> | null = null
@@ -864,8 +895,16 @@ export class Floor {
    */
   private async closePending() {
     const device = this.status.device
-    const list = (await this.db.readSetting<PendingClose[]>(KEYS.closeLater)) ?? []
-    if (!device || list.length === 0) return
+    if (!device) return
+    const saved = await this.db.readSetting<unknown[]>(KEYS.closeLater)
+    if (saved === undefined) return
+    // Entries of the version before keep the secret: they become its proof here, saved at once.
+    let list: PendingClose[] = []
+    await this.db.changeSettings([KEYS.closeLater], (c) => {
+      list = pendingCloses(c[KEYS.closeLater])
+      return { [KEYS.closeLater]: list.length > 0 ? list : undefined }
+    })
+    if (list.length === 0) return
     const left: string[] = []
     for (const pending of list) {
       await this.api('POST', '/api/sessions/close-later', {
@@ -875,12 +914,13 @@ export class Floor {
         if (e instanceof ApiError && e.code === 'offline') left.push(pending.session_id)
       })
     }
-    // Only what was told: another tab may have added one meanwhile.
+    // Only what was told, read and written in one transaction: a sign-out (or another retry) that
+    // added one meanwhile keeps it.
     const told = new Set(list.map((p) => p.session_id).filter((id) => !left.includes(id)))
-    const now = (await this.db.readSetting<PendingClose[]>(KEYS.closeLater)) ?? []
-    const keep = now.filter((p) => !told.has(p.session_id))
-    if (keep.length > 0) await this.db.saveSetting(KEYS.closeLater, keep)
-    else await this.db.deleteSetting(KEYS.closeLater)
+    await this.db.changeSettings([KEYS.closeLater], (c) => {
+      const keep = pendingCloses(c[KEYS.closeLater]).filter((p) => !told.has(p.session_id))
+      return { [KEYS.closeLater]: keep.length > 0 ? keep : undefined }
+    })
     if (left.length > 0 && !this.closeRetry)
       this.closeRetry = setTimeout(() => {
         this.closeRetry = null
@@ -1505,8 +1545,8 @@ export class Floor {
 
   // ── Sync ─────────────────────────────────────────────────────────────
 
-  /** Stops the client, waits for what it was saving, and leaves the cursor at 0. */
-  private async syncFromZero() {
+  /** Stops the client and waits for what it was saving: nothing of it writes after this. */
+  private async stopSync() {
     this.connectionManager?.stop()
     this.connectionManager = null
     const client = this.client
@@ -1515,7 +1555,6 @@ export class Floor {
     // A page or an event half processed must not write its cursor after this one.
     client?.onDisconnect()
     await client?.ready()
-    await this.store.saveCursor({ ...(await this.store.cursor()), until: 0 })
   }
 
   private async connect(device: Device) {

@@ -252,7 +252,7 @@ Cierra los pendientes de sincronización, hub, nube y solidez interna que quedab
 - **Un PC de caja reinstalado desde la nube** baja también las reservas, las mesas sucias y los agotados que siguen vigentes aunque sean de antes.
 - **Panel en vivo:** una unión de pedidos que solo subió un PC de caja revocado ya no esconde nada.
 - **La prueba del logo** que fallaba al azar espera a que todo se quede quieto.
-- **La revisión de Codex de esta rama** (catorce hallazgos, todos corregidos menos el de la pantalla de conflictos):
+- **La revisión de Codex de esta rama** (catorce hallazgos, todos corregidos menos el de la pantalla de conflictos, que queda pendiente):
   - la pestaña que espera no carga la sesión, no la vence ni la toca; «Usar aquí» la vuelve a leer como está, y si otra pestaña se la quita a la vez se queda esperando;
   - las pestañas se ponen de acuerdo también en `http://192.168…` (allí el navegador no tiene Web Locks): por un `BroadcastChannel`;
   - salir guarda primero el cierre y después olvida la sesión; lo que guarda no es el secreto (que firma eventos) sino su huella, que solo sirve para cerrar esa sesión (`/api/sessions/close-later`). Lo que el hub no oyó se reintenta cada 30 s y al reconectar;
@@ -266,6 +266,13 @@ Cierra los pendientes de sincronización, hub, nube y solidez interna que quedab
   - una lista vacía de «Lo más pedido» del hub se respeta (no se cambia por la del celular);
   - de dos revisiones de permisos seguidas vale solo la última respuesta;
   - el equipo revisa también `affects`, `assignments`, `authorized_by_id` y `unapplied` de cada evento que llega.
+- **Segunda revisión de Codex de los arreglos** (seis hallazgos, todos corregidos):
+  - dos pestañas que abren a la vez por `http://` se ponen de acuerdo (gana la que preguntó primero; de dos «Usar aquí» a la vez, la última);
+  - salir guarda el cierre y olvida la sesión en una sola transacción: cerrar la pestaña en el medio no la revive;
+  - los cierres guardados por la versión anterior (con el secreto) se pasan a huella antes de mandarlos;
+  - la cola de cierres se lee y se escribe en una sola transacción: un reintento no borra un cierre nuevo;
+  - el tipo «caja» y el cursor en 0 se guardan juntos;
+  - una pestaña a la que le quitan el turno mientras lee la base no se conecta ni carga la sesión.
 
 **Migraciones:** hub `0011_phase1_closing`:
 - cierra las sesiones de antes de la 0005 de quien tiene recuperación local;

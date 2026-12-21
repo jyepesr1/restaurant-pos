@@ -43,9 +43,28 @@ export class DeviceDatabase extends Dexie {
   async deleteSetting(key: string): Promise<void> {
     await this.settings.delete(key)
   }
+
+  /**
+   * Reads some settings and writes what `change` returns, in one transaction: nothing else sees
+   * half of it, nor writes in between. A value `undefined` deletes that setting.
+   */
+  async changeSettings(
+    keys: readonly string[],
+    change: (current: Record<string, unknown>) => Record<string, unknown>,
+  ): Promise<void> {
+    await this.transaction('rw', this.settings, async () => {
+      const rows = await this.settings.bulkGet([...keys])
+      const current = Object.fromEntries(keys.map((k, i) => [k, rows[i]?.value]))
+      for (const [key, value] of Object.entries(change(current))) {
+        if (value === undefined) await this.settings.delete(key)
+        else await this.settings.put({ key, value })
+      }
+    })
+  }
 }
 
-const CURSOR = 'cursor'
+/** Where the device keeps its sync cursor, among the settings. */
+export const CURSOR = 'cursor'
 
 const row = (local: LocalEvent): EventRow => ({
   id: local.event.id,

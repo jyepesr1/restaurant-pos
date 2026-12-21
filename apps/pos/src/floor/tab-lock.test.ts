@@ -58,6 +58,41 @@ describe('broadcastLocks', () => {
     expect((await take(a, { ifAvailable: true })).got).toBe(false)
   })
 
+  it('two tabs opened at the same moment: exactly one gets it', async () => {
+    const tab = browser()
+    const a = broadcastLocks(tab(), () => 1000)
+    const b = broadcastLocks(tab(), () => 1000)
+    const results: boolean[] = []
+    for (const locks of [a, b])
+      void locks.request('faro-floor', { ifAvailable: true }, (lock) => {
+        results.push(lock !== null)
+        return lock ? new Promise<void>(() => {}) : undefined
+      })
+    await vi.advanceTimersByTimeAsync(ANSWER_MS + 10)
+    expect(results.sort()).toEqual([false, true])
+  })
+
+  it('two take-overs at once: the later one keeps it, the earlier one loses it', async () => {
+    const tab = browser()
+    let t = 1000
+    const a = broadcastLocks(tab(), () => t)
+    const b = broadcastLocks(tab(), () => t)
+    const first = a.request('faro-floor', { steal: true }, () => new Promise<void>(() => {}))
+    first.catch(() => {})
+    t = 1001
+    const second = b.request('faro-floor', { steal: true }, () => new Promise<void>(() => {}))
+    second.catch(() => {})
+    await vi.advanceTimersByTimeAsync(10)
+    await expect(first).rejects.toMatchObject({ name: 'AbortError' })
+    let settled = false
+    second.then(
+      () => (settled = true),
+      () => (settled = true),
+    )
+    await vi.advanceTimersByTimeAsync(10)
+    expect(settled).toBe(false)
+  })
+
   it('alone in the browser it gets it at once', async () => {
     const tab = browser()
     expect((await take(broadcastLocks(tab()), { ifAvailable: true })).got).toBe(true)
