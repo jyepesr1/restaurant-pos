@@ -55,6 +55,7 @@ function hub(cost = 4) {
   blocking.length = 0
   offLoop.length = 0
   return {
+    db,
     access,
     cashier: cashier.userId,
     waiterPin: waiter.pin as string,
@@ -213,6 +214,37 @@ describe('changing and setting passwords from the register', () => {
       '10.0.0.6',
     )
     expect(again).toMatchObject({ ok: true })
+  })
+
+  it('a session closed or a device retired while scrypt runs changes nothing', async () => {
+    for (const end of ['close', 'retire'] as const) {
+      const { db, access, cashier } = hub()
+      const signed = access.signIn(
+        { email: 'caja@ejemplo.test', password: PASSWORD },
+        null,
+        '10.0.0.8',
+      )
+      if (!signed.ok || !signed.device) throw new Error('no sign-in')
+      const connection = access.authenticate(signed.device.token)
+      if (!connection) throw new Error('no device')
+      const session = { connection, sessionId: signed.sessionId, secret: signed.secret }
+      const pending = access.changeLocalPasswordAsync(
+        cashier,
+        PASSWORD,
+        'otra-clave-nueva',
+        signed.sessionId,
+        session,
+      )
+      // Meanwhile (scrypt is still running): closed from the panel, or the device retired.
+      if (end === 'close') expect(access.closeSession(connection, session)).toEqual({ ok: true })
+      else
+        db.prepare('UPDATE devices SET revoked_at = ? WHERE id = ?').run(NOW, connection.deviceId)
+      expect(await pending).toMatchObject({ ok: false })
+      // The old password still opens; the new one does not.
+      expect(
+        access.signIn({ email: 'caja@ejemplo.test', password: PASSWORD }, null, '10.0.0.9'),
+      ).toMatchObject({ ok: true })
+    }
   })
 
   it('a wrong current password changes nothing', async () => {

@@ -293,6 +293,7 @@ export async function accessRoutes(
         body.current,
         body.password,
         body.session_id,
+        { connection, sessionId: body.session_id, secret: body.secret },
       )
       if (!r.ok) return sendError(reply, r)
       return reply.code(204).send()

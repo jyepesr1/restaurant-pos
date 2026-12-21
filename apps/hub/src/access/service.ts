@@ -543,8 +543,18 @@ export class AccessService implements AccessControl {
     )
   }
 
-  /** `changeLocalPassword` without blocking the hub while the two scrypt run. */
-  changeLocalPasswordAsync(userId: string, current: string, password: string, keepSession: string) {
+  /**
+   * `changeLocalPassword` without blocking the hub while the two scrypt run. With `session` (the
+   * route's), it is checked again right before the change: closed from the panel or with its device
+   * retired while scrypt ran, nothing changes.
+   */
+  changeLocalPasswordAsync(
+    userId: string,
+    current: string,
+    password: string,
+    keepSession: string,
+    session?: { connection: Connection; sessionId: string; secret: string },
+  ) {
     return this.warmed(
       [`change:${userId}`],
       async (w) => {
@@ -561,7 +571,14 @@ export class AccessService implements AccessControl {
           (f.local_override != null && (await w.match(typed, String(f.local_override))))
         if (ok && isValidPassword(password)) await w.hash(password)
       },
-      () => this.changeLocalPassword(userId, current, password, keepSession),
+      () => {
+        if (session) {
+          const still = this.sessionUser(this.current(session.connection), session)
+          if (!still.ok) return still
+          if (still.userId !== userId) return error('invalid_session', 'Esa sesión ya no es tuya')
+        }
+        return this.changeLocalPassword(userId, current, password, keepSession)
+      },
     )
   }
 
