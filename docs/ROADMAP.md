@@ -484,6 +484,29 @@ Antes: `nvm use 24`, `pnpm --filter @pos/app build && pnpm --filter @pos/hub sta
 20. En el panel, **Editar → Carta y precios**, crea un vino con copa $30.900 y botella $129.900: en la carta del celular sale desde $30.900.
 21. En **Caja y pagos → Propina sugerida** salen «Sin propina», «5 %», «8 %» y «10 %»; al elegir, «Propina sugerida: 8 %».
 
+### Revisión final del cierre de la Fase 1 (21-dic-2026) ✅
+
+La última revisión de Codex sobre las tres ramas unidas (`5937cd0..9b15978`) encontró 8 problemas. Se corrigieron los 8, cada uno con una prueba que fallaba antes, y lo que señalaron el auditor de dinero y QA:
+
+1. **Descartar un pago retenido es definitivo.** Al descartarlo en el cierre de caja queda un rechazo con su huella. Si el equipo lo vuelve a mandar cuando recupera el permiso, el PC de caja lo rechaza («Lo descartaron al revisarlo») y nunca lo aplica. Usa la misma regla que «Descartar» en «Para revisar».
+2. **Registrar un pago retenido tampoco deja una segunda copia** (auditor de dinero). Si el original llega otra vez, se rechaza de una («Ya lo registraron en la caja al cerrarla»). Antes podía quedar guardado «sin aplicar», con el aviso de devolver un dinero que sí cuenta. El rechazo se guarda antes de la auditoría: si el PC se apaga a mitad, el pago sigue retenido para terminarlo y ya no se puede aplicar dos veces.
+3. **Entrar en una pestaña que perdió el control.** Si otra pestaña toma el control mientras el PC de caja contesta el inicio de sesión, la respuesta tardía no guarda nada ni arranca otra sincronización. Avisa que otra pestaña está usando Faro y cierra en el PC de caja la sesión que sobró. El equipo y la sesión se guardan juntos, en un solo paso.
+4. **Dos pestañas dueñas por la red local (http).** La pestaña que tiene el control lo repite cada 5 segundos, al volver al frente y cuando llega una respuesta tardía. Si dos quedaron con el control, se lo queda la más nueva y la otra muestra «Usar aquí».
+5. **Cambiar la contraseña local.** La sesión y el equipo se revisan otra vez justo antes del cambio. Si cerraron la sesión desde el panel o retiraron el equipo mientras se calculaba la clave, no cambia nada.
+6. **«Para revisar» dice cómo terminó cada pago.** Un pago apartado que se registró en el cierre sale «Registrado en la caja por …» y dice que ya cuenta (antes decía «Descartado»). Un pago no aceptado que se resolvió en el cierre sale como resuelto, sin el consejo de «hacerlo otra vez». También el intento de rescate que el PC de caja rechazó, aunque el original sea de hace más de 7 días. Y si el PC se apagó antes de marcarlo, se sabe por la auditoría.
+7. **Quién revisó cada aviso.** Un mismo cambio puede tener varios avisos (uno por tipo). Cada uno muestra quién revisó ese aviso, no el último que revisó cualquiera.
+8. **Pagos no aceptados con un id raro.** Uno sin id, o con un id que no es ULID (hasta 100 caracteres), ya se puede registrar o descartar en el cierre. Antes se mostraba con los botones, pero los dos fallaban.
+
+Textos nuevos para lo que no aceptó el PC de caja: «Ese pago ya estaba registrado», «Ese pago ya estaba anulado», «Esa devolución ya estaba registrada».
+
+Nada quedó sin corregir. Una salvedad: si el PC se apaga justo después de guardar el rechazo de un descarte y la cajera, al volver, elige «Registrar», el reenvío del original se rechaza con el motivo «descartado» en vez de «registrado». El dinero cuenta una sola vez; solo cambia la frase.
+
+**Cómo probarlo a mano**
+1. En el equipo de caja, desconecta el wifi y cobra $7.000 en una mesa. Desde otro equipo, en **Personal y roles**, quítale a esa persona el permiso de cobrar y reconecta el wifi. El cobro queda apartado.
+2. Devuélvele el permiso. Al cerrar la caja, el cobro aparece en «Pagos retenidos». Tócalo en «Descartar» con un motivo: no cuenta en la caja ni aparece en la cuenta. (Que un reenvío del equipo tampoco lo aplique lo prueban las pruebas automáticas: es difícil de forzar a mano.)
+3. Repite con otro cobro, pero tócalo en «Registrar»: cuenta una vez. En **Para revisar → Ver lo ya revisado** sale «Registrado en la caja por <tu nombre>».
+4. Abre Faro en dos pestañas del mismo celular por `http://192.168…`. Deja la primera en segundo plano un rato y abre la segunda. A los pocos segundos, solo una sigue sincronizando y la otra muestra «Usar aquí».
+
 ### Caja y dinero: cierre de pendientes de la Fase 1 ✅
 
 Lo que quedaba de caja y dinero para cerrar la Fase 1 (decisión del dueño: «Sí, todo»). Los eventos `DiscountApplied`, `DiscountRemoved`, `OrderReopened`, `RefundRecorded` y `WaiterAssigned` ya existían en `@pos/core`; ahora la app los crea. Fórmulas en [DINERO.md](DINERO.md) y [KPIS.md](KPIS.md); nombres en [GLOSARIO.md](GLOSARIO.md).
