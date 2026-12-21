@@ -7,15 +7,17 @@ import { navigate } from '../ui/route'
 import { SidePanel } from '../ui/SidePanel'
 import { useNotify } from '../ui/toasts'
 import { floor, useFloor } from './context'
-import { Editable, LockNotice, useEditLock } from './EditLock'
+import { Editable, LockNotice } from './EditLock'
+import { useEditing } from './editing'
 import type { KitchenConfig, KitchenPrinter, WindowsPrinters } from './engine'
-import { FloorFrame } from './FloorFrame'
 import { fieldClass } from './SignIn'
 import { Confirm } from './Staff'
 
 // «Cocina e impresoras» (ADR-015): how each station receives its tickets (printer, screen or
 // both), the printers with their test page, the kitchen screens, turning this device into one,
-// and the amber and red minutes. For whoever manages the devices.
+// and the amber and red minutes. For whoever manages the devices. The owner's panel shows the same
+// screen (task 1.11b) without what only the register PC has: printer states and tests, Windows'
+// printers and the kitchen screens.
 
 const CODE_PAGE_OPTIONS: { value: KitchenPrinter['code_page']; name: string; detail: string }[] = [
   {
@@ -47,39 +49,43 @@ const message = (e: unknown) => (e instanceof Error ? e.message : 'Algo falló. 
 
 export function KitchenSettings() {
   const notify = useNotify()
-  const { printers: statuses } = useFloor()
+  const { printers: live } = useFloor()
+  const { settings, lock, Frame } = useEditing()
   const [config, setConfig] = useState<KitchenConfig | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState<KitchenPrinter | null>(null)
-  const lock = useEditLock()
+  // The printers' states are the register PC's: the panel does not know them.
+  const statuses = settings.local ? live : []
 
   const load = useCallback(() => {
-    floor
+    settings
       .kitchenConfig()
       .then((c) => {
         setConfig(c)
         setError(null)
       })
       .catch((e) => setError(message(e)))
-  }, [])
+  }, [settings])
   useEffect(load, [load])
   // Someone saved first: what they saved comes in, to look at before saving again (task 1.11b).
-  useEffect(() => floor.onConflict(load), [load])
+  useEffect(() => settings.onConflict(load), [settings, load])
 
   if (error && !config)
     return (
-      <FloorFrame title="Cocina e impresoras">
+      <Frame title="Cocina e impresoras">
         <div className="mx-auto flex max-w-3xl flex-col items-start gap-3 p-6">
-          <p className="text-alert-text">{error}</p>
+          <p className="text-alert-text" role="alert">
+            {error}
+          </p>
           <Button onClick={load}>Intentar de nuevo</Button>
         </div>
-      </FloorFrame>
+      </Frame>
     )
   if (!config)
     return (
-      <FloorFrame title="Cocina e impresoras">
+      <Frame title="Cocina e impresoras">
         <p className="p-6 text-muted">Leyendo la configuración de la caja…</p>
-      </FloorFrame>
+      </Frame>
     )
 
   const stateOf = (id: string) =>
@@ -97,7 +103,7 @@ export function KitchenSettings() {
   }
 
   return (
-    <FloorFrame
+    <Frame
       title="Cocina e impresoras"
       actions={
         <Button
@@ -125,6 +131,8 @@ export function KitchenSettings() {
               const stationPrinters = activePrinters.filter((i) => i.station_ids.includes(e.id))
               const stationScreens = config.screens.filter((p) => p.station_ids.includes(e.id))
               const nothing = stationPrinters.length === 0 && stationScreens.length === 0
+              // The panel does not see the kitchen screens: without a printer it only says so.
+              const noPrinter = !settings.local && stationPrinters.length === 0
               return (
                 <li
                   key={e.id}
@@ -143,10 +151,17 @@ export function KitchenSettings() {
                       {p.name}
                     </span>
                   ))}
-                  {nothing && (
+                  {noPrinter ? (
                     <Label tone="progress" icon="warning">
-                      No le llega nada: ponle una impresora o una pantalla
+                      Sin impresora. Si tampoco tiene pantalla de cocina (se ve en la caja), no le
+                      llega nada
                     </Label>
+                  ) : (
+                    nothing && (
+                      <Label tone="progress" icon="warning">
+                        No le llega nada: ponle una impresora o una pantalla
+                      </Label>
+                    )
                   )}
                 </li>
               )
@@ -185,7 +200,8 @@ export function KitchenSettings() {
               return (
                 <li
                   key={i.id}
-                  className={`flex flex-wrap items-center gap-3 rounded-2xl border border-divider bg-surface p-4 ${i.active ? '' : 'opacity-60'}`}
+                  // Archived without fading the text (it would fall under AA contrast): a dashed border.
+                  className={`flex flex-wrap items-center gap-3 rounded-2xl border p-4 ${i.active ? 'border-divider bg-surface' : 'border-dashed border-border bg-surface-2'}`}
                 >
                   <Icon name="printer" className="size-6" />
                   <div className="flex min-w-48 flex-1 flex-col items-start gap-1">
@@ -201,19 +217,23 @@ export function KitchenSettings() {
                       <Label tone="neutral" icon="close">
                         Archivada
                       </Label>
-                    ) : status?.status === 'failed' ? (
+                    ) : !settings.local ? null : status?.status === 'failed' ? (
                       <span className="text-sm font-semibold text-alert-text">
                         <Icon name="warning" className="mr-1 inline size-4" />
                         {status.error}
                         {status.pendingList > 0 && ` (${status.pendingList} esperando)`}
                       </span>
                     ) : (
-                      <Label tone="free" icon="check">
+                      // Green is «lista»; printing is in progress (amber), never the same color.
+                      <Label
+                        tone={status?.pendingList ? 'progress' : 'free'}
+                        icon={status?.pendingList ? 'clock' : 'check'}
+                      >
                         {status?.pendingList ? `Imprimiendo (${status.pendingList})` : 'Lista'}
                       </Label>
                     )}
                   </div>
-                  {i.active && (
+                  {i.active && settings.local && (
                     <Button icon="printer" onClick={() => attempt(i.id, i.name)}>
                       Imprimir prueba
                     </Button>
@@ -221,11 +241,13 @@ export function KitchenSettings() {
                   {i.active && config.printer_beep_ids !== undefined && (
                     <Switch
                       on={config.printer_beep_ids.includes(i.id)}
+                      // Saved in the cloud like the other settings: offline it waits (task 1.11b).
+                      disabled={lock !== null}
                       text={`Timbre al llegar una comanda: ${config.printer_beep_ids.includes(i.id) ? 'sí' : 'no'}`}
                       onToggle={async () => {
                         const on = !config.printer_beep_ids?.includes(i.id)
                         try {
-                          await floor.printerBeep(i.id, on)
+                          await settings.printerBeep(i.id, on)
                           notify(
                             on ? `${i.name} suena al llegar una comanda` : `${i.name} ya no suena`,
                           )
@@ -245,7 +267,13 @@ export function KitchenSettings() {
           </ul>
         </section>
 
-        <Screens config={config} onChange={load} />
+        {settings.local ? (
+          <Screens config={config} onChange={load} />
+        ) : (
+          <p className="text-sm text-muted">
+            Las pantallas de cocina se configuran desde la caja del local, en «Cocina e impresoras».
+          </p>
+        )}
         <Editable lock={lock} className="flex flex-col gap-8">
           <Timers config={config} onChange={load} />
           <Courses config={config} onChange={load} />
@@ -269,7 +297,7 @@ export function KitchenSettings() {
           }}
         />
       )}
-    </FloorFrame>
+    </Frame>
   )
 }
 
@@ -321,6 +349,7 @@ function EditPrinter({
   const [archiving, setArchiving] = useState(false)
   const patch = (partial: Partial<KitchenPrinter>) => setB((x) => ({ ...x, ...partial }))
   const others = config.printers.filter((i) => i.active && i.id !== b.id)
+  const { settings, lock } = useEditing()
 
   const save = async (changes: Partial<KitchenPrinter> = {}) => {
     const data = { ...b, ...changes }
@@ -331,7 +360,7 @@ function EditPrinter({
       return setError('Elige la impresora de Windows a la que está conectada por USB')
     setTaken(true)
     try {
-      await floor.savePrinter({
+      await settings.savePrinter({
         ...data,
         name: data.name.trim(),
         address: data.address.trim(),
@@ -345,7 +374,6 @@ function EditPrinter({
     }
   }
 
-  const lock = useEditLock()
   return (
     <SidePanel
       opened
@@ -495,7 +523,11 @@ function EditPrinter({
             </p>
           </>
         ) : (
-          <WindowsPrinterChoice name={b.address} onChange={(address) => patch({ address })} />
+          <WindowsPrinterChoice
+            name={b.address}
+            local={settings.local}
+            onChange={(address) => patch({ address })}
+          />
         )}
 
         <div className="flex flex-col gap-2">
@@ -561,16 +593,22 @@ function EditPrinter({
  */
 function WindowsPrinterChoice({
   name,
+  local,
   onChange,
 }: {
   name: string
+  /** On the register PC; from the panel Windows cannot be asked: the name is typed. */
+  local: boolean
   onChange: (name: string) => void
 }) {
   // `failed`: the hub did not answer (network, session); not the same as a hub without Windows.
-  const [found, setFound] = useState<(WindowsPrinters & { failed?: boolean }) | null>(null)
+  const [found, setFound] = useState<(WindowsPrinters & { failed?: boolean }) | null>(
+    local ? null : { available: false, printers: [] },
+  )
   const [search, setSearch] = useState(0)
   // biome-ignore lint/correctness/useExhaustiveDependencies: `search` asks Windows again.
   useEffect(() => {
+    if (!local) return
     let current = true
     setFound(null)
     floor
@@ -580,7 +618,7 @@ function WindowsPrinterChoice({
     return () => {
       current = false
     }
-  }, [search])
+  }, [search, local])
   const again = (
     <Button variant="secondary" className="self-start" onClick={() => setSearch((n) => n + 1)}>
       Buscar de nuevo
@@ -645,7 +683,9 @@ function WindowsPrinterChoice({
         <span className="text-sm text-muted">
           {found.available
             ? 'Windows no tiene impresoras instaladas: instala en el PC de la caja el driver de la impresora (por ejemplo, el de Jaltech) y toca «Buscar de nuevo».'
-            : 'Cópialo tal cual de Configuración → Impresoras y escáneres, en el PC de la caja.'}
+            : local
+              ? 'Cópialo tal cual de Configuración → Impresoras y escáneres, en el PC de la caja.'
+              : 'Cópialo tal cual de Configuración → Impresoras y escáneres, en el PC de la caja. Desde la caja se elige de la lista con un toque.'}
         </span>
       </label>
       {(found.available || found.failed) && again}
@@ -774,6 +814,7 @@ function Screens({ config, onChange }: { config: KitchenConfig; onChange: () => 
 
 function Timers({ config, onChange }: { config: KitchenConfig; onChange: () => void }) {
   const notify = useNotify()
+  const { settings } = useEditing()
   const [yellow, setYellow] = useState(String(config.timers.yellow))
   const [red, setRed] = useState(String(config.timers.red))
   const a = Number(yellow)
@@ -782,7 +823,7 @@ function Timers({ config, onChange }: { config: KitchenConfig; onChange: () => v
   const change = a !== config.timers.yellow || r !== config.timers.red
   const save = async () => {
     try {
-      await floor.kitchenTimers(a, r)
+      await settings.kitchenTimers(a, r)
       notify('Guardaste los tiempos de cocina')
       onChange()
     } catch (e) {
@@ -838,10 +879,11 @@ function Timers({ config, onChange }: { config: KitchenConfig; onChange: () => v
  */
 function Courses({ config, onChange }: { config: KitchenConfig; onChange: () => void }) {
   const notify = useNotify()
+  const { settings } = useEditing()
   const active = config.courses_enabled ?? false
   const patch = async () => {
     try {
-      await floor.coursesEnabled(!active)
+      await settings.coursesEnabled(!active)
       notify(active ? 'Apagaste los cursos' : 'Prendiste los cursos')
       onChange()
     } catch (e) {
@@ -879,14 +921,25 @@ function Courses({ config, onChange }: { config: KitchenConfig; onChange: () => 
 }
 
 /** An on/off switch with its text (the state is also said in words: color is never alone). */
-function Switch({ on, text, onToggle }: { on: boolean; text: string; onToggle: () => void }) {
+function Switch({
+  on,
+  text,
+  onToggle,
+  disabled = false,
+}: {
+  on: boolean
+  text: string
+  onToggle: () => void
+  disabled?: boolean
+}) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={on}
+      disabled={disabled}
       onClick={onToggle}
-      className="inline-flex min-h-12 w-max items-center gap-3 rounded-xl border border-border bg-surface px-4 font-semibold focus-visible:outline-3 focus-visible:outline-focus"
+      className="inline-flex min-h-12 w-max items-center gap-3 rounded-xl border border-border bg-surface px-4 font-semibold focus-visible:outline-3 focus-visible:outline-focus disabled:opacity-50"
     >
       <span
         aria-hidden="true"
@@ -907,6 +960,7 @@ function Switch({ on, text, onToggle }: { on: boolean; text: string; onToggle: (
  */
 function QuickNotes({ notes, onChange }: { notes: string[]; onChange: () => void }) {
   const notify = useNotify()
+  const { settings } = useEditing()
   const [list, setList] = useState(notes)
   const [fresh, setFresh] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -924,7 +978,7 @@ function QuickNotes({ notes, onChange }: { notes: string[]; onChange: () => void
   }
   const save = async () => {
     try {
-      await floor.quickNotes(list)
+      await settings.quickNotes(list)
       notify('Guardaste las notas rápidas')
       onChange()
     } catch (e) {
@@ -992,9 +1046,10 @@ function QuickNotes({ notes, onChange }: { notes: string[]; onChange: () => void
  */
 function TableLock({ active, onChange }: { active: boolean; onChange: () => void }) {
   const notify = useNotify()
+  const { settings } = useEditing()
   const toggle = async () => {
     try {
-      await floor.tableLock(!active)
+      await settings.tableLock(!active)
       notify(
         active ? 'Cualquier mesero puede atender cualquier mesa' : 'Cada mesa queda de su mesero',
       )

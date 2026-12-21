@@ -80,3 +80,33 @@ describe('the «Copia en la nube» screen', () => {
     expect(page).toContain('uppercase')
   })
 })
+
+describe('«Escribir a Faro por WhatsApp» (closing of phase 1)', () => {
+  const withNumber = (state: CloudState, support_whatsapp: string | null | undefined) => {
+    status.cloud = { state, pending: 2, last_upload_at: null, support_whatsapp }
+    return renderToStaticMarkup(<CloudSettings />)
+  }
+
+  it.each(['stuck', 'revoked'] as const)('%s, which need Faro, shows the button', (state) => {
+    const page = withNumber(state, '573001234567')
+    expect(page).toContain('Escribir a Faro por WhatsApp')
+    expect(page).toContain('href="https://wa.me/573001234567?text=')
+    expect(page).toContain('target="_blank"')
+    expect(page).toContain('rel="noopener noreferrer"')
+  })
+
+  it.each(['up_to_date', 'uploading', 'offline', 'not_connected'] as const)(
+    '%s does not need Faro: no button',
+    (state) => {
+      expect(withNumber(state, '573001234567')).not.toContain('WhatsApp')
+    },
+  )
+
+  it('without a number from the cloud (or an older hub) it only says «avisa a Faro»', () => {
+    for (const none of [null, undefined]) {
+      const page = withNumber('stuck', none)
+      expect(page).toContain('Avisa a Faro')
+      expect(page).not.toContain('WhatsApp')
+    }
+  })
+})

@@ -15,6 +15,7 @@ import { OrderEntry } from './OrderEntry'
 import { Register } from './Register'
 import { RegisterSettings } from './RegisterSettings'
 import { Reports } from './Reports'
+import { REVIEW_PERMISSIONS, Review } from './Review'
 import { SignIn } from './SignIn'
 import { Staff } from './Staff'
 import { Tables } from './Tables'
@@ -87,6 +88,8 @@ function Screen({
   if (route === '/account' && signedInWithPassword(floor.snapshot().session)) return <Account />
   if (route === '/register') return <Register />
   if (route === '/reports' && permissions.includes('view_reports')) return <Reports />
+  if (route === '/review' && REVIEW_PERMISSIONS.some((p) => permissions.includes(p)))
+    return <Review />
   if (route === '/check') return <Check key={params.get('order')} />
   if (route === '/kitchen') return <OrdersInKitchen />
   if (route === '/staff' && permissions.includes('manage_users')) return <Staff />

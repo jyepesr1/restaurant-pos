@@ -10,6 +10,7 @@ import { MembersSync } from './members'
 import { type CloudRecordsOptions, CloudRecordsSync } from './records'
 import { RemoteReporter, type RemoteSource, type ReporterOptions } from './remote-reporter'
 import { type Snapshots, SnapshotUploader, type SnapshotUploaderOptions } from './snapshots'
+import { SupportNumber } from './support'
 import { CloudUploader, REQUEST_TIMEOUT_MS, type UploaderOptions } from './uploader'
 
 // This register PC with the cloud (task 1.11): registering it with the single-use code the
@@ -146,6 +147,8 @@ export class CloudConnection {
   readonly channel: CloudChannel | null
   readonly reporter: RemoteReporter | null
   readonly records: CloudRecordsSync | null
+  /** Faro's WhatsApp number, as the cloud last said it (closing of phase 1). */
+  readonly support: SupportNumber
   private readonly o: CloudConnectionOptions
   private readonly url: string
   private readonly fetch: typeof fetch
@@ -166,6 +169,7 @@ export class CloudConnection {
       ),
     )
     const { db, restaurantId } = options
+    this.support = new SupportNumber(db, restaurantId)
     this.uploader = new CloudUploader({
       url: this.url,
       events: new SqliteStore(db, restaurantId),
@@ -188,12 +192,13 @@ export class CloudConnection {
         // (Codex, 1.15: it waited for another staff change or a restart).
         if (status.reachable === true && !this.wasReachable) this.members?.check()
         this.wasReachable = status.reachable === true
-        options.onStatus?.(status)
+        options.onStatus?.(this.withSupport(status))
       },
       // Up to date: a routine look at whether a snapshot changed without anyone saying so.
       onUpToDate: () => this.snapshots?.check(),
-      // The cloud says in every answer whether the restaurant's passwords changed (ADR-019).
-      onHeaders: (headers) => this.members?.notice(headers),
+      // The cloud says in every answer whether the restaurant's passwords changed (ADR-019), and
+      // Faro's support number.
+      onHeaders: (headers) => this.noticeHeaders(headers),
       onFailure: options.onFailure,
       fetch: this.fetch,
       clock: options.clock,
@@ -245,7 +250,7 @@ export class CloudConnection {
           restaurantId,
           // Connected (even revoked): the cloud owns the data and this PC no longer edits alone.
           credential: () => this.link?.credential ?? null,
-          onHeaders: (headers) => this.members?.notice(headers),
+          onHeaders: (headers) => this.noticeHeaders(headers),
           onFailure: options.onFailure,
           fetch: this.fetch,
           clock: options.clock,
@@ -323,7 +328,19 @@ export class CloudConnection {
   }
 
   status(): CloudStatus {
-    return this.uploader.current()
+    return this.withSupport(this.uploader.current())
+  }
+
+  /** The status with Faro's number, when there is one (without it, the screens say «avisa a Faro»). */
+  private withSupport(status: CloudStatus): CloudStatus {
+    const whatsapp = this.support.current()
+    return whatsapp === null ? status : { ...status, support_whatsapp: whatsapp }
+  }
+
+  private noticeHeaders(headers: Headers) {
+    this.members?.notice(headers)
+    // A new number reaches the devices at once, with the upload's status.
+    if (this.support.notice(headers)) this.o.onStatus?.(this.status())
   }
 
   /**

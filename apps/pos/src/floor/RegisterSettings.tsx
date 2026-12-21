@@ -8,7 +8,8 @@ import { Group, Option } from '../ui/Options'
 import { SidePanel } from '../ui/SidePanel'
 import { useNotify } from '../ui/toasts'
 import { floor } from './context'
-import { Editable, LockNotice, useEditLock } from './EditLock'
+import { Editable, LockNotice } from './EditLock'
+import { useEditing } from './editing'
 import type {
   CardTerminal,
   CardTerminalProvider,
@@ -16,13 +17,14 @@ import type {
   KitchenConfig,
   RegisterConfig,
 } from './engine'
-import { FloorFrame } from './FloorFrame'
 import { blackShare, logoFromFile, logoPreview } from './logo'
 import { moved, type OrderedMethod, orderedMethods } from './register-cash'
 import { fieldClass } from './SignIn'
 
 // «Caja y pagos» (task 1.6): which payment methods the restaurant accepts, where the pre-bill
 // prints and its card terminals. For whoever manages the devices; each restaurant decides its own.
+// The owner's panel shows the same screen (task 1.11b), without the cash drawer test (it is the
+// register PC that opens it).
 
 const METHODS: PaymentMethod[] = [
   'cash',
@@ -52,36 +54,38 @@ export function RegisterSettings() {
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState<CardTerminal | null>(null)
   const [editingMethod, setEditingMethod] = useState<CustomMethod | null>(null)
-  const lock = useEditLock()
+  const { settings, lock, Frame } = useEditing()
   const [testingDrawer, setTestingDrawer] = useState(false)
 
   const load = useCallback(() => {
-    Promise.all([floor.registerConfig(), floor.kitchenConfig()])
+    Promise.all([settings.registerConfig(), settings.kitchenConfig()])
       .then(([c, k]) => {
         setRegister(c)
         setKitchen(k)
         setError(null)
       })
       .catch((e) => setError(message(e)))
-  }, [])
+  }, [settings])
   useEffect(load, [load])
   // Someone saved first: what they saved comes in, to look at before saving again (task 1.11b).
-  useEffect(() => floor.onConflict(load), [load])
+  useEffect(() => settings.onConflict(load), [settings, load])
 
   if (error && !register)
     return (
-      <FloorFrame title="Caja y pagos">
+      <Frame title="Caja y pagos">
         <div className="mx-auto flex max-w-3xl flex-col items-start gap-3 p-6">
-          <p className="text-alert-text">{error}</p>
+          <p className="text-alert-text" role="alert">
+            {error}
+          </p>
           <Button onClick={load}>Intentar de nuevo</Button>
         </div>
-      </FloorFrame>
+      </Frame>
     )
   if (!register || !kitchen)
     return (
-      <FloorFrame title="Caja y pagos">
+      <Frame title="Caja y pagos">
         <p className="p-6 text-muted">Leyendo la configuración de la caja…</p>
-      </FloorFrame>
+      </Frame>
     )
 
   const changeMethod = async (m: PaymentMethod) => {
@@ -89,7 +93,7 @@ export function RegisterSettings() {
       ? register.payment_methods.filter((x) => x !== m)
       : METHODS.filter((x) => x === m || register.payment_methods.includes(x))
     try {
-      await floor.savePaymentMethods(methods)
+      await settings.savePaymentMethods(methods)
       load()
     } catch (e) {
       notify(message(e))
@@ -99,7 +103,7 @@ export function RegisterSettings() {
   const changeOrder = async (keys: string[]) => {
     setSavingOrder(true)
     try {
-      await floor.saveCheckoutOrder(keys)
+      await settings.saveCheckoutOrder(keys)
       setRegister((r) => (r ? { ...r, checkout_order: keys } : r))
     } catch (e) {
       notify(message(e))
@@ -110,7 +114,7 @@ export function RegisterSettings() {
 
   const changeThreshold = async (v: number) => {
     try {
-      await floor.varianceThreshold(v)
+      await settings.varianceThreshold(v)
       notify(v === 0 ? 'Toda diferencia se justifica' : `Se justifica desde ${pesos(v)}`)
       load()
     } catch (e) {
@@ -120,7 +124,7 @@ export function RegisterSettings() {
 
   const changeTip = async (points: number) => {
     try {
-      await floor.suggestedTip(points)
+      await settings.suggestedTip(points)
       notify(points === 0 ? 'Sin propina sugerida' : `Propina sugerida: ${points / 100} %`)
       load()
     } catch (e) {
@@ -132,7 +136,7 @@ export function RegisterSettings() {
   const selected = kitchen.pre_bill_printer_id ?? null
   const selectPrinter = async (id: string | null) => {
     try {
-      await floor.preBillPrinter(id)
+      await settings.preBillPrinter(id)
       notify(id ? 'La precuenta saldrá impresa' : 'La precuenta solo se verá en pantalla')
       load()
     } catch (e) {
@@ -148,7 +152,7 @@ export function RegisterSettings() {
       : undefined
   const selectDrawer = async (id: string | null) => {
     try {
-      await floor.cashDrawerPrinter(id)
+      await settings.cashDrawerPrinter(id)
       notify(id ? 'El cajón se abrirá solo al mover efectivo' : 'Sin cajón monedero')
       load()
     } catch (e) {
@@ -171,7 +175,7 @@ export function RegisterSettings() {
 
   const saveMethod = async (m: CustomMethod) => {
     try {
-      const custom_methods = await floor.saveCustomMethod(m)
+      const custom_methods = await settings.saveCustomMethod(m)
       setRegister({ ...register, custom_methods })
       setEditingMethod(null)
       notify(m.active ? `Guardaste ${m.name}` : `Archivaste ${m.name}`)
@@ -182,7 +186,7 @@ export function RegisterSettings() {
 
   const saveCardTerminal = async (d: CardTerminal) => {
     try {
-      const cardTerminals = await floor.saveCardTerminal(d)
+      const cardTerminals = await settings.saveCardTerminal(d)
       setRegister({ ...register, cardTerminals })
       setEditing(null)
       notify(d.active ? `Guardaste ${d.name}` : `Archivaste ${d.name}`)
@@ -192,7 +196,7 @@ export function RegisterSettings() {
   }
 
   return (
-    <FloorFrame title="Caja y pagos">
+    <Frame title="Caja y pagos">
       <div className="mx-auto flex max-w-3xl flex-col gap-8 p-3 md:p-5">
         {lock && (
           <div className="-mb-4">
@@ -368,7 +372,7 @@ export function RegisterSettings() {
                 Agrega la impresora en «Cocina e impresoras» y luego elígela aquí.
               </p>
             )}
-            {drawer !== null && (
+            {drawer !== null && settings.local && (
               <Button className="self-start" disabled={testingDrawer} onClick={testDrawer}>
                 {testingDrawer ? 'Probando…' : 'Probar el cajón'}
               </Button>
@@ -430,7 +434,7 @@ export function RegisterSettings() {
         onClose={() => setEditing(null)}
         onSave={saveCardTerminal}
       />
-    </FloorFrame>
+    </Frame>
   )
 }
 
@@ -451,6 +455,7 @@ function PreBillHeader({
   onSaved: () => void
 }) {
   const notify = useNotify()
+  const { settings } = useEditing()
   const entry = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState<'converting' | 'saving' | null>(null)
   const preview = useMemo(() => (logo ? logoPreview(logo) : null), [logo])
@@ -463,7 +468,7 @@ function PreBillHeader({
   ) => {
     setBusy('saving')
     try {
-      await floor.preBillHeader(h, l)
+      await settings.preBillHeader(h, l)
       notify(text, undo && (() => void undo()))
       onSaved()
     } catch (e) {
@@ -606,7 +611,7 @@ function EditCardTerminal({
   const valid = name.trim().length > 0
   const save = (active: boolean) =>
     cardTerminal && onSave({ ...cardTerminal, name: name.trim(), provider, active })
-  const lock = useEditLock()
+  const { lock } = useEditing()
   return (
     <SidePanel
       opened={cardTerminal !== null}
@@ -665,7 +670,7 @@ function EditMethod({
   const [name, setName] = useState(method?.name ?? '')
   const valid = name.trim().length > 0
   const save = (active: boolean) => method && onSave({ ...method, name: name.trim(), active })
-  const lock = useEditLock()
+  const { lock } = useEditing()
   return (
     <SidePanel
       opened={method !== null}

@@ -159,7 +159,7 @@ Reglas generales:
 | Vigente | current | credencial no reemplazada |
 | Activo | active | |
 | Revocar | revoke | |
-| Emparejar | pair | |
+| Emparejar | pair | ya no se usa: los equipos entran sin emparejar (ADR-019); queda en `/api/pairings` sin uso |
 | Credencial | credential | |
 | Intentos | attempts | |
 | Restablecer | reset | `restablecer-admin` → `reset-admin` |

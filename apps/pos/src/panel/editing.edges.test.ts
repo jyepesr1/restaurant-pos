@@ -127,7 +127,7 @@ describe('the panel’s answers of the cloud', () => {
 })
 
 describe('when the version a screen loaded is armed', () => {
-  it('without loading there is nothing to check; loading again arms it again with the new version', async () => {
+  it('without loading there is nothing to check; a checked save goes on with the version it gave', async () => {
     let version = 9
     const c = cloud({
       '/v1/panel/records': () => json({ version, location_id: ID('L'), records: RECORDS }),
@@ -141,7 +141,7 @@ describe('when the version a screen loaded is armed', () => {
     version = 12
     await source.catalogForEditing()
     await source.editCatalog(change)
-    expect(c.edits().map((e) => e.body?.after)).toEqual([undefined, 9, undefined, 12])
+    expect(c.edits().map((e) => e.body?.after)).toEqual([undefined, 9, 10, 12])
   })
 
   it('another screen’s save in between spends it: the load of one editor is not another’s', async () => {

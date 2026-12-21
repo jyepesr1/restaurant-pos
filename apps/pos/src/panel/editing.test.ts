@@ -62,14 +62,14 @@ function fakeApi() {
 }
 
 describe('the panel’s source', () => {
-  it('a save after loading carries that version; the next one, without reloading, does not', async () => {
+  it('a save after loading carries that version; the next one, the version that save gave', async () => {
     const api = fakeApi()
     const source = panelSource(api, { restaurantId: ID('R') })
     await source.catalogForEditing()
     const changes = [{ entity: 'products' as const, id: ID('B'), data: { price: 31_000 } }]
     expect(await source.editCatalog(changes)).toBe(10)
     await source.editCatalog(changes)
-    expect(api.edit.mock.calls.map((c) => (c.length === 3 ? c[2] : 'none'))).toEqual([9, 'none'])
+    expect(api.edit.mock.calls.map((c) => (c.length === 3 ? c[2] : 'none'))).toEqual([9, 10])
     expect(api.edit.mock.calls[0]?.[0]).toBe('catalog.changes')
   })
 
@@ -114,7 +114,9 @@ describe('what each role can edit from the panel', () => {
     expect(editTabsFor(['edit_prices']).map((t) => t.tab)).toEqual(['menu'])
     expect(
       editTabsFor(['edit_catalog', 'manage_users', 'manage_devices']).map((t) => t.tab),
-    ).toEqual(['menu', 'floor_plan', 'register', 'brand'])
+    ).toEqual(['menu', 'floor_plan', 'kitchen', 'register', 'staff', 'brand'])
+    expect(editTabsFor(['manage_devices']).map((t) => t.tab)).toEqual(['kitchen', 'register'])
+    expect(editTabsFor(['manage_users']).map((t) => t.tab)).toEqual(['staff', 'brand'])
     expect(editTabsFor(['view_reports'])).toEqual([])
   })
 })

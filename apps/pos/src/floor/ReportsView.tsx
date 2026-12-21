@@ -199,7 +199,7 @@ export function ReportsBody({
           <Option key={a.value} selected={shortcut === a.value} onChoose={() => select(a.value)}>
             {a.name}
             {withKeyboard && i < 9 && (
-              <kbd className="ml-1 text-sm font-normal opacity-70">{String(i + 1)}</kbd>
+              <kbd className="ml-1 text-sm font-normal">{String(i + 1)}</kbd>
             )}
           </Option>
         ))}

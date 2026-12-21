@@ -105,8 +105,10 @@ describe('two requests at the same time', () => {
     const data = { new_id: newId(), name: 'Bruno', role_id: m.roles.waiter }
     const [a, b] = await Promise.all([person(x, data), person(x, data)])
     expect([a.statusCode, b.statusCode]).toEqual([200, 200])
-    expect(a.json()).toMatchObject({ id: data.new_id, pin: expect.stringMatching(/^\d{4}$/) })
-    expect(b.json()).toEqual({ id: data.new_id, pin: null, repeated: true })
+    // Either request may win (the PIN hash runs off the event loop): one saves, the other repeats.
+    const [won, repeated] = a.json().repeated === true ? [b, a] : [a, b]
+    expect(won.json()).toMatchObject({ id: data.new_id, pin: expect.stringMatching(/^\d{4}$/) })
+    expect(repeated.json()).toEqual({ id: data.new_id, pin: null, repeated: true })
     expect(count(m, "SELECT count(*) AS n FROM users WHERE name = 'Bruno'")).toBe(1)
     // The same id with other data is not the same save: refused, nothing changes.
     const other = await person(x, { ...data, name: 'Otro Bruno' })

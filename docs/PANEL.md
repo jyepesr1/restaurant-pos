@@ -360,7 +360,7 @@ Desde la 1.11c-3, revocar el último PC de la sede cierra **al instante** los so
 |---|---|
 | `catalog.changes` `{ changes }` | `edit_prices` si solo cambian precios; si no, `edit_catalog` |
 | `catalog.photo` `{ product_id, photo }` | `edit_catalog` |
-| `settings.tip`, `settings.threshold`, `settings.payment_methods`, `settings.custom_method`, `settings.card_terminal`, `settings.printer`, `settings.timers`, `settings.courses`, `settings.pre_bill_printer`, `settings.pre_bill_header`, `settings.cash_drawer_printer` | `manage_devices` |
+| `settings.tip`, `settings.threshold`, `settings.payment_methods`, `settings.custom_method`, `settings.card_terminal`, `settings.printer`, `settings.timers`, `settings.courses`, `settings.quick_notes`, `settings.table_lock`, `settings.printer_beep`, `settings.pre_bill_printer`, `settings.pre_bill_header`, `settings.cash_drawer_printer` | `manage_devices` |
 | `settings.brand` | `manage_users` |
 | `staff.role`, `staff.person` | `manage_users` |
 
@@ -389,15 +389,21 @@ Al guardar, la nube manda `records_changed` a cada sede del restaurante por `Hub
   - **Hoy:** la tarjeta «Cajas abiertas» con quién abrió cada caja y desde qué hora (más de dos: cuántas) y el efectivo que debe haber en todas; al tocarla va a Caja.
 - **Estados de los datos** (`DataStatus.tsx`, en las cinco pantallas): «Leyendo…» pasa a «Tarda más de lo normal» a los 5 s; si una lectura falla, el aviso sale una sola vez, con la hora de las cifras y un botón **«Intentar ahora»**; «Sin noticias del restaurante desde las HH:MM» trae una segunda línea: «Puede que la caja esté apagada o sin internet. Las cifras son de las HH:MM.».
 - **Relectura** (`poller.ts`): con `changed`, la pantalla visible vuelve a leer como mucho cada **3 s** en Salón y Cocina y cada **10 s** en Hoy, Caja, Alertas y Reportes (estos solo si el período llega a hoy), sin peticiones encimadas: si llega otro aviso durante una lectura, hace una más al terminar. La consulta de respaldo sigue: cada **60 s** con el socket vivo y cada **15 s** sin él. Escondida no pide; al volver a la vista pide al instante.
-- **Editar (1.11b, `src/panel/PanelEdit.tsx`):** en **Más → Editar**, solo con «Entrar desde fuera del local» y algo que se pueda editar. Pestañas según los permisos:
-  - **Carta y precios** y **Plano**: los mismos editores de la caja (`floor/Menu.tsx`, `floor/FloorPlanEditor.tsx`), que leen y guardan por la fuente del panel (`src/panel/editing.ts`). El panel arma el catálogo de edición con los registros como lo hace el hub;
-  - **Caja**: propina sugerida y desde qué diferencia se justifica el cierre;
-  - **Marca**: el editor de la caja.
-  
-  Un conflicto dice «Esto cambió, revisa antes de guardar» y recarga lo nuevo. Todavía no se editan desde el panel el personal y los roles, las impresoras ni los datáfonos.
+- **Editar (1.11b y cierre de la Fase 1, `src/panel/PanelEdit.tsx`):** solo con «Entrar desde fuera del local» y algo que se pueda editar. En el celular, quien edita tiene **Editar** en la barra de abajo (si no cabe, «Cocina» pasa a **Más**), y la pantalla abre en la última pestaña que usó en esa pestaña del navegador. Pestañas (`role="tablist"`) según los permisos:
+  - **Carta y precios** y **Plano** (`edit_catalog`; precios también con `edit_prices`): los mismos editores de la caja (`floor/Menu.tsx`, `floor/FloorPlanEditor.tsx`), que leen y guardan por la fuente del panel (`src/panel/editing.ts`). El panel arma el catálogo de edición con los registros como lo hace el hub;
+  - **Cocina e impresoras** (`manage_devices`): el editor de la caja (`floor/KitchenSettings.tsx`): impresoras con sus estaciones y su respaldo, timbre por impresora, tiempos de demora, cursos, notas rápidas y «Mesas por mesero». Sin lo que solo sabe el PC de caja: el estado de las impresoras, «Imprimir prueba», las impresoras instaladas en Windows (el nombre se escribe) y las pantallas de cocina;
+  - **Caja y pagos** (`manage_devices`): el editor de la caja (`floor/RegisterSettings.tsx`): medios de pago, orden del cobro, datáfonos, propina sugerida, diferencia que se justifica, impresora y encabezado de la precuenta, impresora del cajón. Sin «Probar el cajón»;
+  - **Personal y roles** (`manage_users`): el editor de la caja (`floor/Staff.tsx`): personas (con PIN nuevo, correo o usuario) y roles con sus permisos. Sin bloquear, sin contraseña temporal nueva y sin equipos: bloquear está en **Personal** (1.11d) y lo demás es del PC de caja;
+  - **Marca** (`manage_users`): el editor de la caja.
+
+  El panel lee la configuración de la sede uniendo la del restaurante y la de la sede (`printer_beep_ids`, impresoras de precuenta y del cajón), con los valores de fábrica para lo que falte. Cada guardado usa la operación de `packages/core/src/records`; el primero después de leer lleva su `after`. Un conflicto dice «Esto cambió, revisa antes de guardar» y recarga lo nuevo. Salir del **Plano** con cambios sin guardar (otra sección, otra pestaña de Editar o «atrás» del navegador) pregunta primero.
 - **Acciones a distancia (1.11d, `src/panel/PanelActions.tsx`):**
   - **Solicitudes pendientes** arriba de todas las pestañas, con un contador, para quien tiene «Autorizar a distancia»: qué se pide, mesa, producto, monto, quién lo pide, desde qué equipo y cuánto falta para que venza. «Autorizar» y «Rechazar» van directo;
   - **Carta** (`/menu`): buscar (tolerante a errores) y «Agotar» o «Ya hay» por producto o variante;
   - **Personal** (`/staff`): «Cerrar sesiones» y «Bloquear», cada uno con su «¿Seguro?» (el bloqueo pide el motivo); «Desbloquear»;
   - con el local sin conexión, las acciones avisan antes: «El local no tiene conexión: no se puede aplicar ahora»;
   - cada acción dice si se aplicó, se rechazó (con el motivo del hub) o venció. Los datos se leen cada 15 s, y al instante con el aviso `actions`.
+
+## Soporte de Faro (cierre de la Fase 1)
+
+`GET /v1/support` (público, sin sesión) responde `{ "whatsapp": "573001234567" | null }`. Lo pone `POST /v1/admin/support` (token de administración, o `admin support-whatsapp <número|none>`). Donde una pantalla dice «avisa a Faro» (entrar al panel, la instalación, «Copia en la nube» y el cierre de caja), sale **«Escribir a Faro por WhatsApp»** con ese número; sin número, solo el texto.

@@ -538,7 +538,7 @@ export function Check() {
       : undefined,
   }
   const hint = (key: string) =>
-    withKeyboard ? <kbd className="ml-1 text-sm font-normal opacity-80">{key}</kbd> : null
+    withKeyboard ? <kbd className="ml-1 text-sm font-normal">{key}</kbd> : null
 
   return (
     <FloorFrame title={`Cuenta · ${title}`} back={backToOrder}>

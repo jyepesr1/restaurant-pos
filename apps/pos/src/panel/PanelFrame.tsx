@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
 import { Icon, type IconName } from '../ui/icons'
 import { BrandMark } from '../ui/Logo'
-import { navigate } from '../ui/route'
+import { leaveThen, navigate } from '../ui/route'
 import { SidePanel } from '../ui/SidePanel'
 import { ThemeButton } from '../ui/ThemeChoice'
 import type { Me, PanelRestaurant } from './api'
@@ -48,6 +48,24 @@ export const SECTIONS: readonly Section[] = [
     withAny: ['edit_catalog', 'edit_prices', 'manage_devices', 'manage_users'],
   },
 ]
+
+/** How many sections fit in the phone's bar besides «Más» (five tabs on a 320 px phone). */
+const BAR_SIZE = 4
+
+/**
+ * The phone's bar and «Más». Whoever edits gets «Editar» in the bar (review of 1.11b: a price was
+ * four taps away): Más → Editar → product → Guardar becomes Editar → product → Guardar. If the bar
+ * is full, «Cocina» (the least looked at from outside the restaurant) moves to «Más».
+ */
+export function phoneBar(sections: readonly Section[]): { inBar: Section[]; inMore: Section[] } {
+  const edit = sections.find((s) => s.route === '/edit')
+  let bar = sections.filter((s) => !s.more)
+  if (edit) {
+    if (bar.length >= BAR_SIZE) bar = bar.filter((s) => s.route !== '/kitchen')
+    bar = [...bar.slice(0, BAR_SIZE - 1), edit]
+  }
+  return { inBar: bar, inMore: sections.filter((s) => !bar.includes(s)) }
+}
 
 /** The sections this person can open, in order. */
 export const sectionsFor = (me: Me) =>
@@ -98,8 +116,7 @@ export function PanelFrame({
   const restaurants = me.account?.restaurants ?? []
   const canSwitch = onSwitchRestaurant !== undefined && restaurants.length > 1
   const sections = sectionsFor(me)
-  const inBar = sections.filter((s) => !s.more)
-  const inMore = sections.filter((s) => s.more)
+  const { inBar, inMore } = phoneBar(sections)
   const tab = (s: Section, phone: boolean) => {
     const current = s.route === route
     return (
@@ -107,9 +124,11 @@ export function PanelFrame({
         key={s.route}
         type="button"
         aria-current={current ? 'page' : undefined}
+        // An editor with unsaved changes (the floor plan) asks before leaving (review of 1.11b).
+        // «Más» closes first, so the question shows on the screen being left.
         onClick={() => {
           setMoreOpen(false)
-          navigate(s.route)
+          leaveThen(() => navigate(s.route))
         }}
         className={`flex min-w-0 items-center gap-2 rounded-xl font-semibold transition-colors focus-visible:outline-3 focus-visible:outline-focus ${
           current ? 'bg-action-soft text-action-text' : 'text-foreground hover:bg-surface-2'
@@ -220,7 +239,7 @@ export function PanelFrame({
                 : 'text-foreground hover:bg-surface-2'
             }`}
           >
-            <Icon name="more" className="size-5 shrink-0" />
+            <Icon name="ellipsis" className="size-5 shrink-0" />
             Más
           </button>
         )}

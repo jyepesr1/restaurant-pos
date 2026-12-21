@@ -2,6 +2,7 @@ import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
 import { Icon } from '../ui/icons'
 import { Label } from '../ui/Label'
+import { SupportLink } from '../ui/support'
 import { useNotify } from '../ui/toasts'
 import { cloudLabel } from './cloud'
 import { floor, useFloor } from './context'
@@ -112,6 +113,10 @@ export function CloudSettings() {
               </Label>
             </div>
             <p>{EXPLANATION[cloud.state]}</p>
+            {/* Both need Faro: a stuck change to look at, or a new code. */}
+            {(cloud.state === 'stuck' || cloud.state === 'revoked') && (
+              <SupportLink whatsapp={cloud.support_whatsapp} />
+            )}
             {cloud.state !== 'not_connected' && (
               <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-muted">
                 <dt>Por subir</dt>

@@ -49,7 +49,7 @@ function why(conflict: string | null | undefined, order: OrderState | null): str
 }
 
 /** «la Mesa 5», «el pedido Para llevar #12», «el pedido #12» or «el pedido». */
-function orderName(order: OrderState | null, catalog: Catalog | null): string {
+export function orderName(order: OrderState | null, catalog: Catalog | null): string {
   if (order?.tableId) {
     const names = [order.tableId, ...order.mergedTables].map(
       (id) => catalog?.tables.find((m) => m.id === id)?.name ?? '?',
@@ -62,7 +62,12 @@ function orderName(order: OrderState | null, catalog: Catalog | null): string {
 }
 
 /** «de la Mesa 5», «del pedido #12». */
-const ofOrder = (name: string) => (name.startsWith('el ') ? `del ${name.slice(3)}` : `de ${name}`)
+export const ofOrder = (name: string) =>
+  name.startsWith('el ') ? `del ${name.slice(3)}` : `de ${name}`
+
+/** «a la Mesa 5», «al pedido #12». */
+export const toOrder = (name: string) =>
+  name.startsWith('el ') ? `al ${name.slice(3)}` : `a ${name}`
 
 /** What to do with food that did not reach the kitchen. */
 const NOT_COOKED = 'Esa comida no fue a cocina. Reabre la cuenta y envíala otra vez.'
@@ -95,7 +100,7 @@ export function unappliedText(event: ApplicableEvent | NewEvent, place: Unapplie
     case 'ItemVoided':
       return `La anulación de ${event.data.quantity} ${item(event.data.item_id)} en ${name} no se aplicó: ${reason}. No hay que hacer nada.`
     case 'ItemAdded':
-      return `${event.data.quantity} ${event.data.name} no se agregó a ${name}: ${reason}. ${NOT_COOKED}`
+      return `${event.data.quantity} ${event.data.name} no se agregó ${toOrder(name)}: ${reason}. ${NOT_COOKED}`
     case 'ItemsSent':
       // Sent again (an old resend): it already went the first time.
       return place.conflict === 'item_already_sent'

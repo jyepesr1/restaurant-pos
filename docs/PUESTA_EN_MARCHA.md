@@ -89,12 +89,12 @@ CLOUD_URL=https://faro-api.johanyepes.workers.dev pnpm --filter @pos/cloud admin
 10. Sale **«Esa sede ya tiene un PC de caja»**, con el nombre del Mac y cuándo se conectó. Toca **Reemplazar ese PC de caja**. Desde ahí el Mac queda desconectado de la nube.
 11. Espera **«Bajando La Spritzzería…»** (menos de un minuto). Si se corta el internet, sale **«La instalación quedó a medias»**: revisa el internet y toca **Seguir bajando los datos**. Debes ver **«Listo: este PC de caja quedó instalado»**, con cuántos productos, mesas, personas e impresoras bajaron.
     - Si dice que **una impresora no responde**, revisa que esté prendida y con su cable en el router. Si cambió de dirección, corrígela en **Cocina e impresoras** (paso 5, «Las impresoras»).
-    - Si sale tu **PIN para autorizar** (solo en un restaurante nuevo), anótalo.
+    - En un restaurante nuevo sale **«Entras a la caja con:»** y tu correo: tu contraseña es la de tu cuenta de Faro.
     - **«En este PC los reportes van desde el …»**: los días anteriores se ven en el panel del dueño (paso 8).
-12. Toca **Entrar**. Debes ver la pantalla de entrar a Faro. Entra con tu usuario y contraseña de la caja de siempre (no los de la cuenta): son los mismos que en el Mac.
+12. Toca **Entrar**. Debes ver la pantalla de entrar a Faro. Toca **Caja, administración o reportes: entrar con correo** y entra con tu correo y la contraseña de tu cuenta de Faro. Si en el Mac todavía entrabas con tu usuario de antes, entra con ese usuario y su contraseña (son los mismos que en el Mac) y pásalo a correo en «Solo el piloto: pasar a entrar con correo» (paso 5).
 13. **Si la caja quedó abierta en el PC anterior,** abre **Caja**. Debes ver «Hay un turno abierto desde…» con su base. Toca **Seguir este turno aquí**: cobras y cierras con lo que ya tenía, y el cierre de caja da lo mismo.
 
-**En un restaurante nuevo**, en el paso 9 dice que el restaurante todavía no tiene datos: escribe el nombre de la sede (por ejemplo «Principal») y toca **Instalar aquí**. En **«Listo»** sale tu **usuario** de la caja (lo de tu correo antes de la @), tu contraseña es la misma de la cuenta, y un **PIN para autorizar**: anótalo, no se vuelve a mostrar. La carta y el plano se arman en la caja.
+**En un restaurante nuevo**, en el paso 9 dice que el restaurante todavía no tiene datos: escribe el nombre de la sede (por ejemplo «Principal») y toca **Instalar aquí**. En **«Listo»** sale **«Entras a la caja con:»** con tu **correo**; la contraseña es la misma de tu cuenta de Faro. El administrador no tiene PIN: para autorizar anulaciones y descuentos en el salón, crea un **Supervisor** en Personal y roles (él entra con PIN). La carta y el plano se arman en la caja o en el panel.
 
 **Si la instalación se corta** (se fue el internet después del paso 10), al volver a abrir Faro sale **«La instalación quedó a medias»**: toca **Seguir bajando los datos**.
 
@@ -189,7 +189,7 @@ El administrador, «Caja» y «Reportes» del piloto entraban con usuario. Sigue
 3. El mesero escribe su PIN. Debe ver el salón.
 4. **Primera vez en un celular nuevo (opcional):** abre la misma dirección agregando `/diagnostics` y sigue los pasos de la pantalla. Revisa que la conexión con la caja aguante al bloquear la pantalla.
 
-Quien cobra desde un celular o tablet toca «Caja, administración o reportes: entrar con usuario y contraseña». Ese equipo queda como caja y aparece en **Personal y roles → Equipos**, donde se puede retirar.
+Quien cobra desde un celular o tablet toca «Caja, administración o reportes: entrar con correo» y entra con su correo y su contraseña. No hay que emparejar nada. Ese equipo queda como caja y aparece en **Personal y roles → Equipos**, donde se puede retirar.
 
 ## 7. Revisar la conexión con la nube
 
@@ -265,7 +265,7 @@ Hazla con una mesa de prueba, de principio a fin:
 | La barra dice «N cambios por subir · sin internet» | No es urgente: el salón sigue normal y los cambios suben solos al volver el internet |
 | La barra dice en rojo «La nube no acepta esta caja» | Otro PC de caja reemplazó a este en la sede (paso 1.3), o Faro lo desconectó. Si este debe ser la caja y la sede **no tiene otro PC conectado**, pide a Faro un código (`admin code`) y escríbelo en **Copia en la nube**: sube lo pendiente sin duplicar. Si la sede ya tiene otro PC, el código no sirve («Esta sede ya tiene otro PC de caja conectado»): instala este PC de nuevo con tu cuenta de Faro (paso 1.3), que reemplaza al otro |
 | En Reportes de la caja: «Estos totales solo cuentan desde el…» | Es un PC instalado desde la nube y no pudo pedir a la nube los días de antes (sin internet, o la nube todavía los está sumando). Revisa el internet y toca **Intentar de nuevo**, o mira ese período en el panel del dueño |
-| La barra dice en rojo «N cambios sin subir · avisa a Faro» | La nube rechazó un cambio. Todo sigue guardado en el PC. Avisa a Faro |
+| La barra dice en rojo «N cambios sin subir · avisa a Faro» | La nube rechazó un cambio. Todo sigue guardado en el PC. Abre **Copia en la nube** y toca **Escribir a Faro por WhatsApp** (si no sale el botón, avisa a Faro por el medio de siempre) |
 | El panel dice «Usuario o contraseña incorrectos» | Revisa el usuario de la caja y que su rol tenga «Entrar desde fuera del local». Tras varios intentos fallidos pide esperar unos segundos |
 | El panel dice «Sin noticias del restaurante» | El PC de caja está apagado o el local no tiene internet |
 | Un equipo muestra en rojo «No se aplicó…» con «Entendido» | Otro equipo ya había cerrado esa cuenta. Haz lo que dice el aviso con el dinero (por ejemplo, si ya recibiste ese pago, devuélvelo al cliente) y toca «Entendido»; si hay varios, sale el siguiente («1 de 3»). Al cerrar la caja sale en «Movimientos no aplicados» y hay que escribir qué pasó |
@@ -332,9 +332,25 @@ pnpm --filter @pos/cloud run deploy
 5. **Recargar cada equipo** (F5 o deslizar hacia abajo).
 6. **Revisar:** en el panel, **Más → Editar → Carta y precios** debe mostrar la carta del restaurante con sus fotos.
 
+## El WhatsApp de soporte de Faro
+
+Donde una pantalla dice «avisa a Faro» (la barra de la caja con «N cambios sin subir», **Copia en la nube** cuando la nube rechaza un cambio o ya no acepta el PC, el cierre de caja, la entrada al panel y la instalación de un PC de caja) aparece el botón **«Escribir a Faro por WhatsApp»**, que abre un chat con el mensaje «Hola, necesito ayuda con Faro.». El número no está escrito en Faro: se pone en la nube, y mientras no tenga uno las pantallas solo dicen «avisa a Faro», sin botón.
+
+Lo hago yo (o tú con estos pasos), en una terminal en la carpeta `restaurant-pos`, con `nvm use 24` primero:
+
+1. Escribe (con el número de soporte, con el indicativo del país; un celular colombiano también va sin el 57):
+
+```bash
+CLOUD_URL=https://faro-api.johanyepes.workers.dev pnpm --filter @pos/cloud admin support-whatsapp "+57 300 123 4567"
+```
+
+2. Pide el token de administración sin mostrarlo: pégalo y pulsa Enter. Debes ver «Done: the screens show «Escribir a Faro por WhatsApp» to +573001234567…». Si el número está mal escrito, dice «The cloud responded with 400: Escribe el número con el indicativo del país…».
+3. En el panel, la entrada lo muestra al momento cuando hace falta. Los PC de caja lo reciben en su siguiente conversación con la nube (unos segundos con internet) y lo guardan: sin internet siguen mostrando el último.
+4. Para quitarlo: el mismo comando con `none` en vez del número. Debes ver «Done: no WhatsApp number; the screens only say «avisa a Faro».».
+
 ## Pendiente para esta guía
 
-- **Contacto de Faro** (WhatsApp o teléfono) para pedir códigos y para «avisa a Faro»: falta definirlo **(validar con el dueño)**.
+- **El número de soporte** de Faro: ponerlo con `admin support-whatsapp` (sección anterior) **(validar con el dueño cuál)**.
 - **Planes de pago antes de clientes reales:** Workers Paid (USD 5 al mes; la cuenta ya lo tiene desde el 2-nov-2026), porque el panel usa más CPU de la que permite el plan gratuito y necesita Durable Objects para el aviso en vivo; y Neon Launch, con 7 días para restaurar.
 - **Firma digital del instalador:** antes de vender a otros restaurantes, para que Windows no muestre «Windows protegió su PC».
 - **Actualizar sin el archivo:** hoy cada versión nueva es un instalador que hay que llevar al PC; que se actualice solo desde la nube queda para después.

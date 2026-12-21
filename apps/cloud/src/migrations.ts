@@ -608,6 +608,18 @@ FROM events e JOIN hubs h ON h.id = e.hub_id
 ON CONFLICT DO NOTHING;
 `
 
+const faroSettings = `
+-- Faro's own settings, the same for every restaurant (not a restaurant's data, so no row-level
+-- security): today the WhatsApp number of Faro's support, which the screens show where they say
+-- «avisa a Faro». Set by the admin console (\`admin support-whatsapp\`); an empty value is unset.
+CREATE TABLE faro_settings (
+  name text PRIMARY KEY CHECK (length(name) BETWEEN 1 AND 60),
+  value text NOT NULL CHECK (length(value) <= 500),
+  updated_at timestamptz NOT NULL
+);
+GRANT SELECT, INSERT, UPDATE (value, updated_at) ON faro_settings TO faro_data;
+`
+
 export const CLOUD_MIGRATIONS: readonly CloudMigration[] = [
   { version: 1, name: 'initial', sql: initial },
   { version: 2, name: 'panel', sql: panel },
@@ -617,6 +629,8 @@ export const CLOUD_MIGRATIONS: readonly CloudMigration[] = [
   // 6 and 7 are other branches' (they are applied by number, whatever the order: see `migrate`).
   { version: 8, name: 'records', sql: records, data: importAllCopies },
   { version: 9, name: 'report_days', sql: reportDays },
+  // 10 and 11 are other branches'.
+  { version: 12, name: 'faro_settings', sql: faroSettings },
 ]
 
 /** 64-bit FNV-1a fingerprint of the SQL (the same idea as in `@pos/db`). */

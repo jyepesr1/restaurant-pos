@@ -317,6 +317,19 @@ describe('«Cocina e impresoras» calls', () => {
       '/api/kitchen/timers',
       { yellow: 8, red: 16 },
     ],
+    ['review', (s: Floor) => s.review(), '/api/review', {}],
+    [
+      'markConflictReviewed',
+      (s: Floor) => s.markConflictReviewed('ID-CONF'),
+      '/api/review/conflicts/reviewed',
+      { conflict_id: 'ID-CONF' },
+    ],
+    [
+      'discardQuarantined',
+      (s: Floor) => s.discardQuarantined('ID-EV'),
+      '/api/review/quarantine/discard',
+      { event_id: 'ID-EV' },
+    ],
   ])('%s calls %s with the session and the device token', async (_, makeCall, url, extra) => {
     const calls = fakeHub(() => json({ id: 'ID', job_id: 'T' }))
     const { floor, session } = await open()

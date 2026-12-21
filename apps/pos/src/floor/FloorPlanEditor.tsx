@@ -31,6 +31,7 @@ import {
   zoneDraft,
   zoneIssues,
 } from './floor-plan'
+import { Confirm } from './Staff'
 
 // Floor plan editor (task 1.2), for the register or a tablet: each zone or floor with its tables
 // and the rest of the dining room (walls, doors, plants, the bar, texts). Drag to move, the
@@ -477,7 +478,8 @@ export function FloorPlanEditor() {
                   usedNames={usedNames}
                 />
               ) : (
-                <ZoneProperties c={c} b={b} onChange={edit} />
+                // Its own state (the archive question) is of this zone: another zone starts without it.
+                <ZoneProperties key={b.id} c={c} b={b} onChange={edit} />
               )}
             </aside>
           </div>
@@ -938,7 +940,7 @@ function Properties({
   )
 }
 
-function ZoneProperties({
+export function ZoneProperties({
   c,
   b,
   onChange,
@@ -948,6 +950,9 @@ function ZoneProperties({
   onChange: (b: ZoneDraft) => void
 }) {
   const tables = b.tables.filter((m) => m.active).length
+  // The zone the question is for: another zone on view never inherits it.
+  const [archivingId, setArchiving] = useState<string | null>(null)
+  const archiving = archivingId === b.id
   // What is archived can be put back (with its name and its place).
   const inDraft = new Set(b.tables.filter((m) => m.active).map((m) => m.id))
   const archivedStaff = c.tables.filter((m) => m.zone_id === b.id && !inDraft.has(m.id))
@@ -1013,10 +1018,26 @@ function ZoneProperties({
           </ul>
         </details>
       )}
-      {!b.fresh && (
-        <Button onClick={() => onChange({ ...b, active: !b.active })}>
-          {b.active ? 'Archivar esta zona (y sus mesas)' : 'Mejor no archivarla'}
-        </Button>
+      {/* Archiving a whole zone asks first (review of 1.11b): all its tables go with it. */}
+      {!b.fresh && b.active && archiving ? (
+        <Confirm
+          question={`¿Archivar ${b.name.trim() || 'esta zona'} y ${tables === 1 ? 'su mesa' : `sus ${tables} mesas`}? Al guardar dejan de verse en el salón. No se borran: se pueden volver a poner.`}
+          yes="Sí, archivarla"
+          taken={false}
+          onConfirm={() => {
+            setArchiving(null)
+            onChange({ ...b, active: false })
+          }}
+          onCancel={() => setArchiving(null)}
+        />
+      ) : (
+        !b.fresh && (
+          <Button
+            onClick={() => (b.active ? setArchiving(b.id) : onChange({ ...b, active: true }))}
+          >
+            {b.active ? 'Archivar esta zona (y sus mesas)' : 'Mejor no archivarla'}
+          </Button>
+        )
       )}
       {!b.active && (
         <p className="rounded-xl bg-neutral-soft p-3 text-neutral-text">
