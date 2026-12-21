@@ -1,4 +1,4 @@
-import type { OrderEvent } from '@pos/core'
+import type { OrderEvent, TipDaysCarried } from '@pos/core'
 
 /**
  * The stored fingerprint of an event downloaded from the cloud (task 1.12): its device's original
@@ -93,6 +93,12 @@ export interface HubStore {
   /** One of each type per event (migration 0011): a second one of the same type does nothing. */
   saveConflict(conflict: Conflict): void
   conflicts(): Conflict[]
+  /**
+   * What each business day before this hub's history had pending in the tip pool, as the cloud gave
+   * it when the hub was installed from there (DINERO.md#fondo-de-propinas). Null when the hub has
+   * every event (installed on its own, or a store without it).
+   */
+  tipPoolCarried?(): TipDaysCarried | null
 }
 
 /** In-memory store for tests. `fail` lets you simulate a crash at a given point. */

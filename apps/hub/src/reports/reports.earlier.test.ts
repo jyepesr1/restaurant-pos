@@ -1,5 +1,11 @@
-import { newId } from '@pos/core'
-import { type PeriodSummary, periodSummary, reportData } from '@pos/sync'
+import { newId, tipDays } from '@pos/core'
+import {
+  type PeriodSummary,
+  periodSummary,
+  reportData,
+  TIP_POOL_EVENT_TYPES,
+  tipPoolBefore,
+} from '@pos/sync'
 import { SqliteStore } from '@pos/sync/sqlite'
 import { describe, expect, it } from 'vitest'
 import { item } from '../access/hub-setup'
@@ -144,6 +150,27 @@ async function threeDays() {
 }
 
 /** The report without the fields that say where it came from. */
+/**
+ * A PC installed from the cloud with history from `since` (task 1.12): what the cloud gives it at
+ * installation, the tip pool's days before it (here from the same events, as the cloud does).
+ */
+function installedFrom(w: Awaited<ReturnType<typeof threeDays>>, since: string) {
+  setHistoryFrom(w.t.db, w.t.restaurantId, since)
+  const store = new SqliteStore(w.t.db, w.t.restaurantId)
+  const days = tipDays(store.periodEvents(TIP_POOL_EVENT_TYPES, '0000-01-01', '9999-12-31'), {
+    before: since,
+  })
+  const insert = w.t.db.prepare(
+    'INSERT OR IGNORE INTO tip_pool_carried (restaurant_id, business_day, pending) VALUES (?, ?, ?)',
+  )
+  for (const [day, pending] of days) insert.run(w.t.restaurantId, day, pending)
+  w.t.db
+    .prepare(
+      "INSERT OR REPLACE INTO hub_settings (restaurant_id, name, value) VALUES (?, 'tip_pool_carried', ?)",
+    )
+    .run(w.t.restaurantId, since)
+}
+
 const figures = ({
   history_from: _h,
   earlier: _e,
@@ -169,13 +196,17 @@ describe('the days before what the PC has, from the cloud', () => {
     expect(full).toMatchObject({ history_from: null, earlier: null })
     expect(full.report.sales).toMatchObject({ net: 95_000, checks: 3, tips: 7_000 })
     expect(full.closings).toHaveLength(2)
+    // The cloud has every event: its opening is the whole history's.
+    const whole = new SqliteStore(w.t.db, w.t.restaurantId)
+    const openings = new Map(periods.map(([from]) => [from, tipPoolBefore(whole, from)]))
     w.setAnswer(async (from, until) => ({
       status: 'ready',
       config: w.config(),
       summary: w.cloudSummary(from, until),
+      tipPoolOpening: openings.get(from) ?? null,
     }))
     for (const since of [d1, d2]) {
-      setHistoryFrom(w.t.db, w.t.restaurantId, since)
+      installedFrom(w, since)
       w.asked.length = 0
       for (const [from, until] of periods) {
         const answer = (await w.reports(from, until)) as Record<string, unknown>
@@ -205,7 +236,7 @@ describe('the days before what the PC has, from the cloud', () => {
     const w = await threeDays()
     const [d0, d1, d2] = w.days
     const fromSince = (await w.reports(d1, d2)) as { report: Record<string, unknown> }
-    setHistoryFrom(w.t.db, w.t.restaurantId, d1)
+    installedFrom(w, d1)
     const local = (await w.reports(d0, d2)) as Record<string, unknown>
     expect(local.earlier).toBe('missing')
     // From `history_from` on, as the notice says: not the pieces of the days before it.

@@ -154,10 +154,17 @@ export interface ImportData {
   startSequence: number
   /** From this business day on the hub has every event (its reports are whole from it). */
   historyFrom: string
+  /**
+   * What each business day before `historyFrom` had pending in the tip pool, from the cloud
+   * (DINERO.md#fondo-de-propinas). Absent: nothing (an empty pool).
+   */
+  tipPoolDays?: Readonly<Record<string, number>>
 }
 
 /** Local setting (`hub_settings`): the first business day this hub has every event of. */
 export const HISTORY_FROM = 'history_from'
+/** `hub_settings` name: the day from which the tip pool's carry came from the cloud (task 1.12). */
+export const TIP_POOL_CARRIED = 'tip_pool_carried'
 
 export interface ImportSummary {
   products: number
@@ -240,6 +247,20 @@ export function importCopy(db: SqliteDatabase, data: ImportData): ImportSummary 
     setCounter(db, restaurantId, SEQUENCE_START, data.startSequence)
     setCounter(db, restaurantId, CLOUD_CONFIRMED, data.startSequence)
     setHistoryFrom(db, restaurantId, data.historyFrom)
+    const carried = db.prepare(
+      'INSERT INTO tip_pool_carried (restaurant_id, business_day, pending) VALUES (?, ?, ?)',
+    )
+    if (data.tipPoolDays) {
+      for (const [day, pending] of Object.entries(data.tipPoolDays))
+        if (pending !== 0) carried.run(restaurantId, day, pending)
+      // Marks that the cloud's carry was downloaded, even when it was empty: a hub installed
+      // before migration 0010 has `history_from` but never got one, and keeps counting every
+      // event it has (`tipPoolCarried` returns null for it).
+      db.prepare(
+        `INSERT INTO hub_settings (restaurant_id, name, value) VALUES (?, ?, ?)
+         ON CONFLICT (restaurant_id, name) DO UPDATE SET value = excluded.value`,
+      ).run(restaurantId, TIP_POOL_CARRIED, data.historyFrom)
+    }
     return imported
   })
   const count = (table: string) =>

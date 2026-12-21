@@ -285,6 +285,8 @@ export interface HeldPayment {
   tip: number
   reason: string
   received_at: string
+  /** Fingerprint of the copy shown: the rescue sends it back (an older hub does not say it). */
+  content_hash?: string
 }
 
 /** A failed sign-in of today (PIN or password): never what was typed. */
@@ -314,6 +316,11 @@ export interface EarlierClose {
 export interface RegisterStatus {
   /** The tip pool's balance carried from day to day: a payout cannot exceed it. */
   tip_pool: number
+  /**
+   * The business days with tips still to pay out, oldest first (DINERO.md#fondo-de-propinas): a
+   * payout names some of them and cannot exceed what they have. Absent from an older hub.
+   */
+  tip_days?: { day: string; pending: number }[]
   held_payments: HeldPayment[]
   sign_in_failures: SignInFailure[]
   earlier_closes_today: EarlierClose[]
@@ -1336,6 +1343,31 @@ export class Floor {
     return this.withSession('/api/register/status', shiftId ? { shift_id: shiftId } : {})
   }
 
+  /**
+   * Rescues a payment the hub held (in quarantine or rejected) at the close: «record» makes it
+   * again as this cashier's event (it counts in the shift), «discard» leaves it out; both with a
+   * reason, audited by the hub. An error carries the hub's words (why it did not take it).
+   */
+  resolveHeldPayment(
+    shiftId: string,
+    eventId: string,
+    action: 'record' | 'discard',
+    reason: string,
+    contentHash?: string,
+  ): Promise<{
+    status: 'recorded' | 'discarded'
+    event_id: string | null
+    conflict: string | null
+  }> {
+    return this.withSession('/api/register/held-payments/resolve', {
+      shift_id: shiftId,
+      event_id: eventId,
+      action,
+      reason,
+      ...(contentHash ? { content_hash: contentHash } : {}),
+    })
+  }
+
   async saveCardTerminal(cardTerminal: CardTerminal): Promise<RegisterConfig['cardTerminals']> {
     const r = await this.edit<{ cardTerminals: RegisterConfig['cardTerminals'] }>(
       '/api/card-terminals',
@@ -2086,6 +2118,7 @@ export function reasonInWords(reason: string | undefined): string {
     movement_already_voided: 'Ese movimiento ya estaba anulado.',
     movement_already_exists: 'Ese movimiento ya estaba registrado.',
     tip_pool_exceeded: 'Es más de lo que hay en el fondo de propinas.',
+    tip_days_exceeded: 'Es más de lo que falta pagar de los días elegidos: elige más días.',
     discount_mismatch:
       'La cuenta cambió mientras se daba el descuento: ciérrala, ábrela y dalo otra vez.',
     other_methods_mismatch:

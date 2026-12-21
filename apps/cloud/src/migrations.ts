@@ -608,6 +608,37 @@ FROM events e JOIN hubs h ON h.id = e.hub_id
 ON CONFLICT DO NOTHING;
 `
 
+const signInFailures = `
+-- The failed sign-ins of each register PC (task «Caja y dinero», cierre de pendientes): what the
+-- hub keeps in its own sign_in_failures, for the panel of whoever closes the register or reads the
+-- reports. Never what was typed: who it was for (label), the person if the hub knew them, the
+-- device and whether it locked them for a while. Rows are only appended (the same id twice is
+-- the same row: the hub resends what it did not hear confirmed).
+CREATE TABLE sign_in_failures (
+  restaurant_id text NOT NULL REFERENCES restaurants (id),
+  id text NOT NULL CHECK (length(id) = 26),
+  location_id text NOT NULL CHECK (length(location_id) = 26),
+  hub_id text NOT NULL REFERENCES hubs (id),
+  at timestamptz NOT NULL,
+  business_day date NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('pin', 'password')),
+  user_id text CHECK (user_id IS NULL OR length(user_id) = 26),
+  label text NOT NULL CHECK (length(label) BETWEEN 1 AND 200),
+  device_id text CHECK (device_id IS NULL OR length(device_id) = 26),
+  device_name text CHECK (device_name IS NULL OR length(device_name) <= 80),
+  locked boolean NOT NULL,
+  received_at timestamptz NOT NULL,
+  PRIMARY KEY (restaurant_id, id)
+);
+CREATE INDEX sign_in_failures_by_day
+  ON sign_in_failures (restaurant_id, location_id, business_day, at DESC);
+GRANT SELECT, INSERT ON sign_in_failures TO faro_data;
+ALTER TABLE sign_in_failures ENABLE ROW LEVEL SECURITY;
+CREATE POLICY sign_in_failures_of_restaurant ON sign_in_failures TO faro_data
+  USING (restaurant_id = current_setting('faro.restaurant_id', true))
+  WITH CHECK (restaurant_id = current_setting('faro.restaurant_id', true));
+`
+
 const faroSettings = `
 -- Faro's own settings, the same for every restaurant (not a restaurant's data, so no row-level
 -- security): today the WhatsApp number of Faro's support, which the screens show where they say
@@ -629,7 +660,8 @@ export const CLOUD_MIGRATIONS: readonly CloudMigration[] = [
   // 6 and 7 are other branches' (they are applied by number, whatever the order: see `migrate`).
   { version: 8, name: 'records', sql: records, data: importAllCopies },
   { version: 9, name: 'report_days', sql: reportDays },
-  // 10 and 11 are other branches'.
+  { version: 10, name: 'sign_in_failures', sql: signInFailures },
+  // 11 is another branch's (the runner accepts the gap).
   { version: 12, name: 'faro_settings', sql: faroSettings },
 ]
 

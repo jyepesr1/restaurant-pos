@@ -6,6 +6,7 @@ import { sql as localRecovery } from './0005_local_recovery'
 import { sql as remoteActions } from './0006_remote_actions'
 import { sql as signInFailures } from './0008_sign_in_failures'
 import { sql as cloudRecords } from './0009_cloud_records'
+import { sql as tipPoolCarried } from './0010_tip_pool_carried'
 import { sql as phase1Closing } from './0011_phase1_closing'
 
 export interface Migration {
@@ -29,6 +30,6 @@ export const MIGRATIONS: readonly Migration[] = [
   // 7 belongs to a task developed at the same time (the runner accepts the gap).
   { version: 8, name: 'sign_in_failures', sql: signInFailures },
   { version: 9, name: 'cloud_records', sql: cloudRecords },
-  // 10 belongs to a task developed at the same time (the runner accepts the gap).
+  { version: 10, name: 'tip_pool_carried', sql: tipPoolCarried },
   { version: 11, name: 'phase1_closing', sql: phase1Closing, withoutForeignKeys: true },
 ]

@@ -73,13 +73,13 @@ const shiftEvent = (shift: string, type: string, data: unknown, day: string) =>
     authorized_by_id: null,
   }) as unknown as OrderEvent
 
-function paidTable(day: string, shift: string, price = 40_900): OrderEvent[] {
+function paidTable(day: string, shift: string, price = 40_900, tip = 0): OrderEvent[] {
   const order = newId()
   const item = itemCopy({ unit_price: price })
   return [
     event(order, 'OrderOpened', { channel: 'dine_in', table_id: newId(), guests: 2 }),
     event(order, 'ItemAdded', item),
-    event(order, 'PaymentRecorded', cashPaymentData(price, { register_shift_id: shift })),
+    event(order, 'PaymentRecorded', cashPaymentData(price, { register_shift_id: shift, tip })),
     event(order, 'OrderClosed', {}),
   ].map((e) => stamp(e, day))
 }
@@ -707,6 +707,19 @@ describe('the register PC route (GET /v1/hubs/report-summary), its edges', () =>
     expect(await small.json()).toEqual({ preparing: { ready: 4, total: 10 } })
     expect(await m.cloud.revokeHub(hub.hub.id)).toBe(true)
     expect((await get('?from=2026-11-02&until=2026-11-02')).status).toBe(401)
+  })
+
+  it('says the tip pool before the period, with every day the cloud has (a new PC lacks them)', async () => {
+    const shift = newId()
+    await upload([openShift('2026-11-02', shift)])
+    await upload(paidTable('2026-11-02', shift, 10_000, 3_000))
+    await upload(paidTable('2026-11-03', shift, 10_000, 1_000))
+    const opening = async (from: string) =>
+      ((await (await get(`?from=${from}&until=2026-11-04`)).json()) as { tip_pool_opening: number })
+        .tip_pool_opening
+    expect(await opening('2026-11-02')).toBe(0)
+    expect(await opening('2026-11-03')).toBe(3_000)
+    expect(await opening('2026-11-04')).toBe(4_000)
   })
 
   it('a POST or another method is not this route', async () => {

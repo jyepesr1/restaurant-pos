@@ -9,6 +9,7 @@ import { type CloudLink, readLink, saveLink } from './link'
 import { MembersSync } from './members'
 import { type CloudRecordsOptions, CloudRecordsSync } from './records'
 import { RemoteReporter, type RemoteSource, type ReporterOptions } from './remote-reporter'
+import { SqliteSignInFailures } from './sign-in-failures'
 import { type Snapshots, SnapshotUploader, type SnapshotUploaderOptions } from './snapshots'
 import { SupportNumber } from './support'
 import { CloudUploader, REQUEST_TIMEOUT_MS, type UploaderOptions } from './uploader'
@@ -107,6 +108,8 @@ export type EarlierReport =
       status: 'ready'
       config: PeriodSummary['report']['config']
       summary: PeriodSummary
+      /** The tip pool's balance before `from`, as the cloud computes it; null if it did not say. */
+      tipPoolOpening?: number | null
     }
   | { status: 'preparing'; ready: number; total: number }
   | null
@@ -262,6 +265,7 @@ export class CloudConnection {
           url: this.url,
           credential,
           source: remote.actions,
+          signInFailures: new SqliteSignInFailures(db, restaurantId),
           fetch: this.fetch,
           onFailure: options.onFailure,
           ...remote.reporter,
@@ -292,6 +296,8 @@ export class CloudConnection {
         })
       : null
     this.channel?.start()
+    // A failed sign-in goes up right away (for the panel), as the panel's actions do.
+    options.access?.onSignInFailure(() => this.reporter?.wake())
     this.reporter?.wake()
     if (startRecords) this.records?.start()
   }
@@ -425,7 +431,13 @@ export class CloudConnection {
       )
         return null
       // Compared with this PC's own configuration before adding anything up.
-      return { status: 'ready', config: config as PeriodSummary['report']['config'], summary }
+      const opening = data.tip_pool_opening
+      return {
+        status: 'ready',
+        config: config as PeriodSummary['report']['config'],
+        summary,
+        tipPoolOpening: Number.isSafeInteger(opening) ? (opening as number) : null,
+      }
     }
     return last
   }

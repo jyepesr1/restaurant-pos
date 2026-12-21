@@ -2,16 +2,20 @@ import {
   EditConflict,
   EditError,
   fullConfig,
+  MAX_SUGGESTED_TIP,
+  MAX_VARIANCE_THRESHOLD,
   newId,
   PaymentMethod,
   type Permission,
   PrintLogo,
+  percentText,
   SETTINGS_OPERATIONS,
   type Secrets,
+  type TipDays,
 } from '@pos/core'
 import type { SqliteDatabase } from '@pos/db'
 import { CODE_PAGES } from '@pos/printing'
-import type { Connection } from '@pos/sync'
+import type { Connection, EventResult } from '@pos/sync'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { ZodError, z } from 'zod'
 import { type Author, updateVersioned } from '../access/records'
@@ -63,8 +67,16 @@ export interface PrintingOptions {
    * ticket discarded, a Z report reprinted). Without it, nothing is recorded (tests).
    */
   audit?: Audit
-  /** The tip pool's balance now (the hub keeps it in memory); without it, read from the events. */
-  tipPool?: () => number
+  /**
+   * What each business day still has to pay out of the tip pool (the hub keeps the events in
+   * memory); without it, read from the stored events.
+   */
+  tipPoolDays?: () => TipDays
+  /**
+   * Takes events as if that device had sent them (the floor checks, saves and tells the devices):
+   * a held payment rescued at the close. Without it, rescuing is not available (503).
+   */
+  submit?: (connection: Connection, events: readonly unknown[]) => EventResult[]
 }
 
 // The printer address rules are shared with the cloud (task 1.11b): they live in `@pos/core`.
@@ -777,10 +789,11 @@ export async function printingRoutes(
   // with the accountant (Ley 1935 de 2018).
   app.post('/api/register/tip', withDevice, async (req, reply) => {
     const body = Session.extend({
-      points: z.int().min(0).max(1000),
+      points: z.int().min(0).max(MAX_SUGGESTED_TIP),
       base_version: BaseVersion,
     }).safeParse(req.body)
-    if (!body.success) return invalidData(reply, 'La propina sugerida va de 0 % a 10 %')
+    if (!body.success)
+      return invalidData(reply, `La propina sugerida va de 0 % a ${percentText(MAX_SUGGESTED_TIP)}`)
     const author = who(req, reply, body.data, ['manage_devices'])
     if (!author) return reply
     const { points, base_version } = body.data
@@ -790,10 +803,14 @@ export async function printingRoutes(
   // From what variance the register close asks for a justification (task 1.7).
   app.post('/api/register/threshold', withDevice, async (req, reply) => {
     const body = Session.extend({
-      pesos: z.int().min(0).max(1_000_000),
+      pesos: z.int().min(0).max(MAX_VARIANCE_THRESHOLD),
       base_version: BaseVersion,
     }).safeParse(req.body)
-    if (!body.success) return invalidData(reply, 'Escribe un valor entre 0 y 1.000.000')
+    if (!body.success)
+      return invalidData(
+        reply,
+        `Escribe un valor entre 0 y ${MAX_VARIANCE_THRESHOLD.toLocaleString('es-CO')}`,
+      )
     const author = who(req, reply, body.data, ['manage_devices'])
     if (!author) return reply
     const { pesos, base_version } = body.data

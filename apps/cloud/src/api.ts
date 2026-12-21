@@ -1,4 +1,4 @@
-import { COMMAND_TTL_MS, newId } from '@pos/core'
+import { COMMAND_TTL_MS, newId, SignInFailure } from '@pos/core'
 import { z } from 'zod'
 import { Accounts, Claim, Email, type SignInResult } from './accounts'
 import { bootstrapEvents } from './bootstrap'
@@ -14,7 +14,7 @@ import {
   sha256,
 } from './cloud'
 import { MAX_COPY_BYTES, readCopy, saveCopy } from './copies'
-import { copyFromRecords, importHubCopy } from './copy-import'
+import { copyFromRecords, importHubCopy, reviewRestaurantMenu } from './copy-import'
 import { HUB_HEADER, type HubChannels } from './hub-channel-protocol'
 import {
   EXPIRES_HEADER,
@@ -52,10 +52,14 @@ import {
   staleAllDays,
   summarizePeriod,
 } from './report-days'
-import { locationScopes } from './reports'
+import { locationScopes, tipDaysBefore, tipPoolBefore } from './reports'
+import { SIGN_IN_FAILURE_PERMISSIONS, saveSignInFailures } from './sign-in-failures'
 import { isSnapshotKind, MAX_SNAPSHOT_BYTES, readConfig, saveSnapshot } from './snapshots'
 import type { Sql } from './sql'
 import { normalizeWhatsapp, SUPPORT_HEADER, Support } from './support'
+
+/** What a register PC uploads of its failed sign-ins (at most 100 per request, as it sends them). */
+const SignInFailuresBody = z.strictObject({ failures: z.array(SignInFailure).max(200) })
 
 // The cloud HTTP API (task 1.10, ADR-016), as a standard `fetch`: the same function runs on
 // Cloudflare Workers and in the Node tests. Everything goes over HTTPS with a token in
@@ -350,6 +354,15 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
         if (!data.success) return error(400, 'invalid_data', 'Falta el restaurante')
         return json(200, { days: await staleAllDays(environment.sql, data.data.restaurant_id) })
       }
+      if (route === 'POST /v1/admin/menu/review') {
+        // The menu with the editor's rules (1.11b review): what has one answer is fixed and goes
+        // down to the hubs; the rest is listed for someone to fix in the editor.
+        const data = z.strictObject({ restaurant_id: z.string().length(26) }).safeParse(body)
+        if (!data.success) return error(400, 'invalid_data', 'Falta el restaurante')
+        const r = await reviewRestaurantMenu(environment.sql, data.data.restaurant_id, clock())
+        if (r.fixed > 0) await tellHubs(environment, data.data.restaurant_id, r.version, null)
+        return json(200, { fixed: r.fixed, problems: r.problems })
+      }
       if (route === 'POST /v1/admin/reports/prepare') {
         const data = z.strictObject({ restaurant_id: z.string().length(26) }).safeParse(body)
         if (!data.success) return error(400, 'invalid_data', 'Falta el restaurante')
@@ -460,11 +473,13 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
       route === 'GET /v1/hubs/channel' ||
       route === 'POST /v1/hubs/commands/results' ||
       route === 'POST /v1/hubs/authorization-requests' ||
+      route === 'POST /v1/hubs/sign-in-failures' ||
       route === 'GET /v1/hubs/records' ||
       route === 'POST /v1/hubs/edits' ||
       route === 'GET /v1/hubs/photos' ||
       /^(GET|PUT) \/v1\/hubs\/photos\/[^/]+$/.test(route) ||
       route === 'GET /v1/hubs/report-summary' ||
+      route === 'GET /v1/hubs/tip-pool' ||
       snapshotKind
     ) {
       // The channel's upgrade says what is wrong before the credential (as the panel's live).
@@ -516,6 +531,17 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
         if (changed > 0) notify(environment, hub, 'actions')
         return noContent()
       }
+      if (route === 'POST /v1/hubs/sign-in-failures') {
+        const body = await jsonBody(req, 256 * 1024)
+        if (body === TOO_LARGE) return tooLarge()
+        const data = SignInFailuresBody.safeParse(body)
+        if (!data.success || !isValidText(data.data))
+          return error(400, 'invalid_data', 'Intentos fallidos con formato inesperado')
+        const saved = await saveSignInFailures(environment.sql, hub, data.data.failures, clock())
+        // The «Caja» of the location's panels reads them again (only if something new came).
+        if (saved > 0) notify(environment, hub, 'events')
+        return noContent()
+      }
       if (snapshotKind === 'copy') {
         const body = await jsonBody(req, MAX_COPY_BYTES)
         if (body === TOO_LARGE) return error(413, 'too_large', 'La copia pasa de 4 MB')
@@ -543,6 +569,21 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
       }
       if (route === 'GET /v1/hubs/report-summary')
         return await hubReportSummary(req, hub, environment, clock())
+      if (route === 'GET /v1/hubs/tip-pool') {
+        // What a new register PC starts its tip pool with: each day before what it downloads.
+        const before = new URL(req.url).searchParams.get('before') ?? ''
+        if (!isDay(before)) return error(400, 'invalid_data', 'Falta el día o no es válido')
+        const days = await inRestaurant(
+          environment.sql,
+          hub.restaurantId,
+          async (tx) => {
+            const { live } = await locationScopes(tx, hub.restaurantId, hub.locationId)
+            return tipDaysBefore(tx, live, before)
+          },
+          { readOnly: true },
+        )
+        return json(200, { days })
+      }
       if (route === 'GET /v1/hubs/events') {
         const query = new URL(req.url).searchParams
         const fromDay = query.get('from_day') ?? ''
@@ -678,7 +719,9 @@ async function hubReportSummary(
       const period = await summarizePeriod(tx, all, hub.locationId, from, until, config, {
         budget: environment.reportBudget ?? HUB_REPORT_BUDGET,
       })
-      return { period, config }
+      // The tip pool's balance before the period: the hub adds it at the end, as the panel does.
+      const tipPoolOpening = period.status === 'ready' ? await tipPoolBefore(tx, all, from) : 0
+      return { period, config, tipPoolOpening }
     },
     { readOnly: true },
   )
@@ -691,7 +734,11 @@ async function hubReportSummary(
     })
   const p = answer.period
   if (p.status === 'preparing') return json(202, { preparing: { ready: p.ready, total: p.total } })
-  return json(200, { config: answer.config, summary: p.summary })
+  return json(200, {
+    config: answer.config,
+    summary: p.summary,
+    tip_pool_opening: answer.tipPoolOpening,
+  })
 }
 
 const dayCount = (from: string, until: string) =>
@@ -874,6 +921,8 @@ const PANEL_ROUTES = {
   'GET /v1/panel/records': REMOTE_ACCESS,
   'POST /v1/panel/edits': REMOTE_ACCESS,
   'POST /v1/panel/photos': REMOTE_ACCESS,
+  // Closing the register or reading the reports: checked in the route (either one).
+  'GET /v1/panel/sign-in-failures': null,
 } as const satisfies Record<string, string | null>
 type PanelRoute = keyof typeof PANEL_ROUTES
 
@@ -1063,6 +1112,17 @@ async function panelRoute(req: Request, route: string, environment: ApiEnv): Pro
     route === 'GET /v1/panel/staff'
   )
     return await actionsRoute(req, route, session, environment)
+  if (route === 'GET /v1/panel/sign-in-failures') {
+    if (!SIGN_IN_FAILURE_PERMISSIONS.some((p) => session.user.permissions.includes(p)))
+      return error(
+        403,
+        'no_permission',
+        'Solo quien cierra la caja o ve los reportes ve los intentos fallidos',
+      )
+    const r = await panel.signInFailures(session, param('day'))
+    if ('error' in r) return error(400, 'invalid_data', r.error)
+    return json(200, r)
+  }
   if (route === 'GET /v1/panel/alerts') {
     const r = await panel.alerts(session, param('day'))
     if ('error' in r) return error(400, 'invalid_data', r.error)

@@ -108,6 +108,10 @@ export const AuditedAction = z.enum([
   // reviewed, an event in quarantine discarded. `target_id` is the event.
   'conflict_reviewed',
   'quarantine_discarded',
+  // A payment, void or refund the hub held (in quarantine or rejected), rescued at the close:
+  // recorded again by the cashier (`target_id`: the held event) or discarded with a reason.
+  'held_payment_recorded',
+  'held_payment_discarded',
 ])
 export type AuditedAction = z.infer<typeof AuditedAction>
 const EmptyState = z.strictObject({})

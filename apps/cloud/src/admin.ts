@@ -26,6 +26,10 @@ import { secret } from './console'
 //   support-whatsapp <number|none>
 //                     Faro's WhatsApp number for «Escribir a Faro por WhatsApp» on every screen that
 //                     says «avisa a Faro» (with the country code: +57 300 123 4567); `none` removes it
+//   review-menu [restaurant_id]
+//                     reviews the restaurant's menu with the editor's rules (after merging two
+//                     locations, before opening a second one): fixes what has a single right answer
+//                     (a product with variants costs its cheapest one) and lists the rest
 //
 // Needs CLOUD_URL (the Worker's address) and the admin token (asks for it without showing it).
 
@@ -39,6 +43,7 @@ const COMMANDS = [
   'revoke',
   'rebuild-reports',
   'support-whatsapp',
+  'review-menu',
 ]
 const cloud = process.env.CLOUD_URL?.replace(/\/$/, '')
 if (!cloud || !COMMANDS.includes(command ?? '')) {
@@ -53,6 +58,7 @@ if (!cloud || !COMMANDS.includes(command ?? '')) {
       '  revoke <hub_id>',
       '  rebuild-reports [restaurant_id]',
       '  support-whatsapp <number|none>',
+      '  review-menu [restaurant_id]',
     ].join('\n'),
   )
   process.exit(1)
@@ -190,6 +196,21 @@ if (command === 'restaurant') {
     }
   }
   console.log('Done: the reports of every period are up to date.')
+} else if (command === 'review-menu') {
+  const restaurantId = argument ?? localRestaurant().id
+  const r = await request('/v1/admin/menu/review', { restaurant_id: restaurantId })
+  const problems = r.problems as {
+    entity: string
+    id: string
+    name: string | null
+    problem: string
+  }[]
+  console.log(`${r.fixed} menu records of restaurant ${restaurantId} fixed.`)
+  if (problems.length === 0) console.log('Nothing else to fix: the menu follows the rules.')
+  else {
+    console.log(`${problems.length} to fix by hand in the menu editor (panel or register):`)
+    for (const p of problems) console.log(`  ${p.entity} ${p.id} «${p.name ?? ''}»: ${p.problem}`)
+  }
 } else {
   if (!argument) {
     console.error('Missing the hub id: pnpm --filter @pos/cloud admin revoke <hub_id>')

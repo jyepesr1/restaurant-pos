@@ -42,12 +42,18 @@ export {
 export {
   BRANDS,
   DEFAULT_QUICK_NOTES,
+  DEFAULT_VARIANCE_THRESHOLD,
   fullConfig,
   LOGO_MAX_HEIGHT,
   LOGO_MAX_WIDTH,
   lenientConfig,
+  MAX_SUGGESTED_TIP,
+  MAX_VARIANCE_THRESHOLD,
   PrintLogo,
+  percentText,
   RestaurantConfig,
+  SUGGESTED_TIP_OPTIONS,
+  VARIANCE_THRESHOLD_OPTIONS,
 } from './config'
 export * from './events/common'
 export {
@@ -172,6 +178,7 @@ export {
   HubToCloud,
   REMOTE_AUTHORIZATION_TTL_MS,
   RemoteCommand,
+  SignInFailure,
 } from './remote/protocol'
 export {
   ALERT_EVENT_TYPES,
@@ -204,4 +211,12 @@ export {
   type VoidEntry,
   type WaiterSales,
 } from './reports/report'
+export {
+  pendingOfDays,
+  pendingTipDays,
+  type TipDays,
+  type TipDaysCarried,
+  type TipDaysOptions,
+  tipDays,
+} from './reports/tip-days'
 export { businessDay } from './time'

@@ -217,10 +217,10 @@ Decisiones del dueño del 18-dic-2026 en el [ADR-021](DECISIONES.md#adr-021--la-
 - **Un guardado sin recargar no se revisa** contra lo que otro cambió (para no chocar con el guardado propio). Las pantallas de cocina y de caja ahora recargan al chocar.
 - ~~**En el panel, salir del plano con cambios sin guardar** no pregunta~~. Hecho en el cierre de la Fase 1 (sección «Pantallas: cierre de pendientes de la Fase 1»).
 - **Lo que no se corrigió de la revisión del 18-dic-2026** (Codex, QA y dinero quedaron corregidos salvo esto):
-  - dinero: la carta unida de dos sedes no se valida con las reglas después de unirla (variantes de las dos sedes, `products.price` distinto de la variante más barata, un impuesto con la tarifa de una sola sede); revisarla a mano antes de abrir la segunda sede;
-  - dinero: la copia que sube un hub viejo no pasa por las reglas de la carta; lo inválido lo rechaza el hub al bajarlo, y se baja de nuevo hasta corregirlo en el panel;
-  - dinero: en un PC nuevo la revisión del precio copiado usa la numeración de la nube, no la del PC viejo; un equipo que traiga en su cola un pedido con la versión del PC viejo puede marcarse `price_mismatch` sin motivo (los equipos no viajan al PC nuevo: riesgo bajo, anotado en [DINERO.md](DINERO.md));
-  - dinero (bajo): el tope de la propina y los montos del umbral están escritos en varios lugares; el porcentaje se escribe con punto («7.5 %») si algún día hay una opción con decimal;
+  - ~~dinero: la carta unida de dos sedes no se valida con las reglas después de unirla~~: hecho en «Dinero: cierre de los pendientes de la Fase 1». Después de unir (migración 8 y cada copia que sube un hub viejo) la nube revisa toda la carta con las reglas del editor. Corrige sola el precio de un producto con variantes (el de la más barata). Anota en el registro del Worker lo demás (también un grupo de opciones enlazado dos veces: archivarlo dejaría sin ese grupo al PC de la sede que lo tiene; el PC nuevo ya baja uno solo por par), y cuándo dos sedes traen otro precio o tarifa para el mismo registro. `admin review-menu [restaurante]` hace la misma revisión cuando se quiera;
+  - ~~dinero: la copia que sube un hub viejo no pasa por las reglas de la carta~~: hecho en el mismo cierre. Lo que las reglas rechazan no entra (la nube conserva el suyo), ni lo que apunta a algo rechazado. Lo archivado siempre entra;
+  - dinero: en un PC nuevo la revisión del precio copiado usa la numeración de la nube. **No se cambia:** un equipo del PC viejo no puede entregar su cola al nuevo (su token es del PC viejo y sus sesiones van a cuarentena), y lo peor posible es un `price_mismatch` de más, que no mueve dinero;
+  - ~~dinero (bajo): el tope de la propina y los montos del umbral están escritos en varios lugares; el porcentaje se escribe con punto~~: hecho. Están una sola vez en `@pos/core` y el porcentaje sale con coma («7,5 %»);
   - dinero (bajo): el hub pide `edit_catalog` para el precio de un producto que todavía no bajó (la nube no); es más estricto, no inseguro;
   - ~~UX: cambiar un precio desde el celular son 4 toques (Más → Editar → producto → Guardar) y agregar una mesa, 5~~. Hecho en el cierre de la Fase 1 (sección «Pantallas: cierre de pendientes de la Fase 1»).
   - ~~UX: archivar una zona entera no pide confirmación; el icono de «Más» es un «+»; los filtros de la carta en el celular no muestran que hay más a la derecha; el plano en un celular de 320 px es estrecho; las pestañas usan `aria-pressed` en vez de un `tablist`; el contraste de `text-muted` en modo oscuro está sin medir~~. Hecho en el cierre de la Fase 1 (sección «Pantallas: cierre de pendientes de la Fase 1»).
@@ -403,6 +403,87 @@ Antes: `nvm use 24`, cierra el hub y arráncalo con la versión nueva (`pnpm --f
 
 **Pruebas:** ver el resultado de `pnpm check` en el commit de esta sección. Hay pruebas nuevas en cada punto. Las que comprueban un arreglo fallan con el código de antes.
 
+### Dinero: cierre de los pendientes de la Fase 1 ✅
+
+Lo que quedó pendiente de dinero y caja al cerrar «Caja y dinero» y la 1.11b. Fórmulas en [DINERO.md](DINERO.md#lo-pendiente-de-cada-día-cierre-de-pendientes-de-la-fase-1) y [KPIS.md](KPIS.md).
+
+**Qué hay:**
+- **El fondo de propinas viaja al PC nuevo.** Al instalar un PC de caja desde la nube, además de los eventos desde ayer, baja lo que cada día anterior tiene pendiente del fondo (`GET /v1/hubs/tip-pool`) y lo guarda en `tip_pool_carried`. El fondo, sus días y el saldo anterior de los reportes quedan iguales a los del PC viejo. Un reporte que empieza antes de la instalación toma el saldo anterior de la nube (`tip_pool_opening`).
+- **Lo pendiente de cada día.** El hub lleva de qué días son las propinas que faltan por pagar (`tipDays` en `@pos/core`). Siempre suman el saldo del fondo; la nube lo calcula con el mismo código (prueba de propiedades).
+- **Pago de propinas con días.** En **Caja → Pago de propinas** salen los días con propinas por pagar («sáb 24 oct · $3.000»), todos elegidos. Se pueden quitar días; dice «De esos días falta pagar $X» y **Poner $X** llena el monto (luego se registra). No deja pagar más de lo que tienen los días elegidos ni más que el fondo (el hub lo rechaza con `tip_days_exceeded` o `tip_pool_exceeded`).
+- **Devolver una propina ya repartida** se permite (el dinero es del cliente), pero antes avisa: «Esa propina ya se repartió: el fondo de propinas quedará en −$X…». Con el fondo en negativo, el pago de propinas lo explica y no deja pagar.
+- **Rescatar pagos retenidos al cerrar la caja.** En el cierre, cada pago, anulación o devolución en revisión o rechazado trae **Registrar** (el dinero sí entró: se crea de nuevo como evento de quien cierra, con todas las reglas de un cobro) o **Descartar**, los dos con motivo. Queda un `ActionAudited` (`held_payment_recorded` o `held_payment_discarded`) y la copia retenida nunca se borra. Si el PC de caja no lo acepta, dice por qué («La cuenta ya está cerrada: reábrela…») y sigue retenido. Una vez guardado el conteo ya no se rescata (cambiaría lo esperado): vuelve atrás o explícalo. Cada fila dice de qué pedido es (si este equipo lo conoce) y a qué hora llegó. El evento que rescata tiene un id fijo para cada pago retenido: si el PC se cae a mitad del rescate, volver a tocar «Registrar» lo termina sin cobrar dos veces. Ese pago ya guardado no se puede descartar. Solo lo rescata la caja del turno, con el turno abierto, y solo la copia que se vio (si cambió, pide recargar).
+- **Intentos fallidos en el panel:** cada intento fallido de entrar en el PC de caja (PIN o contraseña) sube a la nube apenas pasa; sin internet, al volver. En **Caja** del panel sale «Intentos fallidos de entrar hoy» con la hora, si fue con PIN o con contraseña, quién (o «no se sabe quién»), el equipo y si quedó en espera. Solo lo ven quienes cierran la caja o ven los reportes. Nunca se guarda ni se muestra lo que se escribió.
+- **La carta unida de dos sedes y la copia de un hub viejo** pasan por las reglas del editor (ver la 1.11b): corrige sola el precio de un producto con variantes; lo demás (también un grupo de opciones enlazado dos veces) queda en el registro del Worker y en `admin review-menu [restaurante]`.
+- El tope de la propina sugerida y el umbral del cierre están una sola vez en `@pos/core`, y el porcentaje sale con coma («7,5 %»).
+
+**Migraciones:** hub `0010_tip_pool_carried`; nube **10** (`sign_in_failures`). Los intentos fallidos que ya subieron quedan como un cursor en `counters` (sin migración del hub).
+
+**Al publicar, en este orden:**
+1. la migración 10 de la nube (`pnpm --filter @pos/cloud migrate`);
+2. el Worker (`pnpm --filter @pos/cloud run deploy`): sin él, un PC nuevo no se puede instalar (la instalación pide el fondo de propinas y falla si la nube no lo sabe dar);
+3. el hub (instalador nuevo con la 0010);
+4. recargar **todos** los equipos a la vez: una app vieja no conoce los `ActionAudited` nuevos.
+
+**Decisiones para validar:**
+- Una devolución de propina después de pagarla a los meseros **se permite** y deja el fondo en negativo hasta que entren propinas; no se pueden pagar más mientras tanto. Quién repone ese dinero es una regla del local **(validar con contador)**.
+- Un pago de propinas toma de los días elegidos, del más viejo al más nuevo. Los pagos de antes de esta versión (que nombraban «hoy») toman de los días más viejos con propinas pendientes.
+- La lista de días ofrece los 62 más viejos con algo pendiente (se paga del más viejo al más nuevo); un pago nombra hasta 31.
+- Rescatar un pago retenido pide «Cerrar la caja» (no solo «Cobrar») y un motivo de al menos 3 letras. «Registrar» crea un evento nuevo de quien cierra; el original queda retenido como estaba, marcado como rescatado.
+- Los intentos fallidos se ven en **Caja** del panel y solo los de hoy (la ruta acepta hasta 14 días atrás). Quien solo tiene «Cerrar la caja», sin «Ver todos los reportes», tiene permiso en la ruta pero no ve la pestaña **Caja**. Se muestran hasta 50 por día.
+- Anular un pago cuya propina ya se repartió también se permite, con el mismo aviso del fondo en negativo.
+- Un pago rescatado al cierre es del día y del turno del rescate (su propina queda pendiente en ese día), no del día en que llegó el retenido.
+- La revisión de la carta corrige sola solo una cosa (el precio de un producto con variantes); lo inválido de un hub viejo se descarta y queda en el registro del Worker (el hub recibe 204).
+
+**Queda pendiente:**
+- **Cerrar una caja huérfana desde otro equipo con el PIN del administrador** (1.7): hoy se hace con «Seguir este turno aquí» desde la caja nueva (1.12), que pide que la vieja ya no esté en uso. Lo de un PIN de administrador es de acceso, no de dinero: queda para revisarlo con la tarea de pantallas.
+- El hub sigue pidiendo `edit_catalog` para el precio de un producto que todavía no bajó (más estricto, no inseguro).
+- Lo que la revisión de la carta informa solo queda en el registro del Worker; la revisión no mira mesas con el mismo nombre en sedes distintas.
+- Las pruebas Playwright de estos flujos quedan para el final de la fase.
+- Un rol propio con «Anular pagos» pero sin «Cobrar», «Cerrar la caja» ni «Movimientos de caja» no ve el aviso del fondo en negativo al anular o devolver (no puede leer el estado de la caja). Queda para una lectura solo del saldo.
+- De la revisión de UX quedan: confirmar con un segundo toque al anular un pago (ya era así antes de esta tarea) y precargar el monto del pago de propinas con lo pendiente de los días elegidos.
+- La subida de intentos fallidos manda hasta 25.000 por vuelta; si hay más (un PC actualizado con muchos viejos), el resto sube en la siguiente vuelta del canal, no enseguida.
+- Un grupo de opciones enlazado dos veces al mismo producto (dos sedes unidas) queda activo en las dos sedes; cada PC tiene el suyo y no baja el de la otra. Unirlos de verdad es tarea de la sincronización de registros.
+- La nube calcula lo que baja al instalar con lo que respalda el PC activo y el saldo anterior de los resúmenes con todo lo subido (también lo de un PC revocado): si un PC revocado subió propinas que el activo no confirmó, dos informes seguidos no cuadran por esa diferencia. Queda escrito en DINERO.md para decidirlo con el contador.
+- Un PC de caja instalado desde la nube **antes** de la migración 0010 no bajó el fondo de propinas: sigue contando solo los eventos que tiene, como antes (no se le pone en 0 lo que sí tiene). Para que traiga los días de antes hay que reinstalarlo desde la nube o, más adelante, una bajada del fondo para los PC ya instalados.
+
+**Cómo probarlo a mano:**
+
+Antes: `nvm use 24`, `pnpm --filter @pos/app build && pnpm --filter @pos/hub start` (la base pasa a la migración 0010) y entra en el PC de caja con el correo de **Caja**. Abre la caja.
+
+*Pago de propinas por días*
+1. Cobra una mesa con propina de $3.000. Al día siguiente (o cambiando la hora de inicio del día en **Caja y pagos**), cobra otra con $5.000.
+2. En **Caja**, toca **Pago de propinas**: debe decir «En el fondo de propinas hay $8.000» y mostrar los dos días, los dos elegidos, con «De esos días falta pagar $8.000.».
+3. Quita el día más nuevo: dice «De esos días falta pagar $3.000.». Escribe 4.000: sale «Es más de lo que falta pagar de los días elegidos ($3.000): elige más días.» y no deja registrar.
+4. Toca **Poner $3.000**, escribe a quién y registra: el fondo queda en $5.000 y al volver a abrir solo sale el día más nuevo.
+
+*Devolver una propina ya repartida*
+5. Paga todas las propinas del fondo. Reabre la cuenta de una mesa cobrada con propina y toca **Devolver** en su pago; escribe la propina en «De la propina»: sale «Esa propina ya se repartió: el fondo de propinas quedará en -$X…». Devuélvela.
+6. Abre **Pago de propinas**: sale «El fondo quedó en negativo…» y no deja registrar nada.
+
+*Rescatar un pago retenido*
+7. Con un celular de caja, cobra una mesa sin red (modo avión) y, antes de que vuelva la red, retira ese equipo en **Personal y roles → Equipos**. Vuelve la red: el pago queda en revisión.
+8. En **Caja → Cerrar la caja**, en «Pagos retenidos por el PC de caja» sale el pago con **Registrar** y **Descartar**. Toca **Registrar**, escribe «El cliente sí pagó» y **Registrar $X**: dice «Quedó registrado en la caja: $X», sale de la lista y entra en «Debería haber».
+9. Repite con otro pago y toca **Descartar** con un motivo: sale de la lista y no cuenta.
+10. Si la cuenta de ese pago ya estaba cerrada, **Registrar** dice «La cuenta ya está cerrada: reábrela…» y el pago sigue en la lista.
+
+*PC de caja nuevo con el fondo de propinas*
+11. Con el Worker publicado y un restaurante de pruebas con propinas sin pagar de hace días, instala un PC de caja nuevo (`pnpm test-register`). En **Caja → Pago de propinas** debe salir el mismo fondo y los mismos días que en el PC viejo.
+12. En **Reportes**, un período que empieza antes de la instalación muestra el mismo «Saldo anterior» del fondo que el PC viejo.
+
+*Intentos fallidos en el panel* (después de publicar la migración 10, el Worker y el hub)
+13. En el PC de caja, espera a que la barra diga «Nube al día». Desde un celular, intenta entrar con un PIN equivocado; en la caja, con un correo bien escrito y una contraseña equivocada.
+14. En el panel, con una cuenta que vea los reportes, abre **Caja**: debajo de las cajas sale «Intentos fallidos de entrar hoy (2)», con «… · con PIN · no se sabe quién · en <celular>» y «… · con contraseña · <el correo>».
+15. Equivócate de PIN tres veces seguidas en el mismo celular: en unos 15 segundos el renglón más nuevo termina en «quedó en espera un rato».
+16. Desconecta el internet del PC de caja y equivócate otra vez: el panel no lo muestra. Conecta el internet: en menos de un minuto aparece.
+17. Entra al panel con alguien que no ve los reportes ni cierra la caja: no ve la lista.
+
+*La carta unida*
+18. Sin publicar: `pnpm --filter @pos/cloud test copy-import.rules` (8 pruebas pasan).
+19. Después de publicar el Worker: `CLOUD_URL=… pnpm --filter @pos/cloud admin review-menu <restaurante>`. Dice «N menu records of restaurant … fixed.» y «Nothing else to fix: the menu follows the rules.», o la lista de lo que hay que corregir a mano.
+20. En el panel, **Editar → Carta y precios**, crea un vino con copa $30.900 y botella $129.900: en la carta del celular sale desde $30.900.
+21. En **Caja y pagos → Propina sugerida** salen «Sin propina», «5 %», «8 %» y «10 %»; al elegir, «Propina sugerida: 8 %».
+
 ### Caja y dinero: cierre de pendientes de la Fase 1 ✅
 
 Lo que quedaba de caja y dinero para cerrar la Fase 1 (decisión del dueño: «Sí, todo»). Los eventos `DiscountApplied`, `DiscountRemoved`, `OrderReopened`, `RefundRecorded` y `WaiterAssigned` ya existían en `@pos/core`; ahora la app los crea. Fórmulas en [DINERO.md](DINERO.md) y [KPIS.md](KPIS.md); nombres en [GLOSARIO.md](GLOSARIO.md).
@@ -446,10 +527,10 @@ Revisado por Codex, `auditor-dinero`, `revisor-ux` y `qa-pruebas` (21 pruebas de
 - Pasar una mesa no trae «Deshacer» (deshacerlo pediría otra vez la autorización).
 
 **Queda pendiente:**
-- **Un PC de caja instalado desde la nube empieza con el fondo de propinas en 0**: baja los eventos desde ayer. Hace falta que la nube mande el saldo anterior al instalar y que el hub lo guarde (migración nueva).
-- Los intentos fallidos no suben a la nube ni salen en el panel.
-- Elegir de qué días sale un pago de propinas (hoy siempre «hoy», controlado contra el saldo total); una devolución de propina posterior puede dejar el fondo negativo.
-- Los pagos en revisión o rechazados no se rescatan desde el cierre (solo se avisan).
+- ~~**Un PC de caja instalado desde la nube empieza con el fondo de propinas en 0**~~ (hecho en «Dinero: cierre de los pendientes de la Fase 1»).
+- ~~Los intentos fallidos no suben a la nube ni salen en el panel~~ (hecho en el mismo cierre).
+- ~~Elegir de qué días sale un pago de propinas; una devolución de propina posterior puede dejar el fondo negativo~~ (hecho en el mismo cierre: se eligen los días, y la devolución se permite con aviso).
+- ~~Los pagos en revisión o rechazados no se rescatan desde el cierre (solo se avisan)~~ (hecho en el mismo cierre: «Registrar» o «Descartar», con motivo).
 - Las pruebas Playwright de estos flujos quedan para el final de la fase.
 - ~~`CLAUDE.md` todavía dice que el hub tiene seis migraciones~~: corregido al unir las ramas.
 
@@ -1730,7 +1811,7 @@ Revisado por `revisor-codigo`, `auditor-dinero`, `revisor-ux` y `qa-pruebas`. Se
 - El mesero no ve sus ventas (`view_own_reports`); se decide después.
 - Los reportes se calculan en el PC de la caja cada vez: para períodos largos (más de 62 días) hará falta la nube (Fase 3) o guardar resúmenes por día.
 - ~~El fondo de propinas es del período elegido, no un saldo acumulado~~ (hecho en «Caja y dinero: cierre de pendientes de la Fase 1»).
-- Una anulación de pago cuyo pago original no aparece no resta nada (no debería pasar; no avisa).
+- ~~Una anulación de pago cuyo pago original no aparece no resta nada (no debería pasar; no avisa)~~: sigue sin restar, pero ya avisa: el cierre la muestra aparte y pide justificación (hecho en «Caja y dinero: cierre de pendientes de la Fase 1»).
 - ~~Sin atajos de teclado en Reportes (es una pantalla de consulta)~~. Hecho en el cierre de la Fase 1 (sección «Salón y cocina: cierre de pendientes de la Fase 1»).
 
 **Cómo probarlo:**
@@ -1826,7 +1907,7 @@ Revisado por `revisor-codigo`, `auditor-dinero`, `revisor-ux` y `qa-pruebas`. Se
 **Queda pendiente:**
 - ~~**Corregir un movimiento equivocado** (anularlo con motivo)~~ (hecho en «Caja y dinero: cierre de pendientes de la Fase 1»): `CashMovementVoided`.
 - **Cerrar una caja huérfana** (si se cambia el PC de caja con un turno abierto) desde otro equipo, con el PIN del administrador.
-- ~~El pago de propinas no se controla contra el fondo~~ (hecho en «Caja y dinero: cierre de pendientes de la Fase 1»): se controla contra el saldo acumulado; elegir los días sigue pendiente.
+- ~~El pago de propinas no se controla contra el fondo~~ (hecho en «Caja y dinero: cierre de pendientes de la Fase 1»): se controla contra el saldo acumulado; los días se eligen desde «Dinero: cierre de los pendientes de la Fase 1».
 - ~~Imprimir el cierre y guardarlo para verlo después~~: hecho con el cierre Z (1.9).
 - ~~Avisar en el cierre de pagos que quedaron en cuarentena o rechazados~~ (hecho en «Caja y dinero: cierre de pendientes de la Fase 1»).
 - ~~Retiros parciales durante el turno~~ (hecho en «Caja y dinero: cierre de pendientes de la Fase 1»).

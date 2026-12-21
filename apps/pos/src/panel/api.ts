@@ -165,6 +165,26 @@ export interface AlertsAnswer {
   tables: Record<string, string>
 }
 
+/** A failed sign-in at the location's register PC, as the cloud keeps it (never what was typed). */
+export interface PanelSignInFailure {
+  at: string
+  kind: 'pin' | 'password'
+  /** Who it was for: the person's name when the register PC knew them, or what was typed as user. */
+  label: string
+  user_id: string | null
+  device_name: string | null
+  /** Whether it left them waiting a while before trying again. */
+  locked: boolean
+}
+
+/** A day's failed sign-ins (`GET /v1/panel/sign-in-failures`), newest first, at most 50. */
+export interface SignInFailuresAnswer {
+  server_now: string
+  today: string
+  day: string
+  failures: PanelSignInFailure[]
+}
+
 // ── Remote actions (task 1.11d, ADR-020) ──
 
 export type CommandKind =
@@ -421,6 +441,8 @@ export interface PanelApi {
   register(): Promise<RegisterAnswer>
   /** Without a day, today's. */
   alerts(day: string | null): Promise<AlertsAnswer>
+  /** Only for whoever closes the register or reads the reports (403 otherwise). */
+  signInFailures(): Promise<SignInFailuresAnswer>
   /** The remote actions of the location and the requests to authorize (task 1.11d). */
   actions(): Promise<ActionsAnswer>
   /** Sends a command to the location; fails with `conflict` if it has no connection. */
@@ -538,6 +560,7 @@ export function panelApi({
         'GET',
         day ? `/v1/panel/alerts?${new URLSearchParams({ day })}` : '/v1/panel/alerts',
       ),
+    signInFailures: () => call<SignInFailuresAnswer>('GET', '/v1/panel/sign-in-failures'),
     actions: () => call<ActionsAnswer>('GET', '/v1/panel/actions'),
     command: (kind, data) =>
       call<{ id: string; expires_at: string }>('POST', '/v1/panel/commands', {

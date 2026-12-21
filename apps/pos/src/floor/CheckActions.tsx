@@ -638,6 +638,7 @@ export function refundable(p: Payment) {
 export function RefundPanel({
   payment,
   methodName,
+  tipPool = null,
   taken,
   onClose,
   onRefund,
@@ -645,6 +646,8 @@ export function RefundPanel({
   payment: Payment
   /** «efectivo», «Nequi»: the method it goes back by. */
   methodName: string
+  /** The tip pool now (from the hub); null: not known. */
+  tipPool?: number | null
   taken: boolean
   onClose: () => void
   onRefund: (d: { sale: number; tip: number; reason: string }) => void
@@ -741,6 +744,12 @@ export function RefundPanel({
         {tooMuch && (
           <p className="rounded-xl bg-alert-soft p-3 text-alert-text">
             Es más de lo que queda de ese pago.
+          </p>
+        )}
+        {/* Allowed (the customer gets it back), but the pool goes below zero: say so first. */}
+        {tip > 0 && !tooMuch && tipPool !== null && tip > tipPool && (
+          <p role="alert" className="rounded-xl bg-alert-soft p-3 text-alert-text">
+            {`Esa propina ya se repartió: el fondo de propinas quedará en ${pesos(tipPool - tip)}. No se podrá pagar propina hasta que entren más.`}
           </p>
         )}
         {useVoid && (

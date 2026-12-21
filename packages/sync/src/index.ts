@@ -44,6 +44,7 @@ export {
   sumPeriodSummaries,
   TIP_POOL_EVENT_TYPES,
   tipPoolBefore,
+  tipPoolDays,
 } from './hub/report'
 export {
   CHARGE_TYPES,

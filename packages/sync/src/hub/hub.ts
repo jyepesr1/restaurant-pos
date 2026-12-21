@@ -9,12 +9,14 @@ import {
   type OrderEvent,
   type OrderState,
   otherMethodsReconciliation,
+  pendingOfDays,
   percentMatches,
   permissionFor,
   rebuild,
   type ShiftReconciliation,
   shiftReconciliation,
-  tipPoolBalance,
+  type TipDays,
+  tipDays,
   validateNewEvent,
 } from '@pos/core'
 import { eventFingerprint, fingerprint } from '../fingerprint'
@@ -335,9 +337,22 @@ export class HubSync {
     return null
   }
 
-  /** The tip pool's balance now: every tip recorded minus every payout (both net of voids). */
+  /**
+   * The tips each business day still has to pay out (`tipDays`): from what the cloud gave for the
+   * days before this hub's history, if it was installed from there.
+   */
+  tipPoolDays(): TipDays {
+    return tipDays(this.tipPoolEvents, { carried: this.store.tipPoolCarried?.() ?? null })
+  }
+
+  /**
+   * The tip pool's balance now: every tip recorded minus every payout (both net of voids), the
+   * sum of its days.
+   */
   tipPool(): number {
-    return tipPoolBalance(this.tipPoolEvents)
+    let total = 0
+    for (const n of this.tipPoolDays().values()) total += n
+    return total
   }
 
   /** Current projection of an order. */
@@ -633,9 +648,15 @@ export class HubSync {
       if (event.type === 'CashMovementRecorded') {
         // The same movement twice would count twice: its id is used once.
         if (movement(event.data.movement_id)) return 'movement_already_exists'
-        // The tips are paid out of the pool: never more than it has (DINERO.md#fondo-de-propinas).
-        if (event.data.type === 'tip_payout' && event.data.amount > this.tipPool())
-          return 'tip_pool_exceeded'
+        // The tips are paid out of the pool: never more than it has, nor than the days it names
+        // have pending (DINERO.md#fondo-de-propinas).
+        if (event.data.type === 'tip_payout') {
+          const days = this.tipPoolDays()
+          let pool = 0
+          for (const n of days.values()) pool += n
+          if (event.data.amount > pool) return 'tip_pool_exceeded'
+          if (event.data.amount > pendingOfDays(days, event.data.days)) return 'tip_days_exceeded'
+        }
         return null
       }
       if (event.type === 'CashMovementVoided') {

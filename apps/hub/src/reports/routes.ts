@@ -74,6 +74,9 @@ export async function reportRoutes(app: FastifyInstance, o: PrintingOptions) {
     let earlier: 'cloud' | 'preparing' | 'missing' | null = null
     let joined: PeriodSummary | null = null
     let fromCloud: string[] = []
+    // The tip pool before the period: this PC knows it from `since` on (with the days the cloud
+    // gave at installation); before, the cloud says it.
+    let cloudOpening: number | null = null
     if (since !== null && from < since) {
       const answer = o.earlierReport
         ? await o.earlierReport(from, until < since ? until : dayBefore(since)).catch(() => null)
@@ -82,12 +85,18 @@ export async function reportRoutes(app: FastifyInstance, o: PrintingOptions) {
         answer?.status === 'ready' &&
         answer.config.sales_by_waiter === config.sales_by_waiter &&
         answer.config.rounding_mode === config.rounding_mode
-      if (answer?.status === 'ready' && same) {
+      // A PC that carried the tip pool from the cloud only knows its balance from `since` on: a
+      // cloud that does not say the opening of `from` (an older Worker) cannot be joined.
+      const opens =
+        (answer?.status === 'ready' && typeof answer.tipPoolOpening === 'number') ||
+        !store.tipPoolCarried()
+      if (answer?.status === 'ready' && same && opens) {
         const parts = [answer.summary]
         if (until >= since) parts.push(periodSummary(reportData(store, since, until), config))
         try {
           joined = sumPeriodSummaries(parts, config)
           earlier = 'cloud'
+          if (typeof answer.tipPoolOpening === 'number') cloudOpening = answer.tipPoolOpening
           fromCloud = answer.summary.closings.map((c) => c.closing.shiftId)
         } catch {
           // A summary that does not add up with this one (another configuration): only what is here.
@@ -98,7 +107,7 @@ export async function reportRoutes(app: FastifyInstance, o: PrintingOptions) {
     let result: ReturnType<typeof report>
     let closings: ReturnType<typeof closingJson>[]
     if (joined) {
-      result = summaryReport(joined.report, from, until, tipPoolBefore(store, from))
+      result = summaryReport(joined.report, from, until, cloudOpening ?? tipPoolBefore(store, from))
       closings = joined.closings.map((c) => c.closing)
     } else {
       // Without the cloud's days, only from `history_from` on, as the notice says: before it this

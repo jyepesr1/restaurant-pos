@@ -41,6 +41,7 @@ import {
   tipPoolBefore,
   userNames,
 } from './reports'
+import { daySignInFailures, type PanelSignInFailure } from './sign-in-failures'
 import { readConfig, readSnapshot } from './snapshots'
 import type { Sql } from './sql'
 
@@ -1174,6 +1175,33 @@ export class Panel {
         alerts: r.alerts,
         users: userNames(c.names, alertPeople(r.alerts)),
         tables: await tableNames(tx, s.restaurant.id, s.locationId, alertTables(r.alerts)),
+      }
+    })
+  }
+
+  /**
+   * The failed sign-ins of a business day at the location (`GET /v1/panel/sign-in-failures`):
+   * today without a day; at most ALERT_DAYS days back, as the alerts. The route checks who may.
+   */
+  async signInFailures(
+    s: PanelSession,
+    day?: string,
+  ): Promise<
+    | { server_now: string; today: string; day: string; failures: PanelSignInFailure[] }
+    | { error: string }
+  > {
+    if (day !== undefined && !isDay(day)) return { error: 'Fecha inválida' }
+    return this.read(s, async (tx) => {
+      const c = await this.context(tx, s)
+      const wanted = day ?? c.today
+      if (wanted > c.today) return { error: 'Ese día todavía no ha llegado' }
+      if (wanted < addDays(c.today, -ALERT_DAYS))
+        return { error: `Los intentos fallidos se ven hasta ${ALERT_DAYS} días atrás` }
+      return {
+        server_now: c.now.toISOString(),
+        today: c.today,
+        day: wanted,
+        failures: await daySignInFailures(tx, s.restaurant.id, s.locationId, wanted),
       }
     })
   }

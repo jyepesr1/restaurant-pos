@@ -194,7 +194,8 @@ export function setupPrinting(options: SetupOptions = {}) {
       windowsPrinters: options.windowsPrinters ?? (async () => null),
       earlierReport: options.earlierReport,
       audit: (event) => hub.recordAudit(event),
-      tipPool: () => hub.tipPool(),
+      tipPoolDays: () => hub.tipPoolDays(),
+      submit: (connection, events) => hub.receiveBatch(connection, events).results,
     },
   })
   const post = (url: string, body: unknown, token?: string) =>

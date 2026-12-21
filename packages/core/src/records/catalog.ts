@@ -392,3 +392,146 @@ export const CATALOG_OPERATIONS = {
     },
   }),
 }
+
+// ── Reviewing a whole menu (the 1.11b review's pending items) ──────────────────────────────────
+// The editor checks each change as it is made. A menu that did not come through the editor (two
+// locations' copies merged into one, a copy uploaded by a hub from before 1.11b) is reviewed here
+// with the same rules: what has a single right answer is fixed, the rest is reported.
+
+/** The menu's entities the editor knows (`product_stations` is not edited one by one). */
+export const MENU_ENTITIES = [
+  'taxes',
+  'stations',
+  'categories',
+  'products',
+  'variants',
+  'modifier_groups',
+  'product_modifier_groups',
+  'modifiers',
+] as const satisfies readonly EditableEntity[]
+export type MenuEntity = (typeof MENU_ENTITIES)[number]
+
+export const isMenuEntity = (entity: string): entity is MenuEntity =>
+  (MENU_ENTITIES as readonly string[]).includes(entity)
+
+const BOOLEAN_FIELDS = new Set(['active', 'favorite'])
+
+/**
+ * What is wrong with one stored record of the menu, checked alone as the editor would create it
+ * (its schema and the rules the database keeps), or `null`. The stored row has the hub's values
+ * (0/1 for booleans) and fields the editor does not set (dates, photo), which are not checked.
+ */
+export function menuRecordProblem(entity: MenuEntity, row: Readonly<RecordRow>): string | null {
+  const schema = CATALOG_SCHEMAS[entity]
+  const input: Record<string, unknown> = {}
+  for (const field of Object.keys(schema.shape)) {
+    const value = row[field]
+    input[field] = BOOLEAN_FIELDS.has(field) && (value === 0 || value === 1) ? value === 1 : value
+  }
+  const parsed = schema.safeParse(input)
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]
+    return `${issue?.path.map((p) => fieldName(String(p))).join('.') || 'datos'}: ${issue?.message}`
+  }
+  if (entity === 'taxes' && row.type === 'exempt' && row.rate !== 0)
+    return 'Un impuesto exento no lleva tarifa'
+  if (
+    entity === 'modifier_groups' &&
+    (Number(row.maximum) < 1 || Number(row.maximum) < Number(row.minimum))
+  )
+    return 'El máximo debe ser al menos 1 y no menor que el mínimo'
+  return null
+}
+
+/** The record a reference field of the menu points to (`category_id` → `categories`). */
+export const menuReferences = (
+  row: Readonly<RecordRow>,
+): { field: string; entity: RecordEntity; id: string }[] =>
+  Object.entries(REFERENCES).flatMap(([field, entity]) => {
+    const id = row[field]
+    return typeof id === 'string' ? [{ field, entity, id }] : []
+  })
+
+/** A change the review makes because it has a single right answer. */
+export interface MenuFix {
+  entity: MenuEntity
+  id: string
+  fields: RecordRow
+  /** Why, for the log (English). */
+  why: string
+}
+
+/** What the review cannot decide: someone fixes it in the editor. */
+export interface MenuProblem {
+  entity: MenuEntity
+  id: string
+  name: string | null
+  problem: string
+}
+
+/**
+ * Reviews the active menu of the set. Fixed (deterministic, nothing disappears from the menu):
+ * - a product with active variants takes the cheapest one's price (`products.price` is only shown:
+ *   a product with variants is always charged at its variant's price, docs/DINERO.md).
+ * Reported: a record the editor would refuse, an active record that points to a missing or
+ * archived one (archiving it would take it off the menu without anyone deciding it), and the same
+ * option group linked twice to a product (the later links by id).
+ * The set is not changed: the caller applies the fixes.
+ */
+export function reviewMenu(set: RecordSet): { fixes: MenuFix[]; problems: MenuProblem[] } {
+  const fixes: MenuFix[] = []
+  const problems: MenuProblem[] = []
+  const name = (row: Readonly<RecordRow>) => (typeof row.name === 'string' ? row.name : null)
+  const byId = (a: RecordRow, b: RecordRow) => (String(a.id) < String(b.id) ? -1 : 1)
+  for (const entity of MENU_ENTITIES)
+    for (const row of [...set.active(entity)].sort(byId)) {
+      const id = String(row.id)
+      const problem = menuRecordProblem(entity, row)
+      if (problem) problems.push({ entity, id, name: name(row), problem })
+      for (const ref of menuReferences(row))
+        if (set.get(ref.entity, ref.id)?.active !== 1)
+          problems.push({
+            entity,
+            id,
+            name: name(row),
+            problem: `${fieldName(ref.field).replace('_id', '')} no existe o está archivado`,
+          })
+    }
+  const links = new Set<string>()
+  for (const link of [...set.active('product_modifier_groups')].sort(byId)) {
+    const key = `${link.product_id}:${link.group_id}`
+    if (!links.has(key)) {
+      links.add(key)
+      continue
+    }
+    // Reported, not archived: the hub that has this link under its id cannot take the other one
+    // (its table allows one row per pair, archived or not), so archiving it would leave that
+    // location without the group. A new PC's copy already keeps one per pair (`copyFromRecords`).
+    problems.push({
+      entity: 'product_modifier_groups',
+      id: String(link.id),
+      name: null,
+      problem: 'El producto ya tiene ese grupo de opciones con otro enlace',
+    })
+  }
+  const variants = new Map<string, number[]>()
+  for (const v of set.active('variants')) {
+    if (!Number.isSafeInteger(v.price) || Number(v.price) < 0) continue
+    const list = variants.get(String(v.product_id)) ?? []
+    list.push(Number(v.price))
+    variants.set(String(v.product_id), list)
+  }
+  for (const product of [...set.active('products')].sort(byId)) {
+    const prices = variants.get(String(product.id))
+    if (!prices) continue
+    const cheapest = Math.min(...prices)
+    if (product.price !== cheapest)
+      fixes.push({
+        entity: 'products',
+        id: String(product.id),
+        fields: { price: cheapest },
+        why: `with variants, the product's price is its cheapest variant's (${product.price} → ${cheapest})`,
+      })
+  }
+  return { fixes, problems }
+}

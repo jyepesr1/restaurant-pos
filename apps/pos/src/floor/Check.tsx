@@ -5,6 +5,7 @@ import {
   type OrderState,
   orderTaxes,
   orderTotals,
+  percentText,
   reapplyDiscount,
 } from '@pos/core'
 import type { Catalog } from '@pos/sync'
@@ -95,6 +96,26 @@ export function Check() {
   const [removing, setRemoving] = useState<OrderDiscount | null>(null)
   const [reopening, setReopening] = useState(false)
   const [refunding, setRefunding] = useState<{ paymentId: string; refundId: string } | null>(null)
+  const [voiding, setVoiding] = useState<string | null>(null)
+  // The tip pool, to warn before giving back a tip already paid out (DINERO.md#fondo-de-propinas).
+  const [refundPool, setRefundPool] = useState<number | null>(null)
+  // Also before voiding a payment: its tip leaves the pool the same way.
+  const refundingId = refunding?.refundId ?? voiding
+  const refundShift = view?.shift?.id ?? null
+  useEffect(() => {
+    setRefundPool(null)
+    if (!refundingId) return
+    let live = true
+    floor
+      .registerStatus(refundShift)
+      .then((s) => {
+        if (live) setRefundPool(s.tip_pool)
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [refundingId, refundShift])
   // A closed order is not among the open ones: it is read from what is saved here, to reopen it.
   const [closedOrder, setClosedOrder] = useState<OrderState | null>(null)
   const isOpenHere = view?.orders.some((p) => p.status.id === orderId) ?? false
@@ -122,7 +143,6 @@ export function Check() {
       document.getElementById('descuentos')?.scrollIntoView({ block: 'center' })
   }, [toDiscounts, discountCount])
   const [charging, setCharging] = useState<Charging | null>(null)
-  const [voiding, setVoiding] = useState<string | null>(null)
   const [taken, setTaken] = useState(false)
   const [selectedTip, setSelectedTip] = useState<number | null>(null)
   const [editingTip, setEditingTip] = useState(false)
@@ -622,7 +642,7 @@ export function Check() {
               <>
                 <dt className="flex items-center gap-2 text-muted">
                   {selectedTip === null
-                    ? `Propina sugerida (${rules.suggestedTip / 100} %, voluntaria)`
+                    ? `Propina sugerida (${percentText(rules.suggestedTip)}, voluntaria)`
                     : 'Propina (voluntaria)'}
                   <Button
                     variant="ghost"
@@ -652,7 +672,7 @@ export function Check() {
                     setEditingTip(false)
                   }}
                 >
-                  {`${rules.suggestedTip / 100} % (sugerida) · ${pesos(balanceTip)}`}
+                  {`${percentText(rules.suggestedTip)} (sugerida) · ${pesos(balanceTip)}`}
                 </Option>
                 {rules.suggestedTip !== 500 && (
                   <Option
@@ -1056,6 +1076,7 @@ export function Check() {
             order.payments[refunding.paymentId]?.customMethodId,
             rules,
           )}
+          tipPool={refundPool}
           taken={taken}
           onClose={() => setRefunding(null)}
           onRefund={(d) => refund(refunding.paymentId, refunding.refundId, d)}
@@ -1064,6 +1085,8 @@ export function Check() {
       <VoidPaymentPanel
         key={voiding ?? 'ninguno'}
         paymentId={voiding}
+        tip={voiding ? (order.payments[voiding]?.tip ?? 0) : 0}
+        tipPool={refundPool}
         taken={taken}
         onClose={() => setVoiding(null)}
         onVoid={voidPayment}
@@ -1311,13 +1334,19 @@ function Accountant({
 }
 
 /** Void a misrecorded payment, with a reason. The reversal goes to this register's open shift. */
-function VoidPaymentPanel({
+export function VoidPaymentPanel({
   paymentId,
+  tip = 0,
+  tipPool = null,
   taken,
   onClose,
   onVoid,
 }: {
   paymentId: string | null
+  /** The payment's tip: voiding it takes it out of the tip pool. */
+  tip?: number
+  /** The tip pool now (null while it is not known): to warn if it goes below zero. */
+  tipPool?: number | null
   taken: boolean
   onClose: () => void
   onVoid: (paymentId: string, reason: string) => void
@@ -1344,6 +1373,12 @@ function VoidPaymentPanel({
     >
       <div className="flex flex-col gap-3">
         <p>El saldo vuelve a quedar por cobrar. Si fue en efectivo, devuelve el dinero.</p>
+        {/* Allowed (the payment did not happen), but the pool goes below zero: say so first. */}
+        {tip > 0 && tipPool !== null && tip > tipPool && (
+          <p role="alert" className="rounded-xl bg-alert-soft p-3 text-alert-text">
+            {`La propina de este pago ya se repartió: el fondo de propinas quedará en ${pesos(tipPool - tip)}. No se podrá pagar propina hasta que entren más.`}
+          </p>
+        )}
         <Group label="Motivo" className="flex flex-wrap gap-2">
           {PAYMENT_VOID_REASONS.map((m) => (
             <Option key={m} selected={reason === m} onChoose={() => setReason(m)}>

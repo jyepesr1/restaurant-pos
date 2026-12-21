@@ -7,6 +7,7 @@ import { pesos } from '../ui/format'
 import { Label } from '../ui/Label'
 import type { OpenRegister, PanelApi, RegisterAnswer } from './api'
 import { DataStatus, FirstAnswer } from './DataStatus'
+import { PanelSignInFailures } from './PanelSignInFailures'
 import { usePolling } from './poller'
 import { dataState, EVERY_MS, type Polled, timeOf } from './summary'
 
@@ -24,13 +25,21 @@ export interface RegisterPlace {
 export function PanelRegister({
   api,
   place,
+  seesFailures = false,
 }: {
-  api: Pick<PanelApi, 'register'>
+  api: Pick<PanelApi, 'register' | 'signInFailures'>
   place: RegisterPlace
+  /** Whoever closes the register or reads the reports also sees today's failed sign-ins. */
+  seesFailures?: boolean
 }) {
   const fetchRegister = useCallback(() => api.register(), [api])
   const polled = usePolling(fetchRegister, EVERY_MS)
-  return <RegisterView polled={polled} place={place} />
+  return (
+    <div className="flex flex-col gap-4">
+      <RegisterView polled={polled} place={place} />
+      {seesFailures && <PanelSignInFailures api={api} timeZone={place.timeZone} />}
+    </div>
+  )
 }
 
 /** «9:41 p. m.», or «25 de oct, 9:41 p. m.» if it was another calendar day. */

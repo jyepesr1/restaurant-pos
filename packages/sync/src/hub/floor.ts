@@ -1,4 +1,4 @@
-import type { NewEvent, OrderEvent, OrderState } from '@pos/core'
+import type { NewEvent, OrderEvent, OrderState, TipDays } from '@pos/core'
 import {
   type CloudStatus,
   DeviceMessage,
@@ -135,6 +135,11 @@ export class FloorSync {
   /** The tip pool's balance now (DINERO.md#fondo-de-propinas). */
   tipPool(): number {
     return this.hub.tipPool()
+  }
+
+  /** What each business day still has to pay out of the tip pool. */
+  tipPoolDays(): TipDays {
+    return this.hub.tipPoolDays()
   }
 
   /** The order as the hub has it now (task 1.11d: a remote request is described from it). */

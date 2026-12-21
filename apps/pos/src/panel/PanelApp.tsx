@@ -22,6 +22,7 @@ import { PanelKitchen } from './PanelKitchen'
 import { PanelRegister } from './PanelRegister'
 import { CsvButton, PanelReports, useCloudReports } from './PanelReports'
 import { PanelSignIn } from './PanelSignIn'
+import { seesSignInFailures } from './PanelSignInFailures'
 import { rememberChosen } from './restaurant'
 import { checkMe, type SessionChecks, sessionChecks } from './session-checks'
 import { createTabs, sameIdentity } from './tabs'
@@ -346,7 +347,11 @@ function SignedIn({
         return frame(
           'Caja',
           allowed ? (
-            <PanelRegister api={api} place={{ timeZone, rules: rulesOf(me) }} />
+            <PanelRegister
+              api={api}
+              place={{ timeZone, rules: rulesOf(me) }}
+              seesFailures={seesSignInFailures(me.user.permissions)}
+            />
           ) : (
             <NoPermission />
           ),

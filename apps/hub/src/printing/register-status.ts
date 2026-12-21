@@ -1,20 +1,27 @@
+import { createHash } from 'node:crypto'
 import {
   businessDay,
+  isValidId,
+  type NewEvent,
   ORDER_TOTAL_LIMIT,
   type OrderEvent,
   type Permission,
-  tipPoolBalance,
+  pendingTipDays,
+  signEvent,
 } from '@pos/core'
-import { TIP_POOL_EVENT_TYPES } from '@pos/sync'
+import { type Connection, tipPoolDays } from '@pos/sync'
 import { SqliteStore } from '@pos/sync/sqlite'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
+import { auditedAction } from '../audit'
 import { configOf } from '../reports/z-report'
 import { deviceGuards, type PrintingOptions } from './routes'
 
 // What the register screen asks the hub for besides its own events (task «Caja y dinero»):
-// - the tip pool's balance now, carried from day to day (a tip payout cannot exceed it);
-// - the money of the shift the hub did not take (in quarantine or rejected), warned at the close;
+// - the tip pool's balance now, carried from day to day, and what each day has pending (a tip
+//   payout names its days and cannot exceed them);
+// - the money of the shift the hub did not take (in quarantine or rejected), warned at the close
+//   and rescued there (`/api/register/held-payments/resolve`);
 // - the failed sign-ins of the day on this PC;
 // - the closes of earlier shifts of the same business day, to split the day's card terminal close
 //   (Bold gives one close per day) between the shifts.
@@ -33,6 +40,55 @@ const FAILURE_PERMISSIONS: Permission[] = ['close_register_shift', 'view_reports
 const MONEY_TYPES = ['PaymentRecorded', 'PaymentVoided', 'RefundRecorded'] as const
 type MoneyType = (typeof MONEY_TYPES)[number]
 
+/**
+ * The id of the event that rescues a held one: always the same for the same held event, so a
+ * rescue cut short after the event was saved (and before its audit) is finished on retry instead
+ * of being recorded twice or refused as `payment_already_exists`. A canonical ULID (first
+ * character 0-7, Crockford alphabet) built from a hash.
+ */
+export function rescueEventId(heldId: string): string {
+  const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+  const bytes = createHash('sha256').update(`faro-rescue:${heldId}`).digest()
+  let id = CROCKFORD[(bytes[0] as number) % 8] as string
+  for (let i = 1; i < 26; i++) id += CROCKFORD[(bytes[i] as number) % 32]
+  return id
+}
+
+/**
+ * Who the audit of a rescue names: the held event's id, or (an id that is not a ULID, as a
+ * rejected event can have) the rescue's, which always is one.
+ */
+export const rescueTarget = (heldId: string) => (isValidId(heldId) ? heldId : rescueEventId(heldId))
+
+/** A short fingerprint of the exact copy shown, so a rescue confirms that one and no other. */
+const contentHash = (content: string) =>
+  createHash('sha256').update(content).digest('hex').slice(0, 16)
+
+/** What the rescue of a held payment asks for: record it again on this shift, or discard it. */
+const Rescue = z.strictObject({
+  session_id: z.string().length(26),
+  secret: z.string().min(1).max(100),
+  shift_id: z.string().length(26),
+  event_id: z.string().length(26),
+  action: z.enum(['record', 'discard']),
+  reason: z.string().trim().min(3).max(200),
+  /** The `content_hash` of the row shown: if the held copy changed since, it is refused. */
+  content_hash: z.string().max(64).optional(),
+})
+
+/** Why the hub did not take the rescued event, in words for the cashier. */
+const RESCUE_REFUSED: Record<string, string> = {
+  order_closed: 'La cuenta ya está cerrada: reábrela y vuelve a intentarlo, o descártalo.',
+  no_permission: 'Tu usuario no puede registrar ese movimiento de dinero.',
+  no_shift: 'Ese turno ya no está abierto: descártalo y cóbralo de nuevo si hace falta.',
+  other_register_shift: 'Ese turno es de otra caja: regístralo desde esa caja.',
+  register_only: 'Esto solo se hace desde un equipo de caja.',
+  payment_already_exists: 'Ese pago ya está registrado: descártalo.',
+  payment_not_found: 'El pago que anula o devuelve no está en la cuenta: descártalo.',
+  payment_already_voided: 'Ese pago ya está anulado: descártalo.',
+  payment_exceeds_balance: 'Es más de lo que falta por cobrar en la cuenta: descártalo.',
+}
+
 export interface HeldPayment {
   event_id: string
   kind: 'quarantined' | 'rejected'
@@ -43,6 +99,8 @@ export interface HeldPayment {
   tip: number
   reason: string
   received_at: string
+  /** Fingerprint of the exact copy shown (sent back when rescuing it). */
+  content_hash: string
 }
 
 export interface EarlierClose {
@@ -63,10 +121,8 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
   const { connectionOf, withDevice, invalidData, who } = deviceGuards(access)
   const store = () => new SqliteStore(db, restaurantId)
 
-  /** The tip pool now: from the hub in memory, or (without it) from every stored money event. */
-  const tipPool = () =>
-    o.tipPool?.() ??
-    tipPoolBalance(store().periodEvents(TIP_POOL_EVENT_TYPES, '0000-01-01', '9999-12-31'))
+  /** The tip pool's days now: from the hub in memory, or (without it) from the stored events. */
+  const tipPool = () => o.tipPoolDays?.() ?? tipPoolDays(store())
 
   /** The stored payment a void reverses (to say its method and amount). */
   const paymentOf = (orderId: string, paymentId: string) =>
@@ -77,26 +133,45 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
       | undefined
 
   /** Money events of that shift that sit in quarantine (unresolved) or were rejected. */
-  const heldPayments = (shiftId: string): HeldPayment[] => {
+  const heldPayments = (shiftId: string): (HeldPayment & { content: string })[] => {
     const rows = db
       .prepare(
-        `SELECT 'quarantined' AS kind, q.event_id, q.reason, q.content, q.received_at
+        `SELECT 'quarantined' AS kind, q.event_id, q.reason, q.content, q.received_at,
+           (q.resolved_at IS NOT NULL) AS rescued
          FROM quarantined_events q
-         WHERE q.restaurant_id = ? AND q.resolved_at IS NULL AND json_valid(q.content)
+         WHERE q.restaurant_id = ? AND json_valid(q.content)
            AND json_extract(q.content, '$.type') IN ('PaymentRecorded', 'PaymentVoided', 'RefundRecorded')
            AND json_extract(q.content, '$.data.register_shift_id') = ?
          UNION ALL
-         SELECT 'rejected' AS kind, r.event_id, r.reason, r.content, r.received_at
+         SELECT 'rejected' AS kind, r.event_id, r.reason, r.content, r.received_at, 0 AS rescued
          FROM rejected_events r
          WHERE r.restaurant_id = ? AND json_valid(r.content)
            AND json_extract(r.content, '$.type') IN ('PaymentRecorded', 'PaymentVoided', 'RefundRecorded')
            AND json_extract(r.content, '$.data.register_shift_id') = ?
-           AND NOT EXISTS (SELECT 1 FROM events e WHERE e.restaurant_id = r.restaurant_id AND e.id = r.event_id)
-         ORDER BY received_at DESC`,
+             AND NOT EXISTS (SELECT 1 FROM events e WHERE e.restaurant_id = r.restaurant_id AND e.id = r.event_id)
+         ORDER BY received_at DESC, kind DESC, event_id DESC`,
       )
       .all(restaurantId, shiftId, restaurantId, shiftId)
+    // The held event was already rescued (recorded again or discarded): an `ActionAudited` of the
+    // hub names it. The events are what says so, so the cloud and a rebuilt PC know it too.
+    const audited = new Set(
+      db
+        .prepare(
+          `SELECT json_extract(data, '$.target_id') AS target FROM events
+           WHERE restaurant_id = ? AND type = 'ActionAudited'
+             AND json_extract(data, '$.action') IN ('held_payment_recorded', 'held_payment_discarded')`,
+        )
+        .all(restaurantId)
+        .map((a) => String(a.target)),
+    )
+    // A rescue the hub refused is rejected with the rescue's id: the same money as its held one.
+    const rescueOf = new Map(
+      rows.map((r) => [rescueEventId(String(r.event_id)), String(r.event_id)]),
+    )
     const seen = new Set<string>()
-    const held: HeldPayment[] = []
+    // The same payment, void or refund held more than once (a rescue the hub refused is rejected
+    // again with a new id): one money action, shown once (its first copy) and rescued once.
+    const groups = new Map<string, { rescued: boolean; held: HeldPayment & { content: string } }>()
     for (const r of rows) {
       const id = String(r.event_id)
       // The same event rejected twice (resent with other content): the latest one is enough.
@@ -128,20 +203,162 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
         amount = payment ? payment.data.amount + payment.data.rounding_adjustment : 0
         tip = payment?.data.tip ?? 0
       }
-      held.push({
-        event_id: id,
-        kind: r.kind === 'quarantined' ? 'quarantined' : 'rejected',
-        type: e.type,
-        order_id: order,
-        method,
-        amount,
-        tip,
-        reason: String(r.reason),
-        received_at: String(r.received_at),
+      const key = rescueOf.get(id) ?? id
+      const group = groups.get(key)
+      // Rows come newest first (a quarantined copy after the rejected ones): the last one seen of a
+      // group is its first copy.
+      groups.set(key, {
+        rescued: Boolean(r.rescued) || audited.has(rescueTarget(id)) || (group?.rescued ?? false),
+        held: {
+          event_id: id,
+          kind: r.kind === 'quarantined' ? 'quarantined' : 'rejected',
+          type: e.type,
+          order_id: order,
+          method,
+          amount,
+          tip,
+          reason: String(r.reason),
+          received_at: String(r.received_at),
+          content_hash: contentHash(String(r.content)),
+          // The exact copy shown is the one replayed if it is rescued.
+          content: String(r.content),
+        },
       })
     }
-    return held
+    return [...groups.values()]
+      .filter((g) => !g.rescued)
+      .map((g) => g.held)
+      .sort((a, b) => (a.received_at < b.received_at ? 1 : a.received_at > b.received_at ? -1 : 0))
   }
+
+  /**
+   * Rescues a held payment at the close (closing of the Phase 1 money items): «record» makes it
+   * again as an event of whoever closes (new id, same data, signed with their session) and it goes
+   * through every check a phone's event goes through; «discard» leaves it out for good. Either way
+   * an `ActionAudited` with the reason says who did it; nothing is erased (the held copy stays).
+   */
+  app.post('/api/register/held-payments/resolve', withDevice, async (req, reply) => {
+    const body = Rescue.safeParse(req.body)
+    if (!body.success) return invalidData(reply, 'Falta el motivo (al menos 3 letras)')
+    const author = who(req, reply, body.data, ['close_register_shift'])
+    if (!author) return reply
+    const connection = connectionOf(req) as Connection
+    const d = body.data
+    const held = heldPayments(d.shift_id).find((h) => h.event_id === d.event_id)
+    if (!held)
+      return reply.code(404).send({
+        error: 'not_held',
+        message: 'Ese pago ya no está retenido: recarga la caja.',
+      })
+    if (d.content_hash !== undefined && d.content_hash !== held.content_hash)
+      return reply.code(409).send({
+        error: 'held_changed',
+        message: 'Ese pago cambió desde que lo viste: recarga la caja y revísalo otra vez.',
+      })
+    // Only from the register whose shift it is, while it is open (a stale close or another
+    // register cannot take the warning away).
+    const shift = store().aggregateEvents(d.shift_id)
+    const opened = shift.find((e) => e.type === 'ShiftOpened')
+    const registerOf =
+      shift.findLast((e) => e.type === 'ShiftRegisterChanged')?.data.register_id ??
+      (opened?.type === 'ShiftOpened' ? opened.data.register_id : null)
+    if (!opened || shift.some((e) => e.type === 'ShiftClosed' && !e.unapplied))
+      return reply.code(409).send({ error: 'no_shift', message: RESCUE_REFUSED.no_shift })
+    if (registerOf !== connection.deviceId)
+      return reply
+        .code(409)
+        .send({ error: 'other_register_shift', message: RESCUE_REFUSED.other_register_shift })
+    // A rescue cut short after its payment was saved: it can only be finished, not discarded.
+    const saved = store().byId(rescueEventId(held.event_id))
+    if (saved && d.action === 'discard')
+      return reply.code(409).send({
+        error: 'already_recorded',
+        message: 'Ese pago ya quedó registrado en la caja: tócalo en «Registrar» para terminar.',
+      })
+    if (!o.audit || (d.action === 'record' && !o.submit))
+      return reply
+        .code(503)
+        .send({ error: 'unavailable', message: 'El PC de caja no puede hacerlo ahora.' })
+    const now = clock()
+    const session = { ...author, sessionId: d.session_id, secret: d.secret }
+    let recorded: string | null = null
+    let conflict: string | null = null
+    if (d.action === 'record') {
+      const content = JSON.parse(held.content) as {
+        related?: unknown
+        reason?: unknown
+        data?: unknown
+      }
+      const id = rescueEventId(held.event_id)
+      const event = {
+        id,
+        schema_version: 1,
+        type: held.type,
+        aggregate_type: 'order',
+        aggregate_id: held.order_id,
+        related: Array.isArray(content.related) ? content.related : [],
+        session_id: d.session_id,
+        user_id: author.userId,
+        device_id: connection.deviceId,
+        authorization_id: null,
+        // A void or refund keeps its own reason; without one, the rescue's.
+        reason:
+          typeof content.reason === 'string' && content.reason.trim()
+            ? content.reason
+            : held.type === 'PaymentRecorded'
+              ? null
+              : d.reason,
+        device_time: now,
+        hub_estimated_time: now,
+        base_sequence: store().maxSequence(),
+        data: content.data,
+      } as NewEvent
+      // Already saved by a rescue cut short before its audit: finish that one.
+      const [result] = saved
+        ? [{ status: 'confirmed' as const, conflict: null }]
+        : (o.submit as NonNullable<typeof o.submit>)(connection, [
+            { ...event, signature: signEvent(event, d.secret) },
+          ])
+      if (result?.status !== 'confirmed') {
+        const reason = result?.status === 'rejected' ? result.reason : 'quarantine'
+        return reply.code(409).send({
+          error: reason,
+          message:
+            RESCUE_REFUSED[reason] ??
+            `El PC de caja no lo aceptó (${reason}): revísalo o descártalo.`,
+        })
+      }
+      recorded = event.id
+      conflict = result.conflict
+    }
+    o.audit(
+      auditedAction(
+        d.action === 'record' ? 'held_payment_recorded' : 'held_payment_discarded',
+        session,
+        {
+          id: rescueTarget(held.event_id),
+          detail: `${held.type} · ${held.amount + held.tip} · ${d.reason}`,
+        },
+        now,
+      ),
+    )
+    if (held.kind === 'quarantined')
+      db.prepare(
+        `UPDATE quarantined_events SET resolved_at = ?, resolved_by = ?, resolution = ?
+         WHERE restaurant_id = ? AND event_id = ? AND resolved_at IS NULL`,
+      ).run(
+        now,
+        author.userId,
+        d.action === 'record' ? 'accepted' : 'discarded',
+        restaurantId,
+        held.event_id,
+      )
+    return {
+      status: d.action === 'record' ? 'recorded' : 'discarded',
+      event_id: recorded,
+      conflict,
+    }
+  })
 
   /** The closes of the business day before this shift's, on any register, oldest first. */
   const earlierCloses = (day: string, shiftId: string | null): EarlierClose[] => {
@@ -197,9 +414,14 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
             p,
           ).ok,
       )
+    const days = tipPool()
+    let pool = 0
+    for (const n of days.values()) pool += n
     return {
-      tip_pool: tipPool(),
-      held_payments: shiftId ? heldPayments(shiftId) : [],
+      tip_pool: pool,
+      // The days a payout can choose from, oldest first (the 62 oldest with something: payouts go oldest first).
+      tip_days: pendingTipDays(days).slice(0, 62),
+      held_payments: shiftId ? heldPayments(shiftId).map(({ content: _c, ...held }) => held) : [],
       sign_in_failures: seesFailures ? access.signInFailures(today, 50) : [],
       earlier_closes_today: earlierCloses(today, shiftId),
     }
