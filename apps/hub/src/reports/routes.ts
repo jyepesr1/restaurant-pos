@@ -76,7 +76,7 @@ export async function reportRoutes(app: FastifyInstance, o: PrintingOptions) {
     let fromCloud: string[] = []
     // The tip pool before the period: this PC knows it from `since` on (with the days the cloud
     // gave at installation); before, the cloud says it.
-    let opening = tipPoolBefore(store, from)
+    let cloudOpening: number | null = null
     if (since !== null && from < since) {
       const answer = o.earlierReport
         ? await o.earlierReport(from, until < since ? until : dayBefore(since)).catch(() => null)
@@ -91,7 +91,7 @@ export async function reportRoutes(app: FastifyInstance, o: PrintingOptions) {
         try {
           joined = sumPeriodSummaries(parts, config)
           earlier = 'cloud'
-          if (typeof answer.tipPoolOpening === 'number') opening = answer.tipPoolOpening
+          if (typeof answer.tipPoolOpening === 'number') cloudOpening = answer.tipPoolOpening
           fromCloud = answer.summary.closings.map((c) => c.closing.shiftId)
         } catch {
           // A summary that does not add up with this one (another configuration): only what is here.
@@ -102,7 +102,7 @@ export async function reportRoutes(app: FastifyInstance, o: PrintingOptions) {
     let result: ReturnType<typeof report>
     let closings: ReturnType<typeof closingJson>[]
     if (joined) {
-      result = summaryReport(joined.report, from, until, opening)
+      result = summaryReport(joined.report, from, until, cloudOpening ?? tipPoolBefore(store, from))
       closings = joined.closings.map((c) => c.closing)
     } else {
       // Without the cloud's days, only from `history_from` on, as the notice says: before it this

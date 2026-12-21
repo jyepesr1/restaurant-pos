@@ -105,6 +105,12 @@ function when(iso: string): string {
   return `el ${new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'long' }).format(date)} a las ${time}`
 }
 
+/** «llegó a las 3:05 p. m.», «llegó ayer a las …», «llegó el 3 de octubre a las …». */
+const arrived = (iso: string) => {
+  const at = when(iso)
+  return `llegó ${at.startsWith('las ') ? `a ${at}` : at}`
+}
+
 /** The business day of an instant, with the restaurant's time zone and day start. */
 const dayOf = (iso: string, rules: CheckoutRules | null) =>
   businessDay(iso, rules?.timeZone ?? 'America/Bogota', rules?.businessDayStart ?? '06:00')
@@ -359,6 +365,16 @@ export function Register() {
             statusFailed={statusFailed}
             onRetryStatus={() => setStatusTry((n) => n + 1)}
             held={status?.held_payments ?? []}
+            heldNames={Object.fromEntries([
+              ...closedChecks.map((c) => [
+                c.orderId,
+                `${orderLabel(catalog, c.tableId, c.mergedTables)}${c.dayNumber !== null ? ` · #${c.dayNumber}` : ''}`,
+              ]),
+              ...view.orders.map((p) => [
+                p.status.id,
+                orderLabel(catalog, p.status.tableId, p.status.mergedTables),
+              ]),
+            ])}
             onResolveHeld={async (h, action, reason) => {
               const r = await floor.resolveHeldPayment(
                 reconciliation.shiftId,
@@ -852,10 +868,10 @@ export function MovementPanel({
   const [other, setOther] = useState(fromPrefill && !known.includes(fromPrefill) ? fromPrefill : '')
   const [toWhom, setToWhom] = useState(prefill?.toWhom ?? '')
   const [confirming, setConfirming] = useState(false)
-  // The days the payout comes from: all of them to start (the oldest, up to the event's limit).
-  const [chosenDays, setChosenDays] = useState<string[]>(() =>
-    (tipDays ?? []).slice(0, MAX_PAYOUT_DAYS).map((d) => d.day),
-  )
+  // The days the payout comes from: all of them to start (the oldest, up to the event's limit),
+  // also when the status arrives after the panel opened; then what the cashier picked.
+  const [picked, setPicked] = useState<string[] | null>(null)
+  const chosenDays = picked ?? (tipDays ?? []).slice(0, MAX_PAYOUT_DAYS).map((d) => d.day)
   const tips = reconciliation.byMethod.reduce((a, m) => a + m.tip, 0)
   const isCashOut = type === 'cash_out' || type === 'tip_payout' || type === 'withdrawal'
   const overPool = type === 'tip_payout' && tipPool !== null && amount > tipPool
@@ -867,12 +883,12 @@ export function MovementPanel({
   const payable = Math.max(0, Math.min(ofChosen, tipPool ?? ofChosen))
   const overDays = knowsDays && !overPool && amount > ofChosen
   const toggleDay = (day: string) => {
-    setChosenDays((now) =>
-      now.includes(day)
-        ? now.filter((d) => d !== day)
-        : now.length < MAX_PAYOUT_DAYS
-          ? [...now, day]
-          : now,
+    setPicked(
+      chosenDays.includes(day)
+        ? chosenDays.filter((d) => d !== day)
+        : chosenDays.length < MAX_PAYOUT_DAYS
+          ? [...chosenDays, day]
+          : chosenDays,
     )
     setConfirming(false)
   }
@@ -1235,6 +1251,7 @@ export function Closeout({
   online,
   pendingMoney,
   held = [],
+  heldNames = {},
   onResolveHeld,
   earlier = [],
   statusReady = true,
@@ -1258,6 +1275,8 @@ export function Closeout({
   pendingMoney: number
   /** The shift's money events the hub holds in quarantine or refused (`/api/register/status`). */
   held?: readonly HeldPayment[]
+  /** The name of each order this device knows (to say which one a held payment is of). */
+  heldNames?: Readonly<Record<string, string>>
   /** Records again or discards a held payment, with a reason; without it, they are only listed. */
   onResolveHeld?: ResolveHeld
   /** The day's earlier register closes: the card terminal close is of the whole day. */
@@ -1454,7 +1473,11 @@ export function Closeout({
           </ul>
         </div>
       )}
-      <HeldPayments list={held} onResolve={cashCountId === null ? onResolveHeld : undefined} />
+      <HeldPayments
+        list={held}
+        names={heldNames}
+        onResolve={cashCountId === null ? onResolveHeld : undefined}
+      />
       <OrphanVoids list={orphans} />
       {cashCountId === null ? (
         <section
@@ -1921,9 +1944,12 @@ export type ResolveHeld = (
  */
 export function HeldPayments({
   list,
+  names = {},
   onResolve,
 }: {
   list: readonly HeldPayment[]
+  /** The name of each order this device knows; the others say only when they arrived. */
+  names?: Readonly<Record<string, string>>
   onResolve?: ResolveHeld
 }) {
   const [open, setOpen] = useState<{ id: string; action: 'record' | 'discard' } | null>(null)
@@ -1962,7 +1988,12 @@ export function HeldPayments({
           const here = open?.id === h.event_id ? open : null
           return (
             <li key={h.event_id} className="flex flex-col gap-2">
-              <span>{heldPaymentText(h, pesos)}</span>
+              <span>
+                {heldPaymentText(h, pesos)}
+                <span className="block text-sm">
+                  {[names[h.order_id], arrived(h.received_at)].filter(Boolean).join(' · ')}
+                </span>
+              </span>
               {onResolve && !here && (
                 <div className="flex flex-wrap gap-2">
                   <Button onClick={() => choose(h.event_id, 'record')}>Registrar</Button>

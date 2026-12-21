@@ -25,8 +25,11 @@ const held: HeldPayment = {
   received_at: '2026-10-26T20:00:00.000Z',
 }
 
-function list(onResolve?: (h: HeldPayment, a: 'record' | 'discard', r: string) => Promise<void>) {
-  const m = mount(() => HeldPayments({ list: [held], onResolve }))
+function list(
+  onResolve?: (h: HeldPayment, a: 'record' | 'discard', r: string) => Promise<void>,
+  names?: Record<string, string>,
+) {
+  const m = mount(() => HeldPayments({ list: [held], onResolve, names }))
   const tap = (label: string) => {
     const b = byText(m.tree, label)
     if (!b) throw new Error(`No button «${label}»`)
@@ -73,6 +76,16 @@ describe('a held payment rescued at the close', () => {
     expect(byText(l.m.tree, 'Sí, descartar')).toBeDefined()
     await l.tap('Volver')
     expect(byText(l.m.tree, 'Registrar')).toBeDefined()
+  })
+
+  it('each one says which order it is of and when it arrived, to tell two alike apart', () => {
+    const at = new Intl.DateTimeFormat('es-CO', { hour: 'numeric', minute: '2-digit' }).format(
+      new Date(held.received_at),
+    )
+    expect(list(undefined, { O1: 'Mesa 4 · #12' }).text()).toContain(`Mesa 4 · #12 · llegó `)
+    expect(list(undefined, { O1: 'Mesa 4 · #12' }).text()).toContain(at)
+    // An order this device does not know: only when it arrived.
+    expect(list().text()).toContain('llegó ')
   })
 
   it('without the rescue (the count is saved), only the list and what to do', () => {

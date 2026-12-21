@@ -1,7 +1,8 @@
-import { newId, otherMethodsReconciliation } from '@pos/core'
-import { describe, expect, it } from 'vitest'
+import { isValidId, newId, otherMethodsReconciliation } from '@pos/core'
+import { describe, expect, it, vi } from 'vitest'
 import { item } from '../access/hub-setup'
 import { type Device, setupPrinting } from './printing-setup'
+import { rescueEventId } from './register-status'
 
 // `POST /api/register/status` (task «Caja y dinero»): the tip pool carried from day to day, the
 // shift's money in quarantine or rejected, the day's failed sign-ins and the closes of earlier
@@ -347,6 +348,38 @@ describe('POST /api/register/held-payments/resolve', () => {
     // Asking again: it is no longer held (not recorded twice).
     expect((await resolve(w, held.id, 'record')).statusCode).toBe(404)
     expect(paymentsOf(w)).toHaveLength(1)
+  })
+
+  it('a rescue cut short after the payment was saved is finished on retry, not charged twice', async () => {
+    const w = world()
+    const held = quarantine(w, 7_000, 700)
+    // The PC goes down between saving the payment and auditing it.
+    const real = w.t.hub.recordAudit.bind(w.t.hub)
+    const spy = vi.spyOn(w.t.hub, 'recordAudit').mockImplementationOnce(() => {
+      throw new Error('crash')
+    })
+    expect((await resolve(w, held.id, 'record')).statusCode).toBe(500)
+    expect(paymentsOf(w)).toHaveLength(1)
+    // Still held (no audit says it was rescued), and the retry finishes the same payment.
+    expect((await w.status()).json().held_payments).toHaveLength(1)
+    spy.mockImplementation(real)
+    const r = await resolve(w, held.id, 'record')
+    expect(r.statusCode).toBe(200)
+    expect(r.json().event_id).toBe(rescueEventId(held.id))
+    expect(paymentsOf(w)).toEqual([expect.objectContaining({ id: rescueEventId(held.id) })])
+    expect((await w.status()).json().held_payments).toEqual([])
+    expect((await w.status()).json().tip_pool).toBe(700)
+    expect(w.t.audits().filter((a) => a.data.target_id === held.id)).toHaveLength(1)
+  })
+
+  it('the rescue id is a canonical ULID, always the same for the same held event', () => {
+    for (let i = 0; i < 200; i++) {
+      const id = newId()
+      expect(isValidId(rescueEventId(id))).toBe(true)
+      expect(rescueEventId(id)).toBe(rescueEventId(id))
+      expect(rescueEventId(id)).not.toBe(rescueEventId(newId()))
+    }
+    expect(isValidId(rescueEventId('not-a-ulid'))).toBe(true)
   })
 
   it('a rejected payment (another register charged on this shift) is recorded from this one', async () => {

@@ -1,4 +1,4 @@
-import { SignInFailure } from '@pos/core'
+import { type AuthorizationRequest, newId, SignInFailure } from '@pos/core'
 import { describe, expect, it } from 'vitest'
 import { setupAccess } from '../access/setup'
 import { RemoteReporter, type RemoteSource } from './remote-reporter'
@@ -108,6 +108,63 @@ describe('failed sign-ins to the cloud', () => {
     r.wake()
     await r.idle()
     expect(calls).toHaveLength(n)
+  })
+
+  it('their route failing does not hold up the authorization requests (someone is waiting)', async () => {
+    const { source } = withFailures(2)
+    const t = manualTimers()
+    const routes: string[] = []
+    const reported: string[] = []
+    const id = newId()
+    const request: AuthorizationRequest = {
+      id,
+      action: 'cancel_order',
+      aggregate_id: newId(),
+      summary: {
+        table: 'Mesa 1',
+        order_number: 1,
+        product: null,
+        quantity: null,
+        amount: 50_000,
+        reason: 'x',
+      },
+      requested_by: { user_id: newId(), name: 'Luis' },
+      device_name: 'Celular',
+      created_at: '2026-12-18T15:00:00.000Z',
+      expires_at: '2026-12-18T15:05:00.000Z',
+      status: 'pending',
+      decided_by: null,
+      decided_at: null,
+      reason: null,
+    }
+    const r = new RemoteReporter({
+      url: 'https://cloud.faro.test',
+      credential: () => 'credencial',
+      source: {
+        ...empty,
+        unreportedRequests: () =>
+          reported.length === 0
+            ? ([{ request, updatedAt: '2026-10-26T15:00:00.000Z' }] as never)
+            : [],
+        markRequestsReported: (list) => reported.push(...list.map((x) => x.id)),
+      },
+      signInFailures: source,
+      timers: t.timers,
+      onFailure: () => {},
+      fetch: async (input) => {
+        const route = String(input).replace('https://cloud.faro.test', '')
+        routes.push(route)
+        return new Response(null, { status: route === '/v1/hubs/sign-in-failures' ? 500 : 204 })
+      },
+    })
+    r.wake()
+    await r.idle()
+    expect(routes).toContain('/v1/hubs/authorization-requests')
+    expect(reported).toEqual([id])
+    expect(routes.at(-1)).toBe('/v1/hubs/sign-in-failures')
+    // The failures are retried later, by themselves.
+    expect(t.count()).toBe(1)
+    expect(source.unreportedSignInFailures(10)).toHaveLength(2)
   })
 
   it('a new failure goes up and only it', async () => {

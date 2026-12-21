@@ -212,6 +212,11 @@ describe('a new register PC takes over an old one with history', () => {
     expect(tipPoolBefore(fresh.store, '2026-10-27')).toBe(tipPoolBefore(old.store, '2026-10-27'))
     // What the cloud gave is kept as it came.
     expect(() => pc.db.prepare('DELETE FROM tip_pool_carried').run()).toThrow()
+    // A PC installed before migration 0010 has `history_from` but never downloaded a carry: it
+    // keeps counting every event it has, as it did, instead of starting those days at 0.
+    pc.db.prepare("DELETE FROM hub_settings WHERE name = 'tip_pool_carried'").run()
+    expect(fresh.store.tipPoolCarried()).toBeNull()
+    expect(fresh.hub.tipPool()).toBe(0)
   })
 
   it('a phone that sends again an event the PC imported gets the confirmation of the stored one', async () => {

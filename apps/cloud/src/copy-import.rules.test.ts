@@ -104,6 +104,47 @@ describe('a copy from an old hub goes through the menu rules', () => {
     expect(JSON.stringify(warn.mock.calls)).toContain(badTax)
   })
 
+  it('what points to a refused new product stays out too, archived or not (its foreign key would fail)', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const m = await createWorld()
+    const hub = await m.newHub()
+    const ids = copyIds(hub.restaurantId, hub.hub.locationId)
+    const product = newId()
+    const archivedVariant = newId()
+    const copy = withRows(copyOf(ids), {
+      products: [
+        {
+          ...common(ids.restaurantId),
+          id: product,
+          category_id: ids.category,
+          // Longer than the editor takes.
+          name: 'P'.repeat(81),
+          description: null,
+          price: 1000,
+          tax_id: ids.tax,
+          favorite: 0,
+          photo: null,
+        },
+      ],
+      variants: [
+        {
+          ...common(ids.restaurantId),
+          id: archivedVariant,
+          product_id: product,
+          name: 'Vieja',
+          price: 1000,
+          position: 0,
+          active: 0,
+        },
+      ],
+    })
+    await putCopy(m, hub, copy)
+    const keys = new Set((await pull(m, hub)).map((r) => r.id))
+    expect(keys.has(product)).toBe(false)
+    expect(keys.has(archivedVariant)).toBe(false)
+    expect(keys.has(ids.product)).toBe(true)
+  })
+
   it('an invalid change to a record the cloud has: the cloud keeps its own, and never a 500', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const m = await createWorld()
@@ -192,6 +233,45 @@ describe('two locations merged into one menu', () => {
           .sort(),
       ).toEqual([glass, bottle].sort())
     }
+  })
+
+  it('the same group linked twice: the new PC’s copy keeps one link per pair (its database takes one)', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { m, north, south, ids, southIds } = await twoLocations()
+    const group = newId()
+    const groups = [
+      { ...common(ids.restaurantId), id: group, name: 'Salsas', minimum: 0, maximum: 2 },
+    ]
+    const link = (id: string) => ({
+      ...common(ids.restaurantId),
+      id,
+      product_id: ids.product,
+      group_id: group,
+      position: 0,
+    })
+    const [first, second] = [newId(), newId()].sort() as [string, string]
+    await putCopy(
+      m,
+      north,
+      withRows(copyOf(ids), { modifier_groups: groups, product_modifier_groups: [link(second)] }),
+    )
+    await putCopy(
+      m,
+      south,
+      withRows(copyOf(southIds), {
+        modifier_groups: groups,
+        product_modifier_groups: [link(first)],
+      }),
+    )
+    // The review archived the later one; both stay in the cloud's records.
+    const links = (await pull(m, north)).filter((r) => r.entity === 'product_modifier_groups')
+    expect(links.map((r) => [r.id, r.content.active]).sort()).toEqual([
+      [first, 1],
+      [second, 0],
+    ])
+    const r = await m.request('GET', '/v1/hubs/copy', undefined, north.credential)
+    const copy = (await r.json()) as { content: { tables: Record<string, Row[]> } }
+    expect(copy.content.tables.product_modifier_groups?.map((l) => l.id)).toEqual([first])
   })
 
   it('a tax with another rate in the other location: the latest stays and the difference is reported', async () => {

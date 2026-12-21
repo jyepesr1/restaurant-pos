@@ -164,6 +164,11 @@ function installedFrom(w: Awaited<ReturnType<typeof threeDays>>, since: string) 
     'INSERT OR IGNORE INTO tip_pool_carried (restaurant_id, business_day, pending) VALUES (?, ?, ?)',
   )
   for (const [day, pending] of days) insert.run(w.t.restaurantId, day, pending)
+  w.t.db
+    .prepare(
+      "INSERT OR REPLACE INTO hub_settings (restaurant_id, name, value) VALUES (?, 'tip_pool_carried', ?)",
+    )
+    .run(w.t.restaurantId, since)
 }
 
 const figures = ({

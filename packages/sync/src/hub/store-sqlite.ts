@@ -60,12 +60,15 @@ export class SqliteStore implements HubStore {
 
   /**
    * The tip pool's days carried from the cloud (migration 0010) and from when this hub has every
-   * event (`hub_settings.history_from`, task 1.12). A hub installed before 0010 has the day but no
-   * rows: its pool starts at 0 there, as it did.
+   * event (`hub_settings.tip_pool_carried`, written with the rows at install, task 1.12). A hub
+   * installed before 0010 has `history_from` but never downloaded a carry: null, so it keeps
+   * counting every event it has, as it did.
    */
   tipPoolCarried(): TipDaysCarried | null {
     const since = this.db
-      .prepare("SELECT value FROM hub_settings WHERE restaurant_id = ? AND name = 'history_from'")
+      .prepare(
+        "SELECT value FROM hub_settings WHERE restaurant_id = ? AND name = 'tip_pool_carried'",
+      )
       .get(this.restaurantId)?.value
     if (typeof since !== 'string') return null
     const rows = this.db

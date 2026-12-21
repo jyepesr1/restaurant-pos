@@ -1,7 +1,7 @@
+import { createHash } from 'node:crypto'
 import {
   businessDay,
   type NewEvent,
-  newId,
   ORDER_TOTAL_LIMIT,
   type OrderEvent,
   type Permission,
@@ -43,6 +43,20 @@ type MoneyType = (typeof MONEY_TYPES)[number]
  * The held event was already rescued (recorded again or discarded): an `ActionAudited` of the
  * hub names it. The events are what says so, so the cloud and a rebuilt PC know it too.
  */
+/**
+ * The id of the event that rescues a held one: always the same for the same held event, so a
+ * rescue cut short after the event was saved (and before its audit) is finished on retry instead
+ * of being recorded twice or refused as `payment_already_exists`. A canonical ULID (first
+ * character 0-7, Crockford alphabet) built from a hash.
+ */
+export function rescueEventId(heldId: string): string {
+  const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+  const bytes = createHash('sha256').update(`faro-rescue:${heldId}`).digest()
+  let id = CROCKFORD[(bytes[0] as number) % 8] as string
+  for (let i = 1; i < 26; i++) id += CROCKFORD[(bytes[i] as number) % 32]
+  return id
+}
+
 const RESCUED = `SELECT 1 FROM events a
   WHERE a.restaurant_id = ? AND a.type = 'ActionAudited'
     AND json_extract(a.data, '$.action') IN ('held_payment_recorded', 'held_payment_discarded')
@@ -113,7 +127,7 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
       | undefined
 
   /** Money events of that shift that sit in quarantine (unresolved) or were rejected. */
-  const heldPayments = (shiftId: string): HeldPayment[] => {
+  const heldPayments = (shiftId: string): (HeldPayment & { content: string })[] => {
     const rows = db
       .prepare(
         `SELECT 'quarantined' AS kind, q.event_id, q.reason, q.content, q.received_at,
@@ -136,7 +150,7 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
     const seen = new Set<string>()
     // The same payment, void or refund held more than once (a rescue the hub refused is rejected
     // again with a new id): one money action, shown once (its first copy) and rescued once.
-    const groups = new Map<string, { rescued: boolean; held: HeldPayment }>()
+    const groups = new Map<string, { rescued: boolean; held: HeldPayment & { content: string } }>()
     for (const r of rows) {
       const id = String(r.event_id)
       // The same event rejected twice (resent with other content): the latest one is enough.
@@ -184,6 +198,8 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
           tip,
           reason: String(r.reason),
           received_at: String(r.received_at),
+          // The exact copy shown is the one replayed if it is rescued.
+          content: String(r.content),
         },
       })
     }
@@ -221,13 +237,14 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
     let recorded: string | null = null
     let conflict: string | null = null
     if (d.action === 'record') {
-      const content = JSON.parse(heldContent(held)) as {
+      const content = JSON.parse(held.content) as {
         related?: unknown
         reason?: unknown
         data?: unknown
       }
+      const id = rescueEventId(held.event_id)
       const event = {
-        id: newId(),
+        id,
         schema_version: 1,
         type: held.type,
         aggregate_type: 'order',
@@ -249,9 +266,13 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
         base_sequence: store().maxSequence(),
         data: content.data,
       } as NewEvent
-      const [result] = (o.submit as NonNullable<typeof o.submit>)(connection, [
-        { ...event, signature: signEvent(event, d.secret) },
-      ])
+      // Already saved by a rescue cut short before its audit: finish that one.
+      const saved = store().byId(id)
+      const [result] = saved
+        ? [{ status: 'confirmed' as const, conflict: null }]
+        : (o.submit as NonNullable<typeof o.submit>)(connection, [
+            { ...event, signature: signEvent(event, d.secret) },
+          ])
       if (result?.status !== 'confirmed') {
         const reason = result?.status === 'rejected' ? result.reason : 'quarantine'
         return reply.code(409).send({
@@ -292,19 +313,6 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
       conflict,
     }
   })
-
-  /** The stored content of a held event (the latest one, if it was rejected more than once). */
-  const heldContent = (held: HeldPayment) =>
-    String(
-      db
-        .prepare(
-          held.kind === 'quarantined'
-            ? 'SELECT content FROM quarantined_events WHERE restaurant_id = ? AND event_id = ?'
-            : `SELECT content FROM rejected_events WHERE restaurant_id = ? AND event_id = ?
-               ORDER BY received_at DESC LIMIT 1`,
-        )
-        .get(restaurantId, held.event_id)?.content ?? '{}',
-    )
 
   /** The closes of the business day before this shift's, on any register, oldest first. */
   const earlierCloses = (day: string, shiftId: string | null): EarlierClose[] => {
@@ -367,7 +375,7 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
       tip_pool: pool,
       // The days a payout can choose from, oldest first (at most the last 62 with something).
       tip_days: pendingTipDays(days).slice(-62),
-      held_payments: shiftId ? heldPayments(shiftId) : [],
+      held_payments: shiftId ? heldPayments(shiftId).map(({ content: _c, ...held }) => held) : [],
       sign_in_failures: seesFailures ? access.signInFailures(today, 50) : [],
       earlier_closes_today: earlierCloses(today, shiftId),
     }

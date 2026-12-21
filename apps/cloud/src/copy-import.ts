@@ -100,14 +100,24 @@ function refusedMenuRecords(
     if (problem) refused.set(`${r.entity}:${r.id}`, problem)
   }
   const incoming = new Set(rows.map((r) => `${r.entity}:${r.id}`))
+  const isActiveMenu = new Set(menu.map((r) => `${r.entity}:${r.id}`))
   for (let again = true; again; ) {
     again = false
-    for (const r of menu) {
+    // Every row that points to something: an active menu record needs its target in the cloud or
+    // good in the copy; any other row (archived, a product's stations) is left out only when what
+    // it points to was refused here and the cloud does not have it (its foreign key would fail).
+    for (const r of rows) {
       const key = `${r.entity}:${r.id}`
       if (refused.has(key)) continue
       for (const ref of menuReferences(r.content)) {
         const target = `${ref.entity}:${ref.id}`
-        if (existing.has(target) || (incoming.has(target) && !refused.has(target))) continue
+        if (existing.has(target)) continue
+        if (
+          isActiveMenu.has(key)
+            ? incoming.has(target) && !refused.has(target)
+            : !refused.has(target)
+        )
+          continue
         refused.set(key, `${ref.field} ${ref.id} is not in the cloud nor valid in the copy`)
         again = true
         break
@@ -443,6 +453,20 @@ export async function copyFromRecords(
         records.filter((r) => r.entity === 'users' && r.content.active === 1).map((r) => r.id),
       )
       const credentials: Record<string, unknown>[] = []
+      // The same option group linked twice to a product (two locations' copies merged, 1.11b): the
+      // PC's database takes one link per pair, archived or not. The active one stays (the oldest
+      // id if both are), and the other one does not go into the new PC's copy.
+      const linkKept = new Map<string, StoredRecord>()
+      for (const r of records)
+        if (r.entity === 'product_modifier_groups') {
+          const pair = `${r.content.product_id}:${r.content.group_id}`
+          const kept = linkKept.get(pair)
+          const better =
+            !kept ||
+            (r.content.active === 1 && kept.content.active !== 1) ||
+            (r.content.active === kept.content.active && r.id < kept.id)
+          if (better) linkKept.set(pair, r)
+        }
       // Who is blocked is the location's (ADR-020) and not part of the records: it comes from what
       // its PC last reported, so a replacement PC keeps them blocked.
       const blocks = new Map(
@@ -470,6 +494,11 @@ export async function copyFromRecords(
           })
           continue
         }
+        if (
+          r.entity === 'product_modifier_groups' &&
+          linkKept.get(`${r.content.product_id}:${r.content.group_id}`) !== r
+        )
+          continue
         const row: Record<string, string | number | null> = {
           id: r.id,
           restaurant_id: hub.restaurantId,

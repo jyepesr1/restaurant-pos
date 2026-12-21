@@ -121,6 +121,29 @@ describe('the tip payout names its days', () => {
     ])
   })
 
+  it('the days that arrive after the panel opened start chosen too', async () => {
+    let days: typeof DAYS | null = null
+    const saved: Saved[] = []
+    const m = mount(() =>
+      MovementPanel({
+        type: 'tip_payout',
+        prefill: { amount: 0, description: 'Pago de propinas', toWhom: 'Todo el equipo' },
+        reconciliation,
+        tipPool: days ? 10_000 : null,
+        tipDays: days,
+        today: '2026-10-26',
+        taken: false,
+        onClose: () => {},
+        onSave: (d) => saved.push(d as Saved),
+      }),
+    )
+    expect(textOf(m.tree)).not.toContain('¿De qué días son?')
+    await m.act(() => {
+      days = DAYS
+    })
+    expect(textOf(m.tree).replace(/\s+/g, ' ')).toContain('De esos días falta pagar $10.000.')
+  })
+
   it('only some days: the amount cannot pass what they have, and «Pagar» fills it in', async () => {
     const p = panel(DAYS)
     await p.tapDay('dom')

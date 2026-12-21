@@ -102,14 +102,19 @@ export class RemoteReporter {
     const credential = this.o.credential()
     if (!credential) return
     try {
+      // The failed sign-ins are a log: if only their route fails, the results and authorization
+      // requests (someone is waiting for them) still go up; the log is retried afterwards.
+      let failuresError: unknown = null
       // Until nothing is left (each read brings at most a few hundred), or nothing moves.
       for (let round = 0; round < MAX_ROUNDS; round++) {
         const results = this.o.source.unreportedResults()
         const requests = this.o.source.unreportedRequests()
-        const failures = this.o.signInFailures?.unreportedSignInFailures(FAILURES_READ) ?? []
+        const failures =
+          failuresError === null
+            ? (this.o.signInFailures?.unreportedSignInFailures(FAILURES_READ) ?? [])
+            : []
         if (results.length === 0 && requests.length === 0 && failures.length === 0) break
         const moved =
-          (await this.sendFailures(credential, failures)) +
           (await this.send(
             credential,
             '/v1/hubs/commands/results',
@@ -129,8 +134,15 @@ export class RemoteReporter {
                 chunk.map((r) => ({ id: r.request.id, updatedAt: r.updatedAt })),
               ),
           ))
-        if (moved === 0) break
+        let movedFailures = 0
+        try {
+          movedFailures = await this.sendFailures(credential, failures)
+        } catch (error) {
+          failuresError = error
+        }
+        if (moved + movedFailures === 0) break
       }
+      if (failuresError !== null) throw failuresError
       this.failures = 0
     } catch (error) {
       if (!(error instanceof Retry)) this.o.onFailure?.(error)
