@@ -2,7 +2,7 @@ import { isValidId, newId, otherMethodsReconciliation } from '@pos/core'
 import { describe, expect, it, vi } from 'vitest'
 import { item } from '../access/hub-setup'
 import { type Device, setupPrinting } from './printing-setup'
-import { rescueEventId } from './register-status'
+import { rescueEventId, rescueTarget } from './register-status'
 
 // `POST /api/register/status` (task «Caja y dinero»): the tip pool carried from day to day, the
 // shift's money in quarantine or rejected, the day's failed sign-ins and the closes of earlier
@@ -435,6 +435,83 @@ describe('POST /api/register/held-payments/resolve', () => {
     expect((await w.status()).json().held_payments[0].event_id).toBe(held.id)
     // It can still be discarded, and then neither copy is held.
     expect((await resolve(w, held.id, 'discard')).statusCode).toBe(200)
+    expect((await w.status()).json().held_payments).toEqual([])
+  })
+
+  it('a rescue cut short after its payment was saved cannot be discarded: only finished', async () => {
+    const w = world()
+    const held = quarantine(w, 7_000)
+    vi.spyOn(w.t.hub, 'recordAudit').mockImplementationOnce(() => {
+      throw new Error('crash')
+    })
+    expect((await resolve(w, held.id, 'record')).statusCode).toBe(500)
+    const r = await resolve(w, held.id, 'discard')
+    expect(r.statusCode).toBe(409)
+    expect(r.json().error).toBe('already_recorded')
+    expect((await resolve(w, held.id, 'record')).statusCode).toBe(200)
+    expect(paymentsOf(w)).toHaveLength(1)
+  })
+
+  it('what is confirmed is the copy that was shown: if it changed, it is refused', async () => {
+    const w = world()
+    const held = quarantine(w, 7_000)
+    const shown = (await w.status()).json().held_payments[0]
+    expect(shown.content_hash).toMatch(/^[0-9a-f]{16}$/)
+    const send = (hash: string) =>
+      w.t.post(
+        '/api/register/held-payments/resolve',
+        {
+          ...w.register.sessionBody,
+          shift_id: w.shift,
+          event_id: held.id,
+          action: 'record',
+          reason: 'Lo confirmé',
+          content_hash: hash,
+        },
+        w.register.token,
+      )
+    const stale = await send('0000000000000000')
+    expect(stale.statusCode).toBe(409)
+    expect(stale.json().error).toBe('held_changed')
+    expect(paymentsOf(w)).toEqual([])
+    expect((await send(shown.content_hash)).statusCode).toBe(200)
+  })
+
+  it('another register cannot rescue or discard what is held on this shift', async () => {
+    const w = world()
+    const held = quarantine(w, 7_000)
+    const r = await resolve(w, held.id, 'discard', 'No es mío', w.register2)
+    expect(r.statusCode).toBe(409)
+    expect(r.json().error).toBe('other_register_shift')
+    expect((await w.status()).json().held_payments).toHaveLength(1)
+    expect(w.t.audits()).toEqual([])
+  })
+
+  it('a held row whose id is not a ULID is discarded under the rescue’s id', async () => {
+    const w = world()
+    const id = 'not-a-ulid-but-26-chars-xx'
+    w.t.db
+      .prepare(
+        `INSERT INTO quarantined_events (restaurant_id, event_id, device_id, reason, content, received_at)
+         VALUES (?, ?, ?, 'revoked_device', ?, ?)`,
+      )
+      .run(
+        w.t.restaurantId,
+        id,
+        w.register.connection.deviceId,
+        JSON.stringify({
+          id,
+          type: 'PaymentRecorded',
+          aggregate_id: w.order,
+          data: w.payment('nequi', 7_000),
+        }),
+        w.t.clock(),
+      )
+    expect(
+      (await w.status()).json().held_payments.map((h: { event_id: string }) => h.event_id),
+    ).toEqual([id])
+    expect((await resolve(w, id, 'discard', 'Venía dañado')).statusCode).toBe(200)
+    expect(w.t.audits().at(-1)).toMatchObject({ data: { target_id: rescueTarget(id) } })
     expect((await w.status()).json().held_payments).toEqual([])
   })
 

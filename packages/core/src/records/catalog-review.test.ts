@@ -108,7 +108,7 @@ describe('the merged menu', () => {
     ])
   })
 
-  it('the same group linked twice to a product: the later link is archived', () => {
+  it('the same group linked twice to a product: reported, not archived (a hub may have that link)', () => {
     const { records, ids } = menu()
     const first = newId()
     const second = newId()
@@ -116,9 +116,13 @@ describe('the merged menu', () => {
       entity: 'product_modifier_groups' as const,
       row: row(id, { product_id: ids.product, group_id: ids.group, position: 0 }),
     })
-    const { fixes } = reviewMenu(new RecordSet([...records, link(second), link(first)]))
-    expect(fixes).toEqual([
-      expect.objectContaining({ id: [first, second].sort()[1], fields: { active: 0 } }),
+    const { fixes, problems } = reviewMenu(new RecordSet([...records, link(second), link(first)]))
+    expect(fixes).toEqual([])
+    expect(problems).toEqual([
+      expect.objectContaining({
+        entity: 'product_modifier_groups',
+        id: [first, second].sort()[1],
+      }),
     ])
   })
 

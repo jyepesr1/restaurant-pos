@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import {
   businessDay,
+  isValidId,
   type NewEvent,
   ORDER_TOTAL_LIMIT,
   type OrderEvent,
@@ -40,10 +41,6 @@ const MONEY_TYPES = ['PaymentRecorded', 'PaymentVoided', 'RefundRecorded'] as co
 type MoneyType = (typeof MONEY_TYPES)[number]
 
 /**
- * The held event was already rescued (recorded again or discarded): an `ActionAudited` of the
- * hub names it. The events are what says so, so the cloud and a rebuilt PC know it too.
- */
-/**
  * The id of the event that rescues a held one: always the same for the same held event, so a
  * rescue cut short after the event was saved (and before its audit) is finished on retry instead
  * of being recorded twice or refused as `payment_already_exists`. A canonical ULID (first
@@ -57,10 +54,15 @@ export function rescueEventId(heldId: string): string {
   return id
 }
 
-const RESCUED = `SELECT 1 FROM events a
-  WHERE a.restaurant_id = ? AND a.type = 'ActionAudited'
-    AND json_extract(a.data, '$.action') IN ('held_payment_recorded', 'held_payment_discarded')
-    AND json_extract(a.data, '$.target_id') = $held`
+/**
+ * Who the audit of a rescue names: the held event's id, or (an id that is not a ULID, as a
+ * rejected event can have) the rescue's, which always is one.
+ */
+export const rescueTarget = (heldId: string) => (isValidId(heldId) ? heldId : rescueEventId(heldId))
+
+/** A short fingerprint of the exact copy shown, so a rescue confirms that one and no other. */
+const contentHash = (content: string) =>
+  createHash('sha256').update(content).digest('hex').slice(0, 16)
 
 /** What the rescue of a held payment asks for: record it again on this shift, or discard it. */
 const Rescue = z.strictObject({
@@ -70,6 +72,8 @@ const Rescue = z.strictObject({
   event_id: z.string().length(26),
   action: z.enum(['record', 'discard']),
   reason: z.string().trim().min(3).max(200),
+  /** The `content_hash` of the row shown: if the held copy changed since, it is refused. */
+  content_hash: z.string().max(64).optional(),
 })
 
 /** Why the hub did not take the rescued event, in words for the cashier. */
@@ -95,6 +99,8 @@ export interface HeldPayment {
   tip: number
   reason: string
   received_at: string
+  /** Fingerprint of the exact copy shown (sent back when rescuing it). */
+  content_hash: string
 }
 
 export interface EarlierClose {
@@ -131,14 +137,13 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
     const rows = db
       .prepare(
         `SELECT 'quarantined' AS kind, q.event_id, q.reason, q.content, q.received_at,
-           (q.resolved_at IS NOT NULL OR EXISTS (${RESCUED.replace('$held', 'q.event_id')})) AS rescued
+           (q.resolved_at IS NOT NULL) AS rescued
          FROM quarantined_events q
          WHERE q.restaurant_id = ? AND json_valid(q.content)
            AND json_extract(q.content, '$.type') IN ('PaymentRecorded', 'PaymentVoided', 'RefundRecorded')
            AND json_extract(q.content, '$.data.register_shift_id') = ?
          UNION ALL
-         SELECT 'rejected' AS kind, r.event_id, r.reason, r.content, r.received_at,
-           EXISTS (${RESCUED.replace('$held', 'r.event_id')}) AS rescued
+         SELECT 'rejected' AS kind, r.event_id, r.reason, r.content, r.received_at, 0 AS rescued
          FROM rejected_events r
          WHERE r.restaurant_id = ? AND json_valid(r.content)
            AND json_extract(r.content, '$.type') IN ('PaymentRecorded', 'PaymentVoided', 'RefundRecorded')
@@ -146,7 +151,23 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
              AND NOT EXISTS (SELECT 1 FROM events e WHERE e.restaurant_id = r.restaurant_id AND e.id = r.event_id)
          ORDER BY received_at DESC, kind DESC, event_id DESC`,
       )
-      .all(restaurantId, restaurantId, shiftId, restaurantId, restaurantId, shiftId)
+      .all(restaurantId, shiftId, restaurantId, shiftId)
+    // The held event was already rescued (recorded again or discarded): an `ActionAudited` of the
+    // hub names it. The events are what says so, so the cloud and a rebuilt PC know it too.
+    const audited = new Set(
+      db
+        .prepare(
+          `SELECT json_extract(data, '$.target_id') AS target FROM events
+           WHERE restaurant_id = ? AND type = 'ActionAudited'
+             AND json_extract(data, '$.action') IN ('held_payment_recorded', 'held_payment_discarded')`,
+        )
+        .all(restaurantId)
+        .map((a) => String(a.target)),
+    )
+    // A rescue the hub refused is rejected with the rescue's id: the same money as its held one.
+    const rescueOf = new Map(
+      rows.map((r) => [rescueEventId(String(r.event_id)), String(r.event_id)]),
+    )
     const seen = new Set<string>()
     // The same payment, void or refund held more than once (a rescue the hub refused is rejected
     // again with a new id): one money action, shown once (its first copy) and rescued once.
@@ -182,12 +203,12 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
         amount = payment ? payment.data.amount + payment.data.rounding_adjustment : 0
         tip = payment?.data.tip ?? 0
       }
-      const key = `${e.type}:${order}:${String(d.refund_id ?? d.payment_id ?? id)}`
+      const key = rescueOf.get(id) ?? id
       const group = groups.get(key)
       // Rows come newest first (a quarantined copy after the rejected ones): the last one seen of a
       // group is its first copy.
       groups.set(key, {
-        rescued: Boolean(r.rescued) || (group?.rescued ?? false),
+        rescued: Boolean(r.rescued) || audited.has(rescueTarget(id)) || (group?.rescued ?? false),
         held: {
           event_id: id,
           kind: r.kind === 'quarantined' ? 'quarantined' : 'rejected',
@@ -198,6 +219,7 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
           tip,
           reason: String(r.reason),
           received_at: String(r.received_at),
+          content_hash: contentHash(String(r.content)),
           // The exact copy shown is the one replayed if it is rescued.
           content: String(r.content),
         },
@@ -227,6 +249,31 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
       return reply.code(404).send({
         error: 'not_held',
         message: 'Ese pago ya no está retenido: recarga la caja.',
+      })
+    if (d.content_hash !== undefined && d.content_hash !== held.content_hash)
+      return reply.code(409).send({
+        error: 'held_changed',
+        message: 'Ese pago cambió desde que lo viste: recarga la caja y revísalo otra vez.',
+      })
+    // Only from the register whose shift it is, while it is open (a stale close or another
+    // register cannot take the warning away).
+    const shift = store().aggregateEvents(d.shift_id)
+    const opened = shift.find((e) => e.type === 'ShiftOpened')
+    const registerOf =
+      shift.findLast((e) => e.type === 'ShiftRegisterChanged')?.data.register_id ??
+      (opened?.type === 'ShiftOpened' ? opened.data.register_id : null)
+    if (!opened || shift.some((e) => e.type === 'ShiftClosed' && !e.unapplied))
+      return reply.code(409).send({ error: 'no_shift', message: RESCUE_REFUSED.no_shift })
+    if (registerOf !== connection.deviceId)
+      return reply
+        .code(409)
+        .send({ error: 'other_register_shift', message: RESCUE_REFUSED.other_register_shift })
+    // A rescue cut short after its payment was saved: it can only be finished, not discarded.
+    const saved = store().byId(rescueEventId(held.event_id))
+    if (saved && d.action === 'discard')
+      return reply.code(409).send({
+        error: 'already_recorded',
+        message: 'Ese pago ya quedó registrado en la caja: tócalo en «Registrar» para terminar.',
       })
     if (!o.audit || (d.action === 'record' && !o.submit))
       return reply
@@ -267,7 +314,6 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
         data: content.data,
       } as NewEvent
       // Already saved by a rescue cut short before its audit: finish that one.
-      const saved = store().byId(id)
       const [result] = saved
         ? [{ status: 'confirmed' as const, conflict: null }]
         : (o.submit as NonNullable<typeof o.submit>)(connection, [
@@ -290,7 +336,7 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
         d.action === 'record' ? 'held_payment_recorded' : 'held_payment_discarded',
         session,
         {
-          id: held.event_id,
+          id: rescueTarget(held.event_id),
           detail: `${held.type} · ${held.amount + held.tip} · ${d.reason}`,
         },
         now,

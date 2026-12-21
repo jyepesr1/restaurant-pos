@@ -263,12 +263,15 @@ describe('two locations merged into one menu', () => {
         product_modifier_groups: [link(first)],
       }),
     )
-    // The review archived the later one; both stay in the cloud's records.
+    // The review reports it and archives neither: each location's hub keeps the link it has
+    // (its table takes one per pair, archived or not); both stay in the cloud's records.
     const links = (await pull(m, north)).filter((r) => r.entity === 'product_modifier_groups')
-    expect(links.map((r) => [r.id, r.content.active]).sort()).toEqual([
-      [first, 1],
-      [second, 0],
-    ])
+    expect(links.map((r) => [r.id, r.content.active]).sort()).toEqual(
+      [
+        [first, 1],
+        [second, 1],
+      ].sort(),
+    )
     const r = await m.request('GET', '/v1/hubs/copy', undefined, north.credential)
     const copy = (await r.json()) as { content: { tables: Record<string, Row[]> } }
     expect(copy.content.tables.product_modifier_groups?.map((l) => l.id)).toEqual([first])

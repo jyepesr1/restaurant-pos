@@ -253,7 +253,10 @@ export function Register() {
     if (shiftId && draftOf === shiftId) saveCountDraft(shiftId, { quantities, reports })
   }, [shiftId, draftOf, quantities, reports])
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reread after a movement, a void, on closing and on «Reintentar»
+  // Opening a tip payout reads the pool and its days again: another register may have collected
+  // or paid tips since.
+  const payingTips = moving === 'tip_payout'
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reread after a movement, a void, on closing, on opening a tip payout and on «Reintentar»
   useEffect(() => {
     if (!online || !asksStatus) return
     let current = true
@@ -264,7 +267,7 @@ export function Register() {
     return () => {
       current = false
     }
-  }, [online, asksStatus, shiftId, movementCount, voidedCount, closing, statusTry])
+  }, [online, asksStatus, shiftId, movementCount, voidedCount, closing, payingTips, statusTry])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `changes` signals a reread is needed
   useEffect(() => {
@@ -382,6 +385,7 @@ export function Register() {
                 h.event_id,
                 action,
                 reason,
+                h.content_hash,
               )
               setStatusTry((n) => n + 1)
               notify(

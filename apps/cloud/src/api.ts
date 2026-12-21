@@ -507,7 +507,9 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
         const data = SignInFailuresBody.safeParse(body)
         if (!data.success || !isValidText(data.data))
           return error(400, 'invalid_data', 'Intentos fallidos con formato inesperado')
-        await saveSignInFailures(environment.sql, hub, data.data.failures, clock())
+        const saved = await saveSignInFailures(environment.sql, hub, data.data.failures, clock())
+        // The «Caja» of the location's panels reads them again (only if something new came).
+        if (saved > 0) notify(environment, hub, 'events')
         return noContent()
       }
       if (snapshotKind === 'copy') {

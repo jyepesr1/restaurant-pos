@@ -282,6 +282,8 @@ export interface HeldPayment {
   tip: number
   reason: string
   received_at: string
+  /** Fingerprint of the copy shown: the rescue sends it back (an older hub does not say it). */
+  content_hash?: string
 }
 
 /** A failed sign-in of today (PIN or password): never what was typed. */
@@ -1152,6 +1154,7 @@ export class Floor {
     eventId: string,
     action: 'record' | 'discard',
     reason: string,
+    contentHash?: string,
   ): Promise<{
     status: 'recorded' | 'discarded'
     event_id: string | null
@@ -1162,6 +1165,7 @@ export class Floor {
       event_id: eventId,
       action,
       reason,
+      ...(contentHash ? { content_hash: contentHash } : {}),
     })
   }
 

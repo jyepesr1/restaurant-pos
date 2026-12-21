@@ -472,10 +472,10 @@ export interface MenuProblem {
 /**
  * Reviews the active menu of the set. Fixed (deterministic, nothing disappears from the menu):
  * - a product with active variants takes the cheapest one's price (`products.price` is only shown:
- *   a product with variants is always charged at its variant's price, docs/DINERO.md);
- * - the same option group linked twice to a product: the later links (by id) are archived.
- * Reported: a record the editor would refuse, and an active record that points to a missing or
- * archived one (archiving it would take it off the menu without anyone deciding it).
+ *   a product with variants is always charged at its variant's price, docs/DINERO.md).
+ * Reported: a record the editor would refuse, an active record that points to a missing or
+ * archived one (archiving it would take it off the menu without anyone deciding it), and the same
+ * option group linked twice to a product (the later links by id).
  * The set is not changed: the caller applies the fixes.
  */
 export function reviewMenu(set: RecordSet): { fixes: MenuFix[]; problems: MenuProblem[] } {
@@ -504,11 +504,14 @@ export function reviewMenu(set: RecordSet): { fixes: MenuFix[]; problems: MenuPr
       links.add(key)
       continue
     }
-    fixes.push({
+    // Reported, not archived: the hub that has this link under its id cannot take the other one
+    // (its table allows one row per pair, archived or not), so archiving it would leave that
+    // location without the group. A new PC's copy already keeps one per pair (`copyFromRecords`).
+    problems.push({
       entity: 'product_modifier_groups',
       id: String(link.id),
-      fields: { active: 0 },
-      why: `product ${link.product_id} already has group ${link.group_id}`,
+      name: null,
+      problem: 'El producto ya tiene ese grupo de opciones con otro enlace',
     })
   }
   const variants = new Map<string, number[]>()

@@ -87,7 +87,9 @@ export async function reportRoutes(app: FastifyInstance, o: PrintingOptions) {
         answer.config.rounding_mode === config.rounding_mode
       // A PC that carried the tip pool from the cloud only knows its balance from `since` on: a
       // cloud that does not say the opening of `from` (an older Worker) cannot be joined.
-      const opens = typeof answer?.tipPoolOpening === 'number' || !store.tipPoolCarried()
+      const opens =
+        (answer?.status === 'ready' && typeof answer.tipPoolOpening === 'number') ||
+        !store.tipPoolCarried()
       if (answer?.status === 'ready' && same && opens) {
         const parts = [answer.summary]
         if (until >= since) parts.push(periodSummary(reportData(store, since, until), config))

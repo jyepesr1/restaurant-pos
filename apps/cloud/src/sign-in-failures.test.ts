@@ -1,6 +1,7 @@
 import { newId, type SignInFailure } from '@pos/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { handle } from './api'
+import { type LiveRooms, roomOf } from './live-protocol'
 import { panelRequest } from './testing/panel'
 import { person, publish, signInAs } from './testing/session'
 import { ADMIN, createWorld, NOW, type TestHub, type World } from './testing/world'
@@ -38,14 +39,14 @@ const failure = (overrides: Partial<SignInFailure> = {}): SignInFailure => ({
   ...overrides,
 })
 
-const upload = (hub: TestHub, body: unknown) =>
+const upload = (hub: TestHub, body: unknown, live?: LiveRooms) =>
   handle(
     new Request('https://cloud.faro.test/v1/hubs/sign-in-failures', {
       method: 'POST',
       headers: { authorization: `Bearer ${hub.credential}`, 'content-type': 'application/json' },
       body: JSON.stringify(body),
     }),
-    { sql: m.sql, adminToken: ADMIN, clock: () => m.clock.now },
+    { sql: m.sql, adminToken: ADMIN, clock: () => m.clock.now, ...(live ? { live } : {}) },
   )
 
 const rows = async (restaurantId: string) =>
@@ -78,6 +79,22 @@ describe('failed sign-ins in the cloud', () => {
       expect(r.location_id).toBe(h.hub.locationId)
       expect(r.hub_id).toBe(h.hub.id)
     }
+  })
+
+  it('the panels of the location hear of new ones at once, not of the same one again', async () => {
+    const notices: { room: string; reason: string }[] = []
+    const live: LiveRooms = {
+      connect: async () => new Response(null, { status: 500 }),
+      notify: async (room, reason) => void notices.push({ room, reason }),
+      closeSession: async () => {},
+    }
+    const f = failure()
+    await upload(h, { failures: [f] }, live)
+    await vi.waitFor(() => expect(notices).toHaveLength(1))
+    expect(notices[0]).toEqual({ room: roomOf(h.restaurantId, h.hub.locationId), reason: 'events' })
+    await upload(h, { failures: [f] }, live)
+    await new Promise((r) => setTimeout(r, 10))
+    expect(notices).toHaveLength(1)
   })
 
   it('what does not pass the schema is a 400 (the hub sets it aside), also text Postgres cannot keep', async () => {
