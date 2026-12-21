@@ -11,6 +11,7 @@ import {
   type ReviewEntry,
   type ReviewQuarantine,
   rejectionText,
+  settledLabel,
   settledOf,
   whoAndWhen,
 } from './review-text'
@@ -216,6 +217,23 @@ describe('quarantineText', () => {
       'al cerrar la caja',
     )
   })
+
+  it('a payment recorded again at the close says it counts, not that it was discarded', () => {
+    const accepted = quarantined({
+      money: true,
+      type: 'PaymentRecorded',
+      resolved: { at: 'x', by: 'Carla', resolution: 'accepted' },
+    })
+    expect(quarantineText(accepted, catalog).why).toContain('ya cuenta en la caja')
+    expect(settledLabel({ by: 'Carla', resolution: 'accepted' })).toBe(
+      'Registrado en la caja por Carla',
+    )
+    expect(settledLabel({ by: 'Carla', resolution: 'discarded' })).toBe('Descartado por Carla')
+    expect(settledLabel({ by: null, resolution: 'discarded' })).toBe('Descartado')
+    const discarded = quarantined({ resolved: { at: 'x', by: null, resolution: 'discarded' } })
+    expect(quarantineText(discarded, catalog).why).toContain('Por eso no se aplicó.')
+    expect(quarantineText(discarded, catalog).why).not.toContain('ya cuenta')
+  })
 })
 
 describe('rejectionText', () => {
@@ -223,6 +241,23 @@ describe('rejectionText', () => {
     const r = { ...entry(), reason: 'table_occupied' }
     expect(rejectionText(r, catalog).why).toBe('No se aceptó: esa mesa ya tiene otro pedido.')
     expect(rejectionText({ ...r, reason: 'raro' }, catalog).why).toContain('raro')
+  })
+
+  it('money settled at the register close: what happened, and no «do it again»', () => {
+    const r = { ...entry({ type: 'PaymentRecorded' }), reason: 'other_register_shift' }
+    expect(rejectionText(r, catalog).todo).toContain('hacerlo otra vez')
+    const recorded = rejectionText(
+      { ...r, resolved: { at: 'x', by: 'Carla', resolution: 'accepted' } },
+      catalog,
+    )
+    expect(recorded.why).toContain('lo registraron de nuevo: ya cuenta en la caja')
+    expect(recorded.todo).toBeNull()
+    const discarded = rejectionText(
+      { ...r, resolved: { at: 'x', by: 'Carla', resolution: 'discarded' } },
+      catalog,
+    )
+    expect(discarded.why).toContain('lo descartaron: no cuenta')
+    expect(discarded.todo).toBeNull()
   })
 })
 

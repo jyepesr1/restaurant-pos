@@ -15,6 +15,12 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { auditedAction } from '../audit'
 import { configOf } from '../reports/z-report'
+import {
+  DISCARDED_REASON,
+  RECORDED_REASON,
+  rejectSettled,
+  SETTLED_REASONS,
+} from '../review/discard'
 import { deviceGuards, type PrintingOptions } from './routes'
 
 // What the register screen asks the hub for besides its own events (task «Caja y dinero»):
@@ -69,7 +75,11 @@ const Rescue = z.strictObject({
   session_id: z.string().length(26),
   secret: z.string().min(1).max(100),
   shift_id: z.string().length(26),
-  event_id: z.string().length(26),
+  /**
+   * The held row's id as the store keeps it: a rejected event may have an id that is not a ULID
+   * (up to 100 characters, as `HubSync` keeps it) or none (`no-id-<fingerprint>`).
+   */
+  event_id: z.string().min(1).max(100),
   action: z.enum(['record', 'discard']),
   reason: z.string().trim().min(3).max(200),
   /** The `content_hash` of the row shown: if the held copy changed since, it is refused. */
@@ -146,6 +156,7 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
          SELECT 'rejected' AS kind, r.event_id, r.reason, r.content, r.received_at, 0 AS rescued
          FROM rejected_events r
          WHERE r.restaurant_id = ? AND json_valid(r.content)
+           AND r.reason NOT IN (${SETTLED_REASONS.map((x) => `'${x}'`).join(', ')})
            AND json_extract(r.content, '$.type') IN ('PaymentRecorded', 'PaymentVoided', 'RefundRecorded')
            AND json_extract(r.content, '$.data.register_shift_id') = ?
              AND NOT EXISTS (SELECT 1 FROM events e WHERE e.restaurant_id = r.restaurant_id AND e.id = r.event_id)
@@ -331,6 +342,20 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
       recorded = event.id
       conflict = result.conflict
     }
+    // Final before it is audited (a crash in between leaves it held, to be finished again): if the
+    // device sends the held copy again (it lost the answer, or its permission came back), the hub
+    // answers with this rejection first. Discarded, it is never applied; recorded, it is not saved
+    // a second time as an unapplied copy (a closed check) that would ask to give the money back.
+    // A rejected copy needs nothing: its own rejection already answers a resend.
+    if (held.kind === 'quarantined')
+      rejectSettled(
+        db,
+        restaurantId,
+        held.event_id,
+        held.content,
+        now,
+        d.action === 'record' ? RECORDED_REASON : DISCARDED_REASON,
+      )
     o.audit(
       auditedAction(
         d.action === 'record' ? 'held_payment_recorded' : 'held_payment_discarded',
@@ -342,6 +367,7 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
         now,
       ),
     )
+    // Cut short before this, «Para revisar» still knows it from the audit.
     if (held.kind === 'quarantined')
       db.prepare(
         `UPDATE quarantined_events SET resolved_at = ?, resolved_by = ?, resolution = ?

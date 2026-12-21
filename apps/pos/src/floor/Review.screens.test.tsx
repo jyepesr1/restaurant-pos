@@ -162,6 +162,18 @@ describe('ReviewList', () => {
     expect(t).toContain('No hay nada por revisar.')
   })
 
+  it('a rejected payment the register close recorded again is shown settled, without advice', () => {
+    const t = render(
+      review({
+        rejected: [rejected({ resolved: { at: 'x', by: 'Carla', resolution: 'accepted' } })],
+      }),
+    )
+    expect(t).toContain('Registrado en la caja por Carla')
+    expect(t).toContain('ya cuenta en la caja')
+    expect(t).not.toContain('Qué hacer:')
+    expect(t).not.toContain('hacerlo otra vez')
+  })
+
   it('what was looked at waits behind a button', () => {
     const t = render(
       review({

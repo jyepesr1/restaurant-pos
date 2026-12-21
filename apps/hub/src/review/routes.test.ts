@@ -147,6 +147,40 @@ describe('POST /api/review', () => {
     })
   })
 
+  it('each conflict of an event names who reviewed that one', async () => {
+    const w = world()
+    duplicateTable(w)
+    // The same event also had a price that did not match (one conflict per type, migration 0011).
+    w.t.db
+      .prepare(
+        `INSERT INTO conflicts (id, restaurant_id, type, event_id, aggregate_id, description, detected_at)
+         SELECT ?, restaurant_id, 'price_mismatch', event_id, aggregate_id, 'Precio distinto', detected_at
+         FROM conflicts WHERE type = 'duplicate_table'`,
+      )
+      .run(newId())
+    const listed = (await w.review()).json().conflicts as { id: string; conflict: string }[]
+    expect(listed).toHaveLength(2)
+    const idOf = (type: string) => listed.find((c) => c.conflict === type)?.id ?? ''
+    expect((await w.reviewed(idOf('duplicate_table'))).statusCode).toBe(204)
+    expect((await w.reviewed(idOf('price_mismatch'), w.admin)).statusCode).toBe(204)
+    const nameOf = (userId: string) =>
+      w.t.db.prepare('SELECT name FROM users WHERE id = ?').get(userId)?.name
+    const by = Object.fromEntries(
+      (
+        (await w.review()).json().conflicts as {
+          conflict: string
+          order_id: string
+          reviewed: { by: string }
+        }[]
+      ).map((c) => [c.conflict, c.reviewed.by]),
+    )
+    expect(by).toEqual({
+      duplicate_table: nameOf(w.t.people.cashier.userId),
+      price_mismatch: nameOf(w.t.people.admin.userId),
+    })
+    expect(by.duplicate_table).not.toBe(by.price_mismatch)
+  })
+
   it('a reviewed conflict stays in the list a week, then leaves it', async () => {
     const w = world()
     duplicateTable(w)

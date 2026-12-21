@@ -515,6 +515,189 @@ describe('POST /api/register/held-payments/resolve', () => {
     expect((await w.status()).json().held_payments).toEqual([])
   })
 
+  /** A payment the register signed while the PC did not take it, kept in quarantine as sent. */
+  const quarantineSigned = (w: ReturnType<typeof world>, amount: number) => {
+    const raw = w.t.event(
+      w.register.connection,
+      w.register.session,
+      'PaymentRecorded',
+      w.payment('nequi', amount) as never,
+      { aggregate_id: w.order, base_sequence: 0 } as never,
+    ) as { id: string }
+    w.t.db
+      .prepare(
+        `INSERT INTO quarantined_events (restaurant_id, event_id, device_id, reason, content, received_at)
+         VALUES (?, ?, ?, 'permissions_changed', ?, ?)`,
+      )
+      .run(
+        w.t.restaurantId,
+        raw.id,
+        w.register.connection.deviceId,
+        JSON.stringify(raw),
+        w.t.clock(),
+      )
+    return raw
+  }
+
+  it('a discarded payment sent again (its permission came back) is never applied', async () => {
+    const w = world()
+    const raw = quarantineSigned(w, 7_000)
+    expect((await resolve(w, raw.id, 'discard', 'Lo cobraron de nuevo')).statusCode).toBe(200)
+    // The register lost the answer and sends it again, now with everything valid.
+    const again = w.t.hub.receiveBatch(w.register.connection, [raw])
+    expect(again.results[0]).toMatchObject({ status: 'rejected', reason: 'discarded' })
+    expect(paymentsOf(w)).toEqual([])
+    expect((await w.status()).json().held_payments).toEqual([])
+    expect((await w.status()).json().tip_pool).toBe(0)
+  })
+
+  it('a recorded payment sent again is not charged twice', async () => {
+    const w = world()
+    const raw = quarantineSigned(w, 7_000)
+    expect((await resolve(w, raw.id, 'record')).statusCode).toBe(200)
+    // Answered before the order rules: never saved as a second, unapplied copy.
+    const again = w.t.hub.receiveBatch(w.register.connection, [raw])
+    expect(again.results[0]).toMatchObject({ status: 'rejected', reason: 'recorded_at_close' })
+    expect(paymentsOf(w)).toHaveLength(1)
+    expect(w.t.db.prepare('SELECT 1 FROM events WHERE id = ?').get(raw.id)).toBeUndefined()
+    expect((await w.status()).json().held_payments).toEqual([])
+  })
+
+  it('a discard cut short before its audit is already final, stays held and can be finished', async () => {
+    const w = world()
+    const raw = quarantineSigned(w, 7_000)
+    vi.spyOn(w.t.hub, 'recordAudit').mockImplementationOnce(() => {
+      throw new Error('crash')
+    })
+    expect((await resolve(w, raw.id, 'discard')).statusCode).toBe(500)
+    // The resend is refused already, and the cashier still sees it to finish.
+    const again = w.t.hub.receiveBatch(w.register.connection, [raw])
+    expect(again.results[0]).toMatchObject({ status: 'rejected', reason: 'discarded' })
+    expect(paymentsOf(w)).toEqual([])
+    const held = (await w.status()).json().held_payments
+    expect(held).toEqual([expect.objectContaining({ event_id: raw.id, kind: 'quarantined' })])
+    expect((await resolve(w, raw.id, 'discard')).statusCode).toBe(200)
+    expect((await w.status()).json().held_payments).toEqual([])
+  })
+
+  it('«Para revisar» knows a settled quarantine from its audit, even cut short before marking it', async () => {
+    const w = world()
+    const review = async () =>
+      (await w.t.post('/api/review', w.register.sessionBody, w.register.token)).json()
+    const recorded = quarantine(w, 7_000)
+    expect((await resolve(w, recorded.id, 'record')).statusCode).toBe(200)
+    const discarded = quarantine(w, 3_000)
+    expect((await resolve(w, discarded.id, 'discard')).statusCode).toBe(200)
+    // The PC went down after the audit, before marking the quarantine as resolved.
+    w.t.db
+      .prepare(
+        'UPDATE quarantined_events SET resolved_at = NULL, resolution = NULL WHERE event_id = ?',
+      )
+      .run(discarded.id)
+    const r = await review()
+    const byId = Object.fromEntries(
+      r.quarantined.map((q: { event_id: string; resolved: unknown }) => [q.event_id, q.resolved]),
+    )
+    expect(byId[recorded.id]).toMatchObject({ resolution: 'accepted', by: expect.any(String) })
+    expect(byId[discarded.id]).toMatchObject({ resolution: 'discarded', by: expect.any(String) })
+    expect(r.pending).toBe(0)
+    // The settling rejections are not listed as «not taken».
+    expect(r.rejected).toEqual([])
+  })
+
+  it('a refused rescue attempt is settled with its held payment, even one older than the list', async () => {
+    const w = world()
+    const review = async () =>
+      (await w.t.post('/api/review', w.register.sessionBody, w.register.token)).json()
+    // Rejected long ago (older than the list's window), as the hub keeps it.
+    const id = newId()
+    w.t.db
+      .prepare(
+        `INSERT INTO rejected_events (restaurant_id, event_id, device_id, reason, content, content_hash, received_at)
+         VALUES (?, ?, ?, 'other_register_shift', ?, 'h', '2000-01-01T00:00:00.000Z')`,
+      )
+      .run(
+        w.t.restaurantId,
+        id,
+        w.register2.connection.deviceId,
+        JSON.stringify({
+          id,
+          type: 'PaymentRecorded',
+          aggregate_id: w.order,
+          data: w.payment('cash', 50_000),
+        }),
+      )
+    // Its rescue is refused now (more than the check owes): that attempt is in the window.
+    expect((await resolve(w, id, 'record')).statusCode).toBe(409)
+    expect((await review()).rejected).toEqual([
+      expect.objectContaining({ event_id: rescueEventId(id), resolved: null }),
+    ])
+    expect((await resolve(w, id, 'discard')).statusCode).toBe(200)
+    expect((await review()).rejected).toEqual([
+      expect.objectContaining({
+        event_id: rescueEventId(id),
+        resolved: expect.objectContaining({ resolution: 'discarded' }),
+      }),
+    ])
+  })
+
+  it('a rejected payment without an id, or with a long one, can be recorded or discarded', async () => {
+    const w = world()
+    const signed = (amount: number) =>
+      w.t.event(
+        w.register2.connection,
+        w.register2.session,
+        'PaymentRecorded',
+        w.payment('cash', amount) as never,
+        { aggregate_id: w.order, base_sequence: 0 } as never,
+      ) as Record<string, unknown>
+    const { id: _id, ...withoutId } = signed(5_000)
+    const longId = `${'L'.repeat(60)}`
+    const withLongId = { ...signed(3_000), id: longId }
+    const sent = w.t.hub.receiveBatch(w.register2.connection, [withoutId, withLongId])
+    expect(sent.results.map((r) => r.status)).toEqual(['rejected', 'rejected'])
+    const held = (await w.status()).json().held_payments as { event_id: string; amount: number }[]
+    const noId = held.find((h) => h.amount === 5_000)?.event_id ?? ''
+    expect(noId).toMatch(/^no-id-/)
+    expect(held.find((h) => h.amount === 3_000)?.event_id).toBe(longId)
+    expect((await resolve(w, noId, 'discard', 'Venía sin id')).statusCode).toBe(200)
+    expect((await resolve(w, longId, 'record')).statusCode).toBe(200)
+    expect(paymentsOf(w)).toEqual([expect.objectContaining({ amount: 3_000 })])
+    expect((await w.status()).json().held_payments).toEqual([])
+    // Longer than any id the store keeps: refused as data, not looked up.
+    expect((await resolve(w, 'x'.repeat(101), 'discard')).statusCode).toBe(400)
+  })
+
+  it('«Para revisar» shows a rescued rejection as settled, without «do it again»', async () => {
+    const w = world()
+    const review = async () =>
+      (await w.t.post('/api/review', w.register.sessionBody, w.register.token)).json()
+    // Another register charged on this shift: rejected, then recorded at this register's close.
+    const rejected = w.register2.submit(w.order, 'PaymentRecorded', w.payment('cash', 5_000))
+    const id = (rejected.result as { id: string }).id
+    expect((await review()).rejected).toEqual([
+      expect.objectContaining({ event_id: id, resolved: null }),
+    ])
+    expect((await resolve(w, id, 'record')).statusCode).toBe(200)
+    expect((await review()).rejected).toEqual([
+      expect.objectContaining({
+        event_id: id,
+        resolved: expect.objectContaining({ resolution: 'accepted', by: expect.any(String) }),
+      }),
+    ])
+    // A rescue the hub refused (more than the check owes) is rejected under the rescue's id: once
+    // the held payment is discarded, that attempt is settled with it.
+    const held = quarantine(w, 50_000)
+    expect((await resolve(w, held.id, 'record')).statusCode).toBe(409)
+    const attempt = () =>
+      (review() as Promise<{ rejected: { event_id: string; resolved: unknown }[] }>).then((r) =>
+        r.rejected.find((x) => x.event_id === rescueEventId(held.id)),
+      )
+    expect((await attempt())?.resolved).toBeNull()
+    expect((await resolve(w, held.id, 'discard')).statusCode).toBe(200)
+    expect((await attempt())?.resolved).toMatchObject({ resolution: 'discarded' })
+  })
+
   it('only whoever closes the register, with a reason, and only what is held on that shift', async () => {
     const w = world()
     const held = quarantine(w, 7_000)

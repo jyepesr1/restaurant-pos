@@ -16,6 +16,7 @@ import {
   type ReviewQuarantine,
   type ReviewText,
   rejectionText,
+  settledLabel,
   settledOf,
   whoAndWhen,
 } from './review-text'
@@ -203,7 +204,13 @@ export function ReviewList({
           </p>
           <ul className="flex flex-col gap-3">
             {review.rejected.map((r) => (
-              <Card key={r.event_id} entry={r} kind="rejected" text={rejectionText(r, catalog)} />
+              <Card
+                key={r.event_id}
+                entry={r}
+                kind="rejected"
+                text={rejectionText(r, catalog)}
+                settled={r.resolved ? settledLabel(r.resolved) : undefined}
+              />
             ))}
           </ul>
         </section>
@@ -238,7 +245,7 @@ export function ReviewList({
                   entry={q}
                   kind="quarantine"
                   text={quarantineText(q, catalog)}
-                  settled={`Descartado${q.resolved?.by ? ` por ${q.resolved.by}` : ''}`}
+                  settled={q.resolved ? settledLabel(q.resolved) : 'Descartado'}
                 />
               ))}
             </ul>

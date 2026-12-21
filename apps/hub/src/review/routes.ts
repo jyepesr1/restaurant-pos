@@ -1,10 +1,14 @@
 import { type ApplicableEvent, type OrderState, type Permission, rebuild } from '@pos/core'
-import { CHARGE_TYPES, eventFingerprint } from '@pos/sync'
+import { CHARGE_TYPES } from '@pos/sync'
 import { SqliteStore } from '@pos/sync/sqlite'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { auditedAction, recordAudit } from '../audit'
+import { rescueEventId, rescueTarget } from '../printing/register-status'
 import { deviceGuards, type PrintingOptions } from '../printing/routes'
+import { rejectDiscarded, SETTLED_REASONS } from './discard'
+
+export { DISCARDED_REASON, RECORDED_REASON } from './discard'
 
 // «Revisar lo apartado» (closing of phase 1, docs/SYNC.md#rechazos-cuarentena-y-conflictos): what
 // the register PC did not take as it came. The register screen lists it with what to do:
@@ -20,9 +24,6 @@ const Session = z.strictObject({
   secret: z.string().min(1).max(100),
 })
 const Id = z.string().length(26)
-
-/** The reason a resend of a discarded event gets: discarding is final (it is never applied). */
-export const DISCARDED_REASON = 'discarded'
 
 /**
  * The event as the review screen shows it, without what belongs to its device alone: the session
@@ -79,6 +80,11 @@ export interface ReviewQuarantine extends ReviewEntry {
 
 export interface ReviewRejection extends ReviewEntry {
   reason: string
+  /**
+   * A payment, void or refund the register close already settled (recorded again on the shift, or
+   * discarded): it needs nothing more, and its advice is not «do it again».
+   */
+  resolved: { at: string; by: string | null; resolution: 'accepted' | 'discarded' } | null
 }
 
 export interface Review {
@@ -122,17 +128,40 @@ export async function reviewRoutes(app: FastifyInstance, o: PrintingOptions) {
         )
       : null
 
-  /** Who did an audited action on that event, from its `ActionAudited`. */
-  const auditor = (action: string, eventId: string) =>
+  /**
+   * Who reviewed that conflict, from its `ActionAudited`: an event can carry several conflicts (one
+   * per type, migration 0011), and the audit's detail names which one.
+   */
+  const reviewer = (eventId: string, conflictType: string) =>
     userName(
       db
         .prepare(
           `SELECT user_id FROM events WHERE restaurant_id = ? AND type = 'ActionAudited'
-             AND json_extract(data, '$.action') = ? AND json_extract(data, '$.target_id') = ?
+             AND json_extract(data, '$.action') = 'conflict_reviewed'
+             AND json_extract(data, '$.target_id') = ? AND json_extract(data, '$.detail') = ?
            ORDER BY sequence DESC LIMIT 1`,
         )
-        .get(restaurantId, action, eventId)?.user_id,
+        .get(restaurantId, eventId, conflictType)?.user_id,
     )
+
+  /** How the register close settled a held payment (its audit names `rescueTarget(id)`). */
+  const heldResolution = (heldId: string): ReviewRejection['resolved'] => {
+    const row = db
+      .prepare(
+        `SELECT user_id, received_at, json_extract(data, '$.action') AS action FROM events
+         WHERE restaurant_id = ? AND type = 'ActionAudited'
+           AND json_extract(data, '$.action') IN ('held_payment_recorded', 'held_payment_discarded')
+           AND json_extract(data, '$.target_id') = ?
+         ORDER BY sequence DESC LIMIT 1`,
+      )
+      .get(restaurantId, rescueTarget(heldId))
+    if (!row) return null
+    return {
+      at: String(row.received_at),
+      by: userName(row.user_id),
+      resolution: row.action === 'held_payment_recorded' ? 'accepted' : 'discarded',
+    }
+  }
 
   const build = (): Omit<Review, 'can_discard'> => {
     const store = new SqliteStore(db, restaurantId)
@@ -210,7 +239,7 @@ export async function reviewRoutes(app: FastifyInstance, o: PrintingOptions) {
           reviewed:
             r.resolved_at === null
               ? null
-              : { at: String(r.resolved_at), by: auditor('conflict_reviewed', eventId) },
+              : { at: String(r.resolved_at), by: reviewer(eventId, String(r.type)) },
         }
       })
 
@@ -225,44 +254,68 @@ export async function reviewRoutes(app: FastifyInstance, o: PrintingOptions) {
       .map((r) => {
         const content = parse(r.content)
         const base = entry(String(r.event_id), content, String(r.received_at))
+        const money = CHARGE_TYPES.includes(String(content?.type))
         return {
           ...base,
           device_name: deviceName(r.device_id) ?? base.device_name,
           reason: String(r.reason),
-          money: CHARGE_TYPES.includes(String(content?.type)),
+          money,
           resolved:
-            r.resolved_at === null
-              ? null
-              : {
+            r.resolved_at !== null
+              ? {
                   at: String(r.resolved_at),
                   by: userName(r.resolved_by),
                   resolution: String(r.resolution),
-                },
+                }
+              : // Settled at the register close and cut short before marking it here: its audit.
+                money
+                ? heldResolution(String(r.event_id))
+                : null,
         }
       })
 
     // The same event rejected again (resent with other content): the latest is enough. One that
     // the PC took later (a resend that was valid) is not listed.
-    const seen = new Set<string>()
-    const rejected: ReviewRejection[] = []
-    for (const r of db
+    const rows = db
       .prepare(
         `SELECT r.event_id, r.device_id, r.reason, r.content, r.received_at
          FROM rejected_events r
-         WHERE r.restaurant_id = ? AND r.received_at >= ? AND r.reason != '${DISCARDED_REASON}'
+         WHERE r.restaurant_id = ? AND r.received_at >= ?
+           AND r.reason NOT IN (${SETTLED_REASONS.map((x) => `'${x}'`).join(', ')})
            AND NOT EXISTS (SELECT 1 FROM events e WHERE e.restaurant_id = r.restaurant_id AND e.id = r.event_id)
          ORDER BY r.received_at DESC, r.event_id LIMIT ?`,
       )
-      .all(restaurantId, since, LIMIT)) {
+      .all(restaurantId, since, LIMIT)
+    // Money held at the register close: a rescue the hub refused is rejected with the rescue's id
+    // (`rescueEventId` of the held one); it is the same money as its held event, settled with it.
+    // Every held copy counts, also one older than the list's window.
+    const heldIds = new Set(
+      db
+        .prepare(
+          `SELECT event_id FROM quarantined_events WHERE restaurant_id = ? AND json_valid(content)
+             AND json_extract(content, '$.type') IN ('PaymentRecorded', 'PaymentVoided', 'RefundRecorded')
+           UNION
+           SELECT event_id FROM rejected_events WHERE restaurant_id = ? AND json_valid(content)
+             AND json_extract(content, '$.type') IN ('PaymentRecorded', 'PaymentVoided', 'RefundRecorded')`,
+        )
+        .all(restaurantId, restaurantId)
+        .map((q) => String(q.event_id)),
+    )
+    const heldOf = new Map([...heldIds].map((id) => [rescueEventId(id), id]))
+    const seen = new Set<string>()
+    const rejected: ReviewRejection[] = []
+    for (const r of rows) {
       const id = String(r.event_id)
       if (seen.has(id)) continue
       seen.add(id)
       const content = parse(r.content)
       const base = entry(id, content, String(r.received_at))
+      const money = CHARGE_TYPES.includes(String(content?.type))
       rejected.push({
         ...base,
         device_name: deviceName(r.device_id) ?? base.device_name,
         reason: String(r.reason),
+        resolved: money ? heldResolution(heldOf.get(id) ?? id) : null,
       })
     }
 
@@ -359,26 +412,7 @@ export async function reviewRoutes(app: FastifyInstance, o: PrintingOptions) {
       return reply.code(409).send({ error: 'already_resolved', message: 'Alguien ya lo revisó' })
     // Final: if the device sends it again (it lost the answer, or its session is valid again), the
     // hub's first check finds this rejection and never applies it.
-    const raw = parse(row.content)
-    if (raw)
-      db.prepare(
-        `INSERT INTO rejected_events (restaurant_id, event_id, device_id, reason, content, content_hash, received_at)
-         SELECT ?, ?, device_id, ?, content, ?, ? FROM quarantined_events
-         WHERE restaurant_id = ? AND event_id = ?
-           AND NOT EXISTS (SELECT 1 FROM rejected_events
-             WHERE restaurant_id = ? AND event_id = ? AND content_hash = ?)`,
-      ).run(
-        restaurantId,
-        body.data.event_id,
-        DISCARDED_REASON,
-        eventFingerprint(raw),
-        clock(),
-        restaurantId,
-        body.data.event_id,
-        restaurantId,
-        body.data.event_id,
-        eventFingerprint(raw),
-      )
+    rejectDiscarded(db, restaurantId, body.data.event_id, row.content, clock())
     recordAudit(audit, () =>
       auditedAction(
         'quarantine_discarded',

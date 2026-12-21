@@ -43,6 +43,8 @@ export interface ReviewQuarantine extends ReviewEntry {
 
 export interface ReviewRejection extends ReviewEntry {
   reason: string
+  /** Money the register close already settled: recorded again on the shift, or discarded. */
+  resolved?: { at: string; by: string | null; resolution: string } | null
 }
 
 export interface Review {
@@ -270,11 +272,26 @@ const QUARANTINE_REASON: Record<string, string> = {
   must_change_password: 'Esa persona debía cambiar su contraseña temporal antes de seguir.',
 }
 
+/**
+ * «Registrado en la caja por Ana» or «Descartado por Ana»: how something put aside was settled. A
+ * payment recorded again at the register close (`accepted`) counts; anything else was discarded.
+ */
+export function settledLabel(resolved: { by: string | null; resolution: string }): string {
+  const by = resolved.by ? ` por ${resolved.by}` : ''
+  return resolved.resolution === 'accepted' ? `Registrado en la caja${by}` : `Descartado${by}`
+}
+
 /** An event in quarantine: never applied, waiting for someone to look at it. */
 export function quarantineText(q: ReviewQuarantine, catalog: Catalog | null): ReviewText {
+  const reason =
+    (Object.hasOwn(QUARANTINE_REASON, q.reason) ? QUARANTINE_REASON[q.reason] : null) ??
+    'El PC de caja no pudo comprobar quién lo hizo.'
   return {
     what: changeOf(q, catalog),
-    why: `${(Object.hasOwn(QUARANTINE_REASON, q.reason) ? QUARANTINE_REASON[q.reason] : null) ?? 'El PC de caja no pudo comprobar quién lo hizo.'} Por eso no se aplicó.`,
+    why:
+      q.resolved?.resolution === 'accepted'
+        ? `${reason} Por eso no se aplicó tal cual: al cerrar la caja lo registraron de nuevo y ya cuenta en la caja.`
+        : `${reason} Por eso no se aplicó.`,
     todo: q.money
       ? 'Ese dinero se revisa al cerrar la caja: allí se explica qué pasó con él.'
       : 'Si todavía hace falta, hazlo otra vez desde un equipo de ahora (por ejemplo, vuelve a agregar el producto). Luego descártalo aquí.',
@@ -283,9 +300,20 @@ export function quarantineText(q: ReviewQuarantine, catalog: Catalog | null): Re
 
 /** Something the register PC did not take: the device that sent it already said so. */
 export function rejectionText(r: ReviewRejection, catalog: Catalog | null): ReviewText {
+  const why = `No se aceptó: ${lowerFirst(reasonInWords(r.reason))}`
+  // Settled at the register close: it needs nothing more, and repeating it would charge it twice.
+  if (r.resolved)
+    return {
+      what: changeOf(r, catalog),
+      why:
+        r.resolved.resolution === 'accepted'
+          ? `${why} Al cerrar la caja lo registraron de nuevo: ya cuenta en la caja.`
+          : `${why} Al cerrar la caja lo descartaron: no cuenta en la caja.`,
+      todo: null,
+    }
   return {
     what: changeOf(r, catalog),
-    why: `No se aceptó: ${lowerFirst(reasonInWords(r.reason))}`,
+    why,
     todo: 'No cambió nada. Si todavía hacía falta, hay que hacerlo otra vez.',
   }
 }
