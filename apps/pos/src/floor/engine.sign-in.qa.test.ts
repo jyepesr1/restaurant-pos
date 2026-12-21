@@ -123,6 +123,12 @@ describe('sign-in and the tab lock', () => {
     expect(openedAfterTakeOver).toBeGreaterThanOrEqual(0)
     expect(s.opened()).toBe(openedAfterTakeOver)
     expect(a.snapshot().session).toBeNull()
+    // Taken over before the transaction wrote: the shared settings stay as the other tab has them.
+    expect(await s.db.readSetting('device')).toBeUndefined()
+    expect(await s.db.readSetting('session')).toBeUndefined()
+    await vi.waitFor(() =>
+      expect(s.calls.some((c: { url: string }) => c.url === '/api/sessions/close')).toBe(true),
+    )
   })
 
   it('a quiet sign-in saves the device, the session and the zeroed cursor together, and syncs', async () => {

@@ -50,6 +50,21 @@ export function rejectSettled(
      SELECT ?, ?, device_id, ?, content, ?, ? FROM quarantined_events
      WHERE restaurant_id = ? AND event_id = ?
        AND NOT EXISTS (SELECT 1 FROM rejected_events
-         WHERE restaurant_id = ? AND event_id = ? AND content_hash = ?)`,
-  ).run(restaurantId, eventId, reason, hash, at, restaurantId, eventId, restaurantId, eventId, hash)
+         WHERE restaurant_id = ? AND event_id = ? AND content_hash = ?)
+       -- Already taken (sent again with a valid session): its confirmation stays the answer.
+       AND NOT EXISTS (SELECT 1 FROM events WHERE restaurant_id = ? AND id = ?)`,
+  ).run(
+    restaurantId,
+    eventId,
+    reason,
+    hash,
+    at,
+    restaurantId,
+    eventId,
+    restaurantId,
+    eventId,
+    hash,
+    restaurantId,
+    eventId,
+  )
 }

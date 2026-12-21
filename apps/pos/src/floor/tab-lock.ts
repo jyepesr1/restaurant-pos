@@ -136,6 +136,17 @@ export function tabLocks(): LockManager | null {
   const navigatorLocks = (globalThis.navigator as Navigator | undefined)?.locks
   if (navigatorLocks) return navigatorLocks
   if (typeof BroadcastChannel === 'undefined') return null
-  const page = typeof document === 'undefined' ? null : document
+  // `visibilitychange` and `resume` reach the document; `pageshow` (back from the back-forward
+  // cache) reaches the window.
+  const page =
+    typeof document === 'undefined'
+      ? null
+      : {
+          get visibilityState() {
+            return document.visibilityState
+          },
+          addEventListener: (type: string, listener: () => void) =>
+            (type === 'pageshow' ? globalThis : document).addEventListener(type, listener),
+        }
   return broadcastLocks(new BroadcastChannel('faro-floor-tabs'), Date.now, page)
 }

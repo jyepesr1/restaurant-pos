@@ -60,15 +60,28 @@ export function rescueEventId(heldId: string): string {
   return id
 }
 
+/** A short fingerprint of the exact copy shown, so a rescue confirms that one and no other. */
+const contentHash = (content: string) =>
+  createHash('sha256').update(content).digest('hex').slice(0, 16)
+
+/**
+ * What identifies a held copy for its rescue: its id when it is a ULID; otherwise (a rejected
+ * event with a malformed id, such as «1», that a device may use again for other money on another
+ * shift) the id with the fingerprint of the copy, so settling one never settles the other.
+ */
+export const heldKey = (heldId: string, content: string) =>
+  isValidId(heldId) ? heldId : `${heldId}#${contentHash(content)}`
+
+/** The id of the event that rescues that held copy (`rescueEventId` of its `heldKey`). */
+export const rescueIdOf = (heldId: string, content: string) =>
+  rescueEventId(heldKey(heldId, content))
+
 /**
  * Who the audit of a rescue names: the held event's id, or (an id that is not a ULID, as a
  * rejected event can have) the rescue's, which always is one.
  */
-export const rescueTarget = (heldId: string) => (isValidId(heldId) ? heldId : rescueEventId(heldId))
-
-/** A short fingerprint of the exact copy shown, so a rescue confirms that one and no other. */
-const contentHash = (content: string) =>
-  createHash('sha256').update(content).digest('hex').slice(0, 16)
+export const rescueTarget = (heldId: string, content: string) =>
+  isValidId(heldId) ? heldId : rescueIdOf(heldId, content)
 
 /** What the rescue of a held payment asks for: record it again on this shift, or discard it. */
 const Rescue = z.strictObject({
@@ -152,6 +165,8 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
          WHERE q.restaurant_id = ? AND json_valid(q.content)
            AND json_extract(q.content, '$.type') IN ('PaymentRecorded', 'PaymentVoided', 'RefundRecorded')
            AND json_extract(q.content, '$.data.register_shift_id') = ?
+           -- Sent again once its session or permission was valid, and taken: it is not held.
+           AND NOT EXISTS (SELECT 1 FROM events e WHERE e.restaurant_id = q.restaurant_id AND e.id = q.event_id)
          UNION ALL
          SELECT 'rejected' AS kind, r.event_id, r.reason, r.content, r.received_at, 0 AS rescued
          FROM rejected_events r
@@ -176,18 +191,24 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
         .map((a) => String(a.target)),
     )
     // A rescue the hub refused is rejected with the rescue's id: the same money as its held one.
-    const rescueOf = new Map(
-      rows.map((r) => [rescueEventId(String(r.event_id)), String(r.event_id)]),
-    )
+    // Of an id held more than once, its newest copy is the one listed (below) and rescued.
+    const rescueOf = new Map<string, string>()
+    for (const r of rows) {
+      const key = heldKey(String(r.event_id), String(r.content))
+      const rescue = rescueEventId(key)
+      if (!rescueOf.has(rescue)) rescueOf.set(rescue, key)
+    }
     const seen = new Set<string>()
     // The same payment, void or refund held more than once (a rescue the hub refused is rejected
     // again with a new id): one money action, shown once (its first copy) and rescued once.
     const groups = new Map<string, { rescued: boolean; held: HeldPayment & { content: string } }>()
     for (const r of rows) {
       const id = String(r.event_id)
-      // The same event rejected twice (resent with other content): the latest one is enough.
-      if (seen.has(id)) continue
-      seen.add(id)
+      // The same event rejected twice (resent with other content): the latest one is enough. A
+      // malformed id says nothing of which money it is: each copy counts on its own.
+      const own = heldKey(id, String(r.content))
+      if (seen.has(isValidId(id) ? id : own)) continue
+      seen.add(isValidId(id) ? id : own)
       const e = JSON.parse(String(r.content)) as {
         type: MoneyType
         aggregate_id?: unknown
@@ -214,12 +235,15 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
         amount = payment ? payment.data.amount + payment.data.rounding_adjustment : 0
         tip = payment?.data.tip ?? 0
       }
-      const key = rescueOf.get(id) ?? id
+      const key = rescueOf.get(id) ?? own
       const group = groups.get(key)
       // Rows come newest first (a quarantined copy after the rejected ones): the last one seen of a
       // group is its first copy.
       groups.set(key, {
-        rescued: Boolean(r.rescued) || audited.has(rescueTarget(id)) || (group?.rescued ?? false),
+        rescued:
+          Boolean(r.rescued) ||
+          audited.has(rescueTarget(id, String(r.content))) ||
+          (group?.rescued ?? false),
         held: {
           event_id: id,
           kind: r.kind === 'quarantined' ? 'quarantined' : 'rejected',
@@ -255,7 +279,9 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
     if (!author) return reply
     const connection = connectionOf(req) as Connection
     const d = body.data
-    const held = heldPayments(d.shift_id).find((h) => h.event_id === d.event_id)
+    // A malformed id may name more than one held copy: the one shown, by its fingerprint.
+    const candidates = heldPayments(d.shift_id).filter((h) => h.event_id === d.event_id)
+    const held = candidates.find((h) => h.content_hash === d.content_hash) ?? candidates[0]
     if (!held)
       return reply.code(404).send({
         error: 'not_held',
@@ -280,7 +306,7 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
         .code(409)
         .send({ error: 'other_register_shift', message: RESCUE_REFUSED.other_register_shift })
     // A rescue cut short after its payment was saved: it can only be finished, not discarded.
-    const saved = store().byId(rescueEventId(held.event_id))
+    const saved = store().byId(rescueIdOf(held.event_id, held.content))
     if (saved && d.action === 'discard')
       return reply.code(409).send({
         error: 'already_recorded',
@@ -300,7 +326,7 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
         reason?: unknown
         data?: unknown
       }
-      const id = rescueEventId(held.event_id)
+      const id = rescueIdOf(held.event_id, held.content)
       const event = {
         id,
         schema_version: 1,
@@ -361,7 +387,7 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
         d.action === 'record' ? 'held_payment_recorded' : 'held_payment_discarded',
         session,
         {
-          id: rescueTarget(held.event_id),
+          id: rescueTarget(held.event_id, held.content),
           detail: `${held.type} · ${held.amount + held.tip} · ${d.reason}`,
         },
         now,

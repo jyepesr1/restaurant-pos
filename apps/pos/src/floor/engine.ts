@@ -851,15 +851,23 @@ export class Floor {
     if (fromZero) await this.stopSync()
     if (owned !== this.tabLosses) return this.dropLateSignIn(r, device)
     // The device and the session in one transaction (without the device, the session is useless).
-    await this.db.changeSettings(fromZero ? [CURSOR] : [], (c) => ({
-      ...(fresh ? { [KEYS.device]: fresh } : {}),
-      ...(fromZero
-        ? { [CURSOR]: { ...((c[CURSOR] as object | undefined) ?? { instance: null }), until: 0 } }
-        : {}),
-      [KEYS.session]: session,
-    }))
-    // Taken over during the write: the other tab reads what was just saved, so it stays valid on
-    // the hub; this tab only does not start syncing.
+    // Ownership is checked again inside it: taken over before it writes, it writes nothing.
+    let wrote = false
+    await this.db.changeSettings(fromZero ? [CURSOR] : [], (c) => {
+      if (owned !== this.tabLosses) return {}
+      wrote = true
+      return {
+        ...(fresh ? { [KEYS.device]: fresh } : {}),
+        ...(fromZero
+          ? { [CURSOR]: { ...((c[CURSOR] as object | undefined) ?? { instance: null }), until: 0 } }
+          : {}),
+        [KEYS.session]: session,
+      }
+    })
+    if (!wrote) return this.dropLateSignIn(r, device)
+    // Taken over after the write: the other tab's reads come after it (it took the lock later), so
+    // it uses what was just saved and the session stays valid on the hub; this tab only does not
+    // start syncing.
     if (owned !== this.tabLosses) throw otherTab()
     // The temporary password stays in memory only, so «Pon tu contraseña nueva» does not ask for it.
     this.temporary = session.mustChangePassword && typeof data !== 'string' ? data.password : null

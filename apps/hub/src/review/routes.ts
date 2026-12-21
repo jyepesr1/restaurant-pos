@@ -4,7 +4,7 @@ import { SqliteStore } from '@pos/sync/sqlite'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { auditedAction, recordAudit } from '../audit'
-import { rescueEventId, rescueTarget } from '../printing/register-status'
+import { rescueIdOf, rescueTarget } from '../printing/register-status'
 import { deviceGuards, type PrintingOptions } from '../printing/routes'
 import { rejectDiscarded, SETTLED_REASONS } from './discard'
 
@@ -144,23 +144,27 @@ export async function reviewRoutes(app: FastifyInstance, o: PrintingOptions) {
         .get(restaurantId, eventId, conflictType)?.user_id,
     )
 
-  /** How the register close settled a held payment (its audit names `rescueTarget(id)`). */
-  const heldResolution = (heldId: string): ReviewRejection['resolved'] => {
-    const row = db
+  /**
+   * How the register close settled each held payment, by the target its audit names
+   * (`rescueTarget`): read once per list, the latest audit of each one.
+   */
+  const settlements = () => {
+    const byTarget = new Map<string, { at: string; userId: unknown; accepted: boolean }>()
+    for (const a of db
       .prepare(
-        `SELECT user_id, received_at, json_extract(data, '$.action') AS action FROM events
-         WHERE restaurant_id = ? AND type = 'ActionAudited'
+        `SELECT user_id, received_at, json_extract(data, '$.action') AS action,
+           json_extract(data, '$.target_id') AS target
+         FROM events WHERE restaurant_id = ? AND type = 'ActionAudited'
            AND json_extract(data, '$.action') IN ('held_payment_recorded', 'held_payment_discarded')
-           AND json_extract(data, '$.target_id') = ?
-         ORDER BY sequence DESC LIMIT 1`,
+         ORDER BY sequence`,
       )
-      .get(restaurantId, rescueTarget(heldId))
-    if (!row) return null
-    return {
-      at: String(row.received_at),
-      by: userName(row.user_id),
-      resolution: row.action === 'held_payment_recorded' ? 'accepted' : 'discarded',
-    }
+      .all(restaurantId))
+      byTarget.set(String(a.target), {
+        at: String(a.received_at),
+        userId: a.user_id,
+        accepted: a.action === 'held_payment_recorded',
+      })
+    return byTarget
   }
 
   const build = (): Omit<Review, 'can_discard'> => {
@@ -243,6 +247,36 @@ export async function reviewRoutes(app: FastifyInstance, o: PrintingOptions) {
         }
       })
 
+    const settled = settlements()
+    const resolutionOf = (target: string): ReviewRejection['resolved'] => {
+      const a = settled.get(target)
+      return a
+        ? { at: a.at, by: userName(a.userId), resolution: a.accepted ? 'accepted' : 'discarded' }
+        : null
+    }
+    // Settled at the register close and cut short before marking it here: marked now from its
+    // audit, before the list's window and limit are applied.
+    for (const q of db
+      .prepare(
+        `SELECT event_id, content FROM quarantined_events
+         WHERE restaurant_id = ? AND resolved_at IS NULL AND json_valid(content)
+           AND json_extract(content, '$.type') IN ('PaymentRecorded', 'PaymentVoided', 'RefundRecorded')`,
+      )
+      .all(restaurantId)) {
+      const a = settled.get(rescueTarget(String(q.event_id), String(q.content)))
+      if (a)
+        db.prepare(
+          `UPDATE quarantined_events SET resolved_at = ?, resolved_by = ?, resolution = ?
+           WHERE restaurant_id = ? AND event_id = ? AND resolved_at IS NULL`,
+        ).run(
+          a.at,
+          typeof a.userId === 'string' ? a.userId : null,
+          a.accepted ? 'accepted' : 'discarded',
+          restaurantId,
+          String(q.event_id),
+        )
+    }
+
     const quarantined: ReviewQuarantine[] = db
       .prepare(
         `SELECT event_id, device_id, reason, content, received_at, resolved_at, resolved_by, resolution
@@ -261,16 +295,13 @@ export async function reviewRoutes(app: FastifyInstance, o: PrintingOptions) {
           reason: String(r.reason),
           money,
           resolved:
-            r.resolved_at !== null
-              ? {
+            r.resolved_at === null
+              ? null
+              : {
                   at: String(r.resolved_at),
                   by: userName(r.resolved_by),
                   resolution: String(r.resolution),
-                }
-              : // Settled at the register close and cut short before marking it here: its audit.
-                money
-                ? heldResolution(String(r.event_id))
-                : null,
+                },
         }
       })
 
@@ -289,19 +320,20 @@ export async function reviewRoutes(app: FastifyInstance, o: PrintingOptions) {
     // Money held at the register close: a rescue the hub refused is rejected with the rescue's id
     // (`rescueEventId` of the held one); it is the same money as its held event, settled with it.
     // Every held copy counts, also one older than the list's window.
-    const heldIds = new Set(
-      db
-        .prepare(
-          `SELECT event_id FROM quarantined_events WHERE restaurant_id = ? AND json_valid(content)
-             AND json_extract(content, '$.type') IN ('PaymentRecorded', 'PaymentVoided', 'RefundRecorded')
-           UNION
-           SELECT event_id FROM rejected_events WHERE restaurant_id = ? AND json_valid(content)
-             AND json_extract(content, '$.type') IN ('PaymentRecorded', 'PaymentVoided', 'RefundRecorded')`,
-        )
-        .all(restaurantId, restaurantId)
-        .map((q) => String(q.event_id)),
-    )
-    const heldOf = new Map([...heldIds].map((id) => [rescueEventId(id), id]))
+    const heldOf = new Map<string, string>()
+    for (const h of db
+      .prepare(
+        `SELECT event_id, content FROM quarantined_events WHERE restaurant_id = ? AND json_valid(content)
+           AND json_extract(content, '$.type') IN ('PaymentRecorded', 'PaymentVoided', 'RefundRecorded')
+         UNION
+         SELECT event_id, content FROM rejected_events WHERE restaurant_id = ? AND json_valid(content)
+           AND json_extract(content, '$.type') IN ('PaymentRecorded', 'PaymentVoided', 'RefundRecorded')`,
+      )
+      .all(restaurantId, restaurantId)) {
+      const id = String(h.event_id)
+      const content = String(h.content)
+      heldOf.set(rescueIdOf(id, content), rescueTarget(id, content))
+    }
     const seen = new Set<string>()
     const rejected: ReviewRejection[] = []
     for (const r of rows) {
@@ -315,7 +347,9 @@ export async function reviewRoutes(app: FastifyInstance, o: PrintingOptions) {
         ...base,
         device_name: deviceName(r.device_id) ?? base.device_name,
         reason: String(r.reason),
-        resolved: money ? heldResolution(heldOf.get(id) ?? id) : null,
+        resolved: money
+          ? resolutionOf(heldOf.get(id) ?? rescueTarget(id, String(r.content)))
+          : null,
       })
     }
 

@@ -3,7 +3,7 @@ import { eventFingerprint } from '@pos/sync'
 import { describe, expect, it } from 'vitest'
 import { auditedAction } from '../audit'
 import { setupPrinting } from '../printing/printing-setup'
-import { rescueEventId } from '../printing/register-status'
+import { rescueTarget } from '../printing/register-status'
 import { rejectDiscarded } from './discard'
 
 // QA of the discard that is final and of the rejected money shown as settled (closing of phase 1).
@@ -33,20 +33,23 @@ function world() {
       )
     return id
   }
-  const rejected = (type: string, id: string) =>
+  /** A rejected row as the hub keeps it; returns its stored content. */
+  const rejected = (type: string, id: string) => {
+    const content = JSON.stringify({
+      id,
+      type,
+      aggregate_type: 'order',
+      aggregate_id: newId(),
+      data: {},
+    })
     t.db
       .prepare(
         `INSERT INTO rejected_events (restaurant_id, event_id, device_id, reason, content, content_hash, received_at)
          VALUES (?, ?, ?, 'other_register_shift', ?, ?, ?)`,
       )
-      .run(
-        t.restaurantId,
-        id,
-        ana.connection.deviceId,
-        JSON.stringify({ id, type, aggregate_type: 'order', aggregate_id: newId(), data: {} }),
-        newId(),
-        now(),
-      )
+      .run(t.restaurantId, id, ana.connection.deviceId, content, newId(), now())
+    return content
+  }
   const audit = (action: 'held_payment_recorded' | 'held_payment_discarded', target: string) =>
     t.hub.recordAudit(
       auditedAction(
@@ -133,9 +136,9 @@ describe('rejected money settled at the register close', () => {
   it('a rejected money event with an id that is not a ULID is settled through the rescue id', async () => {
     const w = world()
     const key = `no-id-${'a'.repeat(16)}`
-    w.rejected('PaymentRecorded', key)
+    const content = w.rejected('PaymentRecorded', key)
     expect((await w.review()).rejected.find((r) => r.event_id === key)?.resolved).toBeNull()
-    w.audit('held_payment_discarded', rescueEventId(key))
+    w.audit('held_payment_discarded', rescueTarget(key, content))
     expect((await w.review()).rejected.find((r) => r.event_id === key)?.resolved).toMatchObject({
       resolution: 'discarded',
     })

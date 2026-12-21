@@ -490,28 +490,23 @@ describe('POST /api/register/held-payments/resolve', () => {
   it('a held row whose id is not a ULID is discarded under the rescue’s id', async () => {
     const w = world()
     const id = 'not-a-ulid-but-26-chars-xx'
+    const content = JSON.stringify({
+      id,
+      type: 'PaymentRecorded',
+      aggregate_id: w.order,
+      data: w.payment('nequi', 7_000),
+    })
     w.t.db
       .prepare(
         `INSERT INTO quarantined_events (restaurant_id, event_id, device_id, reason, content, received_at)
          VALUES (?, ?, ?, 'revoked_device', ?, ?)`,
       )
-      .run(
-        w.t.restaurantId,
-        id,
-        w.register.connection.deviceId,
-        JSON.stringify({
-          id,
-          type: 'PaymentRecorded',
-          aggregate_id: w.order,
-          data: w.payment('nequi', 7_000),
-        }),
-        w.t.clock(),
-      )
+      .run(w.t.restaurantId, id, w.register.connection.deviceId, content, w.t.clock())
     expect(
       (await w.status()).json().held_payments.map((h: { event_id: string }) => h.event_id),
     ).toEqual([id])
     expect((await resolve(w, id, 'discard', 'Venía dañado')).statusCode).toBe(200)
-    expect(w.t.audits().at(-1)).toMatchObject({ data: { target_id: rescueTarget(id) } })
+    expect(w.t.audits().at(-1)).toMatchObject({ data: { target_id: rescueTarget(id, content) } })
     expect((await w.status()).json().held_payments).toEqual([])
   })
 
@@ -639,6 +634,46 @@ describe('POST /api/register/held-payments/resolve', () => {
         resolved: expect.objectContaining({ resolution: 'discarded' }),
       }),
     ])
+  })
+
+  it('a quarantined payment the hub took on a resend is no longer held, and is never discarded', async () => {
+    const w = world()
+    const raw = quarantineSigned(w, 7_000)
+    // Its permission came back and the device sent it again: the hub took it.
+    const sent = w.t.hub.receiveBatch(w.register.connection, [raw])
+    expect(sent.results[0]?.status).toBe('confirmed')
+    expect((await w.status()).json().held_payments).toEqual([])
+    expect((await resolve(w, raw.id, 'discard')).statusCode).toBe(404)
+    // Another resend still gets its confirmation, not «discarded».
+    expect(w.t.hub.receiveBatch(w.register.connection, [raw]).results[0]?.status).toBe('confirmed')
+    expect(paymentsOf(w)).toHaveLength(1)
+  })
+
+  it('a malformed id used again for other money is not settled with the first', async () => {
+    const w = world()
+    const rejectAs = (amount: number, shift: string) =>
+      w.t.hub.receiveBatch(w.register2.connection, [
+        {
+          ...(w.t.event(
+            w.register2.connection,
+            w.register2.session,
+            'PaymentRecorded',
+            w.payment('cash', amount, 0, shift) as never,
+            { aggregate_id: w.order, base_sequence: 0 } as never,
+          ) as Record<string, unknown>),
+          id: '1',
+        },
+      ])
+    expect(rejectAs(5_000, w.shift).results[0]?.status).toBe('rejected')
+    expect((await resolve(w, '1', 'discard', 'Venía dañado')).statusCode).toBe(200)
+    expect((await w.status()).json().held_payments).toEqual([])
+    // The same id, other money, later: it is held, and its rescue is its own.
+    w.t.advance(60_000)
+    expect(rejectAs(3_000, w.shift).results[0]?.status).toBe('rejected')
+    const held = (await w.status()).json().held_payments
+    expect(held).toEqual([expect.objectContaining({ event_id: '1', amount: 3_000 })])
+    expect((await resolve(w, '1', 'record')).statusCode).toBe(200)
+    expect(paymentsOf(w)).toEqual([expect.objectContaining({ amount: 3_000 })])
   })
 
   it('a rejected payment without an id, or with a long one, can be recorded or discarded', async () => {
