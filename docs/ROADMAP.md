@@ -499,6 +499,13 @@ La última revisión de Codex sobre las tres ramas unidas (`5937cd0..9b15978`) e
 
 Textos nuevos para lo que no aceptó el PC de caja: «Ese pago ya estaba registrado», «Ese pago ya estaba anulado», «Esa devolución ya estaba registrada».
 
+Una segunda revisión de Codex, solo sobre estos arreglos, encontró 6 problemas más. También se corrigieron todos:
+- Un pago apartado que el PC de caja ya aceptó cuando el equipo lo volvió a mandar no sigue saliendo como retenido. Tampoco se le puede poner encima un «descartado».
+- Si otra pestaña toma el control justo cuando se guarda el inicio de sesión, no se guarda nada. Esto se revisa dentro del mismo paso que guarda.
+- Un pago no aceptado con un id raro (por ejemplo «1») se reconoce por su id y por su contenido. Si el mismo id vuelve con otro dinero, ese dinero no se esconde.
+- «Para revisar» lee las auditorías una sola vez por lista. Lo que quedó resuelto a medias se marca antes de aplicar el límite de 7 días.
+- Al volver a una página guardada por el navegador, la pestaña avisa de una que tiene el control.
+
 Nada quedó sin corregir. Una salvedad: si el PC se apaga justo después de guardar el rechazo de un descarte y la cajera, al volver, elige «Registrar», el reenvío del original se rechaza con el motivo «descartado» en vez de «registrado». El dinero cuenta una sola vez; solo cambia la frase.
 
 **Cómo probarlo a mano**
