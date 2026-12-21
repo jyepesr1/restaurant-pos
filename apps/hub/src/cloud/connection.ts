@@ -151,6 +151,8 @@ export class CloudConnection {
   private readonly fetch: typeof fetch
   private link: CloudLink | null
   private registering = false
+  /** Whether the cloud answered last time the upload status changed: a new answer syncs accounts. */
+  private wasReachable = false
 
   constructor(options: CloudConnectionOptions) {
     this.o = options
@@ -181,6 +183,11 @@ export class CloudConnection {
         // Revoked (a 401): the panel's channel closes too, so no command is applied by a PC that
         // no longer belongs to the location (ADR-020).
         if (status.state === 'revoked') this.channel?.revoke()
+        // The cloud answers again: what was set without internet (a temporary password of this
+        // PC, an email given meanwhile) goes up now, even if the restaurant's stamp did not change
+        // (Codex, 1.15: it waited for another staff change or a restart).
+        if (status.reachable === true && !this.wasReachable) this.members?.check()
+        this.wasReachable = status.reachable === true
         options.onStatus?.(status)
       },
       // Up to date: a routine look at whether a snapshot changed without anyone saying so.
@@ -218,6 +225,7 @@ export class CloudConnection {
           onFailure: options.onFailure,
           onAnswer: (good) => this.uploader.noteAnswer(good),
           passwordCost: options.passwordCost,
+          onStampChanged: (stamp) => this.snapshots?.revalidate('members', stamp),
         })
       : null
     // Whoever has a temporary password can only change it while the cloud answers (18-dic-2026):

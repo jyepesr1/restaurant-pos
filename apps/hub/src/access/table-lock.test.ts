@@ -66,15 +66,18 @@ describe('table lock by waiter', () => {
     expect(s.m.hub.conflicts().map((c) => c.type)).toContain('table_locked')
   })
 
-  it('offline with a price that does not match: the lock goes first and the price is in its words', () => {
+  it('offline with a price that does not match: the lock goes first and the price is its own conflict', () => {
     const s = scenario(true, 'costaba $12.900')
     const luis = s.device('waiter2')
     expect(s.ana.send('ItemAdded', item(), { aggregate_id: s.order })?.status).toBe('confirmed')
-    expect(
-      luis.send('ItemAdded', item(), { aggregate_id: s.order, base_sequence: 1 })?.status,
-    ).toBe('confirmed')
-    const locked = s.m.hub.conflicts().find((c) => c.type === 'table_locked')
-    expect(locked?.description).toContain('Revisa también el precio: costaba $12.900')
+    const r = luis.send('ItemAdded', item(), { aggregate_id: s.order, base_sequence: 1 })
+    expect(r).toMatchObject({ status: 'confirmed', conflict: 'table_locked' })
+    // One of each type (migration 0011): the register filters the price as a price.
+    const mine = s.m.hub.conflicts().filter((c) => c.eventId === r?.id)
+    expect(mine.map((c) => [c.type, c.description])).toEqual([
+      ['table_locked', 'Un mesero cambió la mesa de otro sin estar al día'],
+      ['price_mismatch', 'costaba $12.900'],
+    ])
   })
 
   it('the order waiter, and whoever may reassign tables, change it', () => {

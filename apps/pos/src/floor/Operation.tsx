@@ -51,6 +51,7 @@ export function Operation({ route, params }: { route: string; params: URLSearchP
   }, [])
 
   if (!status.loaded) return <p className="p-6 text-muted">Cargando…</p>
+  if (status.otherTab) return <OtherTab />
   if (status.hubError && status.hubError.code !== 'invalid_message')
     return <RejectedDevice message={status.hubError.message} code={status.hubError.code} />
   // With no device yet, signing in registers it with the hub (it is no longer paired first).
@@ -94,6 +95,33 @@ function Screen({
   if (route === '/floor-plan') return <FloorPlanEditor />
   if (route === '/order') return <OrderEntry key={params.get('table')} />
   return <Tables />
+}
+
+/** The app is open in another tab of this browser (closing of phase 1): only one syncs. */
+function OtherTab() {
+  const [taking, setTaking] = useState(false)
+  useEffect(() => {
+    document.title = 'Abierta en otra pestaña · Faro'
+  }, [])
+  const take = () => {
+    setTaking(true)
+    floor
+      .takeOverTab()
+      .catch((e) => console.error('Could not take over the tab:', e))
+      .finally(() => setTaking(false))
+  }
+  return (
+    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-4 p-4">
+      <h1 className="font-heading text-3xl font-semibold">Faro está abierto en otra pestaña</h1>
+      <p>
+        En este equipo solo una pestaña puede usar el POS a la vez. Cierra esta, o úsala aquí: la
+        otra queda en espera.
+      </p>
+      <Button variant="main" large onClick={take} disabled={taking}>
+        {taking ? 'Pasando a esta pestaña…' : 'Usar aquí'}
+      </Button>
+    </main>
+  )
 }
 
 function RejectedDevice({ code, message }: { code: string; message: string }) {

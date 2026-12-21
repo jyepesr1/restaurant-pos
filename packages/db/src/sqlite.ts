@@ -23,38 +23,36 @@ export interface SqliteDatabase {
 /**
  * Runs `job` inside a transaction: everything is saved or nothing is. `job` must be
  * synchronous: with an async function the COMMIT would happen before it finishes.
+ *
+ * Inside another transaction the job runs in a SAVEPOINT: if it fails, only what it wrote is
+ * undone and the error goes on to the caller, who may catch it and continue with the rest of the
+ * outer transaction (before, without a savepoint, the failed level's half work stayed).
  */
 export function inTransaction<T>(db: SqliteDatabase, job: () => T): T {
-  // Inside another transaction, the job joins it: everything stays or nothing does. There is no
-  // savepoint: whoever catches an inner transaction's error without rethrowing it leaves its work
-  // half done inside the outer one. That is why the error is always allowed to propagate.
-  if (inProgress.has(db)) {
-    const result = job()
-    if (typeof (result as { then?: unknown } | undefined)?.then === 'function')
-      throw new Error('inTransaction does not accept async functions')
-    return result
-  }
-  db.exec('BEGIN IMMEDIATE')
-  inProgress.add(db)
+  const depth = levels.get(db) ?? 0
+  const savepoint = `faro_level_${depth}`
+  db.exec(depth === 0 ? 'BEGIN IMMEDIATE' : `SAVEPOINT ${savepoint}`)
+  levels.set(db, depth + 1)
   try {
     const result = job()
     if (typeof (result as { then?: unknown } | undefined)?.then === 'function') {
       throw new Error('inTransaction does not accept async functions')
     }
-    db.exec('COMMIT')
+    db.exec(depth === 0 ? 'COMMIT' : `RELEASE ${savepoint}`)
     return result
   } catch (error) {
     try {
-      db.exec('ROLLBACK')
+      db.exec(depth === 0 ? 'ROLLBACK' : `ROLLBACK TO ${savepoint}; RELEASE ${savepoint}`)
     } catch {
-      // SQLite already rolled back the transaction on its own (disk full, I/O): what matters
-      // is the original error.
+      // SQLite already rolled back the transaction on its own (disk full, I/O, a trigger with
+      // RAISE(ROLLBACK)): what matters is the original error.
     }
     throw error
   } finally {
-    inProgress.delete(db)
+    if (depth === 0) levels.delete(db)
+    else levels.set(db, depth)
   }
 }
 
-/** The databases with an open `inTransaction` transaction. */
-const inProgress = new WeakSet<SqliteDatabase>()
+/** How many transaction levels each database has open right now (0: none). */
+const levels = new WeakMap<SqliteDatabase, number>()

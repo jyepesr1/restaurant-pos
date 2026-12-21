@@ -6,6 +6,11 @@ import type { CashRoundingMode, PaymentMethod } from '@pos/core'
 export interface Catalog {
   /** Value of the global catalog counter: goes as `catalog_version` on each item. */
   version: number
+  /**
+   * «Lo más pedido» of the whole location over the last days, computed by the hub (product ids,
+   * most first). Missing from an older hub: the device then counts its own events.
+   */
+  mostOrdered?: string[]
   restaurant: {
     name: string
     /** Idle minutes after which the device asks for the PIN again. */

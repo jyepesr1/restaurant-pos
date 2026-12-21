@@ -885,6 +885,12 @@ Decisiones tomadas al implementar, por la opción más segura, **(validar con el
 - **El panel y la instalación comparan también el correo** de la cuenta con el de la persona en la instantánea.
 - **En el panel sigue la entrada con restaurante y usuario** como opción secundaria mientras dure la transición.
 
+**Cierre de la Fase 1 (19-dic-2026):**
+- **Huellas y protección son dos reglas.** Quién recibe huellas en un PC de caja (`ACTIVE_LINK`) solo cuenta las instantáneas de sedes con un PC activo.
+- **Una sede que todavía no subió su primera lista de personal** protege la cuenta de quien confirmó ahí (`PROTECTING_LINK`): otro restaurante no puede restablecerle la contraseña. No le da huella hasta que llegue la lista.
+- **Al cambiar el sello de las cuentas**, el hub vuelve a subir su lista aunque no haya cambiado.
+- **Las sesiones de antes de la 0005** abiertas con la contraseña de recuperación quedan marcadas por la migración 0011 del hub.
+
 **Migraciones:** la 0004 del hub (`user_credentials` con correo, PIN opcional, `account_link`, `must_change_password`, `local_override`, `cloud_password_at`; `roles.system_key`), la 0005 del hub (`local_override_kind` y `sessions.local_override`) y la 4 de la nube (membresías, `restaurant_members`, `panel_sessions.account_id` y `location_id`, instantánea `members`).
 
 ---

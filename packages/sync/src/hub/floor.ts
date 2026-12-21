@@ -2,6 +2,7 @@ import type { NewEvent, OrderEvent, OrderState } from '@pos/core'
 import {
   type CloudStatus,
   DeviceMessage,
+  type DeviceType,
   type EventResult,
   type HubMessage,
   type PrinterStatus,
@@ -46,6 +47,15 @@ export class FloorSync {
       receive: (raw) => this.receive(participant, raw),
       close: () => this.participants.delete(participant),
     }
+  }
+
+  /**
+   * A device changed type (closing of phase 1): its open connections receive what the new type
+   * sees from the next event on. One that becomes a register pulls the rest from 0 by itself.
+   */
+  deviceTypeChanged(deviceId: string, type: DeviceType) {
+    for (const p of this.participants)
+      if (p.connection?.deviceId === deviceId) p.connection = { ...p.connection, type }
   }
 
   /**
@@ -149,11 +159,18 @@ export class FloorSync {
 
   private broadcast(acceptedEvents: readonly OrderEvent[]) {
     for (const event of acceptedEvents) {
+      // `previous_until` depends on what each type sees: worked out once per type and event.
+      const previous = new Map<DeviceType, number>()
       for (const other of this.participants) {
         const c = other.connection
         if (!c || c.revokedAt || !this.hub.sees(c.type, event)) continue
         try {
-          other.send(this.hub.fresh(event, c.deviceId))
+          let before = previous.get(c.type)
+          if (before === undefined) {
+            before = this.hub.previousUntil(event, c.type)
+            previous.set(c.type, before)
+          }
+          other.send(this.hub.fresh(event, c.deviceId, c.type, before))
         } catch {
           // A broken connection must not leave the others without the event; it will catch up.
           this.participants.delete(other)

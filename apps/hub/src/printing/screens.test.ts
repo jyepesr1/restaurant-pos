@@ -56,6 +56,31 @@ async function screen(t: PrintingSetup, stations: string[] = [t.kitchen], name =
   }
 }
 
+describe('a device that becomes a screen (closing of phase 1)', () => {
+  it('its open sockets are told the new type once it is saved, so they get what a screen sees', async () => {
+    const t = setupPrinting()
+    const changed: [string, string][] = []
+    t.access.onDeviceTypeChanged((id, type) => changed.push([id, type]))
+    const p = await screen(t)
+    await Promise.resolve()
+    // (Signing in the admin on it already made it a register: the last word is the screen.)
+    expect(changed.at(-1)).toEqual([p.tablet.connection.deviceId, 'kds'])
+  })
+
+  it('a conversion refused tells nothing', async () => {
+    const t = setupPrinting()
+    const changed: unknown[] = []
+    t.access.onDeviceTypeChanged((id, type) => changed.push([id, type]))
+    const tablet = t.device('admin', 'waiter')
+    await Promise.resolve()
+    changed.length = 0
+    const r = await convert(t, tablet, { station_ids: ['01ARZ3NDEKTSV4RRFFQ69G5FAV'] })
+    expect(r.statusCode).toBe(400)
+    await Promise.resolve()
+    expect(changed).toEqual([])
+  })
+})
+
 const technicalUsers = (t: PrintingSetup) =>
   t.db.prepare('SELECT * FROM users WHERE screen = 1 ORDER BY created_at, id').all()
 

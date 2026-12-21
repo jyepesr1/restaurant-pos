@@ -1,5 +1,5 @@
 import type { SqliteDatabase } from '@pos/db'
-import { passwordHash } from '../access/secrets'
+import { passwordHashAsync } from '../access/secrets'
 import type { AccessService, CloudPassword } from '../access/service'
 import { REQUEST_TIMEOUT_MS } from './uploader'
 
@@ -39,7 +39,11 @@ export interface MembersCloud {
     password: string
     sessionId: string
   }): Promise<ChangeResult>
-  resetPassword(userId: string, temporaryPassword: string): Promise<ResetResult>
+  resetPassword(
+    userId: string,
+    temporaryPassword: string,
+    allowed?: () => boolean,
+  ): Promise<ResetResult>
   /** Links the account of someone who must confirm it, with their Faro password. */
   confirmAccount(data: {
     userId: string
@@ -67,6 +71,12 @@ export interface MembersSyncOptions {
   requestTimeoutMs?: number
   /** Cost of the verifiers this PC computes (tests use less). */
   passwordCost?: number
+  /**
+   * The restaurant's accounts changed (a new stamp downloaded, the first one included): this PC
+   * sends its `members` snapshot again, even unchanged, so the cloud knows it is still current
+   * after someone confirmed their account elsewhere (Codex, fourth review of 1.15).
+   */
+  onStampChanged?: (stamp: string) => void
 }
 
 /** A member as the cloud gives it. */
@@ -105,11 +115,21 @@ const isMember = (m: unknown): m is CloudMember => {
   )
 }
 
+/** Whoever asked lost their session or the permission while the password was being prepared. */
+const NOT_ALLOWED: ResetResult = {
+  ok: false,
+  status: 403,
+  code: 'no_permission',
+  message: 'Tu sesión o tu permiso para cambiar contraseñas ya no está: vuelve a intentarlo',
+}
+
 export class MembersSync implements MembersCloud {
   private readonly o: MembersSyncOptions
   private readonly fetch: typeof fetch
   /** The last `x-faro-members` the list was read with; null: read it on the next chance. */
   private stamp: string | null = null
+  /** The last stamp actually downloaded (`stamp` goes back to null to ask again). */
+  private downloaded: string | null = null
   private running: Promise<void> | null = null
   private again = false
   private stopped = false
@@ -227,6 +247,10 @@ export class MembersSync implements MembersCloud {
     // The cloud is reachable: the passwords set only for this PC no longer count.
     for (const o of this.overrides(true)) this.o.access.clearLocalOverride(o.userId)
     this.stamp = typeof data.stamp === 'string' ? data.stamp : ''
+    if (this.stamp !== this.downloaded) {
+      this.downloaded = this.stamp
+      this.o.onStampChanged?.(this.stamp)
+    }
   }
 
   async refresh(email: string, password: string): Promise<boolean> {
@@ -395,7 +419,15 @@ export class MembersSync implements MembersCloud {
     }
   }
 
-  async resetPassword(userId: string, temporaryPassword: string): Promise<ResetResult> {
+  /**
+   * `allowed`: whether whoever asked may still do it, checked right before each change (scrypt and
+   * the cloud take time, and meanwhile their session or permission may be gone).
+   */
+  async resetPassword(
+    userId: string,
+    temporaryPassword: string,
+    allowed: () => boolean = () => true,
+  ): Promise<ResetResult> {
     const { access } = this.o
     const email = access.emailOf(userId)
     if (!email)
@@ -408,18 +440,29 @@ export class MembersSync implements MembersCloud {
     const link = access.accountOf(userId).link
     if (link === 'pending') {
       // It has not gone up yet: the same temporary password changes here and goes up with it.
-      access.setEmail(userId, email, temporaryPassword)
+      const done = await access.prehashed([temporaryPassword], () => {
+        if (!allowed()) return false
+        access.setEmail(userId, email, temporaryPassword)
+        return true
+      })
+      if (!done) return NOT_ALLOWED
       this.check()
       return { ok: true, scope: 'faro' }
     }
     const credential = this.o.credential()
-    const local = (): ResetResult => {
-      access.setLocalOverride(userId, temporaryPassword)
-      return { ok: true, scope: 'this_pc' }
+    const local = async (): Promise<ResetResult> => {
+      const done = await access.prehashed([temporaryPassword], () => {
+        if (!allowed()) return false
+        access.setLocalOverride(userId, temporaryPassword)
+        return true
+      })
+      return done ? { ok: true, scope: 'this_pc' } : NOT_ALLOWED
     }
     // An account not yet linked is someone else's until they prove it: only for this PC.
     if (!credential || link === 'needs_confirmation') return local()
-    const verifier = passwordHash(temporaryPassword, this.o.passwordCost)
+    const verifier = await passwordHashAsync(temporaryPassword, this.o.passwordCost)
+    // Once the cloud takes it, it is their Faro password: what happens here only follows.
+    if (!allowed()) return NOT_ALLOWED
     const r = await this.call(credential, 'POST', '/v1/hubs/members/reset', {
       user_id: userId,
       email,

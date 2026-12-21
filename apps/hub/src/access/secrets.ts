@@ -3,11 +3,24 @@ import {
   createHmac,
   randomBytes,
   randomInt,
+  type ScryptOptions,
+  scrypt,
   scryptSync,
   timingSafeEqual,
 } from 'node:crypto'
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+
+/**
+ * scrypt off the event loop (libuv's thread pool): checking a password or a new PIN takes ~50 ms
+ * at cost 15, and the synchronous version stopped the sync, the printing and every other request
+ * meanwhile (pending from task 1.3b). The request paths use these; the synchronous ones stay for
+ * the seed, the setup scripts and the tests.
+ */
+const scryptAsync = (password: string, salt: Buffer, length: number, options: ScryptOptions) =>
+  new Promise<Buffer>((resolve, reject) =>
+    scrypt(password, salt, length, options, (e, key) => (e ? reject(e) : resolve(key))),
+  )
 
 // PIN, tokens and the hub key (ADR-008). None of this leaves the hub or is stored in plain text.
 
@@ -63,6 +76,22 @@ export const newPinSalt = () => randomBytes(16).toString('base64url')
  */
 export function pinVerifier(salt: string, restaurantId: string, pin: string, cost = PASSWORD_COST) {
   const fingerprint = scryptSync(
+    `${restaurantId}:${pin}`,
+    Buffer.from(salt, 'base64url'),
+    32,
+    scryptOptions(cost),
+  )
+  return ['scrypt', cost, 8, 1, salt, fingerprint.toString('base64url')].join('$')
+}
+
+/** `pinVerifier` without blocking the hub (the same verifier). */
+export async function pinVerifierAsync(
+  salt: string,
+  restaurantId: string,
+  pin: string,
+  cost = PASSWORD_COST,
+): Promise<string> {
+  const fingerprint = await scryptAsync(
     `${restaurantId}:${pin}`,
     Buffer.from(salt, 'base64url'),
     32,
@@ -127,20 +156,52 @@ export function passwordHash(password: string, cost = PASSWORD_COST): string {
   )
 }
 
+/** `passwordHash` without blocking the hub. */
+export async function passwordHashAsync(password: string, cost = PASSWORD_COST): Promise<string> {
+  const salt = randomBytes(16)
+  const fingerprint = await scryptAsync(password.normalize('NFC'), salt, 32, scryptOptions(cost))
+  return ['scrypt', cost, 8, 1, salt.toString('base64url'), fingerprint.toString('base64url')].join(
+    '$',
+  )
+}
+
+/** The parts of a stored verifier, or null if it is not one this hub can check. */
+function parseVerifier(saved: string) {
+  const [schema, cost, r, p, salt, fingerprint] = saved.split('$')
+  if (schema !== 'scrypt' || !salt || !fingerprint || r !== '8' || p !== '1') return null
+  const n = Number(cost)
+  if (!Number.isInteger(n) || n < 1 || n > 20) return null
+  return {
+    cost: n,
+    salt: Buffer.from(salt, 'base64url'),
+    expected: Buffer.from(fingerprint, 'base64url'),
+  }
+}
+
 /** Whether the password produces that hash, compared in constant time. */
 export function passwordMatches(password: string, saved: string): boolean {
-  const [schema, cost, r, p, salt, fingerprint] = saved.split('$')
-  if (schema !== 'scrypt' || !salt || !fingerprint || r !== '8' || p !== '1') return false
-  const n = Number(cost)
-  if (!Number.isInteger(n) || n < 1 || n > 20) return false
-  const expected = Buffer.from(fingerprint, 'base64url')
+  const v = parseVerifier(saved)
+  if (!v) return false
   const computed = scryptSync(
     password.normalize('NFC'),
-    Buffer.from(salt, 'base64url'),
-    expected.length,
-    scryptOptions(n),
+    v.salt,
+    v.expected.length,
+    scryptOptions(v.cost),
   )
-  return computed.length === expected.length && timingSafeEqual(computed, expected)
+  return computed.length === v.expected.length && timingSafeEqual(computed, v.expected)
+}
+
+/** `passwordMatches` without blocking the hub. */
+export async function passwordMatchesAsync(password: string, saved: string): Promise<boolean> {
+  const v = parseVerifier(saved)
+  if (!v) return false
+  const computed = await scryptAsync(
+    password.normalize('NFC'),
+    v.salt,
+    v.expected.length,
+    scryptOptions(v.cost),
+  )
+  return computed.length === v.expected.length && timingSafeEqual(computed, v.expected)
 }
 
 const scryptOptions = (cost: number) => ({

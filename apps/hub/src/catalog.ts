@@ -7,6 +7,7 @@ import { type AccessService, forbidden } from './access/service'
 import { catalogForEditing, EditRequest, pricesOnly } from './catalog-editing'
 import type { MembersCloud } from './cloud/members'
 import { OFFLINE_MESSAGE } from './cloud/records'
+import { cachedMostOrdered } from './most-ordered'
 import { PhotoError, photoUrl, readPhoto, savePhoto } from './photos'
 import { editFailure, NO_SECRETS } from './printing/routes'
 import { type CloudEditor, editRecords } from './records/edit'
@@ -35,7 +36,17 @@ export function readCatalog(db: SqliteDatabase, restaurantId: string): Catalog {
     .prepare('SELECT name, config FROM restaurants WHERE id = ?')
     .get(restaurantId)
   const config = fullConfig(JSON.parse(String(restaurant?.config ?? '{}')))
-  const taxes = new Map(activeRows('taxes', 'name').map((f) => [text(f.id), f]))
+  // Archived taxes too: the rules do not archive a tax that active products use, but a product
+  // that still points to one (data from before the rules, two locations' menus joined) stays on
+  // the menu with the last rate it had instead of vanishing without a word (pending from 0.10).
+  // Each sale of it is a `price_mismatch` for the register to review (`CatalogHistory.variance`):
+  // that is the warning until someone gives it an active tax.
+  const taxes = new Map(
+    allRows('SELECT * FROM taxes WHERE restaurant_id = ? ORDER BY name').map((f) => [
+      text(f.id),
+      f,
+    ]),
+  )
   const variants = activeRows('variants')
   const links = activeRows('product_modifier_groups', 'position')
   const groups = new Map(activeRows('modifier_groups', 'name').map((f) => [text(f.id), f]))
@@ -245,9 +256,10 @@ export async function catalogRoutes(
     return null
   }
 
+  const mostOrdered = cachedMostOrdered(db, restaurantId, clock)
   app.get('/api/catalog', async (req, reply) => {
     if (!device(req, reply)) return reply
-    return readCatalog(db, restaurantId)
+    return { ...readCatalog(db, restaurantId), mostOrdered: mostOrdered() }
   })
 
   app.get('/api/catalog/editing', async (req, reply) => {

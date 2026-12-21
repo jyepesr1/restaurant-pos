@@ -183,12 +183,23 @@ const saved = async (db: DeviceDatabase) => (await db.readSetting<Catalog>('cata
 /** Waits until there are `n` menu requests, without a clock: it retries until it holds. */
 const menus = (n: number) => vi.waitFor(() => expect(http.menus().length).toBeGreaterThanOrEqual(n))
 
-/** Lets what already arrived finish processing: sends a ping and waits for the pong. */
+const tick = () => new Promise((r) => setTimeout(r, 0))
+
+/**
+ * Lets what already arrived finish processing, without a clock: waits until `changes` stays the
+ * same for three rounds of ten event-loop turns. Before, two turns were enough only when the
+ * machine was idle: under load the `welcome` and the first `events` page (each message is its own
+ * turn, plus IndexedDB) landed after the test read `changes`, and the test failed 1 in 3 or 4.
+ */
 async function settle(s: Floor) {
-  const before = s.snapshot().changes
-  await vi.waitFor(() => expect(s.snapshot().changes).toBeGreaterThanOrEqual(before))
-  await new Promise((r) => setTimeout(r, 0))
-  await new Promise((r) => setTimeout(r, 0))
+  let stable = 0
+  let last = s.snapshot().changes
+  while (stable < 3) {
+    for (let i = 0; i < 10; i++) await tick()
+    const now = s.snapshot().changes
+    stable = now === last ? stable + 1 : 0
+    last = now
+  }
 }
 
 describe('the hub announces that the menu changed', () => {

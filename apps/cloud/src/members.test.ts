@@ -889,3 +889,105 @@ describe('review of 1.15, third pass (Codex)', () => {
     expect(await list(legacy.h.credential)).toEqual([q.userId])
   })
 })
+
+describe('review of 1.15, fourth pass (Codex)', () => {
+  /** Someone of restaurant A who also confirms their account in the first location of B. */
+  async function twoRestaurants() {
+    const a = await withHub()
+    const p = await uploaded(a.call)
+    await a.call('POST', '/password', {
+      user_id: p.userId,
+      email: p.email,
+      current_password: PASSWORD,
+      new_password: 'clave-propia-1',
+    })
+    later()
+    // A does not list her (archived there): only B can protect her account.
+    expect(await publishMembers(a.h, [])).toBe(204)
+    const b = await withHub()
+    const confirmInB = async () => {
+      const inB = newId()
+      await b.call('POST', '', {
+        user_id: inB,
+        email: p.email,
+        name: 'Persona',
+        verifier: verifierFor('x-x-x-x-x-x'),
+      })
+      const r = await b.call('POST', '/confirm', {
+        user_id: inB,
+        email: p.email,
+        password: 'clave-propia-1',
+      })
+      expect(r.status).toBe(200)
+      return inB
+    }
+    const reset = () =>
+      a.call('POST', '/reset', {
+        user_id: p.userId,
+        email: p.email,
+        verifier: verifierFor('temporal-nueva-1'),
+      })
+    const listOf = async (credential: string) =>
+      (
+        (await (await m.request('GET', '/v1/hubs/members', undefined, credential)).json()) as {
+          members: { user_id: string }[]
+        }
+      ).members.map((x) => x.user_id)
+    return { a, b, p, confirmInB, reset, listOf }
+  }
+
+  it('a location that has not sent its first list yet still protects the account from a reset elsewhere', async () => {
+    const t = await twoRestaurants()
+    // B's second location has a register PC that has not sent its list.
+    const b2 = await m.newHub(t.b.h.restaurantId)
+    later()
+    const inB = await t.confirmInB()
+    later()
+    // The first location of B sends a list without her: B's second one may still have her.
+    expect(await publishMembers(t.b.h, [])).toBe(204)
+    expect((await t.reset()).status).toBe(409)
+    // Not knowing never hands out her verifier, though.
+    expect(await t.listOf(b2.credential)).not.toContain(inB)
+    // Its first list, without her: now B proves she is gone.
+    later()
+    expect(await publishMembers(b2, [])).toBe(204)
+    expect((await t.reset()).status).toBe(200)
+  })
+
+  it('a location revoked before the confirmation is never asked to be fresh', async () => {
+    const t = await twoRestaurants()
+    const b2 = await m.newHub(t.b.h.restaurantId)
+    expect(await publishMembers(b2, [])).toBe(204)
+    later()
+    // B's second register PC is revoked; later she confirms her account in B and is archived.
+    expect(await m.cloud.revokeHub(b2.hub.id)).toBe(true)
+    later()
+    const inB = await t.confirmInB()
+    expect(await publishMembers(t.b.h, [{ user_id: inB, email: t.p.email, permissions: [] }])).toBe(
+      204,
+    )
+    expect(await t.listOf(t.b.h.credential)).toContain(inB)
+    later()
+    expect(await publishMembers(t.b.h, [])).toBe(204)
+    // The emptied record of the revoked location (from before the confirmation) proves nothing
+    // and keeps nobody: she no longer gets her verifier, and A may reset her password.
+    expect(await t.listOf(t.b.h.credential)).not.toContain(inB)
+    expect((await t.reset()).status).toBe(200)
+  })
+
+  it('the same list sent again after the confirmation counts as fresh', async () => {
+    const t = await twoRestaurants()
+    const b2 = await m.newHub(t.b.h.restaurantId)
+    expect(await publishMembers(b2, [])).toBe(204)
+    later()
+    const inB = await t.confirmInB()
+    later()
+    expect(await publishMembers(t.b.h, [])).toBe(204)
+    // B's second location's list did not change since before the confirmation: she may be there.
+    expect((await t.reset()).status).toBe(409)
+    // Its hub sends the same list again (it saw the restaurant's accounts change): it is current.
+    expect(await publishMembers(b2, [])).toBe(204)
+    expect(await t.listOf(t.b.h.credential)).not.toContain(inB)
+    expect((await t.reset()).status).toBe(200)
+  })
+})

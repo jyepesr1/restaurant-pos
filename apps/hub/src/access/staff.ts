@@ -3,6 +3,7 @@ import {
   EditError,
   isPermission,
   type Permission,
+  type Secrets,
   STAFF_OPERATIONS,
   type StaffMemberAccess,
   type StaffMemberResult,
@@ -195,10 +196,12 @@ export async function editStaff<R>(
   now: string,
   options: { baseVersion?: number },
   cloud: CloudEditor | null | undefined,
+  /** Computed beforehand off the event loop (`AccessService.prepareEditSecrets`); or blocking. */
+  secrets: Secrets = access.editSecrets(),
 ): Promise<{ result: R; sessionIds: string[] }> {
   try {
     const r = await editRecords<R>(
-      { db, restaurantId, secrets: access.editSecrets(), clock: () => now, cloud },
+      { db, restaurantId, secrets, clock: () => now, cloud },
       name,
       STAFF_OPERATIONS[name] as AnyOperation,
       data,

@@ -66,14 +66,18 @@ export {
   type HubMessage,
   PAGE_SIZE,
   type PrinterStatus,
+  parseHubMessage,
 } from './protocol'
 export {
   currentItems,
   type Delay,
   delay,
+  ITEM_COUNT_TYPES,
+  type ItemEvent,
   isCurrent,
   type KitchenTicket,
   kitchenTickets,
+  mostOrdered,
   occupiesTable,
   openOrders,
   type TableMark,

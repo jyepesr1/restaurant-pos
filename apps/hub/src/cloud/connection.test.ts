@@ -564,3 +564,69 @@ describe("review of 1.15, third pass (Codex): internet by the cloud's last answe
     connection.stop()
   })
 })
+
+describe('review of 1.15, fourth pass (Codex): what was set without internet goes up when it comes back', () => {
+  it('a temporary password of this PC goes up on the first answer, though the stamp did not change', async () => {
+    const m = setupAccess()
+    const dir = mkdtempSync(join(tmpdir(), 'hub-conn-'))
+    folders.push(dir)
+    saveLink(dir, {
+      hubId: '01JC0000000000000000000000',
+      credential: 'credencial',
+      registeredAt: '2026-10-29T15:00:00.000Z',
+    })
+    const t = manualTimers()
+    const net = { up: true }
+    const { userId } = m.people.cashier as { userId: string }
+    m.access.applyCloudPassword(userId, {
+      verifier: passwordHash('clave-de-faro', 1),
+      changedAt: '2026-10-24T10:00:00.000Z',
+      mustChange: false,
+    })
+    const resets: unknown[] = []
+    const connection = new CloudConnection({
+      db: m.db,
+      restaurantId: m.restaurantId,
+      dataDir: dir,
+      instance: 'i',
+      url: 'https://cloud.faro.test',
+      access: m.access,
+      passwordCost: 1,
+      uploader: { timers: t.timers },
+      fetch: async (input, init) => {
+        if (!net.up) throw new TypeError('fetch failed')
+        const route = new URL(String(input)).pathname
+        // The same stamp on every answer: nothing changed in the cloud meanwhile.
+        const headers = { 'x-faro-members': '1' }
+        if (route === '/v1/events/last')
+          return new Response(JSON.stringify({ last_sequence: 0 }), { status: 200, headers })
+        if (route === '/v1/hubs/members') return jsonResponse({ members: [], stamp: '1' })
+        if (route === '/v1/hubs/members/reset') {
+          resets.push(JSON.parse(String(init?.body)))
+          return jsonResponse({ error: 'not_only_here' }, 409)
+        }
+        return jsonResponse({ error: 'not_found' }, 404)
+      },
+    })
+    connection.uploader.wake()
+    await connection.idle()
+    expect(connection.status()).toMatchObject({ reachable: true })
+    // The internet goes; the admin gives a temporary password for this PC only.
+    net.up = false
+    connection.checkSnapshots()
+    await connection.idle()
+    expect(connection.status()).toMatchObject({ reachable: false })
+    m.access.setLocalOverride(userId, 'temporal-sin-red')
+    // It comes back: the uploader's routine look is the first answer. No staff change, no restart.
+    net.up = true
+    t.fire()
+    await connection.idle()
+    expect(connection.status()).toMatchObject({ reachable: true })
+    expect(resets).toHaveLength(1)
+    // Only Faro restores an account that is in another restaurant too: this PC's one is forgotten.
+    expect(
+      m.db.prepare('SELECT local_override FROM user_credentials WHERE user_id = ?').get(userId),
+    ).toMatchObject({ local_override: null })
+    connection.stop()
+  })
+})

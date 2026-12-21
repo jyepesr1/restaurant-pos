@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url'
 import { handle } from '@pos/cloud/api'
 import { ADMIN, createWorld, type World } from '@pos/cloud/testing'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { SNAPSHOT_KINDS, SNAPSHOTS_FILE } from './snapshots'
+import { readLink } from './link'
+import { readRevalidated, SNAPSHOT_KINDS, SNAPSHOTS_FILE } from './snapshots'
 
 // The real hub process (`src/main.ts`) uploading the owner's panel snapshots to a made-up cloud on a
 // local port (task 1.11c-1): the wiring that only exists in `main.ts`. Registering the PC sends
@@ -397,6 +398,13 @@ describe('the hub process uploads the snapshots for the panel', () => {
     )
     await until(() => cloud.state.downloads > 0, 'the records sync in step with the cloud')
     expect(existsSync(join(env.DATA_DIR as string, SNAPSHOTS_FILE))).toBe(true)
+    // The members list was confirmed for the accounts' stamp: a restart with the same stamp does
+    // not send it again (Codex, fourth review of 1.15).
+    const dir = env.DATA_DIR as string
+    await until(
+      () => readRevalidated(dir, readLink(dir)?.hubId ?? '').members !== undefined,
+      'the members list confirmed for the stamp',
+    )
     await hub.stop()
 
     const sent = cloud.state.puts.length

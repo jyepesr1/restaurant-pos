@@ -168,9 +168,11 @@ function hubWith(
   cloud: PretendCloud,
   credential: string | null = 'cred-a',
   m: AccessSetup = setupAccess(),
+  onStampChanged?: () => void,
 ) {
   const failures: unknown[] = []
   const sync = new MembersSync({
+    onStampChanged,
     url: 'https://cloud.test',
     db: m.db,
     restaurantId: m.restaurantId,
@@ -394,6 +396,25 @@ describe('passwords come down', () => {
       ),
     ).toMatchObject({ ok: true, mustChangePassword: false })
     expect(link(m, id)).toBe('linked')
+  })
+
+  it('each new stamp downloaded (the first one too) asks to send the members list again', async () => {
+    const cloud = new PretendCloud()
+    let asked = 0
+    const hub = hubWith(cloud, 'cred-a', setupAccess(), () => {
+      asked++
+    })
+    await hub.sync.sync()
+    expect(asked).toBe(1)
+    // The same stamp again: nothing.
+    hub.sync.notice(new Headers({ [MEMBERS_HEADER]: String(cloud.stamp) }))
+    await hub.sync.idle()
+    expect(asked).toBe(1)
+    // Someone confirmed elsewhere: the stamp changes and the list goes up again.
+    cloud.stamp += 1
+    hub.sync.notice(new Headers({ [MEMBERS_HEADER]: String(cloud.stamp) }))
+    await hub.sync.idle()
+    expect(asked).toBe(2)
   })
 
   it('the same notice twice reads nothing more; a different one reads the list again', async () => {
@@ -643,6 +664,42 @@ describe('the temporary password of this PC dies when the cloud is reachable', (
       ok: false,
       status: 400,
     })
+  })
+})
+
+describe('a reset whose admin is gone while it is prepared (Codex, closing of phase 1)', () => {
+  it('nothing changes, nor goes to the cloud, when they are no longer allowed', async () => {
+    for (const down of [false, true]) {
+      const cloud = new PretendCloud()
+      const { m, sync } = hubWith(cloud)
+      const id = addPerson(m, 'cajera@spritz.test')
+      await sync.sync()
+      cloud.down = down
+      const before = hashOf(m, id)
+      const resets = () => cloud.calls.filter((c) => c.route.endsWith('/members/reset')).length
+      const asked = resets()
+      expect(await sync.resetPassword(id, 'temporal-nueva-1', () => false)).toMatchObject({
+        ok: false,
+        status: 403,
+        code: 'no_permission',
+      })
+      expect(hashOf(m, id)).toEqual(before)
+      expect(m.access.accountOf(id).onlyThisPc).toBe(false)
+      expect(resets()).toBe(asked)
+    }
+  })
+
+  it('someone not yet up: their pending password stays', async () => {
+    const cloud = new PretendCloud()
+    cloud.down = true
+    const { m, sync } = hubWith(cloud)
+    const id = addPerson(m, 'nueva@spritz.test')
+    const before = hashOf(m, id)
+    expect(await sync.resetPassword(id, 'temporal-nueva-1', () => false)).toMatchObject({
+      ok: false,
+      code: 'no_permission',
+    })
+    expect(hashOf(m, id)).toEqual(before)
   })
 })
 

@@ -73,9 +73,12 @@ describe('migration 0005: where a temporary password of this PC came from', () =
     expect(kindOf(db, withOverride)).toBe('recovery')
   })
 
-  it('marks the sessions opened with one: those from before were not marked', () => {
+  it('marks the sessions opened with one: those from before were not marked (0011 does it)', () => {
     const { db, session } = version4()
-    applyMigrations(db)
+    applyMigrations(
+      db,
+      MIGRATIONS.filter((m) => m.version <= 9),
+    )
     const mark = () =>
       db.prepare('SELECT local_override AS v FROM sessions WHERE id = ?').get(session)?.v
     expect(mark()).toBe(0)

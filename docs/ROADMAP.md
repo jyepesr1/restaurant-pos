@@ -220,6 +220,103 @@ Revisado por Codex, `auditor-dinero`, `qa-pruebas` (unas 110 pruebas nuevas de b
 9. En la consola, revoca ese PC de pruebas (`admin revoke <hub>`) con el panel abierto en el Salón. El panel debe volver a «Entrar» al instante, si esa sede no tiene otro PC.
 10. Pide un código nuevo (`admin code`) y escríbelo en **Copia en la nube** de un PC revocado cuando la sede ya tiene otro conectado. Debe decir «Esta sede ya tiene otro PC de caja conectado…».
 
+### Sincronización, hub y nube: cierre de pendientes de la Fase 1 ✅
+
+Cierra los pendientes de sincronización, hub, nube y solidez interna que quedaban en las tareas de la Fase 1 (sin las pantallas de caja y panel ni el dinero, que van en otras dos ramas).
+
+**Qué cambió:**
+- **La cuarta revisión de Codex de la 1.15** (los siete hallazgos):
+  - una sede sin su primera lista de personal protege la cuenta de quien confirmó ahí, sin darle huella;
+  - una sede cuya lista no cambia vuelve a subirla cuando cambia el sello de las cuentas;
+  - las sesiones abiertas antes de la 0005 con la contraseña de recuperación se cierran al olvidarla (migración 0011);
+  - al volver la red, el hub revisa las cuentas aunque el sello no haya cambiado;
+  - una respuesta de la nube sin `last_sequence` ya no la da por alcanzable;
+  - al cerrar las sesiones de una temporal local, el equipo se entera de inmediato;
+  - una respuesta tardía de «confirmar cuenta» ya no cae sobre la sesión de la siguiente persona.
+- **Pruebas de impresión en GitHub:** las dos pruebas al azar que pasaban de 5 s («un nombre nunca da órdenes a la impresora» y «a 58 mm ninguna línea se pasa del ancho») usan generadores rápidos y una sola comprobación por caso; una prueba aparte recorre todos los caracteres.
+- **Comprobar contraseñas y PIN no detiene al hub:** scrypt corre fuera del hilo principal en las rutas de entrar, autorizar y cambiar contraseña. La nube sigue con la versión directa (los Workers no tienen hilos aparte).
+- **Transacciones anidadas con savepoint:** si una de adentro falla y quien la llama sigue, lo que alcanzó a escribir se deshace.
+- **Equipos:**
+  - al registrarse un equipo nuevo, el hub retira los celulares de mesero sin usar en 30 días, y con 60 equipos activos también el que lleva más tiempo sin usarse (si pasaron 12 h). Las cajas y las pantallas de cocina solo se retiran a mano. A nadie se le niega la entrada;
+  - un celular de mesero y una pantalla de cocina ya no reciben la caja (turnos, arqueos, entradas y salidas) ni la auditoría. Un equipo que pasa a caja baja todo otra vez.
+- **Permisos que cambian:** quien ya está trabajando ve los botones nuevos sin volver a entrar (al cambiar la carta, el personal o los roles, y al reconectar).
+- **Precios y agotados:**
+  - el hub revisa el precio de los extras de `ItemModifiedAfterSend` con la versión de la carta de la línea;
+  - un producto agotado que llega de un equipo sin conexión se acepta con el conflicto nuevo `sold_out`;
+  - cada evento guarda un conflicto de cada tipo (antes uno solo tapaba a los otros).
+- **«Lo más pedido»** sale de toda la sede (los últimos 14 días), no de lo que vio cada celular.
+- **Mensajes del hub:** el equipo revisa cada mensaje con el esquema de su tipo e ignora lo que no cuadra.
+- **Salir sin conexión** cierra la sesión en el hub apenas vuelve la red.
+- **Dos pestañas:** en un mismo navegador solo una pestaña usa el POS. La otra dice «Faro está abierto en otra pestaña» con **Usar aquí**.
+- **Un producto cuyo impuesto se archivó** ya no desaparece de la carta. Cada venta queda con `price_mismatch` para revisarla.
+- **Un PC de caja reinstalado desde la nube** baja también las reservas, las mesas sucias y los agotados que siguen vigentes aunque sean de antes.
+- **Panel en vivo:** una unión de pedidos que solo subió un PC de caja revocado ya no esconde nada.
+- **La prueba del logo** que fallaba al azar espera a que todo se quede quieto.
+- **La revisión de Codex de esta rama** (catorce hallazgos, todos corregidos menos el de la pantalla de conflictos, que queda pendiente):
+  - la pestaña que espera no carga la sesión, no la vence ni la toca; «Usar aquí» la vuelve a leer como está, y si otra pestaña se la quita a la vez se queda esperando;
+  - las pestañas se ponen de acuerdo también en `http://192.168…` (allí el navegador no tiene Web Locks): por un `BroadcastChannel`;
+  - salir guarda primero el cierre y después olvida la sesión; lo que guarda no es el secreto (que firma eventos) sino su huella, que solo sirve para cerrar esa sesión (`/api/sessions/close-later`). Lo que el hub no oyó se reintenta cada 30 s y al reconectar;
+  - un equipo que pasa a pantalla de cocina (o a caja) recibe por su conexión abierta lo que ve su tipo nuevo, sin reconectar;
+  - una caja nueva en un navegador que ya había bajado datos como celular baja todo otra vez; el cursor en 0 se guarda después de detener la conexión anterior;
+  - entrar, autorizar y abrir sesión miran otra vez si el equipo fue retirado o cambió de tipo mientras se calculaba scrypt;
+  - restablecer una contraseña vuelve a revisar la sesión y el permiso de quien la pidió justo antes de cambiarla o mandarla a la nube;
+  - al cerrar las sesiones de quien recibe una contraseña nueva de la nube, sus equipos se enteran de inmediato;
+  - sumar unidades a una línea de un producto agotado también queda con `sold_out`;
+  - el hub busca el `previous_until` una vez por tipo de equipo y evento, no una por conexión;
+  - una lista vacía de «Lo más pedido» del hub se respeta (no se cambia por la del celular);
+  - de dos revisiones de permisos seguidas vale solo la última respuesta;
+  - el equipo revisa también `affects`, `assignments`, `authorized_by_id` y `unapplied` de cada evento que llega.
+- **Segunda revisión de Codex de los arreglos** (seis hallazgos, todos corregidos):
+  - dos pestañas que abren a la vez por `http://` se ponen de acuerdo (gana la que preguntó primero; de dos «Usar aquí» a la vez, la última);
+  - salir guarda el cierre y olvida la sesión en una sola transacción: cerrar la pestaña en el medio no la revive;
+  - los cierres guardados por la versión anterior (con el secreto) se pasan a huella antes de mandarlos;
+  - la cola de cierres se lee y se escribe en una sola transacción: un reintento no borra un cierre nuevo;
+  - el tipo «caja» y el cursor en 0 se guardan juntos;
+  - una pestaña a la que le quitan el turno mientras lee la base no se conecta ni carga la sesión.
+
+**Migraciones:** hub `0011_phase1_closing`:
+- cierra las sesiones de antes de la 0005 de quien tiene recuperación local;
+- rehace `conflicts` con el tipo `sold_out` y un conflicto de cada tipo por evento.
+
+La nube no tiene migración nueva (la 11 no se usó).
+
+**Queda pendiente:**
+- **La foto inicial (`foto`)**: un equipo nuevo o sin datos baja todos los eventos por páginas. Con el volumen del piloto es rápido. La foto llega cuando un local lo necesite.
+- **Las proyecciones guardadas en la base:** el hub repasa todos los eventos al arrancar. Medir con el piloto cuánto tarda con meses de datos antes de hacerlo.
+- **El pedido de rescate:** un ítem que llega a un pedido ya cerrado sigue siendo el conflicto `order_closed`, y el equipo avisa que no fue a cocina. Abrir solo un pedido nuevo pondría dinero en otra cuenta sin que nadie lo decida. Va con el dueño (ver «Decisiones para validar»).
+- **`affects`:** sigue vacío. Solo lo necesitan el pedido de rescate y anular un ítem que otro movió sin conexión.
+- **Borrar `unappliedEvents`:** cuando pasen 14 días desde la publicación del hub (1.7b).
+- **Retirar no es para siempre:** un celular retirado que borra sus datos puede volver a entrar como equipo nuevo si alguien sabe un PIN válido. Para sacar a una persona: bloquearla o cambiarle el PIN.
+- **Ver los conflictos en la caja:** el hub los guarda (`sold_out`, `price_mismatch`, `order_closed`…) pero la caja todavía no tiene una pantalla que los liste. Es una pantalla, va con la rama de la caja y el panel.
+- Las pruebas Playwright quedan para la 1.14.
+
+**Decisiones para validar con el dueño:**
+- Un producto con el impuesto archivado se sigue vendiendo, y cada venta queda para revisar (`price_mismatch`).
+- Un agotado que llega sin conexión se acepta y se marca (`sold_out`), nunca se rechaza.
+- «Lo más pedido» usa los últimos 14 días de operación y se recalcula cada 10 minutos.
+- Un cambio de extras después de enviar vale si coincide con la versión de la carta de la línea o con la de ahora.
+- Equipos: retiro automático a los 30 días sin uso, tope de 60 activos, y nunca automático para cajas y pantallas de cocina.
+- La migración 0011 cierra las sesiones viejas de quien tiene recuperación local. Puede cerrar alguna abierta con la contraseña normal: esa persona vuelve a entrar.
+- Una sede sin su primera lista de personal protege la cuenta, pero no le da huella hasta que llegue la lista.
+- El pedido de rescate se deja como conflicto, sin pedido nuevo automático.
+
+**Cómo probarlo a mano:**
+
+Antes: `nvm use 24`, cierra el hub y arráncalo con la versión nueva (`pnpm --filter @pos/app build && pnpm --filter @pos/hub start`). La base pasa a la migración 0011.
+
+1. **Dos pestañas:** en el PC de caja abre el POS en una pestaña y luego en otra. La segunda debe decir «Faro está abierto en otra pestaña». Toca **Usar aquí**: la segunda queda trabajando y la primera muestra el mismo aviso.
+2. **Salir sin conexión:** en un celular entra con el PIN de un mesero y pon modo avión. Toca **Salir**. Quita el modo avión y en la caja abre **Personal y roles → Equipos**: en segundos el celular ya no tiene a nadie con la sesión abierta.
+3. **Permisos sin volver a entrar:** con un mesero dentro de un celular, en la caja abre **Personal y roles**, edita el rol Mesero y quítale «Anular» (o dáselo). Guarda. En el celular, sin salir, abre una mesa con algo enviado: el botón **Anular** debe aparecer o desaparecer en segundos.
+4. **Agotado sin conexión:** pon un celular en modo avión y agrega un producto a una mesa. En la caja, marca ese producto como agotado. Quita el modo avión: el pedido queda con el producto, sin rechazo. (El conflicto `sold_out` queda guardado en el hub; la caja todavía no tiene pantalla para verlo, ver «Queda pendiente».)
+5. **Lo más pedido:** en un celular nuevo (o en una ventana privada), entra con un PIN y abre una mesa. «Lo más pedido» debe mostrar los productos que más se piden en el local, no una lista vacía.
+6. **Impuesto archivado:** en **Editar → Carta**, archiva el impuesto de un producto (o pásalo a otro y archiva el viejo). El producto debe seguir en la carta del celular.
+7. **Un celular que no recibe la caja:** abre la caja con una base y registra una entrada de efectivo. El celular de un mesero debe seguir al día con los pedidos, sin avisos de cambios pendientes.
+8. **Dos pestañas en el celular:** en el celular abre el POS por la dirección `http://192.168…` en dos pestañas. La segunda debe decir «Faro está abierto en otra pestaña», igual que en el PC de caja.
+9. **Pantalla de cocina sin reconectar:** en una tablet con la sesión de un administrador, conviértela en pantalla de cocina. Desde un celular, envía un plato: la tablet lo muestra sin recargar, y una entrada de efectivo en la caja no le llega.
+10. **Reservas en un PC reinstalado:** reserva una mesa para pasado mañana. Instala el PC de caja de pruebas desde la nube (`pnpm test-register`, ver [PUESTA_EN_MARCHA.md](PUESTA_EN_MARCHA.md)): la mesa debe salir reservada. Esto requiere publicar el Worker con esta versión.
+
+**Pruebas:** ver el resultado de `pnpm check` en el commit de esta sección. Hay pruebas nuevas en cada punto. Las que comprueban un arreglo fallan con el código de antes.
+
 ### Caja y dinero: cierre de pendientes de la Fase 1 ✅
 
 Lo que quedaba de caja y dinero para cerrar la Fase 1 (decisión del dueño: «Sí, todo»). Los eventos `DiscountApplied`, `DiscountRemoved`, `OrderReopened`, `RefundRecorded` y `WaiterAssigned` ya existían en `@pos/core`; ahora la app los crea. Fórmulas en [DINERO.md](DINERO.md) y [KPIS.md](KPIS.md); nombres en [GLOSARIO.md](GLOSARIO.md).
@@ -446,7 +543,7 @@ Cierra los pendientes de salón, pedido, cocina y pantallas que quedaban en las 
 - al pasar productos, una precuenta impresa de la mesa de origen queda vieja.
 
 **Queda pendiente:**
-- Una reserva hecha días antes, sin pedidos en esa mesa desde entonces, no baja a un PC de caja reinstalado desde la nube (la nube baja solo los eventos recientes): hace falta que la nube baje también el estado de las mesas, y publicar el Worker.
+- ~~Una reserva hecha días antes, sin pedidos en esa mesa desde entonces, no baja a un PC de caja reinstalado desde la nube~~. Hecho en el cierre de la Fase 1 (sección «Sincronización, hub y nube: cierre de pendientes de la Fase 1»). Falta publicar el Worker.
 - Juntar pide confirmar («No se puede deshacer») y son 4 toques; mover productos son 5 con un solo producto y no tiene «Deshacer». Se dejó así porque mueven dinero entre cuentas; queda para revisarlo con el dueño.
 - Cerrar el panel de un producto nuevo con su nota escrita la descarta sin preguntar (ya pasaba antes).
 - En el celular, «Impresoras listas» no se ve (no cabe junto a la conexión); solo se ve cuando una falla.
@@ -562,7 +659,7 @@ Decisiones del dueño del 17-dic-2026 en [ADR-019](DECISIONES.md#adr-019--una-so
   - **Panel:** un número de generación compartido por todas las consultas de la sesión y los cambios de la pestaña: una respuesta vieja de `me()` o la de una conexión en vivo detenida no cambia nada.
 - La prueba «a restarted hub does not send again what the cloud already has» era inestable: la barrera esperaba cualquier copia y la del arranque ya estaba; ahora espera la copia que trae a la persona nueva.
 
-**Pendiente:** las pruebas Playwright (1.14) y lo que encontró la cuarta revisión de Codex (18-dic-2026). El dueño decidió publicar sin corregirlo, porque casi todo solo pasa con varias sedes o varios restaurantes y el piloto tiene una sola:
+**Pendiente:** las pruebas Playwright (1.14). ~~Lo que encontró la cuarta revisión de Codex (18-dic-2026)~~:Hecho en el cierre de la Fase 1 (sección «Sincronización, hub y nube: cierre de pendientes de la Fase 1»). Lo que encontró era: El dueño decidió publicar sin corregirlo, porque casi todo solo pasa con varias sedes o varios restaurantes y el piloto tiene una sola:
 - **[P1] Sede sin su primera instantánea:** si alguien confirma su cuenta en una sede que todavía no ha subido su lista de personal, y otra sede sube una lista sin esa persona, la membresía deja de proteger la cuenta y otro restaurante puede restablecerle la contraseña (`apps/cloud/src/members.ts:89-92`).
 - **[P1] Sede cuya lista no cambia:** el hub no vuelve a subir una instantánea igual. Con dos sedes, alguien confirmado y después archivado en una sigue recibiendo su huella si la lista de la otra no ha cambiado desde antes de la confirmación (`members.ts:91-92`). Hace falta revalidar las instantáneas sin cambios y no exigir frescura a sedes revocadas.
 - **[P1] Sesiones de antes de la 0005:** al actualizar desde la versión 4, una sesión abierta con la contraseña de recuperación queda con `local_override = 0` y no se cierra cuando esa contraseña se olvida (`packages/db/src/migrations/0005_local_recovery.ts:15-19`). Afecta al piloto solo si alguien usó `reset-admin` antes de actualizar.
@@ -1961,18 +2058,15 @@ Revisado por `revisor-codigo`, `qa-pruebas` y `revisor-ux`. Se corrigieron, entr
 - **Sincronización:** 112.
 
 **Queda pendiente:**
-- **El hub espera mientras comprueba**: comprobar una contraseña (scrypt, unos 50 ms) detiene al hub mientras tanto. Si el piloto muestra lentitud por intentos masivos desde el Wi-Fi, se pasa a scrypt asíncrono.
-- **Equipos de más**:
-  - cada vez que alguien entra desde un navegador sin datos guardados (modo privado, datos borrados) se registra un equipo nuevo;
-  - no hay tope ni limpieza automática;
-  - se ven y se retiran en Equipos.
-- **Permisos que cambian**: si cambian los permisos de un rol, quien ya está trabajando ve los botones nuevos al volver a entrar. El hub aplica lo nuevo de inmediato.
+- ~~**El hub espera mientras comprueba**: comprobar una contraseña (scrypt) detenía al hub~~. Hecho en el cierre de la Fase 1 (sección «Sincronización, hub y nube: cierre de pendientes de la Fase 1»).
+- **Equipos de más**: cada vez que alguien entra desde un navegador sin datos guardados se registra un equipo nuevo. ~~No hay tope ni limpieza automática~~. Hecho en el cierre de la Fase 1 (sección «Sincronización, hub y nube: cierre de pendientes de la Fase 1»).
+- ~~**Permisos que cambian**: quien ya está trabajando veía los botones nuevos al volver a entrar~~. Hecho en el cierre de la Fase 1 (sección «Sincronización, hub y nube: cierre de pendientes de la Fase 1»).
 - **Pantalla de cocina**: cómo entra (sin rol Cocina de fábrica) se decidió en la 1.4: la convierte el administrador ([ADR-015](DECISIONES.md#adr-015--comandas-impresas-por-estación-pantalla-de-cocina-opcional-y-entrega-por-el-mesero)).
 - **Roles de un hub ya instalado**: un hub que ya existía conserva los permisos de sus roles. En el tuyo, el Cajero no tiene anular ni descontar hasta que los marques en **Personal y roles**.
 - **Pasos viejos**: los de las tareas 0.7 y 0.10 que dicen «emparejar» ahora son «entrar».
-- **Transacciones anidadas sin savepoint**: si una transacción de adentro falla y quien la llama atrapa el error y sigue, lo que alcanzó a escribir queda. Ningún código lo hace hoy y el comentario de `inTransaction` lo advierte; hay una prueba `it.fails` que lo documenta.
+- ~~**Transacciones anidadas sin savepoint**~~. Hecho en el cierre de la Fase 1 (sección «Sincronización, hub y nube: cierre de pendientes de la Fase 1»).
 - **Doble envío del formulario**: guardar dos veces seguidas una persona nueva crea dos personas. Se archiva la repetida.
-- **Retirar no es para siempre**: un celular retirado que borra sus datos puede volver a entrar como equipo nuevo, si alguien sabe un PIN válido.
+- **Retirar no es para siempre**: un celular retirado que borra sus datos puede volver a entrar como equipo nuevo, si alguien sabe un PIN válido. Sigue así: para sacar a alguien, bloquearlo o cambiarle el PIN.
 
 **Cómo probarlo:**
 

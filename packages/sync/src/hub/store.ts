@@ -16,6 +16,8 @@ export type ConflictType =
   | 'item_moved'
   | 'order_closed'
   | 'price_mismatch'
+  /** A product added while it was sold out, from a device that did not know (closing of phase 1). */
+  | 'sold_out'
 
 export interface Conflict {
   id: string
@@ -59,6 +61,7 @@ export interface HubStore {
   maxSequence(): number
   byId(id: string): { event: OrderEvent; fingerprint: string } | undefined
   rejection(eventId: string, fingerprint: string): Rejection | undefined
+  /** The event's first conflict (the one its result names), if any. */
   conflictOf(eventId: string): Conflict | undefined
   /**
    * Highest sequence among the events that touch any of those aggregates (0 if none). With
@@ -74,6 +77,8 @@ export interface HubStore {
   /** How many tickets were numbered in the business day: gives the next one's number. */
   ticketsOfDay(day: string): number
   eventsSince(from: number, limit: number): OrderEvent[]
+  /** The last sequence before `sequence` whose aggregate is not one of `hidden` (0: none). */
+  lastSequenceBefore(sequence: number, hidden: readonly string[]): number
   /** Events of those types with business day from `from` to `until` (inclusive), by sequence. */
   periodEvents(types: readonly string[], from: string, until: string): OrderEvent[]
   /**
@@ -85,6 +90,7 @@ export interface HubStore {
   /** If there is already a rejection with that id and fingerprint, does nothing. */
   saveRejection(rejection: Rejection): void
   saveQuarantine(quarantine: Quarantine): void
+  /** One of each type per event (migration 0011): a second one of the same type does nothing. */
   saveConflict(conflict: Conflict): void
   conflicts(): Conflict[]
 }
@@ -187,6 +193,14 @@ export class MemoryStore implements HubStore {
       .map((e) => e.event)
   }
 
+  lastSequenceBefore(sequence: number, hidden: readonly string[]): number {
+    for (let i = this.events.length - 1; i >= 0; i--) {
+      const e = (this.events[i] as { event: OrderEvent }).event
+      if (e.sequence < sequence && !hidden.includes(e.aggregate_type)) return e.sequence
+    }
+    return 0
+  }
+
   saveEvent(event: OrderEvent, fingerprint: string, aggregates: readonly string[]) {
     this.events.push({ event, fingerprint, aggregates })
   }
@@ -201,7 +215,8 @@ export class MemoryStore implements HubStore {
   }
 
   saveConflict(conflict: Conflict) {
-    if (!this.conflictOf(conflict.eventId)) this.conflictList.push(conflict)
+    if (!this.conflictList.some((c) => c.eventId === conflict.eventId && c.type === conflict.type))
+      this.conflictList.push(conflict)
   }
 
   conflicts(): Conflict[] {

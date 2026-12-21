@@ -12,6 +12,7 @@ import {
   ticketLines,
   wrapText,
 } from './index'
+import { anyCodePoint } from './testing'
 
 const ticket: Ticket = {
   type: 'new',
@@ -143,19 +144,29 @@ describe('characters', () => {
   it('a name never gives commands to the printer (no control bytes)', () => {
     fc.assert(
       fc.property(
-        fc.string({ unit: 'binary', maxLength: 80 }),
+        // Any code point, lone surrogates included (what `unit: 'binary'` gives, but built from
+        // integers: `binary` was the slow part of this test on a loaded CI runner).
+        fc.string({ unit: anyCodePoint, maxLength: 80 }),
         fc.constantFrom(...CODE_PAGES),
         (t, p) => {
-          for (const b of encode(t, p)) {
-            expect(b).toBeGreaterThanOrEqual(0x20)
-            expect(b).not.toBe(0x7f)
-            expect(b).toBeLessThanOrEqual(0xff)
-          }
+          // One assertion per run, not per byte: the same check, cheap enough for a loaded CI.
+          const commands = encode(t, p).filter((b) => b < 0x20 || b === 0x7f || b > 0xff)
+          expect(commands).toEqual([])
         },
       ),
       { seed: 7, numRuns: 500 },
     )
-  })
+  }, 30_000)
+
+  it('no single character, in any code page, gives a command to the printer', () => {
+    // Exhaustive over the whole basic plane: deterministic, and it covers what a sample misses.
+    const commands: string[] = []
+    for (let n = 0; n <= 0xffff; n++)
+      for (const p of CODE_PAGES)
+        if (encode(String.fromCharCode(n), p).some((b) => b < 0x20 || b === 0x7f || b > 0xff))
+          commands.push(`${p}:${n.toString(16)}`)
+    expect(commands).toEqual([])
+  }, 30_000)
 
   it('pc850 prints Latin quotation marks', () => {
     expect(encode('«sin hielo»', 'pc850').slice(0, 1)).toEqual([0xae])

@@ -281,6 +281,46 @@ describe('the register PC is replaced', () => {
     expect(await sales()).toBe(40_000)
   })
 
+  it('a join that only the revoked PC uploaded does not hide the joined check (scope of the merge)', async () => {
+    const a = pizzaOrder(1)
+    const b = pizzaOrder(4)
+    await upload([...a.events, ...b.events], 6)
+    // The new PC of the location has (and stands behind) the first six events.
+    const registered = await secondActiveHub(m, hub, { name: 'Caja nueva' })
+    const resent = await handle(
+      new Request('https://cloud.faro.test/v1/events', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${registered.credential}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ events: [...a.events, ...b.events] }),
+      }),
+      { sql: m.sql, clock: () => m.clock.now, ...environment },
+    )
+    expect(resent.status).toBe(200)
+    // The old PC then joins A into B and uploads it before being revoked: no active PC has it.
+    const join = {
+      ...event(
+        b.order,
+        'OrdersMerged',
+        {
+          source_order_id: a.order,
+          items: [{ item: a.copy, status: 'sent' as const, voided_quantity: 0, added_by: newId() }],
+          order_note: null,
+        },
+        { related: [a.order], ...at(3) },
+      ),
+      sequence: 7,
+    }
+    await upload([join], 7)
+    expect(await m.cloud.revokeHub(hub.hub.id)).toBe(true)
+    // Before, the merge hid A even though nothing active stood behind it, and B did not have A's
+    // dish either: the pizza vanished from the floor.
+    const orders = (await floor()).orders
+    expect(orders.map((o) => o.id).sort()).toEqual([a.order, b.order].sort())
+  })
+
   it('a shift the revoked PC left open is not an open register; one it closed today is still listed', async () => {
     const register = newId()
     const shift = () => ({

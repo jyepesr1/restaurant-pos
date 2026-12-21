@@ -285,6 +285,12 @@ export function OrderEntry() {
    * was added with: the price was that menu's price.
    */
   const currentCopy = async (item: OrderItem) => {
+    // The line knows the menu version it was added with: no need to look for its event.
+    if (item.catalogVersion !== undefined)
+      return {
+        ...copyOf(item, item.catalogVersion),
+        quantity: item.quantity - item.voidedQuantity,
+      }
     const original = (await floor.sync?.locals())?.find(
       (l) => l.event.type === 'ItemAdded' && l.event.data.item_id === item.id,
     )?.event
@@ -916,7 +922,11 @@ export function OrderEntry() {
   }
 
   const favorites = products.filter((p) => p.favorite)
-  const moreOrders = (view?.moreOrders ?? [])
+  // The location's list from the hub (every device the same, also empty); only a hub from before
+  // it gives no list, and then it is this device's count.
+  const moreOrders = (
+    Array.isArray(catalog.mostOrdered) ? catalog.mostOrdered : (view?.moreOrders ?? [])
+  )
     .map((id) => products.find((p) => p.id === id))
     .filter((p): p is CatalogProduct => p !== undefined)
   const currentCategory =

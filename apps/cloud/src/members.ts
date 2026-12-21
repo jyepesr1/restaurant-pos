@@ -74,11 +74,15 @@ const iso = (v: unknown) => new Date(v as string).toISOString()
 /**
  * A membership whose verifier goes to the restaurant's register PC: confirmed, with a person, and
  * that person still in the restaurant with that email. Someone is gone only when the restaurant's
- * `members` snapshots prove it: every location's was taken after the confirmation (a snapshot from
- * before it says nothing about who was confirmed later) and none has them with that email. A
- * restaurant that never had a `members` snapshot record (its hubs are from before task 1.15) keeps
- * them all; one whose last hub was revoked keeps the record, emptied, and gives no one.
- * `ar` is the membership and `a` its account.
+ * `members` snapshots prove it: every location with an active register PC that sent one sent it
+ * after the confirmation (a snapshot from before it says nothing about who was confirmed later),
+ * and none has them with that email. A revoked location does not count: its record is emptied and
+ * it is never asked to be fresh (Codex, fourth review of 1.15). The hubs send their list again,
+ * even unchanged, when the restaurant's accounts change (`x-faro-members`), so a confirmation
+ * does not keep a stale location from proving anything for long. A restaurant that never had a
+ * `members` snapshot record (its hubs are from before task 1.15) keeps them all; one whose last
+ * hub was revoked keeps the record, emptied, and gives no one; a new hub gets no one before its
+ * first snapshot. `ar` is the membership and `a` its account.
  *
  * Snapshots and `restaurant_members` are under row-level security: this only means something
  * inside `inRestaurant()` for `ar.restaurant_id` (outside it they look empty, as in Neon).
@@ -88,8 +92,26 @@ export const ACTIVE_LINK = `ar.revoked_at IS NULL AND ar.confirmed_at IS NOT NUL
                  AND rm.user_id = ar.user_id AND rm.email = a.email)
        OR NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.restaurant_id = ar.restaurant_id
                         AND s.kind = 'members')
-       OR EXISTS (SELECT 1 FROM snapshots s WHERE s.restaurant_id = ar.restaurant_id
-                    AND s.kind = 'members' AND s.uploaded_at <= ar.confirmed_at))`
+       OR EXISTS (SELECT 1 FROM snapshots s JOIN hubs live
+                    ON live.restaurant_id = s.restaurant_id AND live.location_id = s.location_id
+                    AND live.revoked_at IS NULL
+                  WHERE s.restaurant_id = ar.restaurant_id AND s.kind = 'members'
+                    AND s.uploaded_at <= ar.confirmed_at))`
+
+/**
+ * A membership that protects the account from a reset by another restaurant: an active one, or
+ * one in a restaurant where a location with an active register PC has not sent its first list yet
+ * (it may have the person: Codex, fourth review of 1.15). Wider than `ACTIVE_LINK` on purpose: not
+ * knowing is enough to refuse a reset, never to hand out a verifier.
+ */
+export const PROTECTING_LINK = `(${ACTIVE_LINK})
+  OR (ar.revoked_at IS NULL AND ar.confirmed_at IS NOT NULL AND ar.user_id IS NOT NULL
+      AND EXISTS (SELECT 1 FROM hubs live WHERE live.restaurant_id = ar.restaurant_id
+                    AND live.revoked_at IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM snapshots s
+                                    WHERE s.restaurant_id = live.restaurant_id
+                                      AND s.location_id = live.location_id
+                                      AND s.kind = 'members')))`
 
 /**
  * Whether the account's membership in that restaurant still belongs to someone active there,
@@ -97,11 +119,15 @@ export const ACTIVE_LINK = `ar.revoked_at IS NULL AND ar.confirmed_at IS NOT NUL
  * in it, which keeps that context until it ends: only queries on tables without row-level
  * security (accounts, memberships) may follow it.
  */
-async function isActiveLink(sql: Sql, restaurantId: string, accountId: string): Promise<boolean> {
+async function isProtectingLink(
+  sql: Sql,
+  restaurantId: string,
+  accountId: string,
+): Promise<boolean> {
   return inRestaurant(sql, restaurantId, async (tx) => {
     const [row] = await tx.query(
       `SELECT 1 FROM account_restaurants ar JOIN accounts a ON a.id = ar.account_id
-       WHERE ar.account_id = $1 AND ar.restaurant_id = $2 AND ${ACTIVE_LINK}`,
+       WHERE ar.account_id = $1 AND ar.restaurant_id = $2 AND (${PROTECTING_LINK})`,
       [accountId, restaurantId],
     )
     return row !== undefined
@@ -380,7 +406,7 @@ export class Members {
         [row.id, hub.restaurantId],
       )
       for (const other of others)
-        if (other.faro || (await isActiveLink(tx, other.restaurant_id, row.id)))
+        if (other.faro || (await isProtectingLink(tx, other.restaurant_id, row.id)))
           return { ok: false, reason: 'other_restaurant' } as const
       const account = await setVerifier(tx, row.id, data.verifier, true, now)
       return { ok: true, status: 'linked', member: memberOf(data.user_id, account) } as const

@@ -39,3 +39,12 @@ export function constantTimeEqual(a: string, b: string): boolean {
   for (let i = 0; i < a.length; i++) variance |= a.charCodeAt(i) ^ b.charCodeAt(i)
   return variance === 0
 }
+
+/**
+ * What a device keeps to close a session later, after forgetting its secret (closing of phase 1):
+ * the SHA-256 the hub stores of the secret. It only closes that session in the hub; it does not
+ * sign events nor open anything.
+ */
+export function sessionCloseProof(sessionSecret: string): string {
+  return bytesToHex(sha256(utf8ToBytes(sessionSecret)))
+}

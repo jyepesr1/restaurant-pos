@@ -3,7 +3,7 @@ import { SyncClient } from '../device/client'
 import { type LocalEvent, MemoryDeviceStore } from '../device/store'
 import type { FloorSync } from '../hub/floor'
 import type { Connection } from '../hub/hub'
-import type { DeviceMessage, HubMessage } from '../protocol'
+import type { DeviceMessage, DeviceType, HubMessage } from '../protocol'
 
 // Simulated network for the scenarios in docs/SYNC.md: several devices and an in-memory hub,
 // with messages that can be cut, lost or duplicated, and a hub that can crash and come back.
@@ -140,10 +140,15 @@ export class SimulatedNetwork {
   /** Authenticator for the test hub. */
   authenticate = (token: string): Connection | null => this.tokens.get(token) ?? null
 
-  device(name: string, store?: MemoryDeviceStore): NetNode {
+  /**
+   * A device of the network. By default a register, which sees every event (the stories compare
+   * every node with the hub); `type` makes it a waiter's phone or a kitchen screen, which do not
+   * receive the cash nor the audit.
+   */
+  device(name: string, store?: MemoryDeviceStore, type: DeviceType = 'register'): NetNode {
     const token = `token-${name}`
     if (!this.tokens.has(token))
-      this.tokens.set(token, { deviceId: newId(), type: 'waiter', revokedAt: null })
+      this.tokens.set(token, { deviceId: newId(), type, revokedAt: null })
     const node = new NetNode(this, name, token, store)
     this.nodes.push(node)
     return node

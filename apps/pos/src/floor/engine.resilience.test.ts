@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto'
-import { type NewEvent, newId, signEvent, validateNewEvent } from '@pos/core'
+import { type NewEvent, newId, sessionCloseProof, signEvent, validateNewEvent } from '@pos/core'
 import {
   type AccessControl,
   type Catalog,
@@ -659,11 +659,12 @@ describe('session that expires from inactivity', () => {
     expect(await db.readSetting('session')).toBeUndefined()
     const closeout = vi
       .mocked(fetch)
-      .mock.calls.find(([url]) => String(url) === '/api/sessions/close')
+      .mock.calls.find(([url]) => String(url) === '/api/sessions/close-later')
     expect(closeout).toBeDefined()
+    // What it keeps and sends only closes that session: not the secret (closing of phase 1).
     expect(JSON.parse(String(closeout?.[1]?.body))).toEqual({
       session_id: session.sessionId,
-      secret: session.secret,
+      proof: sessionCloseProof(session.secret),
     })
   })
 

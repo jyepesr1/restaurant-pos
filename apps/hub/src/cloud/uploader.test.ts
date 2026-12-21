@@ -451,7 +451,8 @@ describe('strange answers', () => {
       const m = setup({ events: 4, confirmed: 2 })
       m.cloud.plan.push(answer)
       await m.settle()
-      expect(m.uploader.current()).toMatchObject({ state: 'offline', pending: 2 })
+      // Not the cloud: the register does not see it as reachable either (Codex, 1.15).
+      expect(m.uploader.current()).toMatchObject({ state: 'offline', pending: 2, reachable: false })
       expect(m.counter.state.writes).toEqual([])
       expect(m.t.waits()).toEqual([RETRY_DELAYS_MS[0]])
       expect(m.failures).toEqual([])
@@ -463,7 +464,7 @@ describe('strange answers', () => {
       const m = setup({ events: 4 })
       m.cloud.plan.push(() => undefined, answer)
       await m.settle()
-      expect(m.uploader.current().state).toBe('offline')
+      expect(m.uploader.current()).toMatchObject({ state: 'offline', reachable: false })
       expect(m.failures).toEqual([])
       await m.retry()
       expect(m.uploader.current()).toMatchObject({ state: 'up_to_date', pending: 0 })

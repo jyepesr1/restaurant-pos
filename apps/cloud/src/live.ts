@@ -49,6 +49,10 @@ const LIFECYCLE = ['OrderOpened', 'OrderReopened', 'OrderClosed', 'OrderCanceled
  */
 export async function candidates(tx: Sql, scope: Scope, since: string): Promise<string[]> {
   const f = scopeFilter(scope, 5)
+  // The same scope for the merge that hides an order: a merge from a revoked register PC that the
+  // location never acknowledged does not hide anything (pending from «Juntar dos mesas»). The same
+  // parameters, numbered the same.
+  const m = scopeFilter(scope, 5, 'm')
   const rows = await tx.query<{ aggregate_id: string }>(
     `SELECT x.aggregate_id FROM (
        SELECT DISTINCT ON (e.aggregate_id) e.aggregate_id, e.type FROM events e
@@ -60,7 +64,7 @@ export async function candidates(tx: Sql, scope: Scope, since: string): Promise<
        AND NOT EXISTS (
          SELECT 1 FROM events m
          WHERE m.restaurant_id = $1 AND m.hub_id = ANY($2::text[]) AND m.business_day >= $4::date
-           AND m.type = 'OrdersMerged' AND (m.content #>> '{data,source_order_id}') = x.aggregate_id
+           AND m.type = 'OrdersMerged' AND (m.content #>> '{data,source_order_id}') = x.aggregate_id${m.sql}
        )`,
     [scope.restaurantId, scope.hubIds, LIFECYCLE, since, ...f.params],
   )

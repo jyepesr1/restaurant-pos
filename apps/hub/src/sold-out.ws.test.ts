@@ -235,7 +235,7 @@ describe('sold out over the WebSocket', () => {
     await m.app.close()
   })
 
-  it('an item of a sold-out product gets in with the menu price and no conflict', async () => {
+  it('an item of a sold-out product gets in with the menu price, flagged for the register', async () => {
     const m = await setup()
     const register = await m.device('register', 'Caja', 'Caja')
     const phone = await m.device('waiter', 'Celular Ana', 'Mesero 1')
@@ -279,7 +279,8 @@ describe('sold out over the WebSocket', () => {
 
     const r = await onPhone.wait('result', (x) => x.batch_id === 'b')
     expect(r.results.map((x) => x.status)).toEqual(['confirmed', 'confirmed'])
-    expect(r.results[1]).toMatchObject({ conflict: null })
+    // Accepted (it may already be on the table), and the register reviews it (closing of phase 1).
+    expect(r.results[1]).toMatchObject({ conflict: 'sold_out' })
 
     atRegister.ws.terminate()
     onPhone.ws.terminate()

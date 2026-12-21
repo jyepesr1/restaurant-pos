@@ -101,7 +101,9 @@ export class SqliteStore implements HubStore {
 
   conflictOf(eventId: string): Conflict | undefined {
     const f = this.db
-      .prepare('SELECT * FROM conflicts WHERE restaurant_id = ? AND event_id = ?')
+      .prepare(
+        'SELECT * FROM conflicts WHERE restaurant_id = ? AND event_id = ? ORDER BY rowid LIMIT 1',
+      )
       .get(this.restaurantId, eventId)
     return f ? this.toConflict(f) : undefined
   }
@@ -198,6 +200,19 @@ export class SqliteStore implements HubStore {
       .map(toEvent)
   }
 
+  lastSequenceBefore(sequence: number, hidden: readonly string[]): number {
+    // Walks back from `sequence` by the sequence index and stops at the first one it sees.
+    const row = this.db
+      .prepare(
+        `SELECT sequence FROM events
+         WHERE restaurant_id = ? AND sequence < ?
+           AND aggregate_type NOT IN (SELECT value FROM json_each(?))
+         ORDER BY sequence DESC LIMIT 1`,
+      )
+      .get(this.restaurantId, sequence, JSON.stringify(hidden))
+    return row ? Number(row.sequence) : 0
+  }
+
   saveEvent(e: OrderEvent, fingerprint: string, aggregates: readonly string[]) {
     this.db
       .prepare(
@@ -282,7 +297,9 @@ export class SqliteStore implements HubStore {
 
   conflicts(): Conflict[] {
     return this.db
-      .prepare('SELECT * FROM conflicts WHERE restaurant_id = ? ORDER BY detected_at, event_id')
+      .prepare(
+        'SELECT * FROM conflicts WHERE restaurant_id = ? ORDER BY detected_at, event_id, rowid',
+      )
       .all(this.restaurantId)
       .map((f) => this.toConflict(f))
   }
