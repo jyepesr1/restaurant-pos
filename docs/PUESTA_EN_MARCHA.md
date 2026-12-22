@@ -337,7 +337,7 @@ CLOUD_URL=https://faro-api.johanyepes.workers.dev pnpm --filter @pos/cloud admin
 ```
 
    Pide el token de administración sin mostrarlo. Debes ver «Done: the reports of every period are up to date.».
-5. **Solo el piloto, antes de instalar el PC de Windows:** los datos del Mac ya están en la nube (paso 1.1, hecho el 22-dic-2026): no vuelvas a abrir Faro en el Mac. Falta la cuenta del dueño en La Spritzzería (paso 1.2). Después instala el PC de Windows con el paso 1.3.
+5. **Solo el piloto, antes de instalar el PC de Windows:** los datos del Mac ya están en la nube (paso 1.1, hecho el 22-dic-2026): no vuelvas a abrir Faro en el Mac. La cuenta del dueño también está creada (paso 1.2). Instala el PC de Windows con el paso 1.3.
 
    **En un PC de caja que ya tiene Faro**, actualízalo con el instalador nuevo, `Faro-PC-de-caja-0.15.exe` (sección «Cada día → Cuando haya una versión nueva»). Al arrancar, sube una vez sus fotos y queda igual a la nube. En los registros de Faro debes ver «Database updated to version 11.».
 6. **Recargar todos los equipos a la vez** (F5, o deslizar hacia abajo en el celular). Un equipo con la app vieja no conoce los cambios nuevos y puede sumar mal.
