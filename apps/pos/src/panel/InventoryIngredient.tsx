@@ -9,12 +9,15 @@ import { Label } from '../ui/Label'
 import { Group, Option } from '../ui/Options'
 import { SidePanel } from '../ui/SidePanel'
 import { TabPanel, Tabs } from '../ui/Tabs'
-import type { HistoryKind, StockMovement } from './api'
+import { COUNT_MOVED, type HistoryKind, type StockMovement } from './api'
 import {
   averageText,
   bothUnits,
+  COUNT_NAME,
+  countNotice,
   countText,
   expire,
+  formName,
   type IngredientView,
   type InventoryModel,
   ingredientData,
@@ -35,6 +38,7 @@ import {
   previewText,
   purchaseWord,
   quantityDoubt,
+  stockIn,
   typedQuantity,
   UNIT_WORDS,
 } from './inventory'
@@ -86,22 +90,35 @@ export function IngredientSheet({
   const saved = useMemo(() => ingredient && ingredientDraft(ingredient), [ingredient])
   const [initial] = useState(() => saved ?? newIngredient())
   const { draft, patch, noChanges, changed, accept } = useDraft(initial, saved)
-  const [kept, setMovement] = useState<MovementDraft | null>(null)
+  /** What is half typed of each kind and warehouse: «Volver» does not lose it. */
+  const [drafts, setDrafts] = useState<Record<string, MovementDraft>>({})
+  /** The one whose form is open. */
+  const [open, setOpen] = useState<string | null>(null)
+  const kept = open === null ? null : (drafts[open] ?? null)
+  const keep = (m: MovementDraft) => setDrafts((all) => ({ ...all, [draftKey(m)]: m }))
+  /** Closes its form; `typed`: with what is in it still to be saved. */
+  const leave = (typed: boolean) => {
+    if (open !== null && !typed)
+      setDrafts((all) => Object.fromEntries(Object.entries(all).filter(([key]) => key !== open)))
+    setOpen(null)
+  }
+  const waiting = Object.values(drafts).filter(isTyped)
   // What was typed for another way to measure or buy it is out from the first render that knows.
   const movement = kept && ingredient ? expire(kept, ingredient) : kept
   useEffect(() => {
-    if (movement !== kept) setMovement(movement)
+    if (movement && movement !== kept)
+      setDrafts((all) => ({ ...all, [draftKey(movement)]: movement }))
   }, [movement, kept])
   const [error, setError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   /** One of this sheet's whose answer was lost, found among the saved ones. */
   const [recorded, setRecorded] = useState<StockMovement | null>(null)
   const news = useNews(ingredient, movement, sending, api, (own) => {
-    setMovement(null)
+    leave(false)
     setError(null)
     setRecorded(own)
   })
-  const panel = usePanel(noChanges && !isTyped(movement), onClose)
+  const panel = usePanel(noChanges && waiting.length === 0, onClose)
   const ready = ingredientData(draft)
   const moving =
     movement && ingredient && tab === 'stock' ? movementData(movement, ingredient) : null
@@ -121,7 +138,7 @@ export function IngredientSheet({
     setError(why)
     if (why) return
     if (!ingredient) onCreated(draft.id)
-    else if (isTyped(movement)) {
+    else if (waiting.length > 0) {
       // A movement half typed in «Cuánto hay» is not lost: the sheet goes back to it.
       accept()
       setTab('stock')
@@ -138,15 +155,20 @@ export function IngredientSheet({
     )
     setSending(false)
     setError(why)
-    if (!why) setMovement(null)
+    if (!why) leave(false)
   }
+  // A count over what changed: its own notice says it, with the figures, and it is only one.
+  const toldAbove =
+    error === COUNT_MOVED && movement !== null && ingredient !== null && news !== 'checking'
+      ? news !== null || stockIn(ingredient, movement.warehouseId) !== movement.seenQuantity
+      : false
   const footer = (
     <SaveFooter
       locked={actions.lock !== null}
       issues={moving ? [moving.issue ?? ''].filter(Boolean) : ready.issue ? [ready.issue] : []}
       noChanges={moving ? false : noChanges}
       // Until it is known whose movement came first, nobody is blamed for it.
-      error={news === 'checking' ? null : error}
+      error={news === 'checking' || toldAbove ? null : error}
       onSave={moving ? saveMovement : saveData}
       confirmingClose={panel.confirming}
       onContinue={panel.proceed}
@@ -204,10 +226,16 @@ export function IngredientSheet({
               model={model}
               draft={movement}
               news={news}
-              patch={(p) => setMovement((m) => m && { ...m, ...p })}
+              patch={(p) =>
+                setDrafts((all) => {
+                  const key = draftKey(movement)
+                  const m = all[key]
+                  return m ? { ...all, [key]: { ...m, ...p } } : all
+                })
+              }
               onBack={() => {
                 setError(null)
-                setMovement(null)
+                leave(isTyped(movement))
               }}
             />
           ) : (
@@ -221,13 +249,36 @@ export function IngredientSheet({
                   {movedText(recorded, ingredient)}. No lo registres otra vez.
                 </p>
               )}
+              {waiting.map((d) => (
+                <div
+                  key={draftKey(d)}
+                  className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-neutral-soft p-3 text-neutral-text"
+                >
+                  <p>
+                    Dejaste sin guardar «{formName(d.type)}»
+                    {model.warehouses.length > 1 &&
+                      ` en ${model.warehouses.find((w) => w.id === d.warehouseId)?.name ?? 'una bodega'}`}
+                    .
+                  </p>
+                  <Button
+                    onClick={() => {
+                      setOpen(draftKey(d))
+                      actions.refresh()
+                    }}
+                  >
+                    Seguir
+                  </Button>
+                </div>
+              ))}
               <Stock
                 ingredient={ingredient}
                 model={model}
                 onMove={(type, warehouseId) => {
                   setError(null)
                   setRecorded(null)
-                  setMovement(newMovement(type, ingredient, warehouseId))
+                  const fresh = newMovement(type, ingredient, warehouseId)
+                  if (!waiting.some((d) => draftKey(d) === draftKey(fresh))) keep(fresh)
+                  setOpen(draftKey(fresh))
                   // There may have been sales since it was read: the form says so if there were.
                   actions.refresh()
                 }}
@@ -240,6 +291,8 @@ export function IngredientSheet({
     </SidePanel>
   )
 }
+
+const draftKey = (d: Pick<MovementDraft, 'type' | 'warehouseId'>) => `${d.type}:${d.warehouseId}`
 
 /** What moved the stock while a form was open; `checking`: it is being looked up. */
 type News = 'checking' | 'other' | 'unknown' | null
@@ -526,7 +579,7 @@ export function Stock({
                   disabled={!i.active}
                   onClick={() => onMove('initial', s.warehouseId)}
                 >
-                  Escribir cuánto hay
+                  {COUNT_NAME}
                 </Button>
               </>
             ) : (
@@ -563,7 +616,7 @@ export function Stock({
                     disabled={!i.active}
                     onClick={() => onMove('count', s.warehouseId)}
                   >
-                    Contar lo que hay ahora
+                    {COUNT_NAME}
                   </Button>
                   <Button disabled={!i.active} onClick={() => onMove('adjustment', s.warehouseId)}>
                     Hay menos o hay más
@@ -575,6 +628,10 @@ export function Stock({
                     {s.average ? 'Corregir costo' : 'Escribir costo'}
                   </Button>
                 </div>
+                <p className="mt-2 text-sm text-muted">
+                  Al contar escribes lo que ves y Faro calcula la diferencia. «Hay menos o hay más»
+                  es para algo que se dañó o se gastó, con su motivo.
+                </p>
               </>
             )}
           </li>
@@ -618,8 +675,10 @@ export function MovementForm({
       : before + (d.takes ? -quantity : quantity)
   /** The sales moved it since the form opened (someone's movement is `news`). */
   const sold = before !== d.seenQuantity
+  const by = news === 'other' || news === 'unknown' ? news : sold && !news ? 'sales' : null
+  const notice = d.type === 'count' && by ? countNotice(after, d, i, by) : null
   const preview =
-    after === null
+    after === null || notice
       ? null
       : d.type === 'count'
         ? countText(after, d, i)
@@ -632,23 +691,36 @@ export function MovementForm({
   useEffect(() => {
     if (asks) question.current?.scrollIntoView({ block: 'nearest' })
   }, [asks])
+  const told = useRef<HTMLParagraphElement>(null)
+  const moved = notice !== null
+  useEffect(() => {
+    if (moved) told.current?.scrollIntoView({ block: 'nearest' })
+  }, [moved])
   return (
     <>
       <Button variant="ghost" icon="back" className="-ml-3 mb-2" onClick={onBack}>
         Volver
       </Button>
-      <h3 className="text-lg font-semibold">{movementName(d.type)}</h3>
+      <h3 className="text-lg font-semibold">{formName(d.type)}</h3>
       <p className="mb-4 text-muted">
         {warehouse}
         {d.type !== 'initial' && ` · hay ${bothUnits(before, i)}`}
       </p>
-      {!news && d.type !== 'cost_adjustment' && d.type !== 'initial' && sold && (
+      {notice && (
+        <>
+          <p ref={told} className="mb-4 rounded-lg bg-progress-soft p-3 text-progress-text">
+            {notice}
+          </p>
+          <Announce text={notice} />
+        </>
+      )}
+      {!news && d.type === 'adjustment' && sold && (
         <p role="status" className="mb-4 rounded-lg bg-progress-soft p-3 text-progress-text">
           Las ventas cambiaron lo que hay: antes {bothUnits(d.seenQuantity, i)}, ahora{' '}
           {bothUnits(before, i)}. Revisa antes de guardar.
         </p>
       )}
-      {news && (
+      {news && !notice && (
         <p role="status" className="mb-4 rounded-lg bg-progress-soft p-3 text-progress-text">
           {news === 'checking'
             ? 'Cambió cuánto hay. Revisando quién lo registró…'
@@ -669,8 +741,7 @@ export function MovementForm({
       )}
       {d.type === 'adjustment' && (
         <p className="mb-4 text-muted">
-          Para daños, consumo interno o corregir un error. Si contaste, usa «Contar lo que hay
-          ahora».
+          Para daños, consumo interno o corregir un error. Si contaste, usa «{COUNT_NAME}».
         </p>
       )}
       {d.type === 'initial' && before < 0 && (
@@ -700,18 +771,9 @@ export function MovementForm({
               </Option>
             </Group>
           )}
-          <Field
-            label={
-              d.type === 'count'
-                ? 'Cuánto contaste'
-                : counting
-                  ? 'Cuánto hay'
-                  : d.takes
-                    ? 'Cuánto menos'
-                    : 'Cuánto más'
-            }
-          >
+          <Field label={counting ? 'Cuánto contaste' : d.takes ? 'Cuánto menos' : 'Cuánto más'}>
             <QuantityInput
+              focused={counting}
               value={d.quantity}
               onChange={(text) =>
                 patch({ quantity: text, quantityAs: presentationOf(i), lostQuantity: null })
@@ -873,7 +935,8 @@ export function History({
                   {[
                     timeOf(m.at, timeZone),
                     m.user ?? 'Sistema',
-                    `quedaron ${quantityText(m.quantity_after, i.unit)}`,
+                    // It is read without its waste: what was left in between was never so.
+                    m.to_waste ? '' : `quedaron ${quantityText(m.quantity_after, i.unit)}`,
                     several ? model.warehouses.find((w) => w.id === m.warehouse_id)?.name : '',
                   ]
                     .filter(Boolean)

@@ -38,6 +38,7 @@ const {
   SETTLING_READS,
   StockNotice,
 } = await import('./PanelInventory')
+const { PanelSupport } = await import('./support')
 
 afterEach(() => vi.useRealTimers())
 
@@ -58,6 +59,13 @@ const named = (answer: InventoryAnswer, id: string) => {
   if (!i) throw new Error('no such ingredient')
   return i
 }
+const silent = (last_seen_at: string | null, enabled = true) =>
+  RegisterNotice({
+    enabled,
+    local: { ...inventoryAnswerOf().local, last_seen_at },
+    server_now: '2026-12-22T20:00:00.000Z',
+    timeZone: 'America/Bogota',
+  })
 const actions = { edit: vi.fn(), move: vi.fn(), refresh: vi.fn(), lock: null }
 const PENDING = inventoryAnswerOf().pending
 
@@ -84,6 +92,7 @@ const movement = (over: Partial<StockMovement>): StockMovement => ({
   at: '2026-12-22T18:40:00.000Z',
   order,
   correction: false,
+  to_waste: false,
   ...over,
 })
 
@@ -138,6 +147,13 @@ describe('the history of an ingredient', () => {
     expect(waste).toContain('Ya se había descontado al enviarlo: lo que hay no cambia.')
   })
 
+  it('among the sales, what became waste says so, and not what was left in between', async () => {
+    const text = await read([movement({ quantity: 250_000, to_waste: true })])
+    expect(text).toContain('+250 g')
+    expect(text).toContain('deja de contar como venta y pasa a merma')
+    expect(text).not.toContain('quedaron')
+  })
+
   it('without a table it is known by its channel and its number', () => {
     const text = (over: object) => orderText({ ...order, table: null, ...over })
     expect(text({ channel: 'takeout' })).toBe('2 Pizza Margarita · Para llevar #12')
@@ -178,6 +194,11 @@ describe('why something came back or was taken', () => {
     }
   })
 
+  it('an option taken out of a dish that was ready is waste, and says why', () => {
+    expect(said('waste', 'ItemModifiedAfterSend')).toContain('cuando ya estaba preparado')
+    expect(said('waste', 'ItemVoided')).not.toContain('Cambiaron')
+  })
+
   it('charged without being sent', () => {
     expect(said('consumption', 'OrderClosed')).toContain('Se cobró sin enviarlo a cocina')
     expect(said('consumption', 'ItemsSent')).toBeNull()
@@ -203,20 +224,24 @@ describe('a long history', () => {
     [...walk(m.tree)].find((e) => 'selected' in e.props && e.props.children === name)?.props
       .onChoose as () => void
 
-  it('goes under its day, in the restaurant’s time', async () => {
+  it('goes under its day, in the restaurant’s time: «Hoy», «Ayer» and the others by name', async () => {
+    // Already the 23rd in UTC, still the 22nd in Bogotá.
+    vi.useFakeTimers({ now: new Date('2026-12-23T03:00:00.000Z'), toFake: ['Date'] })
     const m = await open(async () => ({
       movements: [
         movement({ sequence: 22, at: '2026-12-22T18:40:00.000Z' }),
         // Past midnight in UTC, still the same day in Bogotá.
         movement({ sequence: 21, at: '2026-12-22T05:10:00.000Z' }),
         movement({ sequence: 20, at: '2026-12-22T04:10:00.000Z' }),
+        movement({ sequence: 19, at: '2026-12-20T18:10:00.000Z' }),
       ],
       more: false,
     }))
     const days = [...walk(m.tree)].filter((e) => e.type === 'section')
-    expect(days.map((d) => String(d.props['aria-label']).replace(/ de 2026$/, ''))).toEqual([
-      'martes, 22 de diciembre',
-      'lunes, 21 de diciembre',
+    expect(days.map((d) => d.props['aria-label'])).toEqual([
+      'Hoy',
+      'Ayer',
+      'domingo, 20 de diciembre',
     ])
     const then = '2025-12-22T18:00:00.000Z'
     expect(dayName(then, 'America/Bogota', new Date('2026-01-02T12:00:00Z'))).toMatch(/2025$/)
@@ -337,6 +362,30 @@ describe('what needs a look', () => {
     expect(both(null)).toMatchObject({ negative: false, soldUncounted: 5, counted: true })
   })
 
+  it('what was sold from a warehouse nobody counted is not taken from what another one has', () => {
+    const answer = inventoryAnswerOf()
+    const [flour] = answer.balances
+    const bar = { ...(flour as StockBalance), warehouse_id: 'bar', by_hand: null }
+    const both = withStock(
+      { [ID.flour]: { quantity: 6_000_000, value: 2_400_000 } },
+      { balances: [] },
+    )
+    both.balances = [
+      { ...(flour as StockBalance), quantity: 6_000_000, value: 2_400_000 },
+      { ...bar, quantity: -2_000_000, value: -800_000 },
+    ]
+    // The minimum is 5 kilos: with 6 counted it is not under it.
+    expect(named(both, ID.flour)).toMatchObject({
+      quantity: 6_000_000,
+      value: 2_400_000,
+      low: false,
+      soldUncounted: 2_000_000,
+    })
+    const row = [...walk(list(both).m.tree)].find((e) => e.props.title === 'Harina')?.props
+    expect(row?.trailing).toBe('6.000\u00a0g')
+    expect(row?.detail).toContain('Falta contar una bodega: vendidos 2.000 g')
+  })
+
   it('a sheet below zero says the same and goes to its sales', () => {
     const answer = withStock({ [ID.tomato]: { quantity: -300_000 } })
     const [onMove, onSales] = [vi.fn(), vi.fn()]
@@ -345,7 +394,9 @@ describe('what needs a look', () => {
     expect(textOf(m.tree)).toContain(NEGATIVE_TEXT)
     tap(m.tree, 'Ver qué se vendió')
     expect(onSales).toHaveBeenCalledOnce()
-    tap(m.tree, 'Contar lo que hay ahora')
+    // What tells it from the adjustment is under the buttons.
+    expect(textOf(m.tree)).toContain('Al contar escribes lo que ves y Faro calcula la diferencia.')
+    tap(m.tree, 'Contar lo que hay')
     expect(onMove).toHaveBeenCalledWith('count', ID.warehouse)
   })
 
@@ -370,20 +421,46 @@ describe('what needs a look', () => {
     )
     tap(m.tree, 'Ver qué se vendió')
     expect(onSales).toHaveBeenCalledOnce()
-    const write = byText(m.tree, 'Escribir cuánto hay')?.props.onClick as () => void
+    const write = byText(m.tree, 'Contar lo que hay')?.props.onClick as () => void
     write()
     expect(onMove).toHaveBeenCalledWith('initial', ID.warehouse)
   })
 })
 
 describe('the sales not taken yet', () => {
-  const said = (orders: number, failing: number) => textOf(PendingNotice({ orders, failing }))
+  const said = (orders: number, failing: number, missed = false) =>
+    textOf(PendingNotice({ orders, failing, missed }))
 
   it('says how many, and that the sales are safe if it could not be done', () => {
-    expect(PendingNotice({ orders: 0, failing: 0 })).toBeNull()
+    expect(PendingNotice({ orders: 0, failing: 0, missed: false })).toBeNull()
     expect(said(1, 0)).toBe('Descontando los insumos de 1 pedido…')
     expect(said(5, 2)).toContain('No se han podido descontar los insumos de 2 pedidos.')
     expect(said(5, 2)).toContain('Las ventas están completas')
+    // Nobody knows how many yet.
+    expect(said(0, 0, true)).toBe('Descontando los insumos de los últimos pedidos…')
+  })
+
+  it('where it says to tell Faro, there is the way to do it', () => {
+    const asks = (tree: unknown) => {
+      expect(textOf(tree)).toContain('avisa a Faro')
+      return [...walk(tree)].some((e) => e.type === PanelSupport)
+    }
+    expect(asks(PendingNotice({ orders: 2, failing: 2, missed: false }))).toBe(true)
+    expect(asks(silent('2026-12-22T18:40:00.000Z'))).toBe(true)
+  })
+
+  it('the ones whose note could not be written are read again too', async () => {
+    vi.useFakeTimers()
+    const inventory = vi
+      .fn(async () => withStock({}))
+      .mockResolvedValueOnce(withStock({}, { pending: { ...PENDING, missed: true } }))
+    const api = { inventory } as never
+    const m = mount(() => PanelInventory({ api, timeZone: 'America/Bogota' }))
+    for (const ms of [0, SETTLING_MS, SETTLING_MS * 3]) {
+      await vi.advanceTimersByTimeAsync(ms)
+      await m.act(() => {})
+    }
+    expect(inventory).toHaveBeenCalledTimes(2)
   })
 
   it('reads again until they are taken, and not for ever', async () => {
@@ -450,21 +527,15 @@ describe('the sales not taken yet', () => {
 })
 
 describe('the register PC', () => {
-  const said = (last_seen_at: string | null, enabled = true) =>
-    textOf(
-      RegisterNotice({
-        enabled,
-        local: { ...inventoryAnswerOf().local, last_seen_at },
-        server_now: '2026-12-22T20:00:00.000Z',
-        timeZone: 'America/Bogota',
-      }),
-    )
+  const said = (at: string | null, enabled = true) => textOf(silent(at, enabled))
 
   it('without news, says since when and that its sales will be taken', () => {
     expect(said('2026-12-22T19:59:00.000Z')).toBe('')
     expect(said(null)).toBe('')
     const today = said('2026-12-22T18:40:00.000Z')
-    expect(today).toMatch(/^Sin noticias de la caja desde las 1:40\sp\.\sm\. Puede estar apagada/)
+    expect(today).toMatch(
+      /^Sin noticias de la caja desde las 1:40\sp\.\sm\. Revisa que el PC de caja esté/,
+    )
     expect(today).toContain('se descuenta solo cuando vuelva')
     expect(said('2026-12-21T18:40:00.000Z')).toContain('desde el lunes, 21 de diciembre, 1:40')
     // Off, nothing is being taken yet: only what it sells from now on.
@@ -476,7 +547,9 @@ describe('the register PC', () => {
     expect(textOf(EarlierNotice({ orders: 1 }))).toContain('1 pedido no se descontó')
     const several = textOf(EarlierNotice({ orders: 3 }))
     expect(several).toContain('3 pedidos no se descontaron')
-    expect(several).toContain('revisa la hora del PC de caja')
+    expect(several).toContain('no hay nada que arreglar')
+    expect(several).toContain('revisa la hora del PC de caja y cuenta otra vez los insumos')
+    expect(several).toContain('se quita solo a los 7 días')
   })
 })
 

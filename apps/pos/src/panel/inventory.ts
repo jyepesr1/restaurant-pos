@@ -59,7 +59,10 @@ export interface IngredientView {
   active: boolean
   /** One per warehouse in use, also without movements. */
   stocks: WarehouseStock[]
-  /** Over all the warehouses. */
+  /**
+   * Over the warehouses where someone has said how much there is: what was sold from another one is
+   * `soldUncounted`, and says nothing of what these have.
+   */
   quantity: number
   value: number
   /** Hundredths of a peso per thousandth, or null while nobody has said it. */
@@ -176,9 +179,10 @@ export function inventoryOf(answer: InventoryAnswer): InventoryModel {
   const ingredients = of('ingredients')
     .map((r): IngredientView => {
       const known = stocksOf.get(r.id) ?? []
-      const quantity = known.reduce((n, s) => n + s.quantity, 0)
+      const told = known.filter((s) => s.byHand !== null)
+      const quantity = told.reduce((n, s) => n + s.quantity, 0)
       const minimum = Number(r.content.minimum_stock ?? 0)
-      const counted = known.some((s) => s.byHand !== null)
+      const counted = told.length > 0
       const soldUncounted = known.reduce(
         (n, s) => n + (s.byHand === null && s.quantity < 0 ? -s.quantity : 0),
         0,
@@ -205,13 +209,13 @@ export function inventoryOf(answer: InventoryAnswer): InventoryModel {
               },
           ),
         quantity,
-        value: known.reduce((n, s) => n + s.value, 0),
+        value: told.reduce((n, s) => n + s.value, 0),
         cost: costInLocation(known),
         moved: known.length > 0,
         counted,
         // Until someone says what there is, below zero only says what was sold.
         low: on(r) && minimum > 0 && quantity < minimum && (counted || soldUncounted === 0),
-        negative: on(r) && known.some((s) => s.byHand !== null && s.quantity < 0),
+        negative: on(r) && told.some((s) => s.quantity < 0),
         soldUncounted,
       }
     })
@@ -767,10 +771,10 @@ export function movementData(d: MovementDraft, i: IngredientView): Ready<StockMo
 }
 
 /**
- * What a count is going to do, to check it before saving: «Hay 5 kilos y contaste 3: se restan 2
- * kilos». In purchase units if it was typed in them and they say it exactly.
+ * What there is, what was counted and what is added or taken away. In purchase units if it was
+ * typed in them and they say it exactly.
  */
-export function countText(counted: number, d: MovementDraft, i: IngredientView): string {
+function countParts(counted: number, d: MovementDraft, i: IngredientView) {
   const there = stockIn(i, d.warehouseId)
   const difference = counted - there
   const bought = (q: number) => BigInt(q) * BigInt(THOUSANDTHS)
@@ -781,11 +785,50 @@ export function countText(counted: number, d: MovementDraft, i: IngredientView):
   const inUnit = (q: number) => (purchase ? Number(bought(q) / BigInt(i.factor)) : q)
   const text = (q: number) =>
     purchase ? purchaseText(inUnit(q), i.purchaseUnit) : quantityWords(q, i.unit)
-  const both = `Hay ${text(there)} y contaste ${formatQuantity(inUnit(counted))}`
-  if (difference === 0) return `${both}: no cambia nada.`
   // «se resta 1 kilo», «se restan 2 kilos».
   const many = Math.abs(inUnit(difference)) === THOUSANDTHS ? '' : 'n'
-  return `${both}: se ${difference < 0 ? 'resta' : 'suma'}${many} ${text(Math.abs(difference))}.`
+  return {
+    there: text(there),
+    counted: text(counted),
+    figure: formatQuantity(inUnit(counted)),
+    change:
+      difference === 0
+        ? 'no cambia nada'
+        : `se ${difference < 0 ? 'resta' : 'suma'}${many} ${text(Math.abs(difference))}`,
+  }
+}
+
+/** What a count is going to do: «Hay 5 kilos y contaste 3: se restan 2 kilos.» */
+export function countText(counted: number, d: MovementDraft, i: IngredientView): string {
+  const { there, figure, change } = countParts(counted, d, i)
+  return `Hay ${there} y contaste ${figure}: ${change}.`
+}
+
+/**
+ * The same when what there is changed while it was being counted, in one notice: what happened,
+ * what there is now, what the count does over it, and that a count from before is not good any more.
+ */
+export function countNotice(
+  counted: number | null,
+  d: MovementDraft,
+  i: IngredientView,
+  by: 'sales' | 'other' | 'unknown',
+): string {
+  const now = stockIn(i, d.warehouseId)
+  const what = {
+    sales:
+      now < d.seenQuantity
+        ? 'Mientras contabas se vendió'
+        : 'Mientras contabas volvió algo de un pedido',
+    other: 'Mientras contabas, otra persona registró un movimiento',
+    unknown: 'Mientras contabas cambió cuánto hay',
+  }[by]
+  const parts = countParts(counted ?? now, d, i)
+  return [
+    `${what}: ahora hay ${parts.there}.`,
+    ...(counted === null ? [] : [`Tu conteo es ${parts.counted}: ${parts.change}.`]),
+    'Si contaste antes de ese cambio, cuenta otra vez.',
+  ].join(' ')
 }
 
 const MOVEMENT_NAMES: Record<string, string> = {
@@ -797,6 +840,10 @@ const MOVEMENT_NAMES: Record<string, string> = {
   return: 'Devolución',
   waste: 'Merma',
 }
+/** What the button that does it says, and its form: one name for the first count and the others. */
+export const COUNT_NAME = 'Contar lo que hay'
+export const formName = (type: StockMovementData['type']) =>
+  type === 'initial' || type === 'count' ? COUNT_NAME : movementName(type)
 export const movementName = (type: string) => MOVEMENT_NAMES[type] ?? 'Movimiento'
 
 /**
@@ -834,10 +881,17 @@ export function dayName(at: string, timeZone: string, now = new Date()): string 
  * The history split by day, in the order it was recorded: a sale uploaded late goes where it was
  * taken, so what was left always follows from one to the next.
  */
-export function movementDays(movements: readonly StockMovement[], timeZone: string) {
+export function movementDays(
+  movements: readonly StockMovement[],
+  timeZone: string,
+  now = new Date(),
+) {
+  const today = dayName(now.toISOString(), timeZone, now)
+  const yesterday = dayName(new Date(now.getTime() - 86_400_000).toISOString(), timeZone, now)
   const days: { name: string; movements: StockMovement[] }[] = []
   for (const m of movements) {
-    const name = dayName(m.at, timeZone)
+    const day = dayName(m.at, timeZone, now)
+    const name = day === today ? 'Hoy' : day === yesterday ? 'Ayer' : day
     const last = days.at(-1)
     if (last?.name === name) last.movements.push(m)
     else days.push({ name, movements: [m] })
@@ -854,11 +908,18 @@ const RETURN_NOTES: Record<string, string> = {
 }
 
 /** What its name does not say of an order's movement, or null. */
-export function movementNote(m: Pick<StockMovement, 'type' | 'correction' | 'order'>) {
+export function movementNote(
+  m: Pick<StockMovement, 'type' | 'correction' | 'order'> &
+    Partial<Pick<StockMovement, 'to_waste'>>,
+) {
   if (!m.order) return null
+  if (m.to_waste)
+    return 'Ya estaba preparado: deja de contar como venta y pasa a merma. Lo que hay no cambia.'
   if (m.correction)
     return 'Corrige algo que ya se había descontado: el pedido cambió después de enviarlo.'
   const event = m.order.event ?? ''
+  if (m.type === 'waste' && event === 'ItemModifiedAfterSend')
+    return 'Cambiaron el plato cuando ya estaba preparado: lo que ya no lleva es merma. Lo que hay no cambia.'
   if (m.type === 'waste') return 'Ya se había descontado al enviarlo: lo que hay no cambia.'
   if (m.type === 'return')
     return RETURN_NOTES[event] ?? 'No se preparó: los insumos volvieron a la bodega.'

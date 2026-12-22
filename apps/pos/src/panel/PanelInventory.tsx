@@ -29,6 +29,7 @@ import {
   warehouseValue,
 } from './inventory'
 import { type DataState, NO_NEWS_MS, timeOf } from './summary'
+import { PanelSupport } from './support'
 import { useDraft } from './useDraft'
 
 // «Inventario» in the owner's panel (tasks 2.1 and 2.2, ADR-022): what the restaurant buys and
@@ -162,7 +163,10 @@ export function PanelInventory({
   }, [offline, load])
   // Reading it is what makes the cloud take what is pending: a moment later it is there.
   const settling =
-    !offline && answer !== null && answer.pending.orders > answer.pending.failing && answer.enabled
+    !offline &&
+    answer !== null &&
+    answer.enabled &&
+    (answer.pending.orders > answer.pending.failing || answer.pending.missed)
   const reads = useRef(0)
   useEffect(() => {
     if (!settling) {
@@ -500,7 +504,7 @@ const ingredientsText = (n: number) => (n === 1 ? '1 insumo' : `${n} insumos`)
 
 /** What being below zero means and what to do, the same everywhere it shows. */
 export const NEGATIVE_TEXT =
-  'Las ventas desde tu último conteo gastaron más de lo que tenías anotado. Cuenta lo que hay y escribe ese número. Si pasa seguido, revisa las recetas.'
+  'Las ventas desde tu último conteo gastaron más de lo que tenías anotado. Cuenta lo que hay y escribe ese número. Si pasa seguido, revisa la receta del plato en la pestaña Recetas.'
 
 /** What needs a look, above the list: each one opens its own. */
 export function StockNotice({
@@ -554,15 +558,24 @@ export function StockNotice({
 export function PendingNotice({
   orders,
   failing,
-}: Pick<InventoryAnswer['pending'], 'orders' | 'failing'>) {
-  if (orders === 0) return null
+  missed,
+}: Pick<InventoryAnswer['pending'], 'orders' | 'failing' | 'missed'>) {
+  if (orders === 0 && !missed) return null
   const text = (n: number) => (n === 1 ? '1 pedido' : `${n} pedidos`)
+  if (failing === 0)
+    return (
+      <p role="status" className="mb-3 rounded-lg bg-progress-soft p-3 text-progress-text">
+        Descontando los insumos de {missed ? 'los últimos pedidos' : text(orders)}…
+      </p>
+    )
   return (
-    <p role="status" className="mb-3 rounded-lg bg-progress-soft p-3 text-progress-text">
-      {failing > 0
-        ? `No se han podido descontar los insumos de ${text(failing)}. Las ventas están completas; Faro lo intenta otra vez solo. Si sigue así mañana, avisa a Faro.`
-        : `Descontando los insumos de ${text(orders)}…`}
-    </p>
+    <div className="mb-3 flex flex-col gap-2 rounded-lg bg-progress-soft p-3 text-progress-text">
+      <p role="status">
+        No se han podido descontar los insumos de {text(failing)}. Las ventas están completas; Faro
+        lo intenta otra vez solo. Si sigue así mañana, avisa a Faro.
+      </p>
+      <PanelSupport className="" />
+    </div>
   )
 }
 
@@ -579,13 +592,17 @@ export function RegisterNotice({
   const time = timeOf(seen, timeZone)
   const since = day(seen) === day(now) ? `las ${time}` : `el ${day(seen)}, ${time}`
   return (
-    <p role="status" className="mb-3 rounded-lg bg-progress-soft p-3 text-progress-text">
-      Sin noticias de la caja desde {since}
-      {since.endsWith('.') ? '' : '.'} Puede estar apagada o sin internet.{' '}
-      {enabled
-        ? 'Lo que haya vendido desde entonces no está descontado aquí: se descuenta solo cuando vuelva.'
-        : 'Si activas el inventario ahora, lo que venda desde este momento se descuenta cuando vuelva.'}
-    </p>
+    <div className="mb-3 flex flex-col gap-2 rounded-lg bg-progress-soft p-3 text-progress-text">
+      <p role="status">
+        Sin noticias de la caja desde {since}
+        {since.endsWith('.') ? '' : '.'} Revisa que el PC de caja esté encendido y con internet. Si
+        sigue igual, avisa a Faro.{' '}
+        {enabled
+          ? 'Lo que haya vendido desde entonces se descuenta solo cuando vuelva.'
+          : 'Si activas el inventario ahora, lo que venda desde este momento se descuenta cuando vuelva.'}
+      </p>
+      <PanelSupport className="" />
+    </div>
   )
 }
 
@@ -597,9 +614,10 @@ export function EarlierNotice({ orders }: { orders: number }) {
       <strong>
         {orders === 1 ? '1 pedido no se descontó' : `${orders} pedidos no se descontaron`}.
       </strong>{' '}
-      {orders === 1 ? 'Llegó' : 'Llegaron'} después de activar el inventario, pero con una hora de
-      antes. Pasa si la caja estaba sin internet o si su reloj está atrasado: revisa la hora del PC
-      de caja y vuelve a contar lo que hay.
+      {orders === 1 ? 'Tiene' : 'Tienen'} una hora de antes de activar el inventario. Si la caja
+      estuvo sin internet mientras lo activabas, no hay nada que arreglar: eso ya se había vendido.
+      Si no, revisa la hora del PC de caja y cuenta otra vez los insumos de lo que se vendió desde
+      que lo activaste. Este aviso se quita solo a los 7 días.
     </p>
   )
 }
@@ -613,7 +631,7 @@ function ingredientDetail(i: IngredientView): string {
   const sold = i.soldUncounted > 0 && `vendidos ${quantityText(i.soldUncounted, i.unit)}`
   if (sold && !i.counted) return `Sin contar · ${sold}`
   const cost = i.cost ? `Cuesta ${averageText(i.cost, i)}` : averageText(null, i)
-  return sold ? `${cost} · Una bodega sin contar: ${sold}` : cost
+  return sold ? `${cost} · Falta contar una bodega: ${sold}` : cost
 }
 
 export function Ingredients({

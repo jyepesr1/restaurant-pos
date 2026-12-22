@@ -316,6 +316,8 @@ export const MUST_CHANGE = 'Tu contraseña es temporal: pon una nueva para entra
 /** «Cambiar contraseña» with a wrong current one: the session stays open. */
 export const WRONG_CURRENT = 'La contraseña actual no es esa.'
 export const WRONG_ORIGIN = 'No se pudo entrar desde esta dirección. Avisa a Faro.'
+/** What there is changed since a count was typed: the count's own notice says how. */
+export const COUNT_MOVED = 'Cambió lo que hay mientras contabas. Revisa y guarda otra vez.'
 export const SESSION_CLOSED = 'Tu sesión se cerró. Entra de nuevo.'
 
 const WAIT_MS = 10_000
@@ -378,6 +380,8 @@ function errorOf(
   // without connection, a request already decided).
   if (kind === 'action' && status === 403 && code === 'no_permission' && text)
     return new PanelError('forbidden', text, status)
+  if (status === 409 && code === 'stock_moved')
+    return new PanelError('conflict', COUNT_MOVED, status)
   if (status === 409) return new PanelError('conflict', text ?? 'No se pudo aplicar ahora.', status)
   if (status === 403 && code === 'must_change_password')
     return new PanelError('must_change', MUST_CHANGE, status)
@@ -518,6 +522,8 @@ export interface InventoryAnswer {
     retry_at: string | null
     /** Orders that arrived with the inventory on, from before it was: they took nothing. */
     before_activation: number
+    /** Some orders are still to be noted (the cloud could not): how many is not known yet. */
+    missed: boolean
   }
   /** The cloud's time: the device's clock may be off. */
   server_now: string
@@ -555,6 +561,8 @@ export interface StockMovement {
   } | null
   /** It fixes one recorded before something of the order arrived late. */
   correction: boolean
+  /** Only among the sales: it stops being one, because it had been made and is waste. */
+  to_waste: boolean
 }
 
 /** `GET /v1/panel/inventory/movements`. */
