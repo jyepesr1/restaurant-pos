@@ -254,7 +254,9 @@ describe('edits', () => {
       message: string
       records: { id: string; content: { price: number } }[]
     }
-    expect(body.message).toBe('Esto cambió, revisa antes de guardar')
+    expect(body.message).toBe(
+      'Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.',
+    )
     expect(body.records).toMatchObject([{ id: ids.product, content: { price: 31000 } }])
     const now = (await pull(m, hub)).records.find((r) => r.id === ids.product)
     expect(now?.content.price).toBe(31000)

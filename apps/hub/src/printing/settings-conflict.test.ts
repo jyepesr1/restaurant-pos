@@ -5,7 +5,7 @@ import { catalogVersion } from '../records/local'
 import { setupPrinting } from './printing-setup'
 
 // The configuration edits run the shared rules (`@pos/core`, task 1.11b): with `base_version`
-// (the catalog version the screen loaded), a record changed after it answers 409 «Esto cambió».
+// (the catalog version the screen loaded), a record changed after it answers 409 «Otra persona guardó antes».
 
 const printer = {
   name: 'Cocina',
@@ -44,7 +44,7 @@ describe('configuration edits with base_version', () => {
     expect(stale.statusCode).toBe(409)
     expect(stale.json()).toMatchObject({
       error: 'conflict',
-      message: 'Esto cambió, revisa antes de guardar',
+      message: 'Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.',
     })
     const name = t.db.prepare('SELECT name FROM printers WHERE id = ?').get(id)?.name
     expect(name).toBe('Barra')

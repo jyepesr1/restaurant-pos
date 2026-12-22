@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { formatQuantity, isBaseUnit, quantityText, readQuantity } from './quantities'
+import {
+  ambiguousQuantity,
+  formatQuantity,
+  isBaseUnit,
+  quantityText,
+  readQuantity,
+} from './quantities'
 
 describe('quantities in thousandths', () => {
   it('reads what the person types', () => {
@@ -49,6 +55,13 @@ describe('quantities in thousandths', () => {
   it('what it shows can be typed back', () => {
     for (const q of [1, 999, 1000, 1001, 123_456, 98_765_432, -45_600])
       expect(readQuantity(formatQuantity(q))).toBe(q)
+  })
+
+  it('by the kilo, «1.250» may be a thousand and a quarter or one and a quarter: it is asked', () => {
+    expect(ambiguousQuantity('1.250')).toEqual({ thousands: 1_250_000, decimal: 1250 })
+    expect(ambiguousQuantity(' 12.500 ')).toEqual({ thousands: 12_500_000, decimal: 12_500 })
+    for (const clear of ['1,250', '1250', '1.25', '0.250', '1.250.000', '1.250,5', '12', '', 'x'])
+      expect(ambiguousQuantity(clear), clear).toBeNull()
   })
 
   it('knows its units', () => {

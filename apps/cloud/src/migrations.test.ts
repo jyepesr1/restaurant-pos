@@ -284,6 +284,7 @@ describe('apply', () => {
       'snapshots.uploaded_at',
       'stock_balances.average_d',
       'stock_balances.average_n',
+      'stock_balances.cost_sequence',
       'stock_balances.quantity',
       'stock_balances.sequence',
       'stock_balances.updated_at',

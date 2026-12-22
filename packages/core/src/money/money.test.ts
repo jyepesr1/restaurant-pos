@@ -15,6 +15,7 @@ import {
   percent,
   QUANTITY_LIMIT,
   roundDiv,
+  roundSigned,
   splitByItems,
   suggestedTip,
 } from './'
@@ -28,6 +29,17 @@ describe('round', () => {
     expect(roundDiv(19424n, 10n)).toBe(1942n)
     expect(roundDiv(0n, 7n)).toBe(0n)
     expect(roundDiv(5n, 1n)).toBe(5n)
+  })
+
+  it('with a sign, a half goes away from zero on both sides', () => {
+    expect(roundSigned(5n, 10n)).toBe(1n)
+    expect(roundSigned(-5n, 10n)).toBe(-1n)
+    expect(roundSigned(25n, 10n)).toBe(3n)
+    expect(roundSigned(-25n, 10n)).toBe(-3n)
+    expect(roundSigned(24n, 10n)).toBe(2n)
+    expect(roundSigned(-24n, 10n)).toBe(-2n)
+    expect(roundSigned(0n, 10n)).toBe(0n)
+    expect(() => roundSigned(1n, 0n)).toThrow(RangeError)
   })
 
   it('rejects negatives and a 0 divisor', () => {

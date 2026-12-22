@@ -70,6 +70,14 @@ describe('stock, value and weighted average', () => {
     expect(e7.value).toBe(1_500_000)
   })
 
+  it('a half goes away from zero, the same above and below it', () => {
+    // 0,5 hundredths a thousandth: three thousandths are worth 1,5.
+    const half = unitCost(5000, KG)
+    expect(initialStock(3, half).after.value).toBe(2)
+    expect(moveStock(initialStock(0, half).after, -3).after.value).toBe(-2)
+    expect(moveStock(initialStock(0, half).after, -1).after.value).toBe(-1)
+  })
+
   it('E8: a thousand tiny exits add up exactly to what there was', () => {
     let stock = initialStock(1000, perKilo(2000)).after
     expect(stock.value).toBe(200)
@@ -102,7 +110,7 @@ describe('stock, value and weighted average', () => {
   })
 
   it('E10: the location weighs its warehouses', () => {
-    const at = (s: Stock, sequence: number): LocatedStock => ({ ...s, sequence })
+    const at = (s: Stock, costSequence: number | null): LocatedStock => ({ ...s, costSequence })
     const a = initialStock(KG, perKilo(4000)).after
     const b = initialStock(3 * KG, perKilo(5000)).after
     const cost = (stocks: LocatedStock[]) => {
@@ -112,14 +120,26 @@ describe('stock, value and weighted average', () => {
     expect(cost([at(a, 1), at(b, 2)])).toBe(4750)
     // A warehouse at zero or below, or without a cost, does not weigh.
     const spent = moveStock(b, -4 * KG).after
-    expect(cost([at(a, 1), at(spent, 2), at(initialStock(KG, null).after, 3)])).toBe(4000)
-    // With nothing anywhere, the last known average.
+    expect(cost([at(a, 1), at(spent, 2), at(initialStock(KG, null).after, null)])).toBe(4000)
+    // With nothing anywhere, the cost recorded last, in whichever order they come.
     const none = moveStock(a, -KG).after
     expect(cost([at(spent, 7), at(none, 5)])).toBe(5000)
+    expect(cost([at(none, 5), at(spent, 7)])).toBe(5000)
+    expect(cost([at(spent, 2), at(none, 5)])).toBe(4000)
     expect(cost([])).toBeNull()
-    expect(cost([at(initialStock(KG, null).after, 1)])).toBeNull()
+    expect(cost([at(initialStock(KG, null).after, null)])).toBeNull()
     // A stock too small to be worth a hundredth of a peso still says its cost.
     expect(cost([at(initialStock(1, perKilo(2000)).after, 1)])).toBe(2000)
+  })
+
+  it('refuses a cost beyond the dearest price per gram: it would not fit where it is shown', () => {
+    const most = unitCost(100_000_000, 1000)
+    expect(pesosPerUnit(initialStock(1, most).after.average as never, 10_000_000_000)).toBe(
+      10 ** 15,
+    )
+    expect(() => initialStock(0, unitCost(100_000_000, 999))).toThrow(StockLimitError)
+    expect(() => correctCost(e1, unitCost(100_000_000, 1))).toThrow(StockLimitError)
+    expect(() => enterStock(EMPTY_STOCK, 1, 10_000_001)).toThrow(StockLimitError)
   })
 
   it('refuses what does not fit, and quantities that are not integers', () => {

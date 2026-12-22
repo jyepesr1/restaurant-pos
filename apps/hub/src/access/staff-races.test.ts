@@ -117,7 +117,7 @@ describe('two requests at the same time', () => {
     expect(count(m, "SELECT count(*) AS n FROM users WHERE name = 'Otro Bruno'")).toBe(0)
   })
 
-  it('a save made on an older view of the staff gives «Esto cambió, revisa antes de guardar» (409)', async () => {
+  it('a save made on an older view of the staff gives «Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.» (409)', async () => {
     const { m, x, api } = await withTwoAdmins()
     const created = await api.post(
       '/api/staff/people',
@@ -152,7 +152,7 @@ describe('two requests at the same time', () => {
     expect(stale.statusCode).toBe(409)
     expect(stale.json()).toEqual({
       error: 'conflict',
-      message: 'Esto cambió, revisa antes de guardar',
+      message: 'Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.',
     })
     expect(photo(m)).toBe(before)
     const role = await api.post(

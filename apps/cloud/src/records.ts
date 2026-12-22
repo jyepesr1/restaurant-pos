@@ -3,10 +3,12 @@ import { randomInt, scryptSync } from 'node:crypto'
 import {
   EditConflict,
   EditError,
+  FIRST_WAREHOUSE,
   INVENTORY_ENTITIES,
   inventoryOperationNamed,
   isPermission,
   LOCATION_ENTITIES,
+  newId,
   operationNamed,
   type Permission,
   RECORD_ENTITIES,
@@ -32,8 +34,8 @@ import type { Sql } from './sql'
 // the panel, or from the register through its hub) runs the shared rules of `@pos/core` over the
 // records loaded from Postgres, under a lock per restaurant: one edit at a time, each change with
 // the next number of the restaurant's counter and its history. With `after` (the last version the
-// editor had), a record that changed since gives `EditConflict`: «Esto cambió, revisa antes de
-// guardar». The hubs download what changed (`pull`) and serve it to their devices offline.
+// editor had), a record that changed since gives `EditConflict`: «Otra persona guardó antes. Revisa
+// lo que cambió y toca Guardar de nuevo.» The hubs download what changed (`pull`) and serve it to their devices offline.
 
 export interface StoredRecord {
   entity: RecordEntity
@@ -250,6 +252,9 @@ export interface RecordChange {
   now: string
 }
 
+/** The id is a record of another location: whoever edits from here never saw it. */
+const elsewhere = () => new EditError('Eso es de otra sede: cierra y vuelve a abrir esta pantalla')
+
 /** Records per statement: a whole menu goes in a few trips to the database. */
 export const SAVE_BATCH = 500
 
@@ -257,6 +262,7 @@ export const SAVE_BATCH = 500
  * Saves records with the next versions, in order, and their history. In batches: one trip per
  * record made a location's copy (hundreds of them) take longer than the register PC waits, and the
  * cut-off request undid everything. Returns the last version (the counter's if there is nothing).
+ * A record never changes location: one that exists in another is refused, and nothing is saved.
  */
 export async function saveRecords(
   tx: Sql,
@@ -286,15 +292,18 @@ export async function saveRecords(
     }))
     // One statement cannot update a row twice: of a repeated record, the last one stays.
     const latest = [...new Map(rows.map((r) => [`${r.entity}:${r.id}`, r])).values()]
-    await tx.query(
+    const saved = await tx.query(
       `INSERT INTO records (restaurant_id, entity, id, location_id, version, content, updated_at)
        SELECT $1, r.entity, r.id, r.location_id, r.version, r.content, r.now
        FROM jsonb_to_recordset($2::jsonb) AS r (entity text, id text, location_id text,
          version bigint, content jsonb, now timestamptz)
        ON CONFLICT (restaurant_id, entity, id) DO UPDATE
-         SET version = EXCLUDED.version, content = EXCLUDED.content, updated_at = EXCLUDED.updated_at`,
+         SET version = EXCLUDED.version, content = EXCLUDED.content, updated_at = EXCLUDED.updated_at
+         WHERE records.location_id IS NOT DISTINCT FROM EXCLUDED.location_id
+       RETURNING id`,
       [restaurantId, JSON.stringify(latest)],
     )
+    if (saved.length < latest.length) throw elsewhere()
     await tx.query(
       `INSERT INTO record_changes (restaurant_id, version, entity, id, location_id, before, after,
                                    user_id, origin, hub_id, done_at)
@@ -396,6 +405,69 @@ type Link = { status: 'linked' | 'needs_confirmation'; verifier: string }
 
 /** Everything an inventory edit reads: its own records, and the menu, the stations and the staff. */
 const WITH_INVENTORY: readonly RecordEntity[] = [...RECORD_ENTITIES, ...INVENTORY_ENTITIES]
+
+/**
+ * Refuses to create a record with an id the restaurant already has: the edit only read its own
+ * location's records, so another one's looks new to the rules.
+ */
+async function requireNewIds(tx: Sql, restaurantId: string, writes: readonly RecordWrite[]) {
+  // A person's credentials have the person's id.
+  const ids = writes.filter((w) => w.created && w.entity !== 'user_credentials').map((w) => w.id)
+  if (ids.length === 0) return
+  const taken = await tx.query(
+    `SELECT 1 FROM records WHERE restaurant_id = $1 AND entity = ANY($2::text[]) AND id = ANY($3::text[])
+     LIMIT 1`,
+    [restaurantId, WITH_INVENTORY.filter((e) => e !== 'user_credentials'), ids],
+  )
+  if (taken.length > 0) throw elsewhere()
+}
+
+/**
+ * Gives «Bodega principal» to every active location that has no warehouse, if the inventory is on:
+ * when it is turned on, and when a new location's data arrives. Inside the caller's transaction,
+ * which has the restaurant's lock. Returns how many it created.
+ */
+export async function ensureWarehouses(
+  tx: Sql,
+  restaurantId: string,
+  now: string,
+  by: { userId: string | null; origin: Origin } = { userId: null, origin: 'system' },
+): Promise<number> {
+  const rows = await tx.query<{ id: string }>(
+    `SELECT l.id FROM records l
+     WHERE l.restaurant_id = $1 AND l.entity = 'locations' AND l.content->>'active' = '1'
+       AND EXISTS (SELECT 1 FROM records s WHERE s.restaurant_id = $1
+         AND s.entity = 'inventory_settings' AND s.content->>'enabled' = '1')
+       AND NOT EXISTS (SELECT 1 FROM records w WHERE w.restaurant_id = $1
+         AND w.entity = 'warehouses' AND w.location_id = l.id AND w.content->>'active' = '1')
+     ORDER BY l.id`,
+    [restaurantId],
+  )
+  if (rows.length === 0) return 0
+  await saveRecords(
+    tx,
+    restaurantId,
+    rows.map((l) => ({
+      entity: 'warehouses',
+      id: newId(),
+      locationId: l.id,
+      content: {
+        name: FIRST_WAREHOUSE,
+        active: 1,
+        created_at: now,
+        updated_at: now,
+        user_id: by.userId,
+        device_id: null,
+      },
+      before: null,
+      userId: by.userId,
+      origin: by.origin,
+      hubId: null,
+      now,
+    })),
+  )
+  return rows.length
+}
 
 /** What the stock movements say, for the rules of the inventory's edits: one query for all. */
 async function stockFacts(tx: Sql, restaurantId: string): Promise<StockFacts> {
@@ -512,6 +584,7 @@ export class CloudRecords {
           },
         })
         const writes = set.writes()
+        await requireNewIds(tx, req.restaurantId, writes)
         if (req.after !== undefined) {
           const stale = writes.filter((w) => {
             if (w.created) return false
@@ -555,10 +628,15 @@ export class CloudRecords {
           }
         })
         const version = await saveRecords(tx, req.restaurantId, changes)
+        // Turned on, every location must have where to keep things: this one has its warehouse.
+        const others =
+          req.operation === 'inventory.activation'
+            ? await ensureWarehouses(tx, req.restaurantId, now, req)
+            : 0
         return {
           ok: true,
           result: outcome.result,
-          version,
+          version: version + others,
           records: changes.map((c, i) => ({
             entity: c.entity,
             id: c.id,

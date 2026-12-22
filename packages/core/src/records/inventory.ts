@@ -11,6 +11,7 @@ import {
   type RecipeItem,
   type RecipeTarget,
   recipeCycle,
+  recipeSizes,
   STOCK_LIMIT,
   THOUSANDTHS,
   WASTE_LIMIT,
@@ -92,6 +93,8 @@ const MovementBase = {
   id: Id,
   warehouse_id: Id,
   ingredient_id: Id,
+  /** The ingredient's unit on that screen: another one now means the quantity is of something else. */
+  unit: z.enum(BASE_UNITS),
 }
 
 /** What the panel records by hand in tasks 2.1 and 2.2; purchases, waste and counts come in 2.4. */
@@ -337,16 +340,15 @@ function saveRecipe(set: RecordSet, data: RecipeData) {
   const current = set.get('recipes', data.id)
   if (current && (current.target !== data.target || current.target_id !== data.target_id))
     throw new EditError('Una receta no se pasa a otro plato: crea una nueva')
-  if (data.active || !current) {
-    checkTarget(set, data)
-    checkItems(set, data)
-  }
-  if (data.target === 'sub_recipe' && current) {
-    if (current.unit !== data.unit && usedBy(set, data.id, set.all('recipes').map(recipeOf)))
-      throw new EditError('La unidad no se cambia mientras otras recetas usan esta sub-receta')
-    const used = data.active ? null : usedBy(set, data.id, activeRecipes(set))
-    if (used) throw new EditError(`La usan estas recetas: ${used}. Quítala de ellas primero`)
-  }
+  if (current && !data.active) return archiveRecipe(set, data.id)
+  checkTarget(set, data)
+  checkItems(set, data)
+  if (
+    current &&
+    current.unit !== data.unit &&
+    usedBy(set, data.id, set.all('recipes').map(recipeOf))
+  )
+    throw new EditError('La unidad no se cambia mientras otras recetas usan esta sub-receta')
   const { id, active, items, ...fields } = data
   const out = save(set, 'recipes', id, {
     ...fields,
@@ -354,13 +356,46 @@ function saveRecipe(set: RecordSet, data: RecipeData) {
     items: canonicalJson(items),
     active: active ? 1 : 0,
   })
-  const loop = recipeCycle(activeRecipes(set))
+  const recipes = activeRecipes(set)
+  const loop = recipeCycle(recipes)
   if (loop)
     throw new EditError(
       `Una receta no puede contenerse a sí misma: ${loop.map((r) => recipeName(set, r)).join(' → ')}`,
     )
+  requireCookable(set, recipes, data.id)
   return out
 }
+
+/** Its lines stay as they were: only what was checked when it was saved is ever kept. */
+function archiveRecipe(set: RecordSet, id: string) {
+  const used = usedBy(set, id, activeRecipes(set))
+  if (used) throw new EditError(`La usan estas recetas: ${used}. Quítala de ellas primero`)
+  return save(set, 'recipes', id, { active: 0 })
+}
+
+/** Refuses a recipe that leaves itself, or one that uses it, with an impossible size. */
+function requireCookable(set: RecordSet, recipes: readonly Recipe[], id: string) {
+  const affected = new Set([id])
+  for (let before = 0; before < affected.size; ) {
+    before = affected.size
+    for (const r of recipes) if (r.items.some((i) => affected.has(i.id))) affected.add(r.id)
+  }
+  const sizeOf = recipeSizes(recipes)
+  for (const r of recipes) {
+    const problem = affected.has(r.id) ? sizeOf(r) : null
+    if (problem === 'too_deep')
+      throw new EditError(
+        `«${recipeName(set, r)}» tiene demasiadas sub-recetas una dentro de otra: junta algunas`,
+      )
+    if (problem === 'too_much')
+      throw new EditError(
+        `Una porción de «${recipeName(set, r)}» lleva más de diez toneladas: revisa las cantidades y para cuánto rinde`,
+      )
+  }
+}
+
+/** The name of the warehouse each location starts with. */
+export const FIRST_WAREHOUSE = 'Bodega principal'
 
 const permission = () => 'manage_inventory' as const
 
@@ -369,7 +404,10 @@ const permission = () => 'manage_inventory' as const
  * neither has these records nor forwards these edits.
  */
 export const INVENTORY_OPERATIONS = {
-  /** Turns the restaurant's inventory on or off. The first time, the location gets a warehouse. */
+  /**
+   * Turns the restaurant's inventory on or off. The first time, the location gets a warehouse; an
+   * edit only has its own location's records, so the cloud gives the others theirs.
+   */
   'inventory.activation': operation({
     schema: InventoryActivation,
     permission,
@@ -386,7 +424,7 @@ export const INVENTORY_OPERATIONS = {
         set.active('warehouses').length === 0 &&
         set.get('locations', ctx.locationId)?.active === 1
       )
-        set.insert('warehouses', newId(), { name: 'Bodega principal' })
+        set.insert('warehouses', newId(), { name: FIRST_WAREHOUSE })
       return { result: { enabled: data.enabled }, effects: {} }
     },
   }),

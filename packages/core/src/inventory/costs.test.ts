@@ -1,7 +1,16 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import type { Fraction } from '../money'
-import { dishMargin, type Recipe, RecipeCosts, type RecipeItem, recipeCycle } from './costs'
+import {
+  DISH_COST_LIMIT,
+  dishMargin,
+  NESTING_LIMIT,
+  type Recipe,
+  RecipeCosts,
+  type RecipeItem,
+  recipeCycle,
+  recipeSizes,
+} from './costs'
 import { unitCost } from './stock'
 
 // The cases of docs/DINERO.md#costo-de-un-plato (R1 to R10).
@@ -71,9 +80,9 @@ describe('what a dish costs', () => {
     expect(dishMargin(40_900, 800, c)).toEqual({
       netPrice: 37_870,
       margin: 32_657,
-      costPercent: 1377,
+      costPercent: 138,
     })
-    expect(dishMargin(5000, 800, c)).toEqual({ netPrice: 4630, margin: -583, costPercent: 11_261 })
+    expect(dishMargin(5000, 800, c)).toEqual({ netPrice: 4630, margin: -583, costPercent: 1126 })
     // Exempt: the price is the net price. At price 0 there is no percentage.
     expect(dishMargin(40_900, 0, c).netPrice).toBe(40_900)
     expect(dishMargin(0, 800, c)).toEqual({ netPrice: 0, margin: -5213, costPercent: null })
@@ -113,7 +122,32 @@ describe('what a dish costs', () => {
       exact: null,
       lines: [],
       missing: ['saffron', 'truffle'],
+      tooLarge: false,
     })
+  })
+
+  it('R11: the waste of an ingredient and of the sub-recipe it is in, both', () => {
+    // 1.000 g clean of meat take 1.250 g: 12,50 pesos a gram. 90 g clean of it take 100 g.
+    const stew = sub('stew', [item('meat', 1000, 2000)], 1000)
+    expect(cost(dish([inner('stew', 90, 1000)]), [stew]).pesos).toBe(1250)
+  })
+
+  it('says it is too large instead of failing or giving a wrong number', () => {
+    const gold = (n: bigint) => new RecipeCosts([], () => ({ n, d: 1n }))
+    // 1 g at a hundredth of a peso × 100.000 per thousandth: a million pesos.
+    const most = gold(BigInt(DISH_COST_LIMIT) * 100n)
+    const one = dish([{ ...item('gold', 1), quantity: 1 }], 0.001)
+    expect(most.dish({ ...one, yield: 1000 }).pesos).toBe(DISH_COST_LIMIT)
+    expect(gold(BigInt(DISH_COST_LIMIT) * 100n + 100n).dish({ ...one, yield: 1000 })).toEqual({
+      pesos: null,
+      exact: null,
+      lines: [],
+      missing: [],
+      tooLarge: true,
+    })
+    // Two huge lines that cancel out are not a cost of zero.
+    const swap = { ...dish([]), items: [{ ...item('gold', 1) }, { ...item('gold', -1) }] }
+    expect(most.dish(swap)).toMatchObject({ pesos: null, tooLarge: true })
   })
 
   it('goes through several levels without losing the exact amount', () => {
@@ -163,10 +197,36 @@ describe('what a dish costs', () => {
           })),
         }
         const c = costs.dish(r)
-        expect(c.lines.reduce((a, b) => a + b, 0)).toBe(c.pesos)
+        if (c.tooLarge) expect(c.lines).toEqual([])
+        else expect(c.lines.reduce((a, b) => a + b, 0)).toBe(c.pesos)
       }),
       { seed: 20261222, numRuns: 300 },
     )
+  })
+})
+
+describe('sizes a kitchen can cook', () => {
+  const problem = (r: Recipe, all: Recipe[] = []) => recipeSizes([r, ...all])(r)
+
+  it('up to ten tonnes a portion, counting the sub-recipes', () => {
+    expect(problem(dish(pizzaItems), [sauce])).toBeNull()
+    expect(problem(dish([item('flour', 10_000_000)]))).toBeNull()
+    expect(problem(dish([item('flour', 10_000_000), item('salt', 0.001)]))).toBe('too_much')
+    expect(problem(dish([item('flour', 10_000_000, 1)]))).toBe('too_much')
+    expect(problem(dish([item('flour', -10_000_000), item('salt', 1)]))).toBe('too_much')
+    // A yield of 0,001 g, a typing mistake, makes each gram take a thousand times more.
+    const base = sub('base', [item('flour', 10_001)], 0.001)
+    expect(problem(base)).toBe('too_much')
+    expect(problem(dish([inner('base', 0.001)]), [base])).toBeNull()
+    expect(problem(dish([inner('base', 1)]), [base])).toBe('too_much')
+  })
+
+  it('up to ten sub-recipes one inside another', () => {
+    const chain = [sub('s0', [item('salt', 1)])]
+    for (let i = 1; i <= NESTING_LIMIT; i++) chain.push(sub(`s${i}`, [inner(`s${i - 1}`, 1)]))
+    const last = chain.at(-1) as Recipe
+    expect(problem(last, chain)).toBeNull()
+    expect(problem(dish([inner(last.id, 1)]), chain)).toBe('too_deep')
   })
 })
 

@@ -667,7 +667,8 @@ ALTER TABLE records ADD CONSTRAINT records_entity_check CHECK (entity IN ('resta
 -- as an exact fraction (docs/DINERO.md, «Inventario»). Each row keeps how the stock ended up.
 CREATE TABLE stock_movements (
   restaurant_id text NOT NULL REFERENCES restaurants (id),
-  sequence bigint GENERATED ALWAYS AS IDENTITY,
+  -- The restaurant's own count, 1, 2, 3… (under its lock): no one sees how much the others move.
+  sequence bigint NOT NULL CHECK (sequence > 0),
   location_id text NOT NULL CHECK (length(location_id) = 26),
   warehouse_id text NOT NULL CHECK (length(warehouse_id) = 26),
   ingredient_id text NOT NULL CHECK (length(ingredient_id) = 26),
@@ -715,13 +716,17 @@ CREATE TABLE stock_balances (
   average_d bigint CHECK (average_d IS NULL OR average_d > 0),
   -- The movement it comes from.
   sequence bigint NOT NULL,
+  -- The last movement that said what it costs: with nothing left anywhere, the location's cost is
+  -- the one recorded last, not the one of the warehouse that moved last.
+  cost_sequence bigint,
   updated_at timestamptz NOT NULL,
   PRIMARY KEY (restaurant_id, warehouse_id, ingredient_id),
   CHECK ((average_n IS NULL) = (average_d IS NULL))
 );
 
 GRANT SELECT, INSERT ON stock_movements TO faro_data;
-GRANT SELECT, INSERT, UPDATE (quantity, value, average_n, average_d, sequence, updated_at)
+GRANT SELECT, INSERT, UPDATE (quantity, value, average_n, average_d, sequence, cost_sequence,
+  updated_at)
   ON stock_balances TO faro_data;
 
 ALTER TABLE stock_movements ENABLE ROW LEVEL SECURITY;

@@ -125,6 +125,7 @@ export const initial = (
   id: newId(),
   warehouse_id: warehouse,
   ingredient_id: ingredient,
+  unit: 'g',
   quantity,
   cost: pesos === null ? null : { pesos, factor: KG },
 })
@@ -133,6 +134,7 @@ export const adjustment = (warehouse: string, ingredient: string, quantity: numb
   id: newId(),
   warehouse_id: warehouse,
   ingredient_id: ingredient,
+  unit: 'g',
   quantity,
   reason: 'Conteo de prueba',
 })

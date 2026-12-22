@@ -137,7 +137,7 @@ describe('editing at the same time', () => {
       status: 409,
       body: {
         error: 'conflict',
-        message: 'Esto cambió, revisa antes de guardar',
+        message: 'Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.',
         records: [{ id: w.flour, content: { name: 'Harina', minimum_stock: 5 * KG } }],
       },
     })
@@ -198,6 +198,7 @@ describe('stock movements', () => {
         id: newId(),
         warehouse_id: w.warehouse,
         ingredient_id: w.flour,
+        unit: 'g',
         cost: { pesos: 4400, factor: KG },
         reason: 'Precio mal digitado',
       },
@@ -253,7 +254,7 @@ describe('stock movements', () => {
     )
     expect(answers.map((r) => r.status).sort()).toEqual([200, 409])
     expect(answers.find((r) => r.status === 409)?.body.message).toBe(
-      'Esto cambió, revisa antes de guardar',
+      'Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.',
     )
     // What was not done by hand (a sale, task 2.3) does not stop an adjustment.
     const last = (await w.read()).balances[0]?.sequence as number

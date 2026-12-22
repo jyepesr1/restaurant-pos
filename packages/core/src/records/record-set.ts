@@ -19,7 +19,9 @@ export class EditError extends Error {}
 
 /** The edit was made on data that changed meanwhile (optimistic concurrency, ADR-021). */
 export class EditConflict extends Error {
-  constructor(message = 'Esto cambió, revisa antes de guardar') {
+  constructor(
+    message = 'Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.',
+  ) {
     super(message)
   }
 }

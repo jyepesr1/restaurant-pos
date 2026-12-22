@@ -399,7 +399,9 @@ describe('editing from the register through the cloud', () => {
       { baseVersion: loaded },
     )
     await expect(attempt).rejects.toBeInstanceOf(EditConflict)
-    await expect(attempt).rejects.toThrow('Esto cambió, revisa antes de guardar')
+    await expect(attempt).rejects.toThrow(
+      'Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.',
+    )
     // What the panel saved is here now, for the screen to show.
     expect(priceOf(a.db, 'Pizza')).toBe(31000)
   })

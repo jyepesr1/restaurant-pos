@@ -480,7 +480,9 @@ describe('RecordSet', () => {
   })
 
   it('a conflict says what the person sees', () => {
-    expect(new EditConflict().message).toBe('Esto cambió, revisa antes de guardar')
+    expect(new EditConflict().message).toBe(
+      'Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.',
+    )
     expect(new EditConflict('Otra cosa').message).toBe('Otra cosa')
   })
 })

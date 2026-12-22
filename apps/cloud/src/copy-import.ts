@@ -22,6 +22,7 @@ import { type AuthenticatedHub, inRestaurant } from './cloud'
 import { CopyContent } from './copies'
 import {
   counterOf,
+  ensureWarehouses,
   forHubs,
   lockCounter,
   type RecordChange,
@@ -67,7 +68,7 @@ const time = (v: unknown) => (typeof v === 'string' ? Date.parse(v) : Number.NaN
 export interface CopyImport {
   /** Records that changed. */
   changed: number
-  /** The copy's menu records left out because the editor would refuse them (the cloud keeps its own). */
+  /** Records left out: the editor would refuse them, or they are another location's (the cloud keeps its own). */
   skipped: string[]
   /**
    * A price or a tax rate that another location's copy had different (two locations merged into one
@@ -165,6 +166,11 @@ export async function importCopy(
   ) => {
     const key = `${entity}:${id}`
     const current = existing.get(key)
+    if (current && current.location_id !== recordLocation) {
+      // A location's copy never writes what is another one's (task 2.1).
+      skipped.push(`${entity} ${id}: it belongs to another location`)
+      return
+    }
     if (current && sameContent(current.content, content)) return
     if (current) {
       // What the same PC sent before is replaced by what it sends now. Against an edit (panel,
@@ -193,7 +199,7 @@ export async function importCopy(
     changes.push({
       entity,
       id,
-      locationId: current?.location_id ?? recordLocation,
+      locationId: recordLocation,
       content,
       before: current?.content ?? null,
       userId: null,
@@ -204,7 +210,7 @@ export async function importCopy(
     const saved: StoredRecord = {
       entity,
       id,
-      location_id: current?.location_id ?? recordLocation,
+      location_id: recordLocation,
       version: counter + changes.length,
       content,
     }
@@ -447,6 +453,8 @@ export async function importHubCopy(
     const review = imported.changed > 0 ? await repairMenu(tx, hub.restaurantId, at) : null
     // The roles of a hub from before phase 2 come without it.
     const granted = await grantInventoryPermission(tx, hub.restaurantId, at)
+    // A location that arrives with the inventory already on.
+    await ensureWarehouses(tx, hub.restaurantId, at)
     logReview('Copy from a hub', hub.restaurantId, { ...imported, ...review })
     return {
       changed: imported.changed + (review?.fixed ?? 0) + granted,

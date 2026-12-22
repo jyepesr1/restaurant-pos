@@ -388,8 +388,57 @@ describe('recipes', () => {
   })
 })
 
+describe('sizes of a recipe', () => {
+  it('refuses the one that makes it, or another that uses it, impossible to cook', () => {
+    const set = on()
+    const flour = ingredient('Harina')
+    run(set, 'inventory.ingredient', flour)
+    const dough = sub('Masa', [line(flour.id, 1_000_000)], { yield: 1_000_000 })
+    const pizza = recipe('product', PIZZA, [inner(dough.id, 1_000_000)])
+    run(set, 'inventory.recipe', dough)
+    run(set, 'inventory.recipe', pizza)
+    // A yield of 0,01 g: each gram of dough takes 100 kg, and a pizza a hundred tonnes.
+    expect(() => run(set, 'inventory.recipe', { ...dough, yield: 10 })).toThrow('«Pizza»')
+    expect(() =>
+      run(set, 'inventory.recipe', { ...dough, items: [line(flour.id, 10_000_000_000)], yield: 1 }),
+    ).toThrow('diez toneladas')
+  })
+
+  it('refuses too many sub-recipes one inside another', () => {
+    const set = on()
+    const flour = ingredient('Harina')
+    run(set, 'inventory.ingredient', flour)
+    let items = [line(flour.id)]
+    for (let i = 0; i <= 10; i++) {
+      const r = sub(`Masa ${i}`, items)
+      run(set, 'inventory.recipe', r)
+      items = [inner(r.id)]
+    }
+    expect(() => run(set, 'inventory.recipe', sub('Otra', items))).toThrow('demasiadas sub-recetas')
+  })
+})
+
+describe('archiving a recipe', () => {
+  it('only archives it: its lines and its yield stay as they were checked', () => {
+    const set = on()
+    const flour = ingredient('Harina')
+    run(set, 'inventory.ingredient', flour)
+    const pizza = recipe('product', PIZZA, [line(flour.id)])
+    run(set, 'inventory.recipe', pizza)
+    run(set, 'inventory.recipe', {
+      ...pizza,
+      items: [line(newId(), -5)],
+      yield: 7,
+      active: false,
+    })
+    const row = set.get('recipes', pizza.id) as RecordRow
+    expect(row.active).toBe(0)
+    expect(recipeOf(row)).toMatchObject({ yield: 1000, items: pizza.items })
+  })
+})
+
 describe('movements recorded by hand', () => {
-  const base = { id: newId(), warehouse_id: newId(), ingredient_id: newId() }
+  const base = { id: newId(), warehouse_id: newId(), ingredient_id: newId(), unit: 'g' }
   const valid = (data: object) => StockMovementData.safeParse({ ...base, ...data }).success
 
   it('an initial stock may be zero or of unknown cost; an adjustment always has its reason', () => {
@@ -402,5 +451,7 @@ describe('movements recorded by hand', () => {
     expect(valid({ type: 'adjustment', quantity: 5, reason: '  ' })).toBe(false)
     expect(valid({ type: 'cost_adjustment', cost, reason: 'Mal digitado' })).toBe(true)
     expect(valid({ type: 'purchase', quantity: 5, cost })).toBe(false)
+    // Without the unit the screen had, nobody knows what the quantity is of.
+    expect(valid({ type: 'initial', quantity: 5, cost, unit: undefined })).toBe(false)
   })
 })

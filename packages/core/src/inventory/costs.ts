@@ -2,13 +2,14 @@ import {
   addFractions,
   BASIS_POINTS,
   type Fraction,
+  ORDER_TOTAL_LIMIT,
   type RoundingMode,
   reduceFraction,
   roundDiv,
   roundSigned,
   toInteger,
 } from '../money/arithmetic'
-import { type BaseUnit, THOUSANDTHS } from './quantities'
+import { type BaseUnit, RECIPE_QUANTITY_LIMIT, THOUSANDTHS } from './quantities'
 
 // What a dish costs and what it leaves (ADR-022, docs/DINERO.md#costo-de-un-plato): exact fractions
 // from end to end, sub-recipes included, and a single rounding per dish.
@@ -40,6 +41,9 @@ export interface Recipe {
 
 /** The most that can be thrown away: with 100 % nothing would be left to cook. */
 export const WASTE_LIMIT = 9_900
+
+const ZERO: Fraction = { n: 0n, d: 1n }
+const times = (a: Fraction, b: Fraction): Fraction => reduceFraction({ n: a.n * b.n, d: a.d * b.d })
 
 /** What has to be taken from the shelf for a clean quantity, exact, in thousandths. */
 export const grossQuantity = (item: Pick<RecipeItem, 'quantity' | 'waste'>): Fraction => ({
@@ -82,11 +86,56 @@ export function recipeCycle(recipes: readonly Recipe[]): Recipe[] | null {
   return null
 }
 
+/** The most sub-recipes one inside another: a kitchen has two or three. */
+export const NESTING_LIMIT = 10
+/** The most a portion costs, in pesos: beyond it, some number of the recipe is mistyped. */
+export const DISH_COST_LIMIT = ORDER_TOTAL_LIMIT
+
+/**
+ * Why a recipe cannot be cooked as written: a portion (or a unit of a sub-recipe) takes more than
+ * ten tonnes, or it has too many sub-recipes one inside another. Null if it is fine. The recipes
+ * must have no loop (`recipeCycle`).
+ */
+export function recipeSizes(
+  recipes: readonly Recipe[],
+): (recipe: Recipe) => 'too_much' | 'too_deep' | null {
+  const byId = new Map(recipes.map((r) => [r.id, r]))
+  const known = new Map<string, { taken: Fraction; depth: number }>()
+  const sizeOf = (recipe: Recipe): { taken: Fraction; depth: number } => {
+    const before = known.get(recipe.id)
+    if (before) return before
+    let taken = ZERO
+    let depth = 0
+    for (const item of recipe.items) {
+      const inner = item.type === 'sub_recipe' ? byId.get(item.id) : undefined
+      const size = inner && sizeOf(inner)
+      const gross = grossQuantity({ quantity: Math.abs(item.quantity), waste: item.waste })
+      // `taken` of a sub-recipe is for a whole unit: a thousand thousandths.
+      taken = addFractions(
+        taken,
+        size ? times(times(gross, size.taken), { n: 1n, d: BigInt(THOUSANDTHS) }) : gross,
+      )
+      if (size) depth = Math.max(depth, size.depth + 1)
+    }
+    const out = {
+      taken: times(taken, { n: BigInt(THOUSANDTHS), d: BigInt(recipe.yield) }),
+      depth,
+    }
+    known.set(recipe.id, out)
+    return out
+  }
+  return (recipe) => {
+    const { taken, depth } = sizeOf(recipe)
+    if (depth > NESTING_LIMIT) return 'too_deep'
+    return taken.n > BigInt(RECIPE_QUANTITY_LIMIT) * taken.d ? 'too_much' : null
+  }
+}
+
 /** What one thousandth of something costs, or which ingredients have no known cost. */
 export type Cost = { cost: Fraction; missing: null } | { cost: null; missing: string[] }
 
 export interface DishCost {
-  /** Whole pesos (the single rounding), or null if an ingredient has no known cost. */
+  /** Whole pesos (the single rounding), or null if it cannot be known (`missing`, `tooLarge`). */
   pesos: number | null
   /** Exact, in hundredths of a peso. */
   exact: Fraction | null
@@ -94,10 +143,17 @@ export interface DishCost {
   lines: number[]
   /** Ingredients with no known cost. */
   missing: string[]
+  /** It costs more than `DISH_COST_LIMIT`: a number of the recipe is mistyped. */
+  tooLarge: boolean
 }
 
-const ZERO: Fraction = { n: 0n, d: 1n }
-const times = (a: Fraction, b: Fraction): Fraction => reduceFraction({ n: a.n * b.n, d: a.d * b.d })
+const unknownCost = (missing: string[], tooLarge = false): DishCost => ({
+  pesos: null,
+  exact: null,
+  lines: [],
+  missing,
+  tooLarge,
+})
 
 const floorDiv = (n: bigint, d: bigint) => (n < 0n && n % d !== 0n ? n / d - 1n : n / d)
 
@@ -180,16 +236,21 @@ export class RecipeCosts {
   /** What a portion of the recipe costs (or a whole unit, if it is a sub-recipe). */
   dish(recipe: Recipe): DishCost {
     const { amounts, missing } = this.lines(recipe)
-    if (missing.length > 0) return { pesos: null, exact: null, lines: [], missing }
+    if (missing.length > 0) return unknownCost(missing)
     const portion = { n: BigInt(THOUSANDTHS), d: BigInt(recipe.yield) }
     const inPesos = amounts.map((a) => times(a, { n: portion.n, d: portion.d * 100n }))
     const exactPesos = inPesos.reduce(addFractions, ZERO)
     const pesos = roundSigned(exactPesos.n, exactPesos.d)
+    // Each line too: an option may add a lot and take away as much.
+    const limit = BigInt(DISH_COST_LIMIT)
+    const beyond = (f: Fraction) => f.n > limit * f.d || f.n < -limit * f.d
+    if (beyond({ n: pesos, d: 1n }) || inPesos.some(beyond)) return unknownCost([], true)
     return {
       pesos: toInteger(pesos),
       exact: reduceFraction({ n: exactPesos.n * 100n, d: exactPesos.d }),
       lines: shareRounded(inPesos, pesos),
       missing: [],
+      tooLarge: false,
     }
   }
 }
@@ -199,7 +260,10 @@ export interface Margin {
   netPrice: number
   /** What is left after the ingredients; negative if the dish loses money. */
   margin: number
-  /** How much of the price without tax goes in ingredients, in basis points; null at price 0. */
+  /**
+   * How much of the price without tax goes in ingredients, in tenths of a percent, as it is shown:
+   * the exact one is rounded once. Null at price 0.
+   */
   costPercent: number | null
 }
 
@@ -220,6 +284,6 @@ export function dishMargin(
       price === 0
         ? null
         : // The exact cost is in hundredths of a peso: hence the 100.
-          toInteger(roundSigned(cost.exact.n * d * BigInt(BASIS_POINTS), cost.exact.d * 100n * n)),
+          toInteger(roundSigned(cost.exact.n * d * 1000n, cost.exact.d * 100n * n)),
   }
 }

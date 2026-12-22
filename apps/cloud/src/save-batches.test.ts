@@ -267,9 +267,10 @@ describe('what a batch writes', () => {
       await saveRecords(tx, id, [
         change(record, 'x', { content: odd as unknown as RecordRow, locationId: location }),
       ])
-      // An update never moves the record to another location; its history says what was sent.
+      // A record never moves to another location (records.locations.test.ts).
       await saveRecords(tx, id, [
         change(record, 'y', {
+          locationId: location,
           before: odd as unknown as RecordRow,
           userId: user,
           origin: 'hub',
@@ -303,7 +304,7 @@ describe('what a batch writes', () => {
         done_at: T0,
       },
       {
-        location_id: null,
+        location_id: location,
         before: odd,
         after: { name: 'y', active: 1 },
         user_id: user,

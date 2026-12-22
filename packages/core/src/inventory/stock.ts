@@ -1,11 +1,12 @@
 import {
   addFractions,
   type Fraction,
+  PRICE_LIMIT,
   reduceFraction,
   roundSigned,
   toInteger,
 } from '../money/arithmetic'
-import { STOCK_LIMIT, STOCK_VALUE_LIMIT } from './quantities'
+import { STOCK_LIMIT, STOCK_VALUE_LIMIT, THOUSANDTHS } from './quantities'
 
 // A stock and its weighted average (ADR-022, docs/DINERO.md#existencia-valor-y-promedio). The value
 // is always the quantity at the average, rounded once; what a movement is worth is the difference
@@ -56,8 +57,13 @@ export const pesosPerUnit = (average: Fraction, factor: number): number =>
 const worth = (quantity: number, average: Fraction | null): bigint =>
   average ? roundSigned(BigInt(quantity) * average.n, average.d) : 0n
 
+/** The most a gram (or a millilitre, or a unit) costs is what the dearest dish does. */
+const tooDear = (average: Fraction) =>
+  average.n * BigInt(THOUSANDTHS) > BigInt(PRICE_LIMIT) * 100n * average.d
+
 function change(before: Stock, quantity: bigint, average: Fraction | null): StockChange {
   if (quantity > BigInt(STOCK_LIMIT) || quantity < -BigInt(STOCK_LIMIT)) throw new StockLimitError()
+  if (average && tooDear(average)) throw new StockLimitError()
   const q = Number(quantity)
   const value = worth(q, average)
   if (value > BigInt(STOCK_VALUE_LIMIT) || value < -BigInt(STOCK_VALUE_LIMIT))
@@ -98,15 +104,19 @@ export function moveStock(before: Stock, difference: number): StockChange {
 export const correctCost = (before: Stock, cost: Fraction): StockChange =>
   change(before, BigInt(before.quantity), cost)
 
-/** A stock with the order it last moved in, to know which average is the latest. */
+/** A stock with when its cost was last recorded, to know which one is the latest. */
 export interface LocatedStock extends Stock {
-  /** Grows with each movement of the restaurant. */
-  sequence: number
+  /**
+   * The movement that last said what it costs (an initial stock with its cost, a correction, a
+   * purchase): it grows along the restaurant. Null while nobody has.
+   */
+  costSequence: number | null
 }
 
 /**
  * What an ingredient costs in a location, over its warehouses: weighted by what each one has; if
- * none has any, the last known average; null if nobody has said what it costs.
+ * none has any, the cost recorded last (an exit from another warehouse says nothing of it); null
+ * if nobody has said what it costs.
  */
 export function costInLocation(stocks: readonly LocatedStock[]): Fraction | null {
   let total: Fraction = { n: 0n, d: 1n }
@@ -114,7 +124,7 @@ export function costInLocation(stocks: readonly LocatedStock[]): Fraction | null
   let latest: LocatedStock | null = null
   for (const s of stocks) {
     if (!s.average) continue
-    if (!latest || s.sequence > latest.sequence) latest = s
+    if (!latest || (s.costSequence ?? 0) > (latest.costSequence ?? 0)) latest = s
     if (s.quantity <= 0) continue
     total = addFractions(total, { n: BigInt(s.quantity) * s.average.n, d: s.average.d })
     quantity += BigInt(s.quantity)

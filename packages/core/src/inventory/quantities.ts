@@ -45,7 +45,8 @@ export const quantityText = (quantity: number, unit: BaseUnit): string =>
 /**
  * What the person typed, in thousandths, or null: «1.234,5», «1234,5», «0,25». The dot groups
  * thousands, as in the prices, and the comma separates up to three decimals; a dot that cannot be
- * grouping («0.5», «1.25») is read as the decimal separator of a keyboard without comma.
+ * grouping («0.5», «1.25») is read as the decimal separator of a keyboard without comma. By the
+ * purchase unit, «1.250» is asked first (`ambiguousQuantity`).
  */
 export function readQuantity(text: string): number | null {
   const clean = text.trim().replace(/^[-−]\s*/, '-')
@@ -57,4 +58,17 @@ export function readQuantity(text: string): number | null {
   if (whole.length > 9) return null
   const value = Number(whole) * THOUSANDTHS + Number((m[3] ?? '').padEnd(3, '0'))
   return m[1] === '-' && value !== 0 ? -value : value
+}
+
+/**
+ * The two ways to read «1.250» by the kilo or the bottle, in thousandths, or null if there is only
+ * one. The dot groups thousands, as in the prices, but whoever buys «1.250» kilos nearly always
+ * means 1,25: the screen asks instead of choosing. In grams, millilitres and units it does not:
+ * there «1.250» is what the scale says.
+ */
+export function ambiguousQuantity(text: string): { thousands: number; decimal: number } | null {
+  const m = /^[1-9]\d{0,2}\.\d{3}$/.exec(text.trim())
+  if (!m) return null
+  const digits = Number(m[0].replace('.', ''))
+  return { thousands: digits * THOUSANDTHS, decimal: digits }
 }
