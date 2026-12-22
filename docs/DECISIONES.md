@@ -1214,7 +1214,7 @@ Lo que cambió del diseño:
 
 **Proveedor recomendado: Alegra Proveedor Electrónico (la API); alternativa: The Factory HKA.** Los dos están habilitados por la DIAN (corte 30-nov-2026), emiten el documento equivalente POS y dejan que Faro lleve el consecutivo. La elección espera las dos cotizaciones.
 
-**Para no esperar, se propone construir y probar con la cuenta gratuita de MATIAS API**, que se abre en línea y publica sus precios. No está en la lista de proveedores de la DIAN: usa la modalidad de «software propio», que hay que validar antes de producción ([detalle](integraciones/dian-registro-en-linea.md)).
+**Para no esperar, se propone empezar con Invopop:** se abre en línea, tiene pruebas gratis y emite por medio de Alegra. Emite factura electrónica a consumidor final en lugar de tiquete POS, y cuesta más por documento ([comparación](integraciones/dian-registro-en-linea.md)). Por aprobar por el dueño y validar con el contador.
 
 Alegra también vende un POS: es un riesgo comercial, y por eso el proveedor debe poder cambiarse.
 

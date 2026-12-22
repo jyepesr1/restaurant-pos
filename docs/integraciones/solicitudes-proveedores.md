@@ -57,6 +57,7 @@ El mismo mensaje sirve para los dos. Con dos cotizaciones se puede comparar.
 > 8. ¿Cómo llegan hoy a Siigo las ventas de Vendty y las compras a proveedores?
 > 9. ¿Cómo se registran las comisiones y retenciones de los datáfonos?
 > 10. ¿Podemos emitir el tiquete POS electrónico en modalidad de «software propio», con la API de una empresa que no está en la lista de proveedores tecnológicos de la DIAN y que guarda nuestro certificado de firma?
+> 11. ¿Podemos emitir factura electrónica a consumidor final en todas las ventas, en lugar del tiquete POS electrónico? ¿Pide usted la resolución de factura y la numeración de contingencia?
 
 ## 4. Siigo
 
