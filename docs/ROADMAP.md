@@ -91,12 +91,13 @@ Orden aprobado por el dueño el 22-dic-2026: facturación electrónica primero, 
 | 2.4 | Compras, mermas, traslados y conteo físico; alertas de existencias mínimas | ⏳ |
 | 2.5 | Entradas desde la factura XML del proveedor | ⏳ |
 | 2.6 | Reportes de inventario y costos | ⏳ |
-| 2.7 | Facturación: diseño ([ADR-023](DECISIONES.md#adr-023--facturación-electrónica-la-emite-la-nube-con-un-proveedor-intercambiable)) y elección del [proveedor tecnológico](integraciones/dian-proveedores.md) | 🚧 (diseño propuesto; faltan las cotizaciones: [mensajes](integraciones/solicitudes-proveedores.md)) |
+| 2.7 | Facturación: diseño ([ADR-023](DECISIONES.md#adr-023--facturación-electrónica-la-emite-la-nube-con-un-proveedor-intercambiable)) y elección del [proveedor tecnológico](integraciones/dian-proveedores.md) | 🚧 (diseño propuesto; faltan las cotizaciones: [mensajes](integraciones/solicitudes-proveedores.md); [opción con registro en línea](integraciones/dian-registro-en-linea.md)) |
 | 2.8 | Documentos electrónicos, numeración y resoluciones con un proveedor simulado | ⏳ |
 | 2.9 | Factura a nombre del cliente; notas de ajuste y notas crédito | ⏳ |
 | 2.10 | Contingencia sin internet y comprobante de informe diario | ⏳ |
 | 2.11 | Proveedor real en su ambiente de pruebas | ⏳ (necesita el contrato) |
 | 2.12 | Reportes fiscales para el contador | ⏳ |
+| 2.12b | Enviar las ventas a Siigo como comprobante contable ([investigación](integraciones/siigo.md)) | ⏳ (necesita al contador y la confirmación de Siigo) |
 | 2.13 | Cobro con el datáfono Bold Smart Pro ([investigación](integraciones/bold.md)) | ⏳ (necesita respuestas de Bold y un datáfono) |
 | 2.14 | Importar reportes de Bold y Redeban | ⏳ (necesita un archivo real de cada uno) |
 | 2.15 | Cargar la carta desde una foto con IA | ⏳ |

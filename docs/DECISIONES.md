@@ -1218,11 +1218,17 @@ Lo que cambió del diseño:
 
 - **Faro contrata un solo proveedor** para todos los restaurantes, cada uno con su NIT.
 - **La Spritzzería sigue facturando con Vendty** hasta que Faro emita documentos aceptados.
-- **La Spritzzería lleva su contabilidad en Siigo.** El dueño preguntó si también sirve para facturar: en investigación. Aparte de quién emita, las ventas de Faro deben poder llegar a Siigo.
+- **La Spritzzería lleva su contabilidad en Siigo.** El dueño preguntó si también sirve para facturar.
+  - **Para facturar, no:** Siigo declara que no desarrolla el documento equivalente POS, y cada empresa paga y usa su propia cuenta ([investigación](integraciones/siigo.md)).
+  - **Para la contabilidad, sí:** Faro enviaría un comprobante con el resumen de cada día o cierre, sin importar quién emita. Falta que lo aprueben el contador y Siigo.
 
 ### Propuesta
 
-**Proveedor recomendado: Alegra Proveedor Electrónico (la API); alternativa: The Factory HKA.** Los dos están habilitados por la DIAN (corte 30-nov-2026), emiten el documento equivalente POS y dejan que Faro lleve el consecutivo. La elección espera las dos cotizaciones. Alegra también vende un POS: es un riesgo comercial, y por eso el proveedor debe poder cambiarse.
+**Proveedor recomendado: Alegra Proveedor Electrónico (la API); alternativa: The Factory HKA.** Los dos están habilitados por la DIAN (corte 30-nov-2026), emiten el documento equivalente POS y dejan que Faro lleve el consecutivo. La elección espera las dos cotizaciones.
+
+**Para no esperar, se propone empezar con Invopop:** se abre en línea, tiene pruebas gratis y emite por medio de Alegra. Emite factura electrónica a consumidor final en lugar de tiquete POS, y cuesta más por documento ([comparación](integraciones/dian-registro-en-linea.md)). Por aprobar por el dueño y validar con el contador.
+
+Alegra también vende un POS: es un riesgo comercial, y por eso el proveedor debe poder cambiarse.
 
 **`packages/dian` separa a Faro del proveedor.** Faro arma su propio documento y un adaptador lo traduce. Hay un proveedor simulado (acepta, rechaza, tarda o no responde) para construir y probar sin contrato. Las llaves del proveedor viven solo en la nube.
 
