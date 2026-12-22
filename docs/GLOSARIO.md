@@ -79,14 +79,17 @@ Reglas generales:
 | Unidad de compra | purchase unit | `purchase_unit`, `purchase_factor` (milésimas de la unidad base) |
 | Existencia / existencias | stock | tabla `stock_balances` |
 | Existencia mínima | minimum stock | `minimum_stock` |
-| Existencia inicial | initial stock | movimiento `initial` |
+| Primer conteo | initial stock | movimiento `initial`; antes «Existencia inicial» |
+| Conteo («Contar lo que hay ahora») | count | movimiento `count`; lo que mostraba la pantalla → `seen` |
 | Bodega | `Warehouse` | registro `warehouses`; la de cada estación, `station_warehouses` |
 | Movimiento de inventario | stock movement | tabla `stock_movements` |
 | Ajuste (de existencias) | adjustment | movimiento `adjustment` |
 | Corrección del costo | cost adjustment | movimiento `cost_adjustment` |
 | Consumo / devolución / merma (de un pedido) | consumption / return / waste | tipos de movimiento que salen de los eventos (`orderMovements`, 2.3) |
-| Compra / traslado / consumo interno / conteo | purchase / transfer / internal use / count | tipos de movimiento de la 2.4 |
-| Pedidos por descontar | stock queue | tabla `stock_queue`; anotar → `noteOrders`, descontar → `settleStock` |
+| Compra / traslado / consumo interno | purchase / transfer / internal use | tipos de movimiento de la 2.4 |
+| Vendido sin contar | sold uncounted | `soldUncounted`, en el panel |
+| Con hora de antes de activar | before activation | código `before_activation` de `stock_queue`; `EARLIER` |
+| Pedidos por descontar | stock queue | tabla `stock_queue`; anotar → `noteOrders`, descontar → `settleStock`; los que quedaron sin anotar → `missOrders`, `stock_missed_from` |
 | Corrección (de un movimiento, por algo que llegó tarde) | correction | `part` mayor que 0 |
 | En negativo | negative | |
 | Costo promedio (ponderado) | average cost | `average` (fracción exacta) |

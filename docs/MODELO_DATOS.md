@@ -376,38 +376,43 @@ Se editan y se versionan como la carta, pero **ningún hub los baja**: la nube l
 |---|---|
 | `stock_movements` | El libro: un renglón por movimiento, **solo de agregar** (la base rechaza cambiarlo o borrarlo). `location_id`, `warehouse_id`, `ingredient_id`, `type`, `quantity` (milésimas, con signo), `value` (centésimas de peso, con signo), `cost` (lo que costó de verdad una compra, 2.4), `quantity_after`, `value_after`, `average_n`/`average_d`, `sequence` (la cuenta de **ese restaurante**: no dice nada de los demás), `reason`, `source` y `source_id` (de dónde salió: `panel` y el `id` de la pantalla, u `order` y el `id` del evento), `user_id`, `at` y `saved_at`. Los de un pedido llevan además `order_id`, `item_id`, `dish` y `units` (el plato y cuántos, como estaban), `table_id`, `channel`, `order_number` y `part` (0; 1 en adelante, si corrige uno anterior) |
 | `stock_balances` | Lo que hay ahora de cada insumo en cada bodega: el resultado del último movimiento (`sequence`) y cuál fue el último que dijo el costo (`cost_sequence`), escrito en la misma transacción. Leer las existencias no recorre el libro |
-| `stock_queue` | Los pedidos cuyos eventos todavía no se han descontado: `location_id`, `order_id`, `added_at`, `attempts`, `retry_at` y `error` (solo un código). Se escribe en la transacción que guarda los eventos y se borra en la que guarda los movimientos ([ADR-022](DECISIONES.md#lo-que-se-precisó-al-construir-la-23)). Es la única tabla del inventario donde se borra: es una nota de trabajo, no un registro |
+| `stock_queue` | Los pedidos cuyos eventos todavía no se han descontado: `location_id`, `order_id`, `added_at`, `attempts`, `retry_at` y `error` (solo un código). El código `before_activation` no es una falla: el pedido llegó con el inventario activo pero con hora de antes y no descontó nada; se queda, sin reintentarse, para que el panel lo diga durante 7 días. Se escribe en la transacción que guarda los eventos y se borra en la que guarda los movimientos ([ADR-022](DECISIONES.md#lo-que-se-precisó-al-construir-la-23)). Es la única tabla del inventario donde se borra: es una nota de trabajo, no un registro |
+| `hubs.stock_missed_from` | Desde qué número del PC de caja quedaron pedidos sin anotar, si falló solo la nota y las ventas entraron igual. El siguiente descuento los anota todos y lo borra. Nulo casi siempre |
 
-- **Tipos:** a mano se escriben `initial`, `adjustment` y `cost_adjustment`; de los pedidos salen `consumption`, `return` y `waste`. La tabla ya acepta `purchase`, `transfer`, `internal_use` y `count`, para la 2.4.
-- **No se repite:** `(restaurant_id, source, source_id, type, warehouse_id, ingredient_id, item_id, part)` es único. La existencia inicial, además, es una sola por insumo y bodega. Repetir un `id` con otra cantidad, unidad, bodega, sede o motivo es un conflicto (409).
-- **La unidad viaja en el movimiento:** si el insumo ya no se mide en la que vio la pantalla, da 409 y no se guarda.
-- **Dos personas a la vez:** los movimientos de un restaurante se guardan de a uno (toman su contador con `FOR UPDATE`). Uno hecho a mano con la pantalla vieja da 409.
+- **Tipos:** a mano se escriben `initial` («Primer conteo»), `count` («Conteo»), `adjustment` y `cost_adjustment`; de los pedidos salen `consumption`, `return` y `waste`. La tabla ya acepta `purchase`, `transfer` e `internal_use`, para la 2.4.
+- **No se repite:** `(restaurant_id, source, source_id, type, warehouse_id, ingredient_id, item_id, part)` es único. El primer conteo, además, es uno solo por insumo y bodega. Repetir un `id` con otra cantidad, unidad, bodega, sede o motivo es un conflicto (409).
+- **La unidad viaja en el movimiento:** si el insumo ya no se mide en la que vio la pantalla, da 409 y no se guarda. La unidad no se puede cambiar si el insumo tiene movimientos o **si alguna receta lo llevó alguna vez**: una venta sin subir todavía puede gastarlo con la receta de entonces.
+- **Un conteo lleva lo que mostraba la pantalla** (`seen`): si ya hay otra existencia, da 409 `stock_moved` con la nueva y no se guarda.
+- **Dos personas a la vez:** los movimientos de un restaurante se guardan de a uno (toman su contador con `FOR UPDATE`). Un ajuste hecho con la pantalla vieja da 409 si otra persona movió el insumo; las ventas no estorban.
 - Las tres tienen seguridad por fila por restaurante.
 
 ### Qué hace cada evento con las existencias
 
-Solo cuatro eventos del pedido mueven inventario, y solo sobre platos enviados desde que se activó (`enabled_at`). Fórmulas y casos en [DINERO.md](DINERO.md#consumo-devolución-y-merma-de-un-pedido).
+Estos eventos del pedido mueven inventario, y solo sobre platos enviados o cobrados desde que se activó (`enabled_at`). Fórmulas y casos en [DINERO.md](DINERO.md#consumo-devolución-y-merma-de-un-pedido).
 
 | Evento | Qué hace |
 |---|---|
 | `ItemsSent` | **Consumo** de la receta de cada línea enviada, por su cantidad, de la bodega de su estación |
+| `OrderClosed` | **Consumo** de las líneas vivas que **nunca se enviaron**, con la receta y la bodega de esa hora, una sola vez. Las enviadas, nada. **(por confirmar con el dueño)** |
 | `ItemModifiedAfterSend` | Si cambian las opciones: **consumo** o **devolución** de la diferencia. Si solo cambia la nota, nada |
 | `ItemVoided`, línea enviada | `already_prepared: false`: **devolución**. `true`: **merma**; las existencias no cambian, porque ya se habían descontado |
 | `ItemVoided`, línea sin enviar | Nada |
-| `OrderCanceled` | Cada línea viva y enviada: **merma** si estaba lista o servida; si no, **devolución**. Las que no se enviaron, nada |
+| `OrderCanceled` | Cada línea viva y descontada: **merma** si estaba lista o servida; si no, **devolución**. Las que no se enviaron ni se cobraron, nada |
 | `OrderOpened`, `WaiterAssigned`, `GuestsChanged`, `OrderNoteChanged` | Nada |
-| `ItemAdded`, `ItemChanged`, `ItemRemoved` | Nada: son de antes de enviar. Ningún evento cambia la cantidad de algo ya enviado |
+| `ItemChanged`, `ItemRemoved` | Antes de enviar, nada. Si la línea se cobró sin enviar y la cuenta se reabrió: **consumo** o **devolución** de la diferencia. Ningún evento cambia la cantidad de algo ya enviado |
+| `ItemAdded` | Nada |
 | `ChangesSent`, `TicketReprinted`, `CourseHeld`, `CourseFired` | Nada: es papel y ritmo de cocina. El cambio ya se descontó al hacerlo |
 | `ItemInPreparation`, `ItemReady`, `ItemServed`, `ItemReturnedToQueue` | Nada por sí solos. Deciden si una cancelación es merma |
 | `ItemSplit` | Nada: lo descontado se reparte entre las dos líneas |
 | `ItemsMoved`, `OrdersMerged`, `OrderMovedTable`, `TablesMerged`, `TablesSeparated`, `RescueOrderCreated` | Nada: la línea se lleva lo que ya se le descontó. Si llega sin enviar, descuenta cuando se envíe |
 | `DiscountApplied` (también cortesía), `DiscountRemoved` | Nada: el plato salió igual |
-| `PreBillPrinted`, `CheckSplit`, `SplitUndone`, `PaymentRecorded`, `OrderClosed` | Nada |
+| `PreBillPrinted`, `CheckSplit`, `SplitUndone`, `PaymentRecorded` | Nada |
 | `PaymentVoided`, `RefundRecorded`, `OrderReopened` | Nada: devuelven o corrigen dinero, no comida. Si después se anula un plato, lo mueve ese `ItemVoided` |
 | Eventos de mesa, producto y caja | Nada |
 
 - **Repetido:** no hace nada.
-- **En desorden:** el resultado es el mismo que si hubieran llegado en orden. Una anulación que llega antes que su envío espera a que llegue.
+- **En desorden:** el resultado es el mismo que si hubieran llegado en orden. Una anulación que llega antes que su envío espera a que llegue. Una división o una unión que llega tarde vuelve a calcular los pedidos que conecta.
+- **De otra sede:** nada. Un pedido solo se arma con eventos de los PC de caja de su sede.
 - **Con veredicto `unapplied`** (el hub lo guardó como conflicto): nada. Tampoco los rechazados y los de cuarentena, que no suben.
 
 ### Lo que falta
