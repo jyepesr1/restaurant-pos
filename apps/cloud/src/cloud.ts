@@ -1,6 +1,7 @@
 import { eventFingerprint, ordersOf } from '@pos/sync'
 import { z } from 'zod'
 import type { Sql } from './sql'
+import { noteOrders } from './stock-queue'
 
 // The cloud logic (task 1.10, ADR-016): restaurants, hub registration with a single-use code and
 // receiving the events each hub uploads, without duplicates. It knows nothing about HTTP (that is
@@ -545,6 +546,14 @@ export class Cloud {
    * stored one and goes to `divergent_events`. Returns each one's result, in arrival order.
    */
   async receiveEvents(hub: AuthenticatedHub, rawList: readonly unknown[]): Promise<EventResult[]> {
+    return (await this.receive(hub, rawList)).results
+  }
+
+  /** `receiveEvents`, and whether some of them may move the stock (`stock_queue`, task 2.3). */
+  async receive(
+    hub: AuthenticatedHub,
+    rawList: readonly unknown[],
+  ): Promise<{ results: EventResult[]; stock: boolean }> {
     const results: EventResult[] = []
     type ValidEntry = {
       index: number
@@ -607,21 +616,23 @@ export class Cloud {
         validEntries.push(valid)
       }
     })
-    if (validEntries.length === 0) return results
+    if (validEntries.length === 0) return { results, stock: false }
+    const now = this.clock().toISOString()
 
     return this.inRestaurant(hub.restaurantId, async (tx) => {
       const insert = (rows: ValidEntry[]) =>
         tx.query<{ id: string }>(
           `INSERT INTO events (restaurant_id, id, hub_id, type, aggregate_type, aggregate_id,
-                               hub_sequence, business_day, received_at, content, fingerprint)
+                               hub_sequence, business_day, received_at, content, fingerprint,
+                               saved_at)
            SELECT $1, x.id, $2, x.type, x.aggregate_type, x.aggregate_id,
-                  x.hub_sequence, x.business_day, x.received_at, x.content, x.fingerprint
+                  x.hub_sequence, x.business_day, x.received_at, x.content, x.fingerprint, $4::timestamptz
            FROM jsonb_to_recordset($3::jsonb) AS x(
              id text, type text, aggregate_type text, aggregate_id text, hub_sequence bigint,
              business_day date, received_at timestamptz, content jsonb, fingerprint text)
            ON CONFLICT (restaurant_id, id) DO NOTHING
            RETURNING id`,
-          [hub.restaurantId, hub.id, JSON.stringify(rows.map((v) => v.row))],
+          [hub.restaurantId, hub.id, JSON.stringify(rows.map((v) => v.row)), now],
         )
       // A single statement for the whole batch. If the database rejects a value (a date Postgres
       // does not accept, for example), they are tried one by one: the bad one is invalid and the
@@ -753,7 +764,8 @@ export class Cloud {
         ),
       ]
       if (fresh.length > 0) await staleReportDays(tx, hub, fresh)
-      return results
+      const stock = fresh.length > 0 && (await noteOrders(tx, hub, fresh, now))
+      return { results, stock }
     })
   }
 

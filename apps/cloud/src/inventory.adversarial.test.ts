@@ -191,7 +191,7 @@ describe('off and on again', () => {
     await w.edit('inventory.activation', { enabled: false })
     await w.edit('inventory.activation', { enabled: true })
     const view = await w.read()
-    expect(view.balances).toEqual([first.balance])
+    expect(view.balances).toEqual([{ ...first.balance, by_hand: first.balance.sequence }])
     expect(view.records.filter((r) => r.entity === 'warehouses')).toHaveLength(1)
     expect((await w.tryMove(initial(w.warehouse, w.flour, KG, 1))).status).toBe(409)
   })

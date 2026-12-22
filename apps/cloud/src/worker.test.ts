@@ -1,5 +1,6 @@
 import type { PGlite } from '@electric-sql/pglite'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { kitchenWorld, later } from './testing/kitchen'
 import { cookieFrom, PANEL_ORIGIN, putSnapshot, remoteUser, slugOf } from './testing/panel'
 import { ADMIN, batch, createWorld, type TestHub, type World } from './testing/world'
 
@@ -20,6 +21,7 @@ const status = vi.hoisted(() => ({
 
 vi.mock('pg', () => ({
   Client: class {
+    private ended = false
     constructor(options: { connectionString: string }) {
       status.createdList.push(options)
     }
@@ -31,6 +33,8 @@ vi.mock('pg', () => ({
       status.connectedCount++
     }
     async query(text: string, params?: unknown[]) {
+      // As `pg` does: a closed client answers nothing more.
+      if (this.ended) throw new Error('Client was closed and is not queryable')
       if (status.failQuery) throw new Error('connection terminated')
       const db = status.db as PGlite
       if (params === undefined) {
@@ -40,6 +44,7 @@ vi.mock('pg', () => ({
       return db.query(text, params)
     }
     async end() {
+      this.ended = true
       status.finishedCount++
       if (status.failOnEnd) throw new Error('already closed')
     }
@@ -100,6 +105,22 @@ describe('Worker', () => {
     expect(r.status).toBe(200)
     await Promise.all(pendingList)
     expect(status.createdList).toEqual([{ connectionString: CONNECTION_STRING }])
+    expect(status.connectedCount).toBe(1)
+    expect(status.finishedCount).toBe(1)
+  })
+
+  it('what goes on after the answer (the stock, task 2.3) ends before it closes', async () => {
+    const w = await kitchenWorld(m)
+    later(m)
+    w.register.sold(w.pizza)
+    const { response, pendingList } = makeCall('/v1/events', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${w.hub.credential}` },
+      body: JSON.stringify({ events: w.register.events }),
+    })
+    expect((await response).status).toBe(200)
+    await Promise.all(pendingList)
+    expect((await w.left()).flour).toBe(9_750_000)
     expect(status.connectedCount).toBe(1)
     expect(status.finishedCount).toBe(1)
   })

@@ -6,6 +6,7 @@ import {
   initialStock,
   lenientConfig,
   moveStock,
+  type OrderMovement,
   type RecordEntity,
   type RoundingMode,
   type Stock,
@@ -55,6 +56,13 @@ export interface StockBalance {
   cost_sequence: number | null
 }
 
+/** The orders whose dishes are still to be taken from the stock (`stock_queue`). */
+export interface PendingOrders {
+  orders: number
+  /** How many of them failed at least once and are waiting to be tried again. */
+  failing: number
+}
+
 export interface InventoryView {
   /** Off, nothing else is edited; `records` has what there was. */
   enabled: boolean
@@ -62,7 +70,9 @@ export interface InventoryView {
   location_id: string
   rounding_mode: RoundingMode
   records: StoredRecord[]
-  balances: StockBalance[]
+  /** `by_hand`: its last movement that is not a sale's, or null: nobody has said what there is. */
+  balances: (StockBalance & { by_hand: number | null })[]
+  pending: PendingOrders
 }
 
 export interface MovementView {
@@ -80,6 +90,17 @@ export interface MovementView {
   /** Who did it, or null: the system. */
   user: string | null
   at: string
+  /** What an order's movement is of; null in the rest. */
+  order: {
+    dish: string
+    units: number
+    /** The table's name on the floor plan, or null: without a table, or one that is gone. */
+    table: string | null
+    channel: string
+    number: number | null
+  } | null
+  /** It fixes one recorded before something that arrived late. */
+  correction: boolean
 }
 
 /** Movements per page of an ingredient's history. */
@@ -97,7 +118,7 @@ interface Scope {
 
 /** A movement to write: which stock, where it comes from and what it does to it. */
 export interface NewMovement {
-  type: StockMovementData['type']
+  type: StockMovementData['type'] | OrderMovement['type']
   warehouseId: string
   ingredientId: string
   source: string
@@ -107,6 +128,11 @@ export interface NewMovement {
   cost: number | null
   at: string
   change: (before: Stock) => StockChange
+  /** An order's movement: which line it is of, who did it and what dish it was. */
+  order?: Pick<
+    OrderMovement,
+    'orderId' | 'itemId' | 'userId' | 'dish' | 'units' | 'tableId' | 'channel' | 'orderNumber'
+  > & { part: number }
 }
 
 type BalanceRow = {
@@ -211,6 +237,15 @@ export async function saveMovements(
       source: m.source,
       source_id: m.sourceId,
       at: m.at,
+      user_id: m.order?.userId ?? scope.userId,
+      order_id: m.order?.orderId ?? null,
+      item_id: m.order?.itemId ?? null,
+      part: m.order?.part ?? 0,
+      dish: m.order?.dish ?? null,
+      units: m.order?.units ?? null,
+      table_id: m.order?.tableId ?? null,
+      channel: m.order?.channel ?? null,
+      order_number: m.order?.orderNumber ?? null,
     }
   })
   const [first] = await tx.query<{ sequence: string }>(
@@ -219,16 +254,19 @@ export async function saveMovements(
      )
      INSERT INTO stock_movements (restaurant_id, sequence, location_id, warehouse_id, ingredient_id, type,
        quantity, value, cost, quantity_after, value_after, average_n, average_d, reason, source,
-       source_id, user_id, at, saved_at)
+       source_id, user_id, at, saved_at, order_id, item_id, part, dish, units, table_id, channel,
+       order_number)
      SELECT $1, last.sequence + 1 + m.line, $2, m.warehouse_id, m.ingredient_id, m.type, m.quantity, m.value, m.cost,
        m.quantity_after, m.value_after, m.average_n, m.average_d, m.reason, m.source, m.source_id,
-       $3, m.at, $4
-     FROM last, jsonb_to_recordset($5::jsonb) AS m (line integer, warehouse_id text, ingredient_id text,
+       m.user_id, m.at, $3, m.order_id, m.item_id, m.part, m.dish, m.units, m.table_id, m.channel,
+       m.order_number
+     FROM last, jsonb_to_recordset($4::jsonb) AS m (line integer, warehouse_id text, ingredient_id text,
        type text, quantity bigint, value bigint, cost bigint, quantity_after bigint,
        value_after bigint, average_n bigint, average_d bigint, reason text, source text,
-       source_id text, at timestamptz)
+       source_id text, at timestamptz, user_id text, order_id text, item_id text, part smallint,
+       dish text, units integer, table_id text, channel text, order_number integer)
      RETURNING (SELECT sequence + 1 FROM last)::text AS sequence`,
-    [scope.restaurantId, scope.locationId, scope.userId, now, JSON.stringify(rows)],
+    [scope.restaurantId, scope.locationId, now, JSON.stringify(rows)],
   )
   for (const [key, { last, cost }] of lines) {
     const b = balances.get(key) as StockBalance
@@ -258,6 +296,8 @@ export async function saveMovements(
 
 /** Movements someone makes on the panel, among all the sources. */
 const PANEL_SOURCE = 'panel'
+/** What the orders took or put back (task 2.3): nobody was counting anything. */
+export const ORDER_SOURCE = 'order'
 
 const refused = (
   status: 400 | 403 | 409,
@@ -271,7 +311,7 @@ function changeOf(d: StockMovementData): (before: Stock) => StockChange {
   const cost = d.cost && unitCost(d.cost.pesos, d.cost.factor)
   if (d.type === 'cost_adjustment')
     return (before) => correctCost(before, cost as NonNullable<typeof cost>)
-  return () => initialStock(d.quantity, cost)
+  return (before) => initialStock(d.quantity, cost, before)
 }
 
 export class Inventory {
@@ -295,9 +335,19 @@ export class Inventory {
           ...MENU,
           ...INVENTORY_ENTITIES,
         ])
-        const balances = await tx.query<BalanceRow>(
-          `SELECT ${BALANCE_COLUMNS} FROM stock_balances
-           WHERE restaurant_id = $1 AND location_id = $2`,
+        const balances = await tx.query<BalanceRow & { by_hand: string | null }>(
+          `SELECT ${BALANCE_COLUMNS}, (
+             SELECT max(m.sequence)::text FROM stock_movements m
+             WHERE m.restaurant_id = b.restaurant_id AND m.location_id = b.location_id
+               AND m.warehouse_id = b.warehouse_id AND m.ingredient_id = b.ingredient_id
+               AND m.source <> 'order') AS by_hand
+           FROM stock_balances b WHERE restaurant_id = $1 AND location_id = $2`,
+          [scope.restaurantId, scope.locationId],
+        )
+        const [pending] = await tx.query<{ orders: number; failing: number }>(
+          `SELECT count(DISTINCT order_id)::int AS orders,
+                  count(DISTINCT order_id) FILTER (WHERE attempts > 0)::int AS failing
+           FROM stock_queue WHERE restaurant_id = $1 AND location_id = $2`,
           [scope.restaurantId, scope.locationId],
         )
         const restaurant = all.find((r) => r.entity === 'restaurants')
@@ -307,7 +357,11 @@ export class Inventory {
           location_id: scope.locationId,
           rounding_mode: roundingModeOf(restaurant),
           records: all.filter((r) => r !== restaurant).map(panelRecord),
-          balances: balances.map(balanceOf),
+          balances: balances.map((b) => ({
+            ...balanceOf(b),
+            by_hand: b.by_hand === null ? null : Number(b.by_hand),
+          })),
+          pending: pending ?? { orders: 0, failing: 0 },
         }
       },
       { readOnly: true },
@@ -332,10 +386,11 @@ export class Inventory {
         const problem = await this.problem(tx, scope, d)
         if (problem) return problem
         const [moved] = await tx.query(
-          // An initial stock is only the first movement, whatever made the others.
+          // An initial stock is only the first movement, whatever made the others; what the sales
+          // took meanwhile is not someone fixing the same thing.
           `SELECT 1 FROM stock_movements
            WHERE restaurant_id = $1 AND location_id = $2 AND ingredient_id = $3 AND warehouse_id = $4
-             AND sequence > $5 AND (source = $6 OR $7) LIMIT 1`,
+             AND source <> 'order' AND sequence > $5 AND (source = $6 OR $7) LIMIT 1`,
           [
             scope.restaurantId,
             scope.locationId,
@@ -381,7 +436,9 @@ export class Inventory {
   ): Promise<MovementAnswer | null> {
     const cost = d.type === 'adjustment' ? null : d.cost && unitCost(d.cost.pesos, d.cost.factor)
     const [row] = await tx.query<{ same: boolean }>(
-      `SELECT warehouse_id = $4 AND ingredient_id = $5 AND type = $6 AND quantity = $7
+      `SELECT warehouse_id = $4 AND ingredient_id = $5 AND type = $6
+              -- An initial stock says what there is, not the difference with what was sold before.
+              AND CASE WHEN type = 'initial' THEN quantity_after ELSE quantity END = $7
               AND location_id = $10 AND reason IS NOT DISTINCT FROM $11
               -- The unit it was recorded in: it cannot change once there is a movement.
               AND EXISTS (SELECT 1 FROM records i WHERE i.restaurant_id = $1
@@ -467,18 +524,36 @@ export class Inventory {
             reason: string | null
             user_name: string | null
             at: unknown
+            order_id: string | null
+            dish: string | null
+            units: number | null
+            table_name: string | null
+            channel: string | null
+            order_number: number | null
+            part: number
           }
         >(
           `SELECT m.sequence::text, m.warehouse_id, m.ingredient_id, m.type, m.quantity::text,
                   m.value::text, m.quantity_after::text, m.value_after::text, m.average_n::text,
                   m.average_d::text, m.reason, m.at, u.content->>'name' AS user_name,
-                  CASE WHEN m.source = $6 THEN m.source_id END AS panel_id
+                  CASE WHEN m.source = $6 THEN m.source_id END AS panel_id,
+                  m.order_id, m.dish, m.units, t.content->>'name' AS table_name, m.channel,
+                  m.order_number, m.part
            FROM stock_movements m
            LEFT JOIN records u ON u.restaurant_id = m.restaurant_id AND u.entity = 'users'
              AND u.id = m.user_id
+           LEFT JOIN records t ON t.restaurant_id = m.restaurant_id AND t.entity = 'dining_tables'
+             AND t.id = m.table_id
            WHERE m.restaurant_id = $1 AND m.location_id = $2 AND m.ingredient_id = $3
              AND ($4::bigint IS NULL OR m.sequence < $4)
              AND ($7::text IS NULL OR (m.source = $6 AND m.source_id = $7))
+             -- A dish voided after being made stops being a sale and becomes waste: two movements
+             -- one after the other that change nothing. The person reads the second one.
+             AND NOT (m.type = 'consumption' AND EXISTS (
+               SELECT 1 FROM stock_movements w
+               WHERE w.restaurant_id = m.restaurant_id AND w.sequence = m.sequence + 1
+                 AND w.type = 'waste' AND w.source = m.source AND w.source_id = m.source_id
+                 AND w.item_id = m.item_id AND w.ingredient_id = m.ingredient_id))
            ORDER BY m.sequence DESC LIMIT $5`,
           [
             scope.restaurantId,
@@ -504,6 +579,17 @@ export class Inventory {
             reason: r.reason,
             user: r.user_name,
             at: new Date(r.at as string).toISOString(),
+            order:
+              r.order_id === null
+                ? null
+                : {
+                    dish: r.dish ?? '',
+                    units: r.units ?? 0,
+                    table: r.table_name,
+                    channel: r.channel ?? 'dine_in',
+                    number: r.order_number,
+                  },
+            correction: r.part > 0,
           })),
           more: rows.length > HISTORY_PAGE,
         }

@@ -20,6 +20,7 @@ import {
   Registration,
   sha256,
 } from './cloud'
+import { settleStock } from './consumption'
 import { MAX_COPY_BYTES, readCopy, saveCopy } from './copies'
 import { copyFromRecords, importHubCopy, reviewRestaurantMenu } from './copy-import'
 import { HUB_HEADER, type HubChannels } from './hub-channel-protocol'
@@ -64,6 +65,7 @@ import { locationScopes, tipDaysBefore, tipPoolBefore } from './reports'
 import { SIGN_IN_FAILURE_PERMISSIONS, saveSignInFailures } from './sign-in-failures'
 import { isSnapshotKind, MAX_SNAPSHOT_BYTES, readConfig, saveSnapshot } from './snapshots'
 import type { Sql } from './sql'
+import type { Place } from './stock-queue'
 import { normalizeWhatsapp, SUPPORT_HEADER, Support } from './support'
 
 /** What a register PC uploads of its failed sign-ins (at most 100 per request, as it sends them). */
@@ -131,6 +133,33 @@ function tellLive(
       console.error('Could not tell the live panel:', { what, message })
     })
   environment.waitUntil?.(sent)
+}
+
+/** How often a location's calls look for orders whose stock could not be taken yet. */
+export const STOCK_RETRY_MS = 5 * 60_000
+
+/** Whether this call is the location's first one in its stretch of `STOCK_RETRY_MS`. */
+const retriesStock = (previous: Date | null | undefined, now: Date) =>
+  previous instanceof Date &&
+  Math.floor(previous.getTime() / STOCK_RETRY_MS) !== Math.floor(now.getTime() / STOCK_RETRY_MS)
+
+/**
+ * Takes from the stock what the location's orders sent (task 2.3), after the answer: the hub is
+ * not kept waiting, and a failure is only logged (what is missing stays noted in `stock_queue`).
+ * The last thing a route does: it uses the same connection. Without `waitUntil` (Node) it is
+ * waited for.
+ */
+async function settleLater(environment: ApiEnv, place: Place): Promise<void> {
+  const job = settleStock(environment.sql, place, environment.clock)
+    .then(({ failed }) => {
+      if (failed > 0) console.error('Orders whose stock could not be taken yet:', { failed })
+    })
+    .catch((e) => {
+      const { code, message } = (e ?? {}) as Record<string, unknown>
+      console.error('Could not take the stock of the orders:', { code, message })
+    })
+  if (environment.waitUntil) environment.waitUntil(job)
+  else await job
 }
 
 const notify = (environment: ApiEnv, hub: AuthenticatedHub, reason: LiveReason) =>
@@ -663,6 +692,7 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
       if (route === 'GET /v1/events/last') {
         const answer = json(200, { last_sequence: await cloud.lastSequence(hub) }, members)
         if (backOnline) notify(environment, hub, 'back_online')
+        if (retriesStock(seen, clock())) await settleLater(environment, hub)
         return answer
       }
       const body = await jsonBody(req)
@@ -670,11 +700,12 @@ async function respond(req: Request, environment: ApiEnv): Promise<Response> {
       const batch = Batch.safeParse(body)
       if (!batch.success)
         return error(400, 'invalid_data', `Un lote trae de 1 a ${MAX_EVENTS_PER_BATCH} eventos`)
-      const results = await cloud.receiveEvents(hub, batch.data.events)
+      const { results, stock } = await cloud.receive(hub, batch.data.events)
       const answer = json(200, { results, last_sequence: await cloud.lastSequence(hub) }, members)
       // Only after the commit, and only if something new was stored: one notice per batch.
       if (results.some((r) => r.status === 'saved')) notify(environment, hub, 'events')
       else if (backOnline) notify(environment, hub, 'back_online')
+      if (stock || retriesStock(seen, clock())) await settleLater(environment, hub)
       return answer
     }
 
@@ -1503,7 +1534,11 @@ async function inventoryRoute(
   const notAllowed = () => error(403, 'no_permission', 'Tu rol no puede administrar el inventario')
   if (route === 'GET /v1/panel/inventory') {
     const view = await inventory.read(scope)
-    return view ? json(200, view) : notAllowed()
+    if (!view) return notAllowed()
+    const answer = json(200, view)
+    // Whoever opens it with something pending gets it done, also with the register PC off.
+    if (view.pending.orders > 0) await settleLater(environment, scope)
+    return answer
   }
   if (route === 'GET /v1/panel/inventory/movements') {
     const query = new URL(req.url).searchParams

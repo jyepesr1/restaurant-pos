@@ -208,6 +208,8 @@ describe('apply', () => {
     expect(src('photos')).toEqual(['INSERT', 'SELECT'])
     // The business days' report summaries (task 1.11c-3): recomputed, never deleted.
     expect(src('report_days')).toEqual(['INSERT', 'SELECT'])
+    // The orders still to be taken from the stock (task 2.3): a note, deleted once it is done.
+    expect(src('stock_queue')).toEqual(['DELETE', 'INSERT', 'SELECT'])
     // Faro's own settings (the support number): changed in place, never deleted.
     expect(src('faro_settings')).toEqual(['INSERT', 'SELECT'])
     // The hubs are read by column: never the credential fingerprint.
@@ -215,7 +217,13 @@ describe('apply', () => {
     expect(src('migrations')).toEqual([])
     for (const t of permissions.filter(
       (x) =>
-        !['remote_users', 'restaurant_members', 'panel_attempts', 'account_attempts'].includes(x.t),
+        ![
+          'remote_users',
+          'restaurant_members',
+          'panel_attempts',
+          'account_attempts',
+          'stock_queue',
+        ].includes(x.t),
     ))
       expect(['DELETE', 'TRUNCATE']).not.toContain(t.p)
     // UPDATE only on the columns the API changes.
@@ -289,6 +297,9 @@ describe('apply', () => {
       'stock_balances.sequence',
       'stock_balances.updated_at',
       'stock_balances.value',
+      'stock_queue.attempts',
+      'stock_queue.error',
+      'stock_queue.retry_at',
     ])
   })
 })
