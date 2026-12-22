@@ -1070,6 +1070,7 @@ export class Floor {
     id?: string
     name: string
     permissions: string[]
+    known?: readonly string[]
     active?: boolean
   }): Promise<string> {
     return (await this.edit<{ id: string }>('/api/staff/roles', { role })).id

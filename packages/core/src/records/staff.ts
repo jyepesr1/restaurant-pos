@@ -58,6 +58,12 @@ export const RoleData = z.strictObject({
   id: SomeId.optional(),
   name: z.string().max(100),
   permissions: z.array(z.string().max(50)).max(100),
+  /**
+   * The permissions the screen could show. One it did not know (a register PC from before that
+   * permission existed) stays as the role has it: saving the role there must not take it away.
+   * Without it, the screen is from before phase 2.
+   */
+  known: z.array(z.string().max(50)).max(100).optional(),
   active: z.boolean().optional(),
 })
 export type RoleData = z.infer<typeof RoleData>
@@ -346,6 +352,9 @@ const newEffects = (): Effects => ({ closeSessions: new Set(), accounts: [] })
 // ── Operations ───────────────────────────────────────────────────────
 
 /** Creates a role or changes its name, its permissions or whether it is active. Gives its id. */
+/** Permissions added since screens say which ones they know (`RoleData.known`). */
+const NEWER_PERMISSIONS: ReadonlySet<string> = new Set<Permission>(['manage_inventory'])
+
 function saveRole(set: RecordSet, data: RoleData) {
   const name = validName(data.name, 'del rol')
   const permissions = [...new Set(data.permissions)]
@@ -388,6 +397,8 @@ function saveRole(set: RecordSet, data: RoleData) {
   for (const permission of PERMISSIONS) {
     const row = rows.find((rp) => rp.permission === permission)
     const wants = permissions.includes(permission)
+    const seen = data.known?.includes(permission) ?? !NEWER_PERMISSIONS.has(permission)
+    if (!wants && !seen) continue
     if (!row) {
       if (wants) set.insert('role_permissions', newId(), { role_id: roleId, permission })
     } else if (wants !== (row.active === 1)) {

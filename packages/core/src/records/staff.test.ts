@@ -116,6 +116,28 @@ describe('roles', () => {
     expect(() => saveRole(set, { name: 'barra', permissions: [] })).not.toThrow()
   })
 
+  it('a screen that does not know a permission leaves it as it was', () => {
+    const set = world()
+    const inventory = () =>
+      set.active('role_permissions').filter((p) => p.permission === 'manage_inventory').length
+    const save = (extra: object) =>
+      saveRole(set, {
+        id: ids.admin,
+        name: 'Administrador',
+        permissions: ['manage_users', 'edit_catalog'],
+        ...extra,
+      })
+    save({ permissions: ['manage_users', 'edit_catalog', 'manage_inventory'] })
+    expect(inventory()).toBe(1)
+    // A register PC from before phase 2 saves the role without saying what it knows.
+    save({})
+    save({ known: ['manage_users', 'edit_catalog'] })
+    expect(inventory()).toBe(1)
+    // A screen that shows it takes it away.
+    save({ known: ['manage_users', 'edit_catalog', 'manage_inventory'] })
+    expect(inventory()).toBe(0)
+  })
+
   it('refuses what would break the rules', () => {
     const set = world()
     const refuses = (data: unknown, message: RegExp) =>

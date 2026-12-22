@@ -23,6 +23,13 @@ export function roundDiv(a: bigint, b: bigint, mode: RoundingMode = 'half_up'): 
   return quotient
 }
 
+/**
+ * Rounds `a / b` (`b > 0`) of a value that can be negative: half away from zero, the same with
+ * either sign. Only the inventory's valuation has them (docs/DINERO.md#inventario-existencias-costo-y-margen).
+ */
+export const roundSigned = (a: bigint, b: bigint): bigint =>
+  a < 0n ? -roundDiv(-a, b) : roundDiv(a, b)
+
 /** Converts to `number`, requiring a safe integer. */
 export function toInteger(value: bigint): number {
   if (value > BigInt(Number.MAX_SAFE_INTEGER) || value < BigInt(Number.MIN_SAFE_INTEGER)) {
@@ -51,9 +58,10 @@ function gcd(a: bigint, b: bigint): bigint {
   return x
 }
 
-export function addFractions(a: Fraction, b: Fraction): Fraction {
-  const n = a.n * b.d + b.n * a.d
-  const d = a.d * b.d
+export function reduceFraction({ n, d }: Fraction): Fraction {
   const divisor = gcd(n, d) || 1n
   return { n: n / divisor, d: d / divisor }
 }
+
+export const addFractions = (a: Fraction, b: Fraction): Fraction =>
+  reduceFraction({ n: a.n * b.d + b.n * a.d, d: a.d * b.d })

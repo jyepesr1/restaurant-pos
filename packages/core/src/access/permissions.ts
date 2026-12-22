@@ -31,6 +31,7 @@ export const PERMISSIONS = [
   'view_own_reports',
   'remote_access',
   'authorize_remotely',
+  'manage_inventory',
 ] as const
 
 export type Permission = (typeof PERMISSIONS)[number]
@@ -95,6 +96,10 @@ export const PERMISSION_DESCRIPTIONS: readonly {
       { permission: 'manage_devices', name: 'Retirar celulares y equipos' },
       { permission: 'remote_access', name: 'Entrar desde fuera del local' },
       { permission: 'authorize_remotely', name: 'Autorizar a distancia (desde el panel)' },
+      {
+        permission: 'manage_inventory',
+        name: 'Administrar inventario (insumos, recetas, costos y existencias)',
+      },
     ],
   },
   {
@@ -130,6 +135,8 @@ export const EMAIL_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
   'remote_access',
   // Approving from the panel (ADR-020) is done from there, so it needs an account too.
   'authorize_remotely',
+  // The inventory (ADR-022) is only in the panel.
+  'manage_inventory',
 ])
 
 /** Configuring the restaurant (ADR-019): only the system administrator, by email. */
@@ -138,6 +145,7 @@ export const CONFIG_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
   'edit_prices',
   'manage_users',
   'manage_devices',
+  'manage_inventory',
 ])
 
 /**

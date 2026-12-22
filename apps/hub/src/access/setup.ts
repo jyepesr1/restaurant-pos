@@ -55,7 +55,8 @@ export function setupAccess() {
       {
         name: 'Gerente',
         permissions: PERMISSIONS.filter(
-          (p) => !['manage_users', 'manage_devices', 'view_own_reports'].includes(p),
+          (p) =>
+            !['manage_users', 'manage_devices', 'view_own_reports', 'manage_inventory'].includes(p),
         ),
       },
       SYSTEM,

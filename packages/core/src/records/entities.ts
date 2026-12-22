@@ -4,7 +4,11 @@
 // booleans, JSON as text), so the cloud stores what the hub has and the hub applies what the
 // cloud gives without translating.
 
-/** Every entity the cloud owns, each one after those it references (the order a hub inserts them). */
+/**
+ * Every entity the hubs hold too, each one after those it references (the order a hub inserts
+ * them). What only the cloud has goes in `INVENTORY_ENTITIES`, never here: this list is what the
+ * hubs download, and what a hub reads from its own tables.
+ */
 export const RECORD_ENTITIES = [
   'restaurants',
   'locations',
@@ -27,10 +31,28 @@ export const RECORD_ENTITIES = [
   'printers',
   'card_terminals',
 ] as const
-export type RecordEntity = (typeof RECORD_ENTITIES)[number]
+export type HubRecordEntity = (typeof RECORD_ENTITIES)[number]
 
-export const isRecordEntity = (value: unknown): value is RecordEntity =>
+export const isRecordEntity = (value: unknown): value is HubRecordEntity =>
   typeof value === 'string' && (RECORD_ENTITIES as readonly string[]).includes(value)
+
+/**
+ * The inventory's records (tasks 2.1 and 2.2, ADR-022): only the cloud has them. No hub downloads
+ * them or knows they exist, and selling does not need them.
+ */
+export const INVENTORY_ENTITIES = [
+  'inventory_settings',
+  'ingredients',
+  'warehouses',
+  'station_warehouses',
+  'recipes',
+] as const
+export type InventoryEntity = (typeof INVENTORY_ENTITIES)[number]
+
+export const isInventoryEntity = (value: unknown): value is InventoryEntity =>
+  typeof value === 'string' && (INVENTORY_ENTITIES as readonly string[]).includes(value)
+
+export type RecordEntity = HubRecordEntity | InventoryEntity
 
 /**
  * What belongs to each location (owner's decision of 18-dic-2026: «el plano, las impresoras y los
@@ -44,6 +66,9 @@ export const LOCATION_ENTITIES: ReadonlySet<RecordEntity> = new Set<RecordEntity
   'floor_plan_elements',
   'printers',
   'card_terminals',
+  // The ingredients and the recipes are the restaurant's; where they are kept, each location's.
+  'warehouses',
+  'station_warehouses',
 ])
 
 /**

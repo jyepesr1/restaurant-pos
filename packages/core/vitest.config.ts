@@ -9,6 +9,7 @@ export default defineConfig({
       provider: 'v8',
       include: [
         'src/money/**',
+        'src/inventory/**',
         'src/order/**',
         'src/events/**',
         'src/access/**',

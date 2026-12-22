@@ -11,7 +11,7 @@ Fórmulas exactas de todo cálculo de dinero. Las implementa `packages/core` (ta
 5. Todo monto que sale de un cálculo **se guarda ya calculado en el evento**; la proyección lo lee y nunca lo recalcula.
 6. Límites: la unidad completa (precio + extras) ≤ $100.000.000; cantidad de 1 a 999; bruto de un pedido ≤ $10.000.000.000. Todo resultado debe caber en `Number.MAX_SAFE_INTEGER`. Zod rechaza lo que se salga.
 
-Campos de dinero **con signo** (los únicos que pueden ser negativos): `rounding_adjustment`, `variance` del turno por medio, `MovimientoInventario.cantidad`. Todos los demás son ≥ 0.
+Campos de dinero **con signo** (los únicos que pueden ser negativos): `rounding_adjustment`, `variance` del turno por medio y, en el inventario, la existencia, el valor de las existencias y el margen de un plato ([abajo](#inventario-existencias-costo-y-margen)). Todos los demás son ≥ 0.
 
 ## Línea de pedido
 
@@ -245,6 +245,112 @@ pago de propinas anulado: devuelve a cada día lo que le había tomado
   - Lo que se escribe con coma decimal («125.000,00») se lee hasta la coma.
   - **(validar)** con el dueño y con cada proveedor: el supuesto de día calendario de Bold y de lote de los demás. Con dos cajas cerrando Bold a la vez, la resta supone que cada cierre anterior ya incluía lo de las otras cajas.
 - El importador lee montos como texto con el **formato numérico configurado por proveedor** (separador de miles y decimal) y los convierte a enteros sin `parseFloat`; rechaza fracciones de peso.
+
+## Inventario: existencias, costo y margen
+
+Diseño: [ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-descuenta-de-los-eventos-del-pedido). Lo implementa `packages/core/src/inventory` y corre en la nube y en el panel. Es una **valoración**, no dinero que se cobra: por eso admite centésimas de peso. **(validar)** con el contador el promedio ponderado.
+
+### Unidades
+
+- **Cantidades** en **milésimas enteras** de la unidad base (`g`, `ml` o `unidad`): 1 g = 1.000, 1 kg = 1.000.000.
+- **Unidad de compra**: su `factor` es cuántas milésimas de la unidad base trae. Kilo = 1.000.000; libra = 453.592; botella de 750 ml = 750.000.
+- **Valor de las existencias** en **centésimas de peso** enteras.
+- **Costo de un insumo**: fracción exacta de centésimas por milésima (`n / d`, enteros). Quien digita escribe pesos por unidad de compra: `costo = pesos × 100 / factor`. Ejemplo: $4.000 el kilo → 400.000 / 1.000.000 = 0,4.
+- **Límites**: existencia hasta ±10¹² milésimas (mil toneladas) y valor hasta ±10¹⁵ centésimas. Lo que se salga se rechaza y no se guarda nada.
+
+### Existencia, valor y promedio
+
+Cada insumo en cada bodega tiene `(q, v, p)`: existencia, valor y promedio. `p` puede ser **desconocido** mientras nadie haya dicho el costo. Siempre se cumple:
+
+```
+v = redondeo±(q × p)        redondeo± : a la mitad, alejándose de cero (igual con signo − que con +)
+v = 0                       si p es desconocido
+```
+
+`q` y `v` pueden ser negativos: se vendió más de lo que Faro creía que había. El modo de redondeo es fijo: `rounding_mode` es para impuestos y porcentajes.
+
+| Movimiento | Existencia | Promedio | Valor |
+|---|---|---|---|
+| **Existencia inicial** (`Q ≥ 0`, costo `c`) | `Q` | `c` | `redondeo±(Q × c)` |
+| **Entrada** `Q > 0` que costó `C`, con `q > 0` y `p` conocido | `q + Q` | `(v + C) / (q + Q)` | `v + C` |
+| **Entrada** `Q > 0` que costó `C`, con `q ≤ 0` o `p` desconocido | `q + Q` | `C / Q` | `redondeo±((q + Q) × C / Q)` |
+| **Salida o ajuste** de `±Q` | `q ± Q` | no cambia | `redondeo±((q ± Q) × p)` |
+| **Corrección del costo** a `c` | no cambia | `c` | `redondeo±(q × c)` |
+
+- **El valor de un movimiento es la diferencia** entre el valor de después y el de antes. Así la suma de los movimientos siempre es igual al valor de la bodega, sin centésimas perdidas, y al llegar a cero el valor es cero.
+- **Entrada con existencias en negativo**: lo que faltaba se había descontado a un costo viejo y se revalora al nuevo. Por eso el valor del movimiento puede ser distinto de lo que costó la compra; el movimiento guarda los dos.
+- **Un movimiento que llega tarde** usa el promedio del momento en que se registra. No recalcula lo anterior.
+- **Existencia inicial**: una sola vez por insumo y bodega, y solo si no hay ningún movimiento antes. Con `Q = 0` sirve para dejar solo el costo.
+
+**Costo de un insumo en la sede** (el que usan las recetas), con varias bodegas:
+
+```
+costo_sede = Σ (qᵢ × pᵢ) / Σ qᵢ      solo las bodegas con qᵢ > 0 y pᵢ conocido
+           = el último p conocido     si ninguna tiene existencia
+           = desconocido              si nadie ha dicho el costo
+```
+
+Casos de prueba:
+
+| # | Antes | Movimiento | Después |
+|---|---|---|---|
+| E1 | nada | inicial 5 kg a $4.000/kg | 5 kg · $20.000 · $4.000/kg |
+| E2 | E1 | entrada 10 kg por $46.000 | 15 kg · $66.000 · **$4.400/kg** |
+| E3 | E2 | salida 250 g | 14,75 kg · $64.900 (movimiento −$1.100) · $4.400/kg |
+| E4 | 300 g a $4.400/kg ($1.320) | salida 500 g | −200 g · −$880 · $4.400/kg |
+| E5 | E4 | entrada 1 kg por $4.800 | 800 g · $3.840 · **$4.800/kg** (movimiento +$4.720: $4.800 menos $80 de revalorar 200 g) |
+| E6 | 0 g, último promedio $4.400/kg | entrada 1 kg por $5.000 | 1 kg · $5.000 · **$5.000/kg** |
+| E7 | nada | inicial 3 lb a $5.000/lb (factor 453.592) | 1.360,776 g · $15.000 exactos |
+| E8 | 1 g de sal a $2.000/kg (200 centésimas) | mil salidas de 0,001 g | 0 g · $0; los mil movimientos suman −200 centésimas exactas |
+| E9 | 2 kg con costo desconocido ($0) | corrección a $3.000/kg | 2 kg · $6.000 · $3.000/kg |
+| E10 | bodega A 1 kg a $4.000, bodega B 3 kg a $5.000 | — | costo de la sede $4.750/kg |
+
+### Costo de un plato
+
+Una receta rinde `R` (en milésimas: de **porciones** si es de un producto, una variante o una opción; de su unidad si es una sub-receta). Cada línea lleva una cantidad `x` ya limpia y una **merma** `m` en puntos básicos (la parte de lo comprado que se bota):
+
+```
+bruto_línea   = x × 10000 / (10000 − m)
+costo_línea   = bruto_línea × costo(insumo o sub-receta)
+costo_tanda   = Σ costo_línea
+costo de una sub-receta (por milésima) = costo_tanda / R
+costo_plato   = redondeo±(costo_tanda × 1000 / R / 100)      (pesos: el único redondeo)
+```
+
+- Todo va en fracciones exactas de punta a punta, también a través de las sub-recetas. **Se redondea una sola vez**, en el plato.
+- La merma es **sobre lo comprado**: con 20 % de merma, 100 g limpios gastan 125 g. **(validar)** con el dueño.
+- El costo que se muestra por línea sale del costo del plato por **mayor residuo**, así que las líneas siempre suman el total.
+- Una **opción** puede llevar cantidades negativas («Sin queso»): su costo es lo que suma o resta al plato.
+- Si a un insumo le falta el costo, el costo del plato es **desconocido** y la pantalla dice cuál falta. Nunca se muestra un costo parcial como si fuera completo.
+- La variante con receta propia usa la suya; sin ella, la del producto.
+
+### Margen
+
+El precio de la carta **incluye el impuesto** ([desglose](#desglose-fiscal-documento-dian-cierre-z)); el margen se saca del precio **sin** impuesto, con la tarifa `t` del producto:
+
+```
+precio_neto       = precio × 10000 / (10000 + t)                       (fracción exacta)
+precio_neto_pesos = redondeo(precio_neto)                              (con `rounding_mode`)
+margen            = precio_neto_pesos − costo_plato                    (puede ser negativo)
+porcentaje_costo  = redondeo±(costo exacto × 10000 / precio_neto)      (puntos básicos)
+```
+
+Con precio $0 no hay porcentaje. El margen no resta propina, descuentos ni comisión de datáfono.
+
+Casos de prueba (harina $4.400/kg, queso $28.000/kg, tomate $3.000/kg, aceite $20.000/L, sal $2.000/kg):
+
+| # | Receta | Resultado |
+|---|---|---|
+| R1 | Salsa: 2.500 g de tomate + 100 ml de aceite, rinde 2.000 g | tanda $9.500 · $4,75 el gramo |
+| R2 | Pizza: 250 g de harina, 120 g de queso con 10 % de merma, 80 g de salsa | líneas $1.100 + $3.733 + $380 = **$5.213** (exacto 5.213,33) |
+| R3 | R2 a $40.900 con INC 8 % | neto $37.870 · margen **$32.657** · costo **13,77 %** |
+| R4 | 0,2 g de sal | $0 (exacto 0,40) |
+| R5 | Tres insumos de 0,2 g con el costo de la sal | **$1** (1,20): se redondea el plato, no cada línea |
+| R6 | Opción «Sin queso»: −120 g con 10 % de merma | −$3.733 |
+| R7 | R2 rinde 4 porciones | $1.303 por porción (exacto 1.303,33) |
+| R8 | 100 g de un insumo con 20 % de merma a $10.000/kg | 125 g · $1.250 |
+| R9 | R2 a $5.000 con INC 8 % | neto $4.630 · margen **−$583** · costo 112,61 % |
+| R10 | Un insumo sin costo | costo desconocido, falta ese insumo |
 
 ## Casos de prueba de la tarea 0.5
 

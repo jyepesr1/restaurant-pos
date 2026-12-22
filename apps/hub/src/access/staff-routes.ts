@@ -30,6 +30,8 @@ const Bodies = {
       id: Id.optional(),
       name: z.string().max(100),
       permissions: z.array(z.string().max(50)).max(100),
+      /** The permissions the screen knows: one it does not stays as the role has it. */
+      known: z.array(z.string().max(50)).max(100).optional(),
       active: z.boolean().optional(),
     }),
   }),

@@ -79,6 +79,7 @@ export {
   validateNewEvent,
 } from './events/order'
 export { isValidId, newId } from './id'
+export * from './inventory'
 export * from './money'
 export {
   affectsOrder,

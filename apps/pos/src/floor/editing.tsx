@@ -88,6 +88,8 @@ export interface SettingsSource {
     id?: string
     name: string
     permissions: string[]
+    /** The permissions this screen shows: the role keeps any other it has. */
+    known?: readonly string[]
     active?: boolean
   }): Promise<string>
   saveStaffMember(

@@ -8,6 +8,7 @@ export {
   type RoundingMode,
   requirePesos,
   roundDiv,
+  roundSigned,
   toInteger,
 } from './arithmetic'
 export {

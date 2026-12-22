@@ -17,6 +17,28 @@ async function admin() {
 
 const validBody = (roleId: string) => ({ name: 'Bruno', role_id: roleId })
 
+describe('a role with the permissions the screen knows', () => {
+  it('goes through: one the screen does not know stays as it was', async () => {
+    const { api, role } = await admin()
+    const body = { name: 'Inventario', permissions: ['manage_inventory', 'edit_catalog'] }
+    const { id } = (await role({ ...body, known: ['manage_inventory', 'edit_catalog'] })).json()
+    const saved = () =>
+      api.db
+        .prepare(
+          'SELECT permission FROM role_permissions WHERE role_id = ? AND active = 1 ORDER BY 1',
+        )
+        .all(id)
+        .map((r) => r.permission)
+    expect(saved()).toEqual(['edit_catalog', 'manage_inventory'])
+    expect((await role({ id, ...body, permissions: ['edit_catalog'] })).statusCode).toBe(200)
+    expect(saved()).toEqual(['edit_catalog', 'manage_inventory'])
+    const known = ['manage_inventory', 'edit_catalog']
+    await role({ id, ...body, permissions: ['edit_catalog'], known })
+    expect(saved()).toEqual(['edit_catalog'])
+    expect((await role({ id, ...body, known: 'all' })).statusCode).toBe(400)
+  })
+})
+
 describe('people with odd data', () => {
   it('extra, missing or wrongly typed fields: 400 and the database neither changes nor notifies', async () => {
     const { api, person, version } = await admin()

@@ -22,7 +22,17 @@ export interface EditContext {
   occupiedTable?: (tableId: string) => boolean
   /** Accepts printers on this same machine and on any port: only the hub's test printer. */
   allowLocalPrinters?: boolean
+  /** What the stock movements say of each ingredient or warehouse; only the cloud has them. */
+  stock?: StockFacts
   secrets: Secrets
+}
+
+/** What editing the inventory needs to know of its movements, which are not records. */
+export interface StockFacts {
+  /** Whether an ingredient has ever moved, in any location: its unit no longer changes. */
+  hasMoved(ingredientId: string): boolean
+  /** Whether there is any of an ingredient left, or anything in a warehouse (or it is negative). */
+  hasStock(id: string): boolean
 }
 
 /**

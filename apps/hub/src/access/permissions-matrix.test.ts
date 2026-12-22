@@ -44,6 +44,7 @@ const DOC: Record<Permission, Role[]> = {
   view_own_reports: ['supervisor', 'cashier', 'waiter'],
   remote_access: ['admin', 'manager', 'reports'],
   authorize_remotely: ['admin', 'manager'],
+  manage_inventory: ['admin'],
 }
 
 /** Which permission each event requires, per the «Permiso» column of the doc's table. */

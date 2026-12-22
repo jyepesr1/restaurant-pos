@@ -1,4 +1,4 @@
-import { newId } from '@pos/core'
+import { newId, PERMISSIONS } from '@pos/core'
 import { type ReactNode, useCallback, useEffect, useId, useState } from 'react'
 import { Button } from '../ui/Button'
 import { Label } from '../ui/Label'
@@ -314,7 +314,7 @@ export function Staff() {
           }
           onClose={() => setRole(null)}
           onSave={async (r) => {
-            await settings.saveRole(r).catch(reloadOnConflict)
+            await settings.saveRole({ ...r, known: PERMISSIONS }).catch(reloadOnConflict)
             await read()
             notify(
               r.active === false ? `Archivaste el rol ${r.name}` : `Guardaste el rol ${r.name}`,
