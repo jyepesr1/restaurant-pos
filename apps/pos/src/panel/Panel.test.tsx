@@ -404,6 +404,21 @@ describe('the frame', () => {
     expect(page).not.toMatch(/sr-only[^>]*>Salir/)
     expect(page).toMatch(/aria-current="page"[^>]*>.*?Reportes/)
   })
+
+  it('only the top bar stays fixed: the sections go in one line below it, and leave with the page', () => {
+    const page = renderToStaticMarkup(
+      <PanelFrame me={me()} route="/reports" title="Reportes" onSignOut={() => {}}>
+        contenido
+      </PanelFrame>,
+    )
+    const header = /<header[\s\S]*?<\/header>/.exec(page)?.[0] ?? ''
+    expect(header).toContain('sticky')
+    expect(header).not.toContain('Secciones')
+    const row = /<nav aria-label="Secciones"[\s\S]*?<\/nav>/.exec(page)?.[0] ?? ''
+    expect(row).toContain('md:block')
+    expect(row).toContain('overflow-x-auto')
+    expect(row).not.toMatch(/sticky|fixed|flex-wrap/)
+  })
 })
 
 describe('changing restaurant', () => {

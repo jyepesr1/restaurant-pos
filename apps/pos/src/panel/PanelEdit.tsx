@@ -148,7 +148,7 @@ export function PanelEdit({
   return (
     <EditingProvider value={editing}>
       {/* Another person or restaurant: nothing of what the editors loaded stays. */}
-      <div key={`${me.restaurant.id}:${me.user.id}`} className="mx-auto max-w-7xl">
+      <div key={`${me.restaurant.id}:${me.user.id}`} className="mx-auto w-full max-w-7xl">
         {tabs.length > 1 && (
           <Tabs
             label="Qué editar"

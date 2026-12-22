@@ -3,6 +3,7 @@ import { Button } from '../ui/Button'
 import { Icon, type IconName } from '../ui/icons'
 import { BrandMark } from '../ui/Logo'
 import { leaveThen, navigate } from '../ui/route'
+import { ScrollRow } from '../ui/ScrollRow'
 import { SidePanel } from '../ui/SidePanel'
 import { ThemeButton } from '../ui/ThemeChoice'
 import type { Me, PanelRestaurant } from './api'
@@ -140,7 +141,7 @@ export function PanelFrame({
         }}
         className={`flex min-w-0 items-center gap-2 rounded-xl font-semibold transition-colors focus-visible:outline-3 focus-visible:outline-focus ${
           current ? 'bg-action-soft text-action-text' : 'text-foreground hover:bg-surface-2'
-        } ${phone ? 'min-h-14 flex-1 flex-col justify-center gap-0.5 text-sm' : 'min-h-12 px-3'}`}
+        } ${phone ? 'min-h-14 flex-1 flex-col justify-center gap-0.5 text-sm' : 'min-h-12 shrink-0 px-3'}`}
       >
         <Icon name={s.icon} className="size-5 shrink-0" />
         {/* Five tabs on a 320 px phone: a long name is cut, never pushes the others out. */}
@@ -201,16 +202,12 @@ export function PanelFrame({
             Salir
           </Button>
         </div>
-        {/* In their own row: ten sections do not fit next to the restaurant's name. They wrap, so
-            none is ever out of sight. */}
-        <nav
-          aria-label="Secciones"
-          className="mx-auto hidden max-w-6xl flex-wrap gap-x-1 px-3 pb-2 md:flex"
-        >
-          {sections.map((s) => tab(s, false))}
-        </nav>
         <div className="brand-signature" aria-hidden="true" />
       </header>
+      {/* In their own row: ten sections do not fit next to the restaurant's name. One line that
+          scrolls sideways, and out of the fixed bar: it leaves with the page, so on a tablet it
+          never covers what is being read. */}
+      <SectionsRow route={route}>{sections.map((s) => tab(s, false))}</SectionsRow>
 
       <main
         id="content"
@@ -286,6 +283,24 @@ export function PanelFrame({
         </nav>
       </SidePanel>
     </div>
+  )
+}
+
+/** The sections from 768 px up, in one line, with the current one in sight. */
+export function SectionsRow({ route, children }: { route: string; children: ReactNode }) {
+  const row = useRef<HTMLElement>(null)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when the section changes
+  useEffect(() => {
+    row.current
+      ?.querySelector('[aria-current="page"]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [route])
+  return (
+    <nav ref={row} aria-label="Secciones" className="hidden border-b border-divider md:block">
+      <ScrollRow className="mx-auto max-w-6xl pt-1">
+        <div className="flex w-max gap-1">{children}</div>
+      </ScrollRow>
+    </nav>
   )
 }
 
