@@ -80,7 +80,7 @@ Reglas generales:
 | Existencia / existencias | stock | tabla `stock_balances` |
 | Existencia mínima | minimum stock | `minimum_stock` |
 | Primer conteo | initial stock | movimiento `initial`; antes «Existencia inicial» |
-| Conteo («Contar lo que hay ahora») | count | movimiento `count`; lo que mostraba la pantalla → `seen` |
+| Conteo («Contar lo que hay», también el primero) | count | movimiento `count`; lo que mostraba la pantalla → `seen` |
 | Bodega | `Warehouse` | registro `warehouses`; la de cada estación, `station_warehouses` |
 | Movimiento de inventario | stock movement | tabla `stock_movements` |
 | Ajuste (de existencias) | adjustment | movimiento `adjustment` |
@@ -89,7 +89,9 @@ Reglas generales:
 | Compra / traslado / consumo interno | purchase / transfer / internal use | tipos de movimiento de la 2.4 |
 | Vendido sin contar | sold uncounted | `soldUncounted`, en el panel |
 | Con hora de antes de activar | before activation | código `before_activation` de `stock_queue`; `EARLIER` |
-| Pedidos por descontar | stock queue | tabla `stock_queue`; anotar → `noteOrders`, descontar → `settleStock`; los que quedaron sin anotar → `missOrders`, `stock_missed_from` |
+| Pedidos por descontar | stock queue | tabla `stock_queue`; anotar → `noteOrders`, descontar → `settleStock` (antes de contar, `settleAllNoted`); los que quedaron sin anotar → `missOrders`, `stock_missed_from`, `missed`; un conteo que los espera → `stock_pending` |
+| Descontado en un período anterior | taken earlier | `takenEarlier`: lo que se descontó antes de apagar y volver a activar |
+| Venta que pasó a merma | to waste | `to_waste`, en el historial |
 | Corrección (de un movimiento, por algo que llegó tarde) | correction | `part` mayor que 0 |
 | En negativo | negative | |
 | Costo promedio (ponderado) | average cost | `average` (fracción exacta) |
