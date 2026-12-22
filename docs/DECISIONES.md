@@ -1144,7 +1144,7 @@ Lo que cambió del diseño:
 
 ## ADR-022 · Inventario: vive en la nube y se descuenta de los eventos del pedido
 
-**Fecha:** 22-dic-2026 · **Estado:** aceptada (diseño; sin construir) · **Tareas:** 2.1 a 2.6 · **Usa:** los registros de la nube del [ADR-021](#adr-021--la-nube-es-la-dueña-de-la-carta-la-configuración-el-personal-y-el-plano)
+**Fecha:** 22-dic-2026 · **Estado:** aceptada (construidas la 2.1 y la 2.2; faltan la 2.3 a la 2.6) · **Tareas:** 2.1 a 2.6 · **Usa:** los registros de la nube del [ADR-021](#adr-021--la-nube-es-la-dueña-de-la-carta-la-configuración-el-personal-y-el-plano)
 
 ### Decisiones del dueño (22-dic-2026)
 
@@ -1197,6 +1197,18 @@ Lo que cambió del diseño:
 - **Dueño:** qué motivos cuentan como preparado (propuesta: «Producto dañado o mal hecho» y «Demora», sí; «Error del mesero» y «El cliente cambió», según el estado del plato en cocina, como hoy).
 - **Dueño:** quién registra mermas, compras y conteos. Propuesta: un permiso «Administrar inventario» y otro «Registrar mermas y conteos».
 - **Registrar una merma sin internet** no se podrá en la primera versión.
+
+### Lo que se precisó al construir la 2.1 y la 2.2
+
+- **Existencia inicial y «Corrección del costo».** La primera se registra una sola vez por insumo y bodega. La segunda es un movimiento nuevo: sin él, un costo mal escrito solo se arreglaría con la siguiente compra.
+- **Existencias en negativo y llega una compra:** lo que faltaba se revalora al costo nuevo, así que el valor del movimiento puede ser distinto de lo que costó. El libro guarda los dos.
+- **La merma de una receta es sobre lo comprado:** con 20 %, 100 g limpios gastan 125 g.
+- **La existencia mínima es del insumo**, no de cada bodega: se compara con lo que hay en toda la sede.
+- **Una estación sin bodega asignada** usa la primera que se creó.
+- **La receta de una opción se suma a la del plato**, y no se valida contra cada plato que la ofrece. Si «Sin queso» quita más queso del que lleva el plato, la 2.3 debe dejar ese insumo en cero, nunca devolver existencias.
+- **Apagar y volver a activar** pone una fecha nueva en `enabled_at`: las ventas de mientras estuvo apagado no se descuentan.
+- **«Registrar mermas y conteos»**, el segundo permiso propuesto, se crea con la 2.4: hoy no hay nada que hacer con él.
+- **Un permiso nuevo llega a hubs que no lo conocen.** El 0.15 lo guarda y lo ignora. Desde esta versión, la caja dice qué permisos conoce al guardar un rol, para que la nube conserve los demás; por eso **la nube se publica antes que el PC de caja**.
 
 ## ADR-023 · Facturación electrónica: la emite la nube con un proveedor intercambiable
 

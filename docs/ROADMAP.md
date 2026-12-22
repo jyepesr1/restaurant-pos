@@ -85,8 +85,8 @@ Orden aprobado por el dueño el 22-dic-2026: facturación electrónica primero, 
 
 | # | Tarea | Estado |
 |---|---|---|
-| 2.1 | Inventario: insumos con unidades de compra y de uso, bodegas y existencias ([ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-descuenta-de-los-eventos-del-pedido)) | 🚧 |
-| 2.2 | Recetas y sub-recetas; costo y margen por plato | 🚧 |
+| 2.1 | Inventario: insumos con unidades de compra y de uso, bodegas y existencias ([ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-descuenta-de-los-eventos-del-pedido)) | 🚧 (construida; falta revisarla y publicarla) |
+| 2.2 | Recetas y sub-recetas; costo y margen por plato | 🚧 (construida; falta revisarla y publicarla) |
 | 2.3 | Descuento automático al enviar a cocina, con anulaciones y cambios | ⏳ |
 | 2.4 | Compras, mermas, traslados y conteo físico; alertas de existencias mínimas | ⏳ |
 | 2.5 | Entradas desde la factura XML del proveedor | ⏳ |
@@ -136,6 +136,39 @@ En cada terminal nueva, desde la carpeta del proyecto:
 
 1. Escribe `nvm use 24`. Debes ver `Now using node v24…`.
 2. Solo la primera vez: escribe `corepack enable pnpm`. No muestra nada; es normal.
+
+### 2.1 y 2.2 — Inventario: insumos, bodegas, existencias, recetas y margen 🚧
+
+Construidas; faltan las revisiones y publicarlas. Diseño en el [ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-descuenta-de-los-eventos-del-pedido), fórmulas en [DINERO.md](DINERO.md#inventario-existencias-costo-y-margen), tablas en [MODELO_DATOS.md](MODELO_DATOS.md#inventario-fase-2) y rutas en [PANEL.md](PANEL.md#inventario-21-y-22).
+
+**Qué trae:**
+- La sección **Inventario** del panel del dueño, con Insumos, Recetas y Bodegas. Se activa por restaurante y nace apagada.
+- El permiso **«Administrar inventario»**, que al principio solo tiene el Administrador del sistema.
+- Existencia inicial, ajuste con motivo y corrección del costo, con el historial de cada insumo.
+- Costo y margen por plato, con sub-recetas, mermas, tamaños y opciones que suman o quitan.
+
+**Qué no trae todavía:** las ventas no descuentan insumos (2.3). Compras, mermas, traslados y conteo son de la 2.4.
+
+**Un PC de caja con la versión 0.15 no se rompe:** se probó su código contra esta nube. Baja el rol con el permiso nuevo, ignora el inventario y sigue bajando los cambios de la carta. Entre `migrate` y `deploy`, el Worker de hoy también sigue funcionando.
+
+**Para publicarlo, en este orden:**
+
+1. Corre `pnpm --filter @pos/cloud migrate` y pega la cadena de conexión cuando la pida. Debes ver `Done: applied migrations 13. The database is at version 13.`
+2. Corre `pnpm --filter @pos/cloud run deploy`. Debes ver la dirección del Worker publicado.
+3. Una versión nueva del PC de caja, si la hay, va después.
+
+**Cómo probarlo a mano** (empieza en «Faro Pruebas»):
+
+1. Entra al panel con tu correo de administrador. En el celular toca **Más → Inventario**; en el computador, **Inventario** arriba. Debes ver «El inventario está apagado».
+2. Toca **Activar el inventario**. Debes ver las pestañas Insumos, Recetas y Bodegas, y en Bodegas una «Bodega principal».
+3. En **Insumos → Nuevo insumo**, escribe «Harina de prueba», deja **Gramos** y **Kilo**, pon 5000 en «Avisar cuando haya menos de» y guarda. Debes verla en la lista con «Sin registrar».
+4. Ábrela, toca **Escribir cuánto hay**, pon 4 kilos a $4.000 y guarda. En la lista debes ver «4.000 g», «$4.000 por Kilo» y el aviso «Bajo el mínimo».
+5. Ábrela otra vez, toca **Ajustar cantidad**, pon 1 kilo menos con motivo «Conteo». Antes de guardar debes ver en cuánto queda. Guarda: debe quedar en 3.000 g y el costo no cambia. En **Movimientos** deben estar los dos, con tu nombre.
+6. En **Recetas**, abre un plato que diga «Sin receta», busca la harina, pon 250 y guarda. La porción debe costar $1.000. «Te deja» es el precio sin impuesto menos $1.000: a un plato de $21.600 con impuesto del 8 % le quedan $19.000 y se va en insumos el 5 %.
+7. Crea una sub-receta «Masa» con 1.000 g de harina que rinda 1.600 g, y agrégala a otro plato. Luego intenta agregar «Masa» a su propia receta: no debe salir en la búsqueda.
+8. Abre el mismo plato en dos pestañas del navegador. Cambia la cantidad y guarda en la primera; cambia otra cosa y guarda en la segunda. Debes ver «Esto cambió, revisa antes de guardar», con lo de la primera ya puesto y lo tuyo sin perderse.
+9. En la caja, cambia un precio y envía un pedido. Todo debe funcionar como siempre y las existencias no cambian.
+10. En **Bodegas**, toca **Apagar el inventario** y confirma. Al activarlo de nuevo, todo debe seguir ahí.
 
 ### Pantallas: cierre de pendientes de la Fase 1 ✅
 

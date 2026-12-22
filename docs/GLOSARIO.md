@@ -69,6 +69,30 @@ Reglas generales:
 | Foto | photo | |
 | Marca (del restaurante) | brand | |
 
+## Inventario
+
+| Español | Inglés | Notas |
+|---|---|---|
+| Inventario | inventory | permiso `manage_inventory` («Administrar inventario»); registro `inventory_settings` (si está activo) |
+| Insumo | `Ingredient` | registro `ingredients` |
+| Unidad base (g, ml, unidad) | base unit | `g`, `ml`, `unit` |
+| Unidad de compra | purchase unit | `purchase_unit`, `purchase_factor` (milésimas de la unidad base) |
+| Existencia / existencias | stock | tabla `stock_balances` |
+| Existencia mínima | minimum stock | `minimum_stock` |
+| Existencia inicial | initial stock | movimiento `initial` |
+| Bodega | `Warehouse` | registro `warehouses`; la de cada estación, `station_warehouses` |
+| Movimiento de inventario | stock movement | tabla `stock_movements` |
+| Ajuste (de existencias) | adjustment | movimiento `adjustment` |
+| Corrección del costo | cost adjustment | movimiento `cost_adjustment` |
+| Consumo / devolución / merma / compra / traslado / consumo interno / conteo | consumption / return / waste / purchase / transfer / internal use / count | tipos de movimiento de las tareas 2.3 y 2.4 |
+| Costo promedio (ponderado) | average cost | `average` (fracción exacta) |
+| Receta | `Recipe` | registro `recipes`; línea → `RecipeItem` |
+| Sub-receta | sub-recipe | `target: 'sub_recipe'` |
+| Rendimiento | yield | milésimas |
+| Merma de una línea de receta | waste | puntos básicos sobre lo comprado |
+| Margen | margin | |
+| Porcentaje de costo | cost percent | puntos básicos |
+
 ## Caja y dinero
 
 | Español | Inglés | Notas |

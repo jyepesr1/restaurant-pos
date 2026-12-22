@@ -147,6 +147,7 @@ Los cinco roles de fábrica ([ADR-013](DECISIONES.md#adr-013--acceso-por-rol-mes
 | `mark_product_sold_out` | ✓ | | ✓ | | |
 | `edit_catalog`, `edit_prices` | ✓ | | | | |
 | `manage_users`, `manage_devices` | ✓ | | | | |
+| `manage_inventory` (insumos, recetas, costos y existencias, solo en el panel; tarea 2.1) | ✓ | | | | |
 | `view_reports` | ✓ | | | ✓ | |
 | `view_own_reports` | | ✓ | ✓ | | ✓ |
 | `remote_access` (entrar al panel de la nube, [ADR-017](DECISIONES.md#adr-017--panel-del-dueño-en-la-nube-en-vivo-y-con-acciones-a-distancia)) | ✓ | | | ✓ | |
@@ -350,17 +351,43 @@ Los reportes de impuestos **suman los documentos emitidos**; no recalculan sobre
 
 ## Inventario (Fase 2)
 
-| Entidad | Cat. | Campos principales |
-|---|---|---|
-| `Unidad` | V | `name` (g, ml, unidad), `base` |
-| `Insumo` | V | `name`, `unidad_uso`, `unidad_compra`, `factor` (milésimas de la unidad base por unidad de compra; libra = `453592`), `costo` (pesos por unidad de compra), `stock_minimo`, `critico` |
-| `Receta` / `RecetaItem` | V | producto o sub-receta; insumo o sub-receta; `quantity` (milésimas), `merma` (puntos básicos), `rendimiento` |
-| `Bodega` | V | `name` |
-| `MovimientoInventario` | E | `bodega_id`, `insumo_id`, `type`, `quantity` (milésimas, con signo), `costo_total` (pesos), `origen_id` |
-| `ConteoFisico` | E | `bodega_id`, conteos, diferencia teórico vs real |
-| `Proveedor` | V (Fase 5) | `nit`, `name`, contacto |
+Vive **solo en la nube** ([ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-descuenta-de-los-eventos-del-pedido)); fórmulas en [DINERO.md](DINERO.md#inventario-existencias-costo-y-margen). Construido en las tareas 2.1 y 2.2 (migración 13).
 
-El costo teórico de un plato se calcula con fracciones exactas y se redondea **una vez por plato**, no por insumo.
+### Registros (`records`)
+
+Se editan y se versionan como la carta, pero **ningún hub los baja**: la nube los deja fuera de `GET /v1/hubs/records` y de `GET /v1/hubs/copy`. El `until` que recibe el hub sí incluye sus versiones, así que su cursor avanza.
+
+| Entidad | Alcance | Campos |
+|---|---|---|
+| `inventory_settings` | Restaurante | `enabled` (sin este registro, apagado), `enabled_at` (desde cuándo contarán las ventas, 2.3) |
+| `ingredients` | Restaurante | `name`, `unit` (`g`, `ml`, `unit`; no cambia si ya tiene movimientos o recetas), `purchase_unit`, `purchase_factor` (milésimas de la unidad base; libra = `453592`), `minimum_stock` (milésimas; 0 no avisa), `active` |
+| `warehouses` | Sede | `name`, `active`. Al activar el inventario se crea «Bodega principal» |
+| `station_warehouses` | Sede | `station_id`, `warehouse_id`. Una estación sin fila usa la primera bodega que se creó |
+| `recipes` | Restaurante | `target` (`product`, `variant`, `modifier`, `sub_recipe`), `target_id`, `name` y `unit` (solo sub-recetas), `yield` (milésimas de porción o de su unidad), `items` (hasta 100 líneas: `type`, `id`, `quantity` en milésimas, `waste` en puntos básicos), `active` |
+
+- Nada se borra: se archiva. No se archiva lo que se usa en una receta (el mensaje dice en cuál), ni un insumo o una bodega con existencias, ni la única bodega de la sede.
+- Cada producto, variante u opción tiene **una sola** receta. Las cantidades negativas solo valen en una opción («Sin queso»).
+- Una receta que se contiene a sí misma, directa o a través de otras, se rechaza.
+
+### Existencias
+
+| Tabla | Qué guarda |
+|---|---|
+| `stock_movements` | El libro: un renglón por movimiento, **solo de agregar** (la base rechaza cambiarlo o borrarlo). `location_id`, `warehouse_id`, `ingredient_id`, `type`, `quantity` (milésimas, con signo), `value` (centésimas de peso, con signo), `cost` (lo que costó de verdad una compra, 2.4), `quantity_after`, `value_after`, `average_n`/`average_d`, `reason`, `source` y `source_id` (de dónde salió), `user_id`, `at` y `saved_at` |
+| `stock_balances` | Lo que hay ahora de cada insumo en cada bodega: el resultado del último movimiento (`sequence`), escrito en la misma transacción. Leer las existencias no recorre el libro |
+
+- **Tipos:** hoy se escriben `initial`, `adjustment` y `cost_adjustment`. La tabla ya acepta `consumption`, `return`, `waste`, `purchase`, `transfer`, `internal_use` y `count`, para las tareas 2.3 y 2.4.
+- **No se repite:** `(restaurant_id, source, source_id, type, warehouse_id, ingredient_id)` es único. La existencia inicial, además, es una sola por insumo y bodega.
+- **Dos personas a la vez:** los movimientos de un restaurante se guardan de a uno (toman su contador con `FOR UPDATE`). Uno hecho a mano con la pantalla vieja da 409.
+- Las dos tienen seguridad por fila por restaurante.
+
+### Lo que falta
+
+| Entidad | Tarea |
+|---|---|
+| Consumo automático desde los eventos del pedido | 2.3 |
+| Compras, mermas, traslados y conteo físico a ciegas | 2.4 |
+| Proveedor (`nit`, nombre, contacto) | 2.5 |
 
 ## Auditoría y sincronización
 
@@ -383,7 +410,7 @@ La nube es la dueña de la carta, la configuración, el personal y el plano ([AD
 
 | Tabla | Qué guarda |
 |---|---|
-| `records` | Un registro por `(restaurant_id, entity, id)`: `location_id` (nulo para lo del restaurante), `version` (del contador del restaurante) y `content` (`jsonb`, las mismas columnas de la tabla del hub). Las entidades son las de la carta (`taxes`, `stations`, `categories`, `products`, `variants`, `modifier_groups`, `modifiers`, `product_modifier_groups`, …), del restaurante (`restaurants`, con `config`), del personal (`roles`, `role_permissions`, `users`, `user_credentials`) y de cada sede (`locations`, `zones`, `dining_tables`, `floor_plan_elements`, `printers`, `card_terminals`) |
+| `records` | Un registro por `(restaurant_id, entity, id)`: `location_id` (nulo para lo del restaurante), `version` (del contador del restaurante) y `content` (`jsonb`, las mismas columnas de la tabla del hub). Las entidades son las de la carta (`taxes`, `stations`, `categories`, `products`, `variants`, `modifier_groups`, `modifiers`, `product_modifier_groups`, …), del restaurante (`restaurants`, con `config`), del personal (`roles`, `role_permissions`, `users`, `user_credentials`) y de cada sede (`locations`, `zones`, `dining_tables`, `floor_plan_elements`, `printers`, `card_terminals`). Desde la migración 13, también las del [inventario](#inventario-fase-2), que no bajan a los hubs |
 | `record_counters` | El contador de versiones de cada restaurante; una edición lo toma con `FOR UPDATE` |
 | `record_changes` | Historial append-only: entidad, id, versión, antes, después, quién (`user_id`, `hub_id`), de dónde (`panel`, `hub`, `copy`, `system`) y cuándo. Lo usa la revisión del precio copiado |
 | `photos` | El manifiesto de las fotos de la carta: `(restaurant_id, name)`, tamaño, tipo, quién la subió y cuándo. El archivo está en R2 (`restaurants/<restaurante>/photos/<nombre>`) |

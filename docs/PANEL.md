@@ -122,6 +122,16 @@ Las migraciones 6, 7 y 8 vienen con tareas que se hacen al mismo tiempo; el núm
 
 **Orden al publicar:** `migrate` antes de `deploy` (un Worker nuevo sin la tabla respondería 500 a los hubs, que reintentan solos). Un hub viejo no los sube: los sube al actualizarlo, incluidos los de antes.
 
+### Migración 13 (tareas 2.1 y 2.2)
+
+| Cambio | Detalle |
+|---|---|
+| `records` | Acepta las entidades del inventario: `inventory_settings`, `ingredients`, `warehouses`, `station_warehouses`, `recipes` |
+| `stock_movements`, `stock_balances` | El libro de existencias y lo que hay ahora ([MODELO_DATOS.md](MODELO_DATOS.md#existencias)), con seguridad por fila por restaurante |
+| `manage_inventory` | Se agrega al rol Administrador del sistema de cada restaurante que ya existe. Baja a los hubs como cualquier permiso; uno viejo lo guarda y no lo usa |
+
+**Orden al publicar:** `migrate`, luego `deploy`. El Worker de antes sigue funcionando sobre la base nueva. **La nube va antes que una versión nueva del PC de caja.**
+
 ### Reportes con el mismo código
 
 `reportData()` y `report()` son las mismas funciones del hub. La nube carga de Postgres los eventos del período en un store en memoria que cumple `HubStore`. Si `reportData` pide algo que no cargó (otros eventos de un pedido, los cargos de un turno), la nube lo trae y repite, hasta 4 veces. Los eventos se ordenan por `hub_sequence` dentro de la sede.
@@ -152,6 +162,9 @@ Las migraciones 6, 7 y 8 vienen con tareas que se hacen al mismo tiempo; el núm
 | `GET /v1/panel/actions` | `remote_access` | `{ server_now, hub: { connected }, commands, requests }`: los comandos de los últimos minutos (solo de los tipos que la persona puede mandar) y, a quien tiene `authorize_remotely`, las solicitudes de autorización ([Acciones a distancia](#acciones-a-distancia-111d)) |
 | `POST /v1/panel/commands` `{ kind, data }` | `remote_access` y el permiso del `kind` | 201 `{ id, expires_at }`; 409 `hub_offline` sin el canal (no guarda ni manda nada); 403; 400 |
 | `GET /v1/panel/menu` | `remote_access` | La carta de la instantánea con lo agotado ahora en la sede |
+| `GET /v1/panel/inventory` | `remote_access` y `manage_inventory` | El inventario de la sede ([Inventario](#inventario-21-y-22)) |
+| `GET /v1/panel/inventory/movements?ingredient=&before=` | `remote_access` y `manage_inventory` | Los movimientos de un insumo en la sede, del más nuevo al más viejo, de a 50: `{ movements, more }`. `before` es la `sequence` del último que ya se tiene |
+| `POST /v1/panel/inventory/movements` `{ movement, after }` | `remote_access` y `manage_inventory` | 200 `{ balance, repeated }`; 409 `conflict`; 400 con las palabras de la regla |
 | `GET /v1/panel/staff` | `manage_users` | El personal con quién está bloqueado, por quién, cuándo y por qué |
 
 Qué permiso pide cada ruta está en una tabla de `apps/cloud/src/api.ts` (`PANEL_ROUTES`); una ruta que no está ahí es 404.
@@ -389,6 +402,25 @@ Desde la 1.11c-3, revocar el último PC de la sede cierra **al instante** los so
 
 Al guardar, la nube manda `records_changed` a cada sede del restaurante por `HubChannel`, y cada hub baja lo que le falta.
 
+### Inventario (2.1 y 2.2)
+
+Diseño en el [ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-descuenta-de-los-eventos-del-pedido); tablas en [MODELO_DATOS.md](MODELO_DATOS.md#inventario-fase-2). El permiso «Administrar inventario» se lee de los registros de la nube en cada petición, así que quitarlo vale al instante.
+
+- **`GET /v1/panel/inventory`** → `{ enabled, version, location_id, rounding_mode, records, balances }`. `records` trae la carta y los registros del inventario; `balances`, lo que hay de cada insumo en cada bodega de la sede, con el promedio como fracción (`{ n, d }`, en texto). El costo de cada plato lo calcula el panel con `@pos/core`.
+- **Editar** usa `POST /v1/panel/edits`, con el mismo `after` y el mismo 409 que la carta:
+
+| `operation` | `data` |
+|---|---|
+| `inventory.activation` | `{ enabled }` |
+| `inventory.ingredient` | El insumo completo |
+| `inventory.warehouse` | `{ id, name, active }` |
+| `inventory.station_warehouse` | `{ station_id, warehouse_id }` (`null`: la primera bodega) |
+| `inventory.recipe` | La receta completa, con sus líneas |
+
+  Todas piden `manage_inventory`. No avisan a los hubs: no tienen nada que bajar. Con el inventario apagado, solo se acepta activarlo.
+- **Movimientos** (`movement.type`): `initial` (cuánto hay y, si se sabe, el costo), `adjustment` (más o menos, con motivo) y `cost_adjustment` (el costo correcto, con motivo). El `id` lo crea la pantalla: enviado dos veces, cuenta una.
+- **`after`** es la `sequence` que mostraba la pantalla para ese insumo en esa bodega (`null` si no tenía). Si alguien registró otro movimiento a mano después, da 409. El consumo automático de la 2.3 no dará conflicto.
+
 ## Panel (apps/pos)
 
 - **Entrada:** una segunda entrada de la app, `panel.html` con `src/panel/`, que se compila a `dist-panel`. El Worker la sirve con Workers Static Assets: `run_worker_first: ["/v1/*"]` y `not_found_handling: "single-page-application"`.
@@ -426,6 +458,12 @@ Al guardar, la nube manda `records_changed` a cada sede del restaurante por `Hub
   - **Personal** (`/staff`): «Cerrar sesiones» y «Bloquear», cada uno con su «¿Seguro?» (el bloqueo pide el motivo); «Desbloquear»;
   - con el local sin conexión, las acciones avisan antes: «El local no tiene conexión: no se puede aplicar ahora»;
   - cada acción dice si se aplicó, se rechazó (con el motivo del hub) o venció. Los datos se leen cada 15 s, y al instante con el aviso `actions`.
+
+- **Inventario (2.1 y 2.2, `src/panel/PanelInventory.tsx`):** en `/inventory`, solo con «Administrar inventario»; en el celular está en **Más**. Apagado, explica los tres pasos y ofrece «Activar el inventario». Lee al abrir y después de cada guardado; no se refresca sola.
+  - **Insumos:** búsqueda tolerante, filtros «Bajo el mínimo», «Sin costo» y «Archivados»; cada fila dice cuánto hay y cuánto cuesta por unidad de compra. Al abrir uno (`InventoryIngredient.tsx`): **Existencias** (por bodega, con existencia inicial, ajuste y corrección del costo, y cómo queda antes de guardar), **Datos** y **Movimientos**;
+  - **Recetas:** los platos y bebidas de la carta con lo que cuestan, lo que dejan y su porcentaje de costo; filtro «Sin receta»; sub-recetas y opciones. La receta (`InventoryRecipe.tsx`) recalcula el costo mientras se escribe;
+  - **Bodegas:** las de la sede con su valor, qué bodega usa cada estación (con dos o más) y «Apagar el inventario»;
+  - un conflicto dice «Esto cambió, revisa antes de guardar», trae lo que guardó la otra persona y conserva lo que se estaba escribiendo.
 
 ## Soporte de Faro (cierre de la Fase 1)
 
