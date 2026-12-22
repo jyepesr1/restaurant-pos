@@ -58,6 +58,10 @@ El mismo mensaje sirve para los dos. Con dos cotizaciones se puede comparar.
 > 9. ¿Cómo se registran las comisiones y retenciones de los datáfonos?
 > 10. ¿Podemos emitir el tiquete POS electrónico en modalidad de «software propio», con la API de una empresa que no está en la lista de proveedores tecnológicos de la DIAN y que guarda nuestro certificado de firma?
 > 11. ¿Podemos emitir factura electrónica a consumidor final en todas las ventas, en lugar del tiquete POS electrónico? ¿Pide usted la resolución de factura y la numeración de contingencia?
+> 12. ¿El costo de los insumos se registra con IVA o sin IVA?
+> 13. ¿El costo promedio se lleva por bodega o uno solo por sede?
+> 14. ¿Se puede revalorar lo que ya hay al corregir un costo mal escrito? ¿Y cuando llega una compra y la existencia estaba en negativo?
+> 15. ¿Cómo se registran los insumos que se gastan en «consumo interno» y los que «se dañaron»? ¿Qué soporte hay que guardar?
 
 ## 4. Siigo
 

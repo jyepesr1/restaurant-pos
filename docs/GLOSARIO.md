@@ -91,7 +91,8 @@ Reglas generales:
 | Rendimiento | yield | milésimas |
 | Merma de una línea de receta | waste | puntos básicos sobre lo comprado |
 | Margen | margin | |
-| Porcentaje de costo | cost percent | puntos básicos |
+| Porcentaje de costo («en insumos») | cost percent | décimas de por ciento |
+| Último costo registrado | latest recorded cost | `cost_sequence` |
 
 ## Caja y dinero
 

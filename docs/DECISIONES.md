@@ -1032,7 +1032,7 @@ Lo que cambió tras la segunda revisión:
 
 - **La caja sigue editando, pero con internet.** La caja y el panel editan lo mismo y todo pasa por la nube, que guarda una sola versión.
   - Sin internet no se edita, y la pantalla lo explica. **Agotar sí funciona sin internet**, porque es un evento.
-  - Si dos personas editan lo mismo a la vez, la segunda ve **«Esto cambió, revisa antes de guardar»** con lo nuevo.
+  - Si dos personas editan lo mismo a la vez, la segunda ve **«Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.»** con lo nuevo.
 - **Desde el panel se edita todo:** la carta y los precios; el personal y los roles; la configuración; el plano, las impresoras y los datáfonos. (Lo que ya llegó al panel está en «Consecuencias».)
 - **Una carta por restaurante**, que vale en todas sus sedes. Cada sede agota por su cuenta. **El plano, las impresoras y los datáfonos son de cada sede.**
 
@@ -1049,7 +1049,7 @@ Lo que cambió tras la segunda revisión:
 **Editar.** `POST /v1/panel/edits` (el panel) y `POST /v1/hubs/edits` (la caja, a través de su hub) reciben `{operation, data, after}`:
 1. La nube toma el contador del restaurante con un bloqueo (`SELECT … FOR UPDATE`): las ediciones de un restaurante van de a una.
 2. Carga los registros y corre la operación.
-3. **Concurrencia optimista:** con `after` (la última versión que tenía quien edita), un registro que se escribe y cambió después es un **409 «Esto cambió, revisa antes de guardar»**, con los registros como están ahora. No se guarda nada.
+3. **Concurrencia optimista:** con `after` (la última versión que tenía quien edita), un registro que se escribe y cambió después es un **409 «Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.»**, con los registros como están ahora. No se guarda nada.
 4. Guarda cada registro con la versión siguiente y su historial, y avisa a los hubs.
 
 **Bajar a los hubs.** Al guardar, la nube manda el comando `records_changed` (`{version}`) por `HubChannel` a cada sede del restaurante. Es solo un aviso: el panel no lo puede mandar.
@@ -1203,10 +1203,16 @@ Lo que cambió del diseño:
 - **Existencia inicial y «Corrección del costo».** La primera se registra una sola vez por insumo y bodega. La segunda es un movimiento nuevo: sin él, un costo mal escrito solo se arreglaría con la siguiente compra.
 - **Existencias en negativo y llega una compra:** lo que faltaba se revalora al costo nuevo, así que el valor del movimiento puede ser distinto de lo que costó. El libro guarda los dos.
 - **La merma de una receta es sobre lo comprado:** con 20 %, 100 g limpios gastan 125 g.
-- **La existencia mínima es del insumo**, no de cada bodega: se compara con lo que hay en toda la sede.
+- **La existencia mínima es del insumo**, no de cada bodega: se compara con lo que hay en toda la sede. Con 0 no avisa nunca.
 - **Una estación sin bodega asignada** usa la primera que se creó.
 - **La receta de una opción se suma a la del plato**, y no se valida contra cada plato que la ofrece. Si «Sin queso» quita más queso del que lleva el plato, la 2.3 debe dejar ese insumo en cero, nunca devolver existencias.
 - **Apagar y volver a activar** pone una fecha nueva en `enabled_at`: las ventas de mientras estuvo apagado no se descuentan.
+- **La libra es de 500 g**, la comercial de Colombia. Por confirmar con el dueño.
+- **Sin existencias, el costo es el último que alguien registró**, no el de la última bodega que se movió.
+- **Un precio nuevo del proveedor entra con la siguiente compra.** La corrección del costo es solo para uno mal escrito: cambia el valor de lo que ya hay.
+- **Cada sede tiene su bodega** desde que se activa el inventario, también las que se creen después.
+- **El movimiento lleva la unidad que vio la pantalla**, y la cuenta de movimientos es por restaurante, para no revelar cuánto mueven los demás.
+- **Un registro es de su sede para siempre:** otra sede no puede escribirlo aunque conozca su `id`. Es una regla de todos los registros de la nube (ADR-021), no solo del inventario.
 - **«Registrar mermas y conteos»**, el segundo permiso propuesto, se crea con la 2.4: hoy no hay nada que hacer con él.
 - **Un permiso nuevo llega a hubs que no lo conocen.** El 0.15 lo guarda y lo ignora. Desde esta versión, la caja dice qué permisos conoce al guardar un rol, para que la nube conserve los demás; por eso **la nube se publica antes que el PC de caja**.
 

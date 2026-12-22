@@ -386,7 +386,7 @@ Desde la 1.11c-3, revocar el último PC de la sede cierra **al instante** los so
 | Ruta | Qué hace |
 |---|---|
 | `GET /v1/panel/records` | `{ version, location_id, records: [{ entity, id, location_id, version, content }] }`: los registros del restaurante y los de la sede de la sesión, sin verificadores. El personal (`roles`, `role_permissions`, `users`, `user_credentials`) solo con `manage_users` |
-| `POST /v1/panel/edits` | `{ operation, data, after? }` → 200 `{ result, version, records }`. `after` es la `version` que cargó la pantalla: un registro que cambió después da **409** `{ error: "conflict", message: "Esto cambió, revisa antes de guardar", records }` y no se guarda nada. 400 con las palabras de la regla; 403 `no_permission` |
+| `POST /v1/panel/edits` | `{ operation, data, after? }` → 200 `{ result, version, records }`. `after` es la `version` que cargó la pantalla: un registro que cambió después da **409** `{ error: "conflict", message: "Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.", records }` y no se guarda nada. 400 con las palabras de la regla; 403 `no_permission` |
 | `POST /v1/panel/photos` | `{ image }` (data URL WebP, JPEG o PNG, hasta 1 MB) → 201 `{ photo }`: el nombre de la foto (su huella). Después se pone en el producto con la operación `catalog.photo` |
 | `GET /v1/photos/<restaurante>/<nombre>` | La foto, con `ETag` y `Cache-Control: private, max-age=31536000, immutable`; 304 si no cambió. Pide una sesión del panel de ese restaurante (o la credencial de un hub suyo). Nunca lista |
 
@@ -418,8 +418,14 @@ Diseño en el [ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-d
 | `inventory.recipe` | La receta completa, con sus líneas |
 
   Todas piden `manage_inventory`. No avisan a los hubs: no tienen nada que bajar. Con el inventario apagado, solo se acepta activarlo.
-- **Movimientos** (`movement.type`): `initial` (cuánto hay y, si se sabe, el costo), `adjustment` (más o menos, con motivo) y `cost_adjustment` (el costo correcto, con motivo). El `id` lo crea la pantalla: enviado dos veces, cuenta una.
-- **`after`** es la `sequence` que mostraba la pantalla para ese insumo en esa bodega (`null` si no tenía). Si alguien registró otro movimiento a mano después, da 409. El consumo automático de la 2.3 no dará conflicto.
+- **Movimientos** (`movement.type`): `initial` (cuánto hay y, si se sabe, el costo), `adjustment` (más o menos, con motivo) y `cost_adjustment` (el costo correcto, con motivo). Todos llevan `unit`, la unidad del insumo que vio la pantalla. El `id` lo crea la pantalla: enviado dos veces igual, cuenta una.
+- **`after`** es la `sequence` que mostraba la pantalla para ese insumo en esa bodega (`null` si no tenía). Da **409** si alguien registró otro movimiento a mano después, si el insumo cambió de unidad o si el `id` ya se usó para algo distinto. La `sequence` es la cuenta de ese restaurante. El consumo automático de la 2.3 no dará conflicto.
+
+- **Bodegas por sede:** activar crea «Bodega principal» en todas las sedes; una sede nueva recibe la suya cuando llega su primera copia o al volver a activar.
+
+### Registros de otra sede
+
+Una sesión o un hub solo escriben registros de su sede y los del restaurante. Si el `id` ya existe **con otra sede**, la edición se rechaza («Eso es de otra sede: cierra y vuelve a abrir esta pantalla») y no se guarda nada; el SQL lo comprueba también (`ON CONFLICT … WHERE location_id IS NOT DISTINCT FROM …`). Vale para todas las entidades y para la copia de un hub, que salta esas filas y las cuenta en `skipped`.
 
 ## Panel (apps/pos)
 
@@ -451,7 +457,7 @@ Diseño en el [ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-d
   - **Personal y roles** (`manage_users`): el editor de la caja (`floor/Staff.tsx`): personas (con PIN nuevo, correo o usuario) y roles con sus permisos. Sin bloquear, sin contraseña temporal nueva y sin equipos: bloquear está en **Personal** (1.11d) y lo demás es del PC de caja;
   - **Marca** (`manage_users`): el editor de la caja.
 
-  El panel lee la configuración de la sede uniendo la del restaurante y la de la sede (`printer_beep_ids`, impresoras de precuenta y del cajón), con los valores de fábrica para lo que falte. Cada guardado usa la operación de `packages/core/src/records`; el primero después de leer lleva su `after`. Un conflicto dice «Esto cambió, revisa antes de guardar» y recarga lo nuevo. Salir del **Plano** con cambios sin guardar (otra sección, otra pestaña de Editar o «atrás» del navegador) pregunta primero.
+  El panel lee la configuración de la sede uniendo la del restaurante y la de la sede (`printer_beep_ids`, impresoras de precuenta y del cajón), con los valores de fábrica para lo que falte. Cada guardado usa la operación de `packages/core/src/records`; el primero después de leer lleva su `after`. Un conflicto dice «Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.» y recarga lo nuevo. Salir del **Plano** con cambios sin guardar (otra sección, otra pestaña de Editar o «atrás» del navegador) pregunta primero.
 - **Acciones a distancia (1.11d, `src/panel/PanelActions.tsx`):**
   - **Solicitudes pendientes** arriba de todas las pestañas, con un contador, para quien tiene «Autorizar a distancia»: qué se pide, mesa, producto, monto, quién lo pide, desde qué equipo y cuánto falta para que venza. «Autorizar» y «Rechazar» van directo;
   - **Carta** (`/menu`): buscar (tolerante a errores) y «Agotar» o «Ya hay» por producto o variante;
@@ -459,11 +465,13 @@ Diseño en el [ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-d
   - con el local sin conexión, las acciones avisan antes: «El local no tiene conexión: no se puede aplicar ahora»;
   - cada acción dice si se aplicó, se rechazó (con el motivo del hub) o venció. Los datos se leen cada 15 s, y al instante con el aviso `actions`.
 
-- **Inventario (2.1 y 2.2, `src/panel/PanelInventory.tsx`):** en `/inventory`, solo con «Administrar inventario»; en el celular está en **Más**. Apagado, explica los tres pasos y ofrece «Activar el inventario». Lee al abrir y después de cada guardado; no se refresca sola.
-  - **Insumos:** búsqueda tolerante, filtros «Bajo el mínimo», «Sin costo» y «Archivados»; cada fila dice cuánto hay y cuánto cuesta por unidad de compra. Al abrir uno (`InventoryIngredient.tsx`): **Existencias** (por bodega, con existencia inicial, ajuste y corrección del costo, y cómo queda antes de guardar), **Datos** y **Movimientos**;
-  - **Recetas:** los platos y bebidas de la carta con lo que cuestan, lo que dejan y su porcentaje de costo; filtro «Sin receta»; sub-recetas y opciones. La receta (`InventoryRecipe.tsx`) recalcula el costo mientras se escribe;
+- **Inventario (2.1 y 2.2, `src/panel/PanelInventory.tsx`):** en `/inventory`, solo con «Administrar inventario»; en el celular está en **Más**. Apagado, explica los tres pasos y ofrece «Activar el inventario». Lee al abrir y después de cada guardado; no se refresca sola. Arriba dice de cuándo son los datos («Actualizado 9:41 p. m.»).
+  - **Insumos:** búsqueda tolerante, filtros «Bajo el mínimo», «Sin costo» y «Archivados»; cada fila dice cuánto hay y cuánto cuesta por unidad de compra. Al abrir uno (`InventoryIngredient.tsx`): **Existencias** (por bodega, con existencia inicial, ajuste con «Conteo» ya puesto y corrección del costo, y cómo queda antes de guardar; «1.250» en kilos se pregunta), **Datos** y **Movimientos**;
+  - **Recetas:** los platos y bebidas de la carta con lo que cuestan, lo que dejan y su porcentaje de costo; filtros «Sin receta», «Sub-recetas», «Opciones» y «Archivados» (lo que salió de la carta con su receta puesta, para poder quitarla). La receta (`InventoryRecipe.tsx`) recalcula el costo mientras se escribe. Se arma sin soltar el teclado: «harina 250» y Enter agrega el insumo con su cantidad y deja el buscador listo; si no se escribió la cantidad, el foco va a ella y Enter vuelve al buscador. La merma está detrás de «+ merma»;
   - **Bodegas:** las de la sede con su valor, qué bodega usa cada estación (con dos o más) y «Apagar el inventario»;
-  - un conflicto dice «Esto cambió, revisa antes de guardar», trae lo que guardó la otra persona y conserva lo que se estaba escribiendo.
+  - un conflicto dice «Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.», trae lo que guardó la otra persona y conserva lo que se estaba escribiendo. Una línea que la otra persona quitó se va, salvo que aquí se haya cambiado: entonces queda marcada. Si quitó la receta entera, no se guarda hasta tocar «Volver a poner la receta»;
+  - **Deshacer** en el aviso al archivar o volver a usar, al quitar una receta o una línea y al cambiar la bodega de una estación. Va con la versión de ese cambio: si alguien guardó después, no se deshace y lo dice;
+  - **sin internet** no deja guardar, dice que lo escrito sigue ahí y vuelve a leer cada 15 s.
 
 ## Soporte de Faro (cierre de la Fase 1)
 

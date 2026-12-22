@@ -85,8 +85,8 @@ Orden aprobado por el dueño el 22-dic-2026: facturación electrónica primero, 
 
 | # | Tarea | Estado |
 |---|---|---|
-| 2.1 | Inventario: insumos con unidades de compra y de uso, bodegas y existencias ([ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-descuenta-de-los-eventos-del-pedido)) | 🚧 (construida; falta revisarla y publicarla) |
-| 2.2 | Recetas y sub-recetas; costo y margen por plato | 🚧 (construida; falta revisarla y publicarla) |
+| 2.1 | Inventario: insumos con unidades de compra y de uso, bodegas y existencias ([ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-descuenta-de-los-eventos-del-pedido)) | 🚧 (construida y revisada; falta publicarla) |
+| 2.2 | Recetas y sub-recetas; costo y margen por plato | 🚧 (construida y revisada; falta publicarla) |
 | 2.3 | Descuento automático al enviar a cocina, con anulaciones y cambios | ⏳ |
 | 2.4 | Compras, mermas, traslados y conteo físico; alertas de existencias mínimas | ⏳ |
 | 2.5 | Entradas desde la factura XML del proveedor | ⏳ |
@@ -140,7 +140,7 @@ En cada terminal nueva, desde la carpeta del proyecto:
 
 ### 2.1 y 2.2 — Inventario: insumos, bodegas, existencias, recetas y margen 🚧
 
-Construidas; faltan las revisiones y publicarlas. Diseño en el [ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-descuenta-de-los-eventos-del-pedido), fórmulas en [DINERO.md](DINERO.md#inventario-existencias-costo-y-margen), tablas en [MODELO_DATOS.md](MODELO_DATOS.md#inventario-fase-2) y rutas en [PANEL.md](PANEL.md#inventario-21-y-22).
+Construidas y revisadas (código, pruebas, dinero y pantallas); falta publicarlas. Diseño en el [ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-descuenta-de-los-eventos-del-pedido), fórmulas en [DINERO.md](DINERO.md#inventario-existencias-costo-y-margen), tablas en [MODELO_DATOS.md](MODELO_DATOS.md#inventario-fase-2) y rutas en [PANEL.md](PANEL.md#inventario-21-y-22).
 
 **Qué trae:**
 - La sección **Inventario** del panel del dueño, con Insumos, Recetas y Bodegas. Se activa por restaurante y nace apagada.
@@ -162,14 +162,24 @@ Construidas; faltan las revisiones y publicarlas. Diseño en el [ADR-022](DECISI
 
 1. Entra al panel con tu correo de administrador. En el celular toca **Más → Inventario**; en el computador, **Inventario** arriba. Debes ver «El inventario está apagado».
 2. Toca **Activar el inventario**. Debes ver las pestañas Insumos, Recetas y Bodegas, y en Bodegas una «Bodega principal».
-3. En **Insumos → Nuevo insumo**, escribe «Harina de prueba», deja **Gramos** y **Kilo**, pon 5000 en «Avisar cuando haya menos de» y guarda. Debes verla en la lista con «Sin registrar».
-4. Ábrela, toca **Escribir cuánto hay**, pon 4 kilos a $4.000 y guarda. En la lista debes ver «4.000 g», «$4.000 por Kilo» y el aviso «Bajo el mínimo».
-5. Ábrela otra vez, toca **Ajustar cantidad**, pon 1 kilo menos con motivo «Conteo». Antes de guardar debes ver en cuánto queda. Guarda: debe quedar en 3.000 g y el costo no cambia. En **Movimientos** deben estar los dos, con tu nombre.
-6. En **Recetas**, abre un plato que diga «Sin receta», busca la harina, pon 250 y guarda. La porción debe costar $1.000. «Te deja» es el precio sin impuesto menos $1.000: a un plato de $21.600 con impuesto del 8 % le quedan $19.000 y se va en insumos el 5 %.
+3. En **Insumos → Nuevo insumo**, escribe «Harina de prueba», deja **Gramos** y **Kilo**, pon 5000 en «Avisar cuando queden menos de» y guarda. Debes verla en la lista con «Sin registrar».
+4. Ábrela, toca **Escribir cuánto hay**, pon 4 kilos a $4.000 y guarda. En la lista debes ver «4.000 g», «Cuesta $4.000 por kilo» y el aviso «Bajo el mínimo».
+5. Ábrela otra vez, toca **Ajustar cantidad**, pon 1 kilo menos; el motivo «Conteo» ya está puesto. Antes de guardar debes ver en cuánto queda. Guarda: debe quedar en 3.000 g y el costo no cambia. En **Movimientos** deben estar los dos, con tu nombre. Haz otro ajuste y escribe «1.250» en kilos: debe preguntar «¿1.250 kilos o 1,25 kilos?» y no dejar guardar hasta que escojas.
+6. En **Recetas**, abre un plato que diga «Sin receta», escribe «harina 250», toca Enter y guarda. La porción debe costar $1.000. «Te deja» es el precio sin impuesto menos $1.000: a un plato de $21.600 con impuesto del 8 % le quedan $19.000 y se va en insumos el 5 %.
 7. Crea una sub-receta «Masa» con 1.000 g de harina que rinda 1.600 g, y agrégala a otro plato. Luego intenta agregar «Masa» a su propia receta: no debe salir en la búsqueda.
-8. Abre el mismo plato en dos pestañas del navegador. Cambia la cantidad y guarda en la primera; cambia otra cosa y guarda en la segunda. Debes ver «Esto cambió, revisa antes de guardar», con lo de la primera ya puesto y lo tuyo sin perderse.
+8. Abre el mismo plato en dos pestañas del navegador. Cambia la cantidad y guarda en la primera; cambia otra cosa y guarda en la segunda. Debes ver «Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.», con lo de la primera ya puesto y lo tuyo sin perderse.
 9. En la caja, cambia un precio y envía un pedido. Todo debe funcionar como siempre y las existencias no cambian.
 10. En **Bodegas**, toca **Apagar el inventario** y confirma. Al activarlo de nuevo, todo debe seguir ahí.
+11. En **Recetas**, abre un plato con receta, toca **Quitar esta receta** y guarda. En el aviso toca **Deshacer**: la receta debe volver.
+12. Archiva ese plato en **Editar → Carta y precios**. En **Inventario → Recetas → Archivados** debe salir, y desde ahí se puede quitar su receta.
+13. Con la receta abierta, apaga el Wi-Fi del celular. Debe decir que sin internet no se puede guardar y que lo que escribiste sigue ahí. Al volver la conexión, debe dejar guardar.
+
+**Falla que ya estaba publicada, corregida aquí:** con dos sedes, una sesión o un PC de caja de una sede podía sobrescribir una **zona, una mesa o un elemento del plano** de la otra si enviaba su `id`. Las impresoras y los datáfonos no la tenían. Llega a producción al publicar esta rama. También se corrigió que **Editar** se saliera de la pantalla en el celular.
+
+**Lo que no se corrigió, y por qué:**
+- **Una sede nueva no recibe su bodega en el instante de crearse**, sino con la primera copia de su PC de caja. Antes de eso no hay carta ni estaciones que usar.
+- **El margen de una opción que ofrecen platos con impuestos distintos** no se muestra: tendría dos respuestas.
+- **«Deshacer» no existe en existencia inicial, ajustes ni costos:** el libro solo agrega. Se corrige con otro movimiento, y la pantalla lo avisa antes de guardar.
 
 ### Pantallas: cierre de pendientes de la Fase 1 ✅
 
@@ -230,7 +240,7 @@ Prepara la caja y un celular como en [Antes de probar cualquier tarea](#antes-de
 3. En **Cocina e impresoras**, prende **Timbre al llegar una comanda** de una impresora, agrega la nota rápida «Sin limón» y prende **Mesas por mesero**. En la caja, en unos segundos, **Cocina e impresoras** debe mostrar los tres cambios. En el panel no deben salir «Imprimir prueba» ni las pantallas de cocina, sino «Las pantallas de cocina se configuran desde la caja del local…».
 4. En **Caja y pagos**, agrega un datáfono «Bold 2» y cambia la propina sugerida. En la caja, **Caja y pagos** debe tenerlos.
 5. En **Personal y roles**, crea un mesero «Prueba» con PIN: debe salir su PIN una vez. En un celular del local, entra con ese PIN. En el panel, al abrir a esa persona, no debe haber «Bloquear» ni «Contraseña temporal», sino el texto que manda a **Más → Personal**.
-6. **Conflicto:** abre **Cocina e impresoras** en la caja y en el panel. Cambia los tiempos de demora en el panel y guarda. En la caja cambia las notas rápidas y guarda: debe salir «Esto cambió, revisa antes de guardar» y la pantalla mostrar lo del panel.
+6. **Conflicto:** abre **Cocina e impresoras** en la caja y en el panel. Cambia los tiempos de demora en el panel y guarda. En la caja cambia las notas rápidas y guarda: debe salir «Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.» y la pantalla mostrar lo del panel.
 7. **Salir sin guardar:** en **Editar → Plano**, mueve una mesa sin guardar. Toca **Carta y precios**: abajo debe salir «Tienes cambios sin guardar en esta zona.» con **Descartar los cambios**, **Guardar y seguir** y **Seguir editando**. Toca **Seguir editando**. Ahora toca **Hoy** en la barra: pregunta igual. Usa el «atrás» del navegador: también.
 8. Toca **Plano → Cuadrada** y **Guardar**: la mesa nueva queda. Sal a **Hoy** y vuelve a **Editar**: abre en **Plano** (la última pestaña).
 9. En el plano, elige la zona, toca **Archivar esta zona (y sus mesas)**: debe preguntar «¿Archivar … y sus N mesas?». Toca **No**: no cambia nada.
@@ -267,7 +277,7 @@ Decisiones del dueño del 18-dic-2026 en el [ADR-021](DECISIONES.md#adr-021--la-
 - **La caja edita a través de la nube**, con las mismas pantallas:
   - al guardar, el hub revisa las reglas, reenvía a la nube y aplica lo que ella guardó;
   - **sin internet** los editores se ven pero no dejan guardar, con el aviso «Sin internet no se puede editar…»; agotar sí funciona;
-  - **si alguien guardó primero**, sale «Esto cambió, revisa antes de guardar» y la pantalla muestra lo nuevo.
+  - **si alguien guardó primero**, sale «Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.» y la pantalla muestra lo nuevo.
 - **La bajada a los hubs:** al guardar, la nube avisa por `HubChannel` (`records_changed`) y cada hub baja lo que le falta. También al arrancar, al reconectar y cada 5 minutos. Un hub que vuelve después de días baja todo de una vez. Sin internet sigue sirviendo lo último que bajó.
 - **Desde el panel**, en **Más → Editar**: la carta y los precios, el plano y la marca (con los mismos editores de la caja), y la propina sugerida y el cierre de caja.
 - **Fotos de la carta en R2** (bucket privado `faro-photos`): el panel y la caja suben las nuevas, las que tenía el hub suben una vez y un PC nuevo las baja. Para verlas hace falta sesión.
@@ -309,7 +319,7 @@ Decisiones del dueño del 18-dic-2026 en el [ADR-021](DECISIONES.md#adr-021--la-
 2. En el celular abre el panel y entra con tu correo de Administrador del sistema. En **Más** debe aparecer **Editar**.
 3. **Del panel a la caja:** en **Editar → Carta y precios**, abre un producto, cambia su precio y toca **Guardar**. Debes ver «Guardaste …». En la caja, en unos segundos, el producto tiene el precio nuevo (también al pedirlo desde un celular).
 4. **De la caja a la nube:** en la caja abre **Carta**, cambia otro precio y guarda. En el panel, sal de **Editar** y vuelve a entrar: debe salir el precio nuevo.
-5. **Conflicto:** abre el mismo producto en la caja y en el panel, sin guardar. Cambia el precio en el panel y guarda. Luego cambia el precio en la caja y toca **Guardar**: debe salir **«Esto cambió, revisa antes de guardar»** y la carta debe mostrar el precio del panel. Ciérralo, ábrelo otra vez, cambia el precio y guarda: ahora sí.
+5. **Conflicto:** abre el mismo producto en la caja y en el panel, sin guardar. Cambia el precio en el panel y guarda. Luego cambia el precio en la caja y toca **Guardar**: debe salir **«Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.»** y la carta debe mostrar el precio del panel. Ciérralo, ábrelo otra vez, cambia el precio y guarda: ahora sí.
 6. **Sin internet:** desconecta el internet del PC de caja y espera un minuto. Abre **Carta**, **Plano**, **Personal y roles** o **Caja y pagos**: arriba debe decir «Sin internet no se puede editar…» y los campos y botones deben estar apagados. Abre una mesa y agrega productos: vender sigue igual. **Agota** un producto: funciona.
 7. **Días sin internet:** con el internet todavía desconectado, cambia en el panel dos precios, una mesa del plano y la propina sugerida. Conecta el internet otra vez: en menos de un minuto la caja tiene los tres cambios, sin reiniciar.
 8. **Personal:** en la caja, en **Personal y roles**, crea un mesero con PIN (con internet). Toca **Guardar** dos veces seguidas rápido: debe quedar una sola persona. Su PIN debe servir en un celular.

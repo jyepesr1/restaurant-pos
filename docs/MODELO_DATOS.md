@@ -360,24 +360,26 @@ Se editan y se versionan como la carta, pero **ningún hub los baja**: la nube l
 | Entidad | Alcance | Campos |
 |---|---|---|
 | `inventory_settings` | Restaurante | `enabled` (sin este registro, apagado), `enabled_at` (desde cuándo contarán las ventas, 2.3) |
-| `ingredients` | Restaurante | `name`, `unit` (`g`, `ml`, `unit`; no cambia si ya tiene movimientos o recetas), `purchase_unit`, `purchase_factor` (milésimas de la unidad base; libra = `453592`), `minimum_stock` (milésimas; 0 no avisa), `active` |
-| `warehouses` | Sede | `name`, `active`. Al activar el inventario se crea «Bodega principal» |
+| `ingredients` | Restaurante | `name`, `unit` (`g`, `ml`, `unit`; no cambia si ya tiene movimientos o recetas), `purchase_unit`, `purchase_factor` (milésimas de la unidad base; libra = `500000`, por confirmar con el dueño), `minimum_stock` (milésimas; 0 no avisa nunca), `active` |
+| `warehouses` | Sede | `name`, `active`. Al activar el inventario se crea «Bodega principal» en **cada** sede, y en las que se creen después |
 | `station_warehouses` | Sede | `station_id`, `warehouse_id`. Una estación sin fila usa la primera bodega que se creó |
 | `recipes` | Restaurante | `target` (`product`, `variant`, `modifier`, `sub_recipe`), `target_id`, `name` y `unit` (solo sub-recetas), `yield` (milésimas de porción o de su unidad), `items` (hasta 100 líneas: `type`, `id`, `quantity` en milésimas, `waste` en puntos básicos), `active` |
 
 - Nada se borra: se archiva. No se archiva lo que se usa en una receta (el mensaje dice en cuál), ni un insumo o una bodega con existencias, ni la única bodega de la sede.
 - Cada producto, variante u opción tiene **una sola** receta. Las cantidades negativas solo valen en una opción («Sin queso»).
-- Una receta que se contiene a sí misma, directa o a través de otras, se rechaza.
+- Una receta que se contiene a sí misma, directa o a través de otras, se rechaza. También una de más de diez toneladas por porción o con más de diez sub-recetas una dentro de otra.
+- Quitar una receta solo cambia `active`: sus líneas quedan como estaban.
 
 ### Existencias
 
 | Tabla | Qué guarda |
 |---|---|
-| `stock_movements` | El libro: un renglón por movimiento, **solo de agregar** (la base rechaza cambiarlo o borrarlo). `location_id`, `warehouse_id`, `ingredient_id`, `type`, `quantity` (milésimas, con signo), `value` (centésimas de peso, con signo), `cost` (lo que costó de verdad una compra, 2.4), `quantity_after`, `value_after`, `average_n`/`average_d`, `reason`, `source` y `source_id` (de dónde salió), `user_id`, `at` y `saved_at` |
-| `stock_balances` | Lo que hay ahora de cada insumo en cada bodega: el resultado del último movimiento (`sequence`), escrito en la misma transacción. Leer las existencias no recorre el libro |
+| `stock_movements` | El libro: un renglón por movimiento, **solo de agregar** (la base rechaza cambiarlo o borrarlo). `location_id`, `warehouse_id`, `ingredient_id`, `type`, `quantity` (milésimas, con signo), `value` (centésimas de peso, con signo), `cost` (lo que costó de verdad una compra, 2.4), `quantity_after`, `value_after`, `average_n`/`average_d`, `sequence` (la cuenta de **ese restaurante**: no dice nada de los demás), `reason`, `source` y `source_id` (de dónde salió), `user_id`, `at` y `saved_at` |
+| `stock_balances` | Lo que hay ahora de cada insumo en cada bodega: el resultado del último movimiento (`sequence`) y cuál fue el último que dijo el costo (`cost_sequence`), escrito en la misma transacción. Leer las existencias no recorre el libro |
 
 - **Tipos:** hoy se escriben `initial`, `adjustment` y `cost_adjustment`. La tabla ya acepta `consumption`, `return`, `waste`, `purchase`, `transfer`, `internal_use` y `count`, para las tareas 2.3 y 2.4.
-- **No se repite:** `(restaurant_id, source, source_id, type, warehouse_id, ingredient_id)` es único. La existencia inicial, además, es una sola por insumo y bodega.
+- **No se repite:** `(restaurant_id, source, source_id, type, warehouse_id, ingredient_id)` es único. La existencia inicial, además, es una sola por insumo y bodega. Repetir un `id` con otra cantidad, bodega, sede o motivo es un conflicto (409).
+- **La unidad viaja en el movimiento:** si el insumo ya no se mide en la que vio la pantalla, da 409 y no se guarda.
 - **Dos personas a la vez:** los movimientos de un restaurante se guardan de a uno (toman su contador con `FOR UPDATE`). Uno hecho a mano con la pantalla vieja da 409.
 - Las dos tienen seguridad por fila por restaurante.
 

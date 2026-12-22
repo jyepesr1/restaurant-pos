@@ -125,7 +125,7 @@ En el PC de caja abre Faro (el ícono **Faro** del escritorio) y entra con tu **
 
 Con los datos bajados de la nube (paso 1.3), todo lo de este paso ya está hecho: solo revísalo. Lo nuevo es la impresora USB de la caja y el cajón monedero (pasos 9 y 10).
 
-**Editar necesita internet.** La carta, el plano, el personal, las impresoras y la caja se guardan en la nube, que los manda a todos los PC de caja del restaurante (tarea 1.11b). Sin internet, estas pantallas se ven pero no dejan guardar: dicen **«Sin internet no se puede editar…»**. Vender, mandar comandas y **agotar** sí funcionan sin internet. Si alguien más cambió lo mismo mientras tanto (por ejemplo, desde el panel), al guardar sale **«Esto cambió, revisa antes de guardar»** con lo nuevo: revísalo y guarda otra vez.
+**Editar necesita internet.** La carta, el plano, el personal, las impresoras y la caja se guardan en la nube, que los manda a todos los PC de caja del restaurante (tarea 1.11b). Sin internet, estas pantallas se ven pero no dejan guardar: dicen **«Sin internet no se puede editar…»**. Vender, mandar comandas y **agotar** sí funcionan sin internet. Si alguien más cambió lo mismo mientras tanto (por ejemplo, desde el panel), al guardar sale **«Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.»** con lo nuevo: revísalo y guarda otra vez.
 
 ### Personal y roles
 
@@ -261,7 +261,7 @@ Hazla con una mesa de prueba, de principio a fin:
 | En **Equipos** no sale «Para conectar un celular» o dice «No pudimos leer la dirección» | Toca **Intentar de nuevo**. Si sigue, la dirección es la IP fija del paso 2 con `:4000` al final |
 | Arriba sale en rojo «Barra no imprime» (o Cocina) | Revisa el cable de red y que la impresora tenga papel. Al volver, la comanda sale sola; mientras tanto va a la de respaldo |
 | Al guardar en la carta, el plano o el personal sale «Sin internet no se puede editar» | El PC de caja no tiene internet. La caja sigue vendiendo con lo último; edita cuando vuelva la conexión, o desde el panel en otro lugar con internet |
-| Al guardar sale «Esto cambió, revisa antes de guardar» | Alguien cambió lo mismo (en otra caja o en el panel) desde que abriste la pantalla. La pantalla ya muestra lo nuevo: revisa y guarda otra vez |
+| Al guardar sale «Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.» | Alguien cambió lo mismo (en otra caja o en el panel) desde que abriste la pantalla. La pantalla ya muestra lo nuevo: revisa y guarda otra vez |
 | La barra dice «N cambios por subir · sin internet» | No es urgente: el salón sigue normal y los cambios suben solos al volver el internet |
 | La barra dice en rojo «La nube no acepta esta caja» | Otro PC de caja reemplazó a este en la sede (paso 1.3), o Faro lo desconectó. Si este debe ser la caja y la sede **no tiene otro PC conectado**, pide a Faro un código (`admin code`) y escríbelo en **Copia en la nube**: sube lo pendiente sin duplicar. Si la sede ya tiene otro PC, el código no sirve («Esta sede ya tiene otro PC de caja conectado»): instala este PC de nuevo con tu cuenta de Faro (paso 1.3), que reemplaza al otro |
 | En Reportes de la caja: «Estos totales solo cuentan desde el…» | Es un PC instalado desde la nube y no pudo pedir a la nube los días de antes (sin internet, o la nube todavía los está sumando). Revisa el internet y toca **Intentar de nuevo**, o mira ese período en el panel del dueño |

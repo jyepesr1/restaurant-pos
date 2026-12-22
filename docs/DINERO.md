@@ -11,7 +11,7 @@ Fórmulas exactas de todo cálculo de dinero. Las implementa `packages/core` (ta
 5. Todo monto que sale de un cálculo **se guarda ya calculado en el evento**; la proyección lo lee y nunca lo recalcula.
 6. Límites: la unidad completa (precio + extras) ≤ $100.000.000; cantidad de 1 a 999; bruto de un pedido ≤ $10.000.000.000. Todo resultado debe caber en `Number.MAX_SAFE_INTEGER`. Zod rechaza lo que se salga.
 
-Campos de dinero **con signo** (los únicos que pueden ser negativos): `rounding_adjustment`, `variance` del turno por medio y, en el inventario, la existencia, el valor de las existencias y el margen de un plato ([abajo](#inventario-existencias-costo-y-margen)). Todos los demás son ≥ 0.
+Campos de dinero **con signo** (los únicos que pueden ser negativos): `rounding_adjustment`, `variance` del turno por medio y, en el inventario, la existencia y su valor (`quantity`, `value`, `quantity_after`, `value_after`), lo que cuesta una opción que quita insumos, el margen y el porcentaje de costo ([abajo](#inventario-existencias-costo-y-margen)). Todos los demás son ≥ 0.
 
 ## Línea de pedido
 
@@ -253,10 +253,29 @@ Diseño: [ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-descue
 ### Unidades
 
 - **Cantidades** en **milésimas enteras** de la unidad base (`g`, `ml` o `unidad`): 1 g = 1.000, 1 kg = 1.000.000.
-- **Unidad de compra**: su `factor` es cuántas milésimas de la unidad base trae. Kilo = 1.000.000; libra = 453.592; botella de 750 ml = 750.000.
+- **Unidad de compra**: su `factor` es cuántas milésimas de la unidad base trae. Kilo = 1.000.000; libra = 500.000; botella de 750 ml = 750.000. La libra es la comercial de Colombia, de 500 g **(por confirmar con el dueño)**.
+- **De unidad de compra a milésimas:** `cantidad = redondeo±(lo escrito en milésimas × factor / 1.000)`. Solo se redondea si el factor no es múltiplo de mil.
 - **Valor de las existencias** en **centésimas de peso** enteras.
 - **Costo de un insumo**: fracción exacta de centésimas por milésima (`n / d`, enteros). Quien digita escribe pesos por unidad de compra: `costo = pesos × 100 / factor`. Ejemplo: $4.000 el kilo → 400.000 / 1.000.000 = 0,4.
-- **Límites**: existencia hasta ±10¹² milésimas (mil toneladas) y valor hasta ±10¹⁵ centésimas. Lo que se salga se rechaza y no se guarda nada.
+- **Límites**, para que ningún dato aceptado impida leer el inventario. Lo que se salga se rechaza y no se guarda nada:
+  - existencia: hasta ±10¹² milésimas (mil toneladas); valor: hasta ±10¹⁵ centésimas;
+  - costo de un insumo: hasta $100.000.000 por gramo, mililitro o unidad;
+  - una receta: hasta diez toneladas por porción, sumando sus sub-recetas, y diez sub-recetas una dentro de otra.
+  - Si aun así un plato pasa de $10.000.000.000, se dice **«Demasiado grande: revisa las cantidades»** y no se muestra costo ni margen; los demás se siguen viendo.
+
+### Cómo se lee lo que se escribe
+
+Una sola regla, la misma de los pesos: **el punto separa miles y la coma separa decimales** (hasta tres).
+
+| Se escribe | Se lee |
+|---|---|
+| `1.200` | mil doscientos |
+| `1,5` | uno y medio |
+| `0.5`, `1.25` | medio; uno y cuarto: ese punto no puede separar miles |
+| `1.250` en gramos, mililitros o unidades, y en pesos | mil doscientos cincuenta |
+| `1.250` en unidades de compra (kilos, botellas…) | **se pregunta**: «¿1.250 kilos o 1,25 kilos?», con dos botones; sin escoger no se guarda |
+
+Se pregunta solo en unidades de compra porque ahí casi siempre se quiere decir 1,25 y el error sería de mil veces.
 
 ### Existencia, valor y promedio
 
@@ -286,9 +305,13 @@ v = 0                       si p es desconocido
 
 ```
 costo_sede = Σ (qᵢ × pᵢ) / Σ qᵢ      solo las bodegas con qᵢ > 0 y pᵢ conocido
-           = el último p conocido     si ninguna tiene existencia
+           = el último costo registrado   si ninguna tiene existencia
            = desconocido              si nadie ha dicho el costo
 ```
+
+El **último costo registrado** es el promedio de la bodega donde se escribió un costo más recientemente: con una existencia inicial, una corrección del costo o una compra. Una salida o un ajuste no cuentan, aunque sean posteriores: no dicen nada del costo.
+
+**Existencia mínima:** avisa si es mayor que 0 y lo que hay en la sede es menor. Con 0 no avisa nunca, tampoco en negativo.
 
 Casos de prueba:
 
@@ -300,10 +323,11 @@ Casos de prueba:
 | E4 | 300 g a $4.400/kg ($1.320) | salida 500 g | −200 g · −$880 · $4.400/kg |
 | E5 | E4 | entrada 1 kg por $4.800 | 800 g · $3.840 · **$4.800/kg** (movimiento +$4.720: $4.800 menos $80 de revalorar 200 g) |
 | E6 | 0 g, último promedio $4.400/kg | entrada 1 kg por $5.000 | 1 kg · $5.000 · **$5.000/kg** |
-| E7 | nada | inicial 3 lb a $5.000/lb (factor 453.592) | 1.360,776 g · $15.000 exactos |
+| E7 | nada | inicial 3 unidades de compra a $5.000 (un factor no redondo: 453.592) | 1.360,776 g · $15.000 exactos |
 | E8 | 1 g de sal a $2.000/kg (200 centésimas) | mil salidas de 0,001 g | 0 g · $0; los mil movimientos suman −200 centésimas exactas |
 | E9 | 2 kg con costo desconocido ($0) | corrección a $3.000/kg | 2 kg · $6.000 · $3.000/kg |
 | E10 | bodega A 1 kg a $4.000, bodega B 3 kg a $5.000 | — | costo de la sede $4.750/kg |
+| E11 | bodega A en cero, con costo de $6.000/kg escrito de último; bodega B en cero, movida después | — | costo de la sede $6.000/kg |
 
 ### Costo de un plato
 
@@ -321,21 +345,26 @@ costo_plato   = redondeo±(costo_tanda × 1000 / R / 100)      (pesos: el único
 - La merma es **sobre lo comprado**: con 20 % de merma, 100 g limpios gastan 125 g. **(validar)** con el dueño.
 - El costo que se muestra por línea sale del costo del plato por **mayor residuo**, así que las líneas siempre suman el total.
 - Una **opción** puede llevar cantidades negativas («Sin queso»): su costo es lo que suma o resta al plato.
-- Si a un insumo le falta el costo, el costo del plato es **desconocido** y la pantalla dice cuál falta. Nunca se muestra un costo parcial como si fuera completo.
+- **Nunca se muestra un costo parcial.** Si a una línea le falta la cantidad o el costo, no hay total ni margen y la pantalla dice qué falta: «Falta la cantidad de Queso», «Falta el costo de Sal». Las líneas completas sí muestran el suyo.
 - La variante con receta propia usa la suya; sin ella, la del producto.
 
 ### Margen
 
-El precio de la carta **incluye el impuesto** ([desglose](#desglose-fiscal-documento-dian-cierre-z)); el margen se saca del precio **sin** impuesto, con la tarifa `t` del producto:
+El precio de la carta **incluye el impuesto** ([desglose](#desglose-fiscal-documento-dian-cierre-z)); el margen se saca del precio **sin** impuesto, con la tarifa `t` del producto. Es lo que queda después de los insumos, sin descontar arriendo ni sueldos:
 
 ```
 precio_neto       = precio × 10000 / (10000 + t)                       (fracción exacta)
 precio_neto_pesos = redondeo(precio_neto)                              (con `rounding_mode`)
 margen            = precio_neto_pesos − costo_plato                    (puede ser negativo)
-porcentaje_costo  = redondeo±(costo exacto × 10000 / precio_neto)      (puntos básicos)
+porcentaje_costo  = redondeo±(costo exacto × 1000 / precio_neto)       (décimas de por ciento, como se muestra)
 ```
 
-Con precio $0 no hay porcentaje. El margen no resta propina, descuentos ni comisión de datáfono.
+- El porcentaje se redondea **una sola vez**, del costo exacto a la décima que se ve: 14,9454 % es 14,9 %, no 15,0 %.
+- Con precio $0 no hay porcentaje. El margen no resta propina, descuentos ni comisión de datáfono.
+- **Sin impuesto conocido no hay margen.** Si el impuesto del producto no aparece, el margen es desconocido; no se supone 0 %.
+- **Una opción que se cobra** tiene su propio margen: su precio sin impuesto menos lo que cambia el costo. Usa la tarifa de los productos que la ofrecen, si todos tienen la misma; si no, es desconocido. Una opción sin precio no tiene margen.
+- **El margen del plato no incluye opciones.** Vender el plato con una opción deja la suma de los dos.
+- Una variante usa su precio y la tarifa de su producto.
 
 Casos de prueba (harina $4.400/kg, queso $28.000/kg, tomate $3.000/kg, aceite $20.000/L, sal $2.000/kg):
 
@@ -343,14 +372,17 @@ Casos de prueba (harina $4.400/kg, queso $28.000/kg, tomate $3.000/kg, aceite $2
 |---|---|---|
 | R1 | Salsa: 2.500 g de tomate + 100 ml de aceite, rinde 2.000 g | tanda $9.500 · $4,75 el gramo |
 | R2 | Pizza: 250 g de harina, 120 g de queso con 10 % de merma, 80 g de salsa | líneas $1.100 + $3.733 + $380 = **$5.213** (exacto 5.213,33) |
-| R3 | R2 a $40.900 con INC 8 % | neto $37.870 · margen **$32.657** · costo **13,77 %** |
+| R3 | R2 a $40.900 con INC 8 % | neto $37.870 · margen **$32.657** · costo **13,8 %** |
 | R4 | 0,2 g de sal | $0 (exacto 0,40) |
 | R5 | Tres insumos de 0,2 g con el costo de la sal | **$1** (1,20): se redondea el plato, no cada línea |
 | R6 | Opción «Sin queso»: −120 g con 10 % de merma | −$3.733 |
 | R7 | R2 rinde 4 porciones | $1.303 por porción (exacto 1.303,33) |
 | R8 | 100 g de un insumo con 20 % de merma a $10.000/kg | 125 g · $1.250 |
-| R9 | R2 a $5.000 con INC 8 % | neto $4.630 · margen **−$583** · costo 112,61 % |
+| R9 | R2 a $5.000 con INC 8 % | neto $4.630 · margen **−$583** · costo 112,6 % |
 | R10 | Un insumo sin costo | costo desconocido, falta ese insumo |
+| R11 | Merma del insumo y de la sub-receta a la vez ($10.000/kg, 20 % y 20 %, 80 g) | 80 → 100 → 125 g · **$1.250** |
+| R12 | $13 con impuesto del 4 % (neto exacto 12,50) | neto $13 con `half_up`, $12 con `half_even` |
+| R13 | Opción de $2.160 con INC 8 % que suma $400 en insumos | neto $2.000 · margen $1.600 |
 
 ## Casos de prueba de la tarea 0.5
 
