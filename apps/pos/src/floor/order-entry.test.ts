@@ -1,6 +1,13 @@
 import { newId, rebuild } from '@pos/core'
 import { describe, expect, it } from 'vitest'
-import { courseTickets, itemData, matchingLine, movedFrom, showsCheck } from './order'
+import {
+  courseTickets,
+  itemData,
+  linesToTakeFrom,
+  matchingLine,
+  movedFrom,
+  showsCheck,
+} from './order'
 import { moreOrders, openOrders, soldOutIds, soldOutKey } from './projection'
 import { inOrder, itemData as item, local, opening, testCatalog } from './testing'
 
@@ -111,6 +118,42 @@ describe('the same product again', () => {
       ),
     ).toBeNull()
     expect(matchingLine(null, item({ product_id: product }))).toBeNull()
+  })
+})
+
+describe('«−» on the menu', () => {
+  const orderWith = (...data: ReturnType<typeof item>[]) => {
+    const order = newId()
+    return rebuild(
+      [local('OrderOpened', order, opening), ...data.map((d) => local('ItemAdded', order, d))].map(
+        (l) => l.event,
+      ),
+      order,
+    )
+  }
+  const ids = (lines: { id: string }[]) => lines.map((l) => l.id)
+
+  it('two sizes are two lines to choose from, whatever was added last', () => {
+    const product = newId()
+    const small = item({ product_id: product, variant_id: newId(), quantity: 2 })
+    const large = item({ product_id: product, variant_id: newId() })
+    const status = orderWith(small, large, item())
+    expect(ids(linesToTakeFrom(status, product, null))).toEqual([small.item_id, large.item_id])
+  })
+
+  it('takes from the person being ordered for; if they have none, from the others', () => {
+    const product = newId()
+    const table = item({ product_id: product })
+    const second = item({ product_id: product, guest: 2 })
+    const status = orderWith(table, second)
+    expect(ids(linesToTakeFrom(status, product, 2))).toEqual([second.item_id])
+    expect(ids(linesToTakeFrom(status, product, null))).toEqual([table.item_id])
+    expect(ids(linesToTakeFrom(status, product, 3))).toEqual([table.item_id, second.item_id])
+  })
+
+  it('nothing without an order or without that product', () => {
+    expect(linesToTakeFrom(null, newId(), null)).toEqual([])
+    expect(linesToTakeFrom(orderWith(item()), newId(), null)).toEqual([])
   })
 })
 

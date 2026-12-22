@@ -132,18 +132,6 @@ function ToastCard({ alert, onFinish }: { alert: Toast; onFinish: () => void }) 
           Deshacer
         </button>
       )}
-      {alert.action && (
-        <button
-          type="button"
-          className="inline-flex min-h-12 shrink-0 items-center rounded-lg px-3 font-semibold underline hover:bg-white/10 focus-visible:outline-3 focus-visible:outline-focus"
-          onClick={() => {
-            alert.action?.run()
-            onFinish()
-          }}
-        >
-          {alert.action.label}
-        </button>
-      )}
       <span
         className="notice-timer absolute bottom-0 left-0 h-1 bg-action-strong"
         style={{

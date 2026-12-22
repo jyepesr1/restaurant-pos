@@ -160,6 +160,7 @@ Prepara la caja y un celular como en [Antes de probar cualquier tarea](#antes-de
 2. Entra con el Administrador del sistema y mira el menú de la izquierda. **No** debe estar «Marca del restaurante».
 3. Entra con un PIN y abre una mesa con pedido. Arriba de la carta debes ver **Pedidos abiertos**. Toca otro pedido de la fila: se abre ese.
 4. Agrega un producto con **+** y quítalo con **−**. El número de la tarjeta y el total de la derecha deben cambiar.
+   - Agrega el mismo producto en dos tamaños, o para dos personas, y toca **−** con otra persona elegida: debe preguntar **«¿Cuál quitas…?»** y quitar solo el que toques.
 5. Toca **Cobrar** en la cuenta. Los medios de pago deben salir como botones con ícono, y el elegido con borde y ✓.
 6. En un celular, entra con un PIN de mesero y abre una mesa. Los productos deben salir en filas, con el **+** a la derecha, y **no** debe salir la fila de «Pedidos abiertos».
 7. En el menú, cambia **Modo de pantalla** a «Oscuro». Recorre Salón, un pedido y la cuenta: todo se debe leer bien.

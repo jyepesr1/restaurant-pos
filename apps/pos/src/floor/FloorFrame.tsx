@@ -31,6 +31,20 @@ const STATUS: Record<ConnectionState, VisibleStatus> = {
 }
 
 /**
+ * How tall the top bar is now: it grows with a notice or a printer that fails, and what sticks below
+ * it (the order at the register) starts where it ends.
+ */
+const trackHeight = (header: HTMLElement | null) => {
+  if (!header || typeof ResizeObserver === 'undefined') return
+  const root = document.documentElement
+  const watch = new ResizeObserver(() =>
+    root.style.setProperty('--header-height', `${header.offsetHeight}px`),
+  )
+  watch.observe(header)
+  return () => watch.disconnect()
+}
+
+/**
  * «Simular corte» is for testing and for the demo, not for staff: it shows in development or if the
  * app was opened once with `?demo=1` on this device (`?demo=0` removes it).
  */
@@ -337,7 +351,10 @@ export function FloorFrame({
         )}
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-30 border-b border-divider bg-sidebar">
+          <header
+            ref={trackHeight}
+            className="sticky top-0 z-30 border-b border-divider bg-sidebar"
+          >
             <div className="flex min-h-16 flex-wrap items-center gap-2 px-3 py-2 md:px-5">
               {withNavigation && (
                 <Button
@@ -366,7 +383,7 @@ export function FloorFrame({
               <h1
                 ref={heading}
                 tabIndex={-1}
-                className={`mr-auto truncate text-lg font-semibold outline-none md:text-xl ${withNavigation ? '' : 'sr-only'} ${search ? 'lg:sr-only' : ''}`}
+                className={`mr-auto min-w-0 flex-1 basis-24 truncate text-lg font-semibold outline-none md:text-xl ${withNavigation ? '' : 'sr-only'} ${search ? 'lg:sr-only' : ''}`}
               >
                 {title}
               </h1>

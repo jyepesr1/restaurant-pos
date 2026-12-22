@@ -637,10 +637,11 @@ export function Check() {
               <>
                 <dt className="flex items-center gap-2 text-muted">
                   {selectedTip === null
-                    ? `Propina sugerida (${percentText(rules.suggestedTip)}, voluntaria)`
+                    ? `Propina sugerida (${percentText(rules.suggestedTip).replace(' ', '\u00a0')}, voluntaria)`
                     : 'Propina (voluntaria)'}
                   <Button
                     variant="ghost"
+                    aria-label="Cambiar la propina"
                     className="px-2! text-sm"
                     onClick={() => setEditingTip((v) => !v)}
                   >

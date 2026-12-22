@@ -28,6 +28,8 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
+  /* The top bar's height; FloorFrame keeps it up to date when it grows. */
+  --header-height: 4rem;
   --background: #f8fafa;
   --surface: #ffffff;
   --surface-2: #f1f5f4;

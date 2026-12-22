@@ -170,9 +170,12 @@ export function PanelFrame({
         <div className="mx-auto flex min-h-16 max-w-6xl items-center gap-2 px-3 py-2 md:px-6">
           {/* The restaurant and who entered, where the logo with name says «con Faro». */}
           <span className="mr-auto flex min-w-0 items-center gap-2.5">
-            <FaroMark className="size-9 shrink-0" />
+            {/* On the narrowest phones the name needs the room: it is what tells one from another. */}
+            <FaroMark className="size-9 shrink-0 max-[359px]:hidden" />
             <span className="flex min-w-0 flex-col leading-tight">
-              <span className="truncate text-lg font-semibold">{me.restaurant.name}</span>
+              <span className="truncate text-lg font-semibold max-[359px]:text-base">
+                {me.restaurant.name}
+              </span>
               <span className="truncate text-sm text-muted">{me.user.name}</span>
             </span>
           </span>

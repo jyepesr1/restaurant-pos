@@ -1,7 +1,8 @@
-import { DEFAULT_QUICK_NOTES, type OrderItem } from '@pos/core'
+import { DEFAULT_QUICK_NOTES, type OrderItem, pricePerUnit } from '@pos/core'
 import { type ReactNode, useState } from 'react'
 import { Button } from '../ui/Button'
 import { pesos } from '../ui/format'
+import { Icon } from '../ui/icons'
 import { Group, Option } from '../ui/Options'
 import { SidePanel } from '../ui/SidePanel'
 import { useNotify } from '../ui/toasts'
@@ -525,6 +526,50 @@ export function OrderNotePanel({
         Sale en cada comanda que envíes. Si ya hay platos en cocina, la nota nueva queda pendiente y
         sale en papel, a cada estación que tenga algo pendiente, cuando toques «Enviar».
       </p>
+    </SidePanel>
+  )
+}
+
+/** «−» on a product with several unsent lines (sizes, options, people): which one loses a unit. */
+export function TakeOnePanel({
+  product,
+  lines,
+  onClose,
+  onTake,
+}: {
+  product: CatalogProduct | null
+  lines: readonly OrderItem[]
+  onClose: () => void
+  onTake: (itemId: string) => void
+}) {
+  if (!product) return null
+  return (
+    <SidePanel opened title={`¿Cuál quitas de ${product.name}?`} onClose={onClose}>
+      <p className="mb-4 text-muted">Toca uno para quitar una unidad.</p>
+      <ul className="flex flex-col gap-2">
+        {lines.map((i) => (
+          <li key={i.id}>
+            <button
+              type="button"
+              onClick={() => onTake(i.id)}
+              className="flex min-h-14 w-full items-center gap-3 rounded-lg border border-line bg-surface px-3 py-2 text-left hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus"
+            >
+              <Icon name="minus" className="size-5 shrink-0 text-muted" />
+              <span className="min-w-0 flex-1 break-words">
+                <span className="font-medium">{`${i.quantity}x ${i.name}`}</span>
+                <span className="block text-sm text-muted">
+                  {[
+                    i.guest === null ? 'Mesa' : guestName(i.guest),
+                    ...i.modifiers.map((m) => m.name),
+                    ...(i.notes ? [`«${i.notes}»`] : []),
+                  ].join(' · ')}
+                </span>
+              </span>
+              <span className="figures font-semibold">{pesos(pricePerUnit(i))}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
     </SidePanel>
   )
 }

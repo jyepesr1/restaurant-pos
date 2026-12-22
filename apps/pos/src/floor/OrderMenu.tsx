@@ -167,7 +167,7 @@ export function ProductGrid({
   soldOut: (p: CatalogProduct) => boolean
   iconOfProduct: ReadonlyMap<string, IconName>
   tapProduct: (p: CatalogProduct) => void
-  /** One fewer of the last unsent line of that product. */
+  /** One fewer of that product, not sent yet. */
   takeOne: (p: CatalogProduct) => void
 }) {
   return (
@@ -221,39 +221,38 @@ export function ProductGrid({
                   )}
                 </span>
               </span>
-            </button>
-            {outOfStock ? (
-              <span className="mr-3 flex h-12 items-center sm:mr-0 sm:mb-2">
-                <span className="rounded-full bg-alert-strong px-2.5 py-0.5 text-sm font-semibold text-white">
-                  Agotado
+              {outOfStock && (
+                <span className="flex h-12 items-center">
+                  <span className="rounded-full bg-alert-strong px-2.5 py-0.5 text-sm font-semibold text-white">
+                    Agotado
+                  </span>
                 </span>
-              </span>
-            ) : (
-              !marking && (
-                <span className="flex items-center pr-1 sm:pr-0 sm:pb-2">
-                  <span className={quantity === 0 ? 'max-sm:hidden' : ''}>
-                    <StepButton
-                      icon="minus"
-                      label={`Uno menos de ${p.name}`}
-                      disabled={disabled || quantity === 0}
-                      onClick={() => takeOne(p)}
-                    />
-                  </span>
-                  <span
-                    aria-hidden="true"
-                    className={`figures min-w-6 text-center font-semibold ${quantity === 0 ? 'text-muted max-sm:hidden' : ''}`}
-                  >
-                    {quantity}
-                  </span>
+              )}
+            </button>
+            {!outOfStock && !marking && (
+              <span className="flex items-center pr-1 sm:pr-0 sm:pb-2">
+                <span className={quantity === 0 ? 'max-sm:hidden' : ''}>
                   <StepButton
-                    icon="more"
-                    label={`Agregar ${p.name}`}
-                    main={quantity > 0}
-                    disabled={disabled}
-                    onClick={() => tapProduct(p)}
+                    icon="minus"
+                    label={`Uno menos de ${p.name}`}
+                    disabled={disabled || quantity === 0}
+                    onClick={() => takeOne(p)}
                   />
                 </span>
-              )
+                <span
+                  aria-hidden="true"
+                  className={`figures min-w-6 text-center font-semibold ${quantity === 0 ? 'text-muted max-sm:hidden' : ''}`}
+                >
+                  {quantity}
+                </span>
+                <StepButton
+                  icon="more"
+                  label={`Agregar ${p.name}`}
+                  main={quantity > 0}
+                  disabled={disabled}
+                  onClick={() => tapProduct(p)}
+                />
+              </span>
             )}
           </li>
         )

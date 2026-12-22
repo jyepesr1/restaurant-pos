@@ -36,7 +36,7 @@ export function Row({
         </span>
         {mark}
         {archived && <Label tone="neutral">Archivado</Label>}
-        {trailing && <span className="figures">{trailing}</span>}
+        {trailing && <span className="figures whitespace-nowrap">{trailing}</span>}
       </button>
     </li>
   )

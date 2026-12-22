@@ -108,6 +108,7 @@ Es otra entrada de la app, con su propio marco (`src/panel/PanelFrame.tsx`) y si
   - en el computador de la caja (≥ 1024 px), arriba de la carta, los pedidos abiertos en tarjetas (`OrderCard`): se pasa de uno a otro con un toque. En tablet y celular no salen;
   - las categorías como pestañas de texto con cuántos productos tienen;
   - desde la tablet, tarjetas con la foto redonda (o el ícono de su estación), el nombre, el precio en negrita y − N +;
+  - «−» quita una unidad de quien está elegido en «Para»; si puede ser más de una línea (tamaños, opciones, personas), pregunta cuál (`TakeOnePanel`);
   - en el celular, filas: foto, nombre, precio y el «+» bajo el pulgar;
   - el panel del pedido a la derecha con productos, total y «Enviar N» (N en unidades). Con notas o cambios hechos después del primer envío, el botón lleva una segunda línea más pequeña: «Enviar 3» y «+ 1 cambio», o «Enviar» y «2 cambios» si no hay productos nuevos;
   - arriba del panel, en una franja hundida (`surface-2`) y con controles de borde `line` (`rounded-lg`), lo que es del pedido y no un producto: personas con − y +, «Mesa y pedido» y «Nota del pedido» (o «Cambiar nota», con la nota en un recuadro punteado debajo). Después, el rótulo «Productos» y la lista, cuyas filas solo llevan separador;

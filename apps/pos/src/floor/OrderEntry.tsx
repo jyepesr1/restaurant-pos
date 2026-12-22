@@ -25,7 +25,13 @@ import {
   WaiterPanel,
 } from './OrderActions'
 import { OrderCard, openOrdersOf } from './OrderCard'
-import { OrderNotePanel, PanelItem, ProductPanel, SoldOutPanel } from './OrderLinePanels'
+import {
+  OrderNotePanel,
+  PanelItem,
+  ProductPanel,
+  SoldOutPanel,
+  TakeOnePanel,
+} from './OrderLinePanels'
 import { ProductGrid, SelectFor } from './OrderMenu'
 import { Ticket } from './OrderTicket'
 import {
@@ -34,6 +40,7 @@ import {
   COURSES,
   type Course,
   courseName,
+  linesToTakeFrom,
   showsCheck,
   unitsToSend,
 } from './order'
@@ -89,6 +96,8 @@ export function OrderEntry() {
   const [course, setCourse] = useState<Course | null>(null)
   const [initialGuests, setInitialGuests] = useState(0)
   const [markingSoldOut, setMarkingSoldOut] = useState(false)
+  // «−» on a product with several unsent lines: which one it takes from.
+  const [takingFrom, setTakingFrom] = useState<CatalogProduct | null>(null)
   const [soldOutTarget, setSoldOutTarget] = useState<CatalogProduct | null>(null)
   const now = useNow()
   // The search is at the top at the register and above the menu elsewhere: one is on screen.
@@ -200,6 +209,7 @@ export function OrderEntry() {
 
   const {
     increment,
+    takeOne,
     add,
     remove,
     changeItem,
@@ -256,6 +266,7 @@ export function OrderEntry() {
     setViewOrder,
     setSoldOutTarget,
     setSelectedProduct,
+    setTakingFrom,
   })
 
   // ── Table and order (task 1.5) ────────────────────────────────────────
@@ -392,15 +403,6 @@ export function OrderEntry() {
       />
     </label>
   )
-  /** «−» on the menu: one fewer of the last line of that product that was not sent. */
-  const takeOne = (p: CatalogProduct) => {
-    const line = order
-      ? currentItems(order.status).findLast(
-          (i) => i.productId === p.id && (i.status === 'pending' || i.status === 'held'),
-        )
-      : undefined
-    if (line) increment(line.id, -1)
-  }
   const openOrders = openOrdersOf(orders ?? [])
 
   return (
@@ -555,7 +557,7 @@ export function OrderEntry() {
         </div>
 
         {/* Tablet and register: the order always in view. */}
-        <aside className="sticky top-16 hidden h-[calc(100dvh-4rem)] w-80 shrink-0 flex-col overflow-hidden border-l border-divider bg-surface md:flex lg:w-96">
+        <aside className="sticky top-(--header-height) hidden h-[calc(100dvh-var(--header-height))] w-80 shrink-0 flex-col overflow-hidden border-l border-divider bg-surface md:flex lg:w-96">
           <div className="flex flex-col px-4 pt-4">
             <h2 className="text-lg font-semibold">{title}</h2>
             {order?.status.dayNumber && (
@@ -633,6 +635,16 @@ export function OrderEntry() {
         onAdd={(variantId, selectedIds, extras) => {
           if (selectedProduct) add(selectedProduct, variantId, selectedIds, extras)
           setSelectedProduct(null)
+        }}
+      />
+
+      <TakeOnePanel
+        product={takingFrom}
+        lines={takingFrom ? linesToTakeFrom(order?.status ?? null, takingFrom.id, guest) : []}
+        onClose={() => setTakingFrom(null)}
+        onTake={(id) => {
+          increment(id, -1)
+          setTakingFrom(null)
         }}
       />
 
