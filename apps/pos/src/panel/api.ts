@@ -1,4 +1,11 @@
-import type { Alert, OrderState, Report, ShiftReconciliation } from '@pos/core'
+import type {
+  Alert,
+  OrderState,
+  Report,
+  RoundingMode,
+  ShiftReconciliation,
+  StockMovementData,
+} from '@pos/core'
 import type { Catalog } from '@pos/sync'
 import type { CheckoutRules } from '../floor/checks'
 import type { PeriodReport, ReportClose } from '../floor/engine'
@@ -456,8 +463,62 @@ export interface PanelApi {
    * «Esto cambió, revisa antes de guardar»).
    */
   edit(operation: string, data: object, after?: number): Promise<EditAnswer>
+  /** What the location has, what each dish takes and what it costs (task 2.1). */
+  inventory(): Promise<InventoryAnswer>
+  /** An ingredient's movements, newest first; `before`, the ones before that sequence. */
+  stockMovements(ingredientId: string, before?: number): Promise<MovementsAnswer>
+  /** `after`: the stock's last movement on screen, or null if it had none. */
+  moveStock(movement: StockMovementData, after: number | null): Promise<{ repeated: boolean }>
   /** Uploads a product's photo (a data URL); returns its file name. */
   uploadPhoto(image: string): Promise<{ photo: string }>
+}
+
+/** An exact fraction, as text: it can be larger than a JavaScript number holds. */
+export interface FractionText {
+  n: string
+  d: string
+}
+
+/** What a warehouse has of an ingredient (docs/DINERO.md, «Inventario»). */
+export interface StockBalance {
+  warehouse_id: string
+  ingredient_id: string
+  /** Thousandths of the ingredient's unit. */
+  quantity: number
+  /** Hundredths of a peso. */
+  value: number
+  average: FractionText | null
+  sequence: number
+}
+
+/** `GET /v1/panel/inventory`: the records are the menu's and the inventory's. */
+export interface InventoryAnswer {
+  enabled: boolean
+  version: number
+  location_id: string
+  rounding_mode: RoundingMode
+  records: PanelRecord[]
+  balances: StockBalance[]
+}
+
+export interface StockMovement {
+  sequence: number
+  warehouse_id: string
+  type: string
+  quantity: number
+  value: number
+  quantity_after: number
+  value_after: number
+  average: FractionText | null
+  reason: string | null
+  user: string | null
+  at: string
+}
+
+/** `GET /v1/panel/inventory/movements`. */
+export interface MovementsAnswer {
+  movements: StockMovement[]
+  more: boolean
 }
 
 /** A record of the restaurant's data (`GET /v1/panel/records`). */
@@ -572,6 +633,20 @@ export function panelApi({
     edit: (operation, data, after) =>
       call<EditAnswer>('POST', '/v1/panel/edits', {
         body: { operation, data, ...(after === undefined ? {} : { after }) },
+        kind: 'action',
+      }),
+    inventory: () => call<InventoryAnswer>('GET', '/v1/panel/inventory'),
+    stockMovements: (ingredientId, before) =>
+      call<MovementsAnswer>(
+        'GET',
+        `/v1/panel/inventory/movements?${new URLSearchParams({
+          ingredient: ingredientId,
+          ...(before === undefined ? {} : { before: String(before) }),
+        })}`,
+      ),
+    moveStock: (movement, after) =>
+      call<{ repeated: boolean }>('POST', '/v1/panel/inventory/movements', {
+        body: { movement, after },
         kind: 'action',
       }),
     uploadPhoto: (image) =>

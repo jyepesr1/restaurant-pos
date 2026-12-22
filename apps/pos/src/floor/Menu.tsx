@@ -1,9 +1,9 @@
 import { newId } from '@pos/core'
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
+import { fieldClass } from '../ui/field'
 import { pesos } from '../ui/format'
 import { Icon } from '../ui/icons'
-import { Label } from '../ui/Label'
 import { Group, Option } from '../ui/Options'
 import { shrinkPhoto } from '../ui/photo'
 import { ScrollRow } from '../ui/ScrollRow'
@@ -28,11 +28,11 @@ import {
   productIssues,
   productsWithGroup,
   productUndo,
-  readPesos,
   rebase,
 } from './drafts'
 import { Editable, LockNotice } from './EditLock'
 import { useEditing } from './editing'
+import { Field, PesosField, Row, SaveFooter, usePanel } from './editor-parts'
 import type { CatalogChange, EditableCatalog } from './engine'
 
 // Menu editor (task 1.1), at the register: products with their sizes (glass or bottle) and their
@@ -44,9 +44,6 @@ import type { CatalogChange, EditableCatalog } from './engine'
 
 type Tab = 'products' | 'options' | 'categories'
 const ARCHIVED = 'archived'
-
-const field =
-  'min-h-12 w-full rounded-xl border border-border bg-surface px-3 text-lg disabled:opacity-60 focus-visible:outline-3 focus-visible:outline-focus'
 
 export function Menu() {
   const { source, permissions, lock, Frame } = useEditing()
@@ -213,37 +210,6 @@ export function Menu() {
 
 // ── Lists ──────────────────────────────────────────────────────────────
 
-function Row({
-  title,
-  detail,
-  trailing,
-  archived,
-  onTap,
-}: {
-  title: string
-  detail?: string
-  trailing?: string
-  archived: boolean
-  onTap: () => void
-}) {
-  return (
-    <li>
-      <button
-        type="button"
-        onClick={onTap}
-        className="flex min-h-14 w-full items-center gap-3 border-b border-border px-3 py-2 text-left hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus"
-      >
-        <span className="flex-1">
-          <span className="font-semibold">{title}</span>
-          {detail && <span className="block text-sm text-muted">{detail}</span>}
-        </span>
-        {archived && <Label tone="neutral">Archivado</Label>}
-        {trailing && <span className="figures">{trailing}</span>}
-      </button>
-    </li>
-  )
-}
-
 function ProductList({
   c,
   canDoAll,
@@ -278,7 +244,7 @@ function ProductList({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Buscar un producto"
-            className={field}
+            className={fieldClass}
           />
         </label>
         {canDoAll && (
@@ -403,174 +369,6 @@ const groupRule = (minimum: number, maximum: number) =>
       ? `Obligatorio: elige ${minimum}`
       : `Elige de ${minimum} a ${maximum}`
 
-// ── Fields ─────────────────────────────────────────────────────────────
-
-function Field({ label: labelText, children }: { label: string; children: ReactNode }) {
-  return (
-    // biome-ignore lint/a11y/noLabelWithoutControl: the control comes in `children`
-    <label className="mb-4 flex flex-col gap-1">
-      <span className="font-semibold">{labelText}</span>
-      {children}
-    </label>
-  )
-}
-
-/** Amount in pesos: accepts "40.900" or "40900" and shows it with dots when leaving the field. */
-function PesosField({
-  value,
-  onChange,
-  onValidate,
-  label: labelText,
-  disabled,
-}: {
-  value: number
-  onChange: (pesos: number) => void
-  /** Tells whether the input is a valid amount: with a mistyped one it cannot be saved. */
-  onValidate: (valid: boolean) => void
-  label: string
-  disabled?: boolean
-}) {
-  const format = (n: number) => n.toLocaleString('es-CO')
-  const [text, setText] = useState(format(value))
-  const id = useId()
-  const valid = readPesos(text) !== null
-  return (
-    <span className="flex flex-col gap-1">
-      <input
-        aria-label={labelText}
-        aria-invalid={!valid}
-        aria-describedby={valid ? undefined : id}
-        inputMode="numeric"
-        disabled={disabled}
-        value={text}
-        onFocus={(e) => e.currentTarget.select()}
-        onChange={(e) => {
-          setText(e.target.value)
-          const n = readPesos(e.target.value)
-          onValidate(n !== null)
-          if (n !== null) onChange(n)
-        }}
-        onBlur={() => {
-          const n = readPesos(text)
-          if (n !== null) setText(format(n))
-        }}
-        className={`${field} figures text-right ${valid ? '' : 'border-alert-strong'}`}
-      />
-      {!valid && (
-        <span id={id} className="text-sm text-alert-text">
-          Escribe el valor en pesos, sin centavos
-        </span>
-      )}
-    </span>
-  )
-}
-
-/** Panel footer: save (says what is missing or the hub's error) or, when trying to close with
- * changes, confirm they are discarded. */
-function SaveFooter({
-  locked = false,
-  issues,
-  noChanges,
-  error,
-  onSave,
-  confirmingClose,
-  onContinue,
-  onDiscard,
-}: {
-  /** No internet: it does not save (the reason is shown above). */
-  locked?: boolean
-  issues: string[]
-  noChanges: boolean
-  error: string | null
-  onSave: () => Promise<void>
-  confirmingClose: boolean
-  onContinue: () => void
-  onDiscard: () => void
-}) {
-  const [saving, setSaving] = useState(false)
-  const run = async () => {
-    if (locked || saving || issues.length > 0 || noChanges) return
-    setSaving(true)
-    await onSave()
-    setSaving(false)
-  }
-  // Enter in a field of the panel saves, like the button (closing of phase 1); not in a text area
-  // (a new line) nor on a button (it does its own thing).
-  const runRef = useRef(run)
-  runRef.current = run
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null
-      if (e.key !== 'Enter' || e.isComposing || !(t instanceof HTMLInputElement)) return
-      if (['checkbox', 'radio', 'file', 'button', 'submit'].includes(t.type)) return
-      if (!t.closest('[role="dialog"]')) return
-      e.preventDefault()
-      void runRef.current()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
-  if (confirmingClose)
-    return (
-      <div className="flex flex-col gap-2">
-        <p className="font-semibold" role="alert">
-          Tienes cambios sin guardar.
-        </p>
-        <div className="flex gap-2">
-          <Button variant="secondary" large className="flex-1" onClick={onDiscard}>
-            Descartar
-          </Button>
-          {/* Focus goes to the safe option. */}
-          <Button variant="main" large className="flex-1" autoFocus onClick={onContinue}>
-            Seguir editando
-          </Button>
-        </div>
-      </div>
-    )
-  return (
-    <div className="flex flex-col gap-2">
-      {error ? (
-        <p className="min-h-6 text-alert-text" role="alert">
-          {error}
-        </p>
-      ) : (
-        <p className="min-h-6 text-alert-text" aria-live="polite">
-          {issues[0] ?? ''}
-        </p>
-      )}
-      <Button
-        variant="main"
-        large
-        className="w-full"
-        disabled={locked || saving || issues.length > 0 || noChanges}
-        onClick={() => void run()}
-      >
-        {saving ? 'Guardando…' : noChanges ? 'Sin cambios' : 'Guardar'}
-      </Button>
-    </div>
-  )
-}
-
-/** What the panels share: mistyped prices and the confirmation when closing with changes. */
-function usePanel(noChanges: boolean, onClose: () => void) {
-  const [invalidPrices, setInvalidPrices] = useState<ReadonlySet<string>>(new Set())
-  const [confirming, setConfirming] = useState(false)
-  const validate = (key: string) => (valid: boolean) =>
-    setInvalidPrices((m) => {
-      const fresh = new Set(m)
-      if (valid) fresh.delete(key)
-      else fresh.add(key)
-      return fresh
-    })
-  return {
-    badPrice: invalidPrices.size > 0 ? ['Hay un precio mal escrito'] : [],
-    validate,
-    confirming,
-    close: () => (noChanges ? onClose() : setConfirming(true)),
-    proceed: () => setConfirming(false),
-  }
-}
-
 // ── Product ────────────────────────────────────────────────────────────
 
 /**
@@ -662,7 +460,7 @@ function ProductPanel({
       )}
       <Field label="Nombre">
         <input
-          className={field}
+          className={fieldClass}
           value={b.name}
           maxLength={80}
           disabled={!canDoAll}
@@ -671,7 +469,7 @@ function ProductPanel({
       </Field>
       <Field label="Descripción (opcional)">
         <textarea
-          className={`${field} py-2`}
+          className={`${fieldClass} py-2`}
           rows={2}
           maxLength={300}
           value={b.description}
@@ -681,7 +479,7 @@ function ProductPanel({
       </Field>
       <Field label="Categoría">
         <select
-          className={field}
+          className={fieldClass}
           value={b.categoryId}
           disabled={!canDoAll}
           onChange={(e) => patch({ categoryId: e.target.value })}
@@ -697,7 +495,7 @@ function ProductPanel({
       </Field>
       <Field label="Impuesto">
         <select
-          className={field}
+          className={fieldClass}
           value={b.taxId}
           disabled={!canDoAll}
           onChange={(e) => patch({ taxId: e.target.value })}
@@ -731,7 +529,7 @@ function ProductPanel({
           <div key={v.id} className="mb-2 flex items-start gap-2">
             <input
               aria-label="Nombre del tamaño"
-              className={`${field} flex-1`}
+              className={`${fieldClass} flex-1`}
               value={v.name}
               placeholder="Copa"
               maxLength={80}
@@ -945,7 +743,7 @@ function GroupPanel({
       )}
       <Field label="Nombre">
         <input
-          className={field}
+          className={fieldClass}
           value={g.name}
           placeholder="Término de la carne"
           maxLength={80}
@@ -982,7 +780,7 @@ function GroupPanel({
           <div key={o.id} className="mb-2 flex items-start gap-2">
             <input
               aria-label="Nombre de la opción"
-              className={`${field} flex-1`}
+              className={`${fieldClass} flex-1`}
               value={o.name}
               placeholder="Tocineta"
               maxLength={80}
@@ -1068,7 +866,7 @@ function EditableRow({
     <li className="flex flex-wrap items-center gap-2 border-b border-border p-2">
       <input
         aria-label={fresh ? 'Nombre' : `Nombre de ${name}`}
-        className={`${field} min-w-40 flex-1`}
+        className={`${fieldClass} min-w-40 flex-1`}
         value={n}
         placeholder={fresh ? (stations ? 'Nueva categoría' : 'Nueva estación') : undefined}
         maxLength={80}
@@ -1078,7 +876,7 @@ function EditableRow({
       {stations && (
         <select
           aria-label="Estación a la que va"
-          className={`${field} w-auto`}
+          className={`${fieldClass} w-auto`}
           value={e ?? ''}
           disabled={!canDoAll}
           onChange={(x) => setE(x.target.value || null)}

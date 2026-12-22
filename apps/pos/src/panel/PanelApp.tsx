@@ -18,6 +18,7 @@ import { PanelAlerts } from './PanelAlerts'
 import { PanelEdit } from './PanelEdit'
 import { PanelFloor } from './PanelFloor'
 import { PanelFrame, SECTIONS } from './PanelFrame'
+import { PanelInventory } from './PanelInventory'
 import { PanelKitchen } from './PanelKitchen'
 import { PanelRegister } from './PanelRegister'
 import { CsvButton, PanelReports, useCloudReports } from './PanelReports'
@@ -328,6 +329,15 @@ function SignedIn({
           'Personal',
           me.user.permissions.includes('manage_users') ? (
             <PanelStaff api={api} onForbidden={onRefreshMe} />
+          ) : (
+            <NoPermission />
+          ),
+        )
+      case '/inventory':
+        return frame(
+          'Inventario',
+          me.user.permissions.includes('manage_inventory') ? (
+            <PanelInventory api={api} timeZone={timeZone} onForbidden={onRefreshMe} />
           ) : (
             <NoPermission />
           ),

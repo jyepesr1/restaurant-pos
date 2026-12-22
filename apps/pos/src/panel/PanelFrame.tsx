@@ -21,7 +21,7 @@ export interface Section {
   name: string
   icon: IconName
   /** The permission it asks for, besides the session. */
-  needs: 'view_reports' | 'remote_access' | 'manage_users'
+  needs: 'view_reports' | 'remote_access' | 'manage_users' | 'manage_inventory'
   /** On the phone it goes in «Más», not in the bar. */
   more?: boolean
   /** Besides `needs`, at least one of these (what can be edited, task 1.11b). */
@@ -38,6 +38,14 @@ export const SECTIONS: readonly Section[] = [
   // Task 1.11d: sold out from the panel, and closing sessions or blocking a person.
   { route: '/menu', name: 'Carta', icon: 'menu', needs: 'remote_access', more: true },
   { route: '/staff', name: 'Personal', icon: 'person', needs: 'manage_users', more: true },
+  // Tasks 2.1 and 2.2: the ingredients, their stock and the recipes.
+  {
+    route: '/inventory',
+    name: 'Inventario',
+    icon: 'box',
+    needs: 'manage_inventory',
+    more: true,
+  },
   // Task 1.11b: the menu, the floor plan, the brand and the register's rules, edited in the cloud.
   {
     route: '/edit',
@@ -132,7 +140,7 @@ export function PanelFrame({
         }}
         className={`flex min-w-0 items-center gap-2 rounded-xl font-semibold transition-colors focus-visible:outline-3 focus-visible:outline-focus ${
           current ? 'bg-action-soft text-action-text' : 'text-foreground hover:bg-surface-2'
-        } ${phone ? 'min-h-14 flex-1 flex-col justify-center gap-0.5 text-sm' : 'min-h-12 px-4'}`}
+        } ${phone ? 'min-h-14 flex-1 flex-col justify-center gap-0.5 text-sm' : 'min-h-12 px-3'}`}
       >
         <Icon name={s.icon} className="size-5 shrink-0" />
         {/* Five tabs on a 320 px phone: a long name is cut, never pushes the others out. */}
@@ -188,14 +196,19 @@ export function PanelFrame({
               <span className="max-sm:sr-only">Mi cuenta</span>
             </Button>
           )}
-          <nav aria-label="Secciones" className="hidden gap-1 md:flex">
-            {sections.map((s) => tab(s, false))}
-          </nav>
           <ThemeButton />
           <Button variant="ghost" icon="exit" onClick={onSignOut} className="max-sm:px-2">
             Salir
           </Button>
         </div>
+        {/* In their own row: ten sections do not fit next to the restaurant's name. They wrap, so
+            none is ever out of sight. */}
+        <nav
+          aria-label="Secciones"
+          className="mx-auto hidden max-w-6xl flex-wrap gap-x-1 px-3 pb-2 md:flex"
+        >
+          {sections.map((s) => tab(s, false))}
+        </nav>
         <div className="brand-signature" aria-hidden="true" />
       </header>
 
@@ -215,7 +228,8 @@ export function PanelFrame({
             >
               {title}
             </h1>
-            <LiveMark state={liveState} />
+            {/* «Inventario» reads when it opens and after each save, not every few seconds. */}
+            {route !== '/inventory' && <LiveMark state={liveState} />}
           </div>
           {actions}
         </div>

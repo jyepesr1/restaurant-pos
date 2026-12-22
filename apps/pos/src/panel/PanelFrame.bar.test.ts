@@ -36,6 +36,15 @@ describe('phoneBar', () => {
     })
   })
 
+  it('«Inventario» is in «Más», only for whoever manages it', () => {
+    const owner = ['remote_access', 'view_reports', 'edit_prices']
+    expect(bar([...owner, 'manage_inventory'])).toEqual({
+      bar: ['Hoy', 'Salón', 'Alertas', 'Editar'],
+      more: ['Cocina', 'Caja', 'Reportes', 'Carta', 'Inventario'],
+    })
+    expect(bar(owner).more).not.toContain('Inventario')
+  })
+
   it('every section is either in the bar or in «Más», once', () => {
     const all = sectionsFor(me(['remote_access', 'view_reports', 'edit_prices', 'manage_users']))
     const { inBar, inMore } = phoneBar(all)

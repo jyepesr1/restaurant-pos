@@ -297,3 +297,31 @@ describe('the wait', () => {
     expect(waitInWords(0)).toBe('Espera 1 s')
   })
 })
+
+describe('the inventory (tasks 2.1 and 2.2)', () => {
+  it('asks for a page of movements and the ones before', async () => {
+    const address = async (before?: number) => {
+      const e = withAnswer(json(200, { movements: [], more: false }))
+      await e.api.stockMovements('01A', before)
+      return e.fetch.mock.lastCall?.[0]
+    }
+    expect(await address()).toBe('/v1/panel/inventory/movements?ingredient=01A')
+    expect(await address(12)).toBe('/v1/panel/inventory/movements?ingredient=01A&before=12')
+  })
+
+  it('a stock someone else moved is a conflict, in the cloud’s words', async () => {
+    const message = 'Esto cambió, revisa antes de guardar'
+    const e = withAnswer(json(409, { error: 'conflict', message }))
+    const movement = { type: 'adjustment' } as never
+    await expect(e.api.moveStock(movement, null)).rejects.toMatchObject({
+      kind: 'conflict',
+      message,
+    })
+    const [url, init] = e.fetch.mock.lastCall ?? []
+    expect([url, init?.method, init?.body]).toEqual([
+      '/v1/panel/inventory/movements',
+      'POST',
+      '{"movement":{"type":"adjustment"},"after":null}',
+    ])
+  })
+})

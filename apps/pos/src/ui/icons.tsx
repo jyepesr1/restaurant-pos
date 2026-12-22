@@ -69,6 +69,7 @@ const strokes = {
   chart: 'M4 20h16M7 16v-4M12 16V6M17 16V9',
   arrowUp: 'M12 19V5M5 12l7-7 7 7',
   arrowDown: 'M12 5v14M5 12l7 7 7-7',
+  box: 'M4 8l8-4 8 4v9l-8 4-8-4zM4 8l8 4 8-4M12 12v9',
   gauge: 'M3 16a9 9 0 0 1 18 0M12 16l4-5M3 20h18',
   chat: 'M4 5h16v11H10l-6 4zM8 9h8M8 12h5',
 } as const

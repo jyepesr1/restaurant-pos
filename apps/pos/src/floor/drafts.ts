@@ -359,7 +359,7 @@ export function groupOptionNames(c: EditableCatalog, groupId: string) {
 export const productsWithGroup = (c: EditableCatalog, groupId: string) =>
   groupProducts(c, groupId).length
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const withIds = (v: unknown): v is { id: string }[] =>
   Array.isArray(v) &&
   v.every(
