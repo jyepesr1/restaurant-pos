@@ -315,7 +315,7 @@ v = 0                       si p es desconocido
 - **El valor de un movimiento es la diferencia** entre el valor de después y el de antes. Así la suma de los movimientos siempre es igual al valor de la bodega, sin centésimas perdidas, y al llegar a cero el valor es cero.
 - **Entrada con existencias en negativo**: lo que faltaba se había descontado a un costo viejo y se revalora al nuevo. Por eso el valor del movimiento puede ser distinto de lo que costó la compra; el movimiento guarda los dos.
 - **Un movimiento que llega tarde** usa el promedio del momento en que se registra. No recalcula lo anterior.
-- **Existencia inicial**: una sola vez por insumo y bodega, y solo si no hay ningún movimiento antes. Con `Q = 0` sirve para dejar solo el costo.
+- **Existencia inicial**: una sola vez por insumo y bodega, y solo si antes nadie registró otro movimiento a mano. Con `Q = 0` sirve para dejar solo el costo. Lo que ya habían gastado las ventas no estorba: queda en `Q`, que es lo que hay en ese momento, y el movimiento guarda la diferencia.
 
 **Costo de un insumo en la sede** (el que usan las recetas), con varias bodegas:
 
@@ -327,7 +327,7 @@ costo_sede = Σ (qᵢ × pᵢ) / Σ qᵢ      solo las bodegas con qᵢ > 0 y p�
 
 El **último costo registrado** es el promedio de la bodega donde se escribió un costo más recientemente: con una existencia inicial, una corrección del costo o una compra. Una salida o un ajuste no cuentan, aunque sean posteriores: no dicen nada del costo.
 
-**Existencia mínima:** avisa si es mayor que 0 y lo que hay en la sede es menor. Con 0 no avisa nunca, tampoco en negativo.
+**Existencia mínima:** avisa si es mayor que 0 y lo que hay en la sede es menor. Con 0 no hay mínimo. Que un insumo esté **en negativo** se avisa aparte, tenga o no mínimo.
 
 Casos de prueba:
 
@@ -344,6 +344,7 @@ Casos de prueba:
 | E9 | 2 kg con costo desconocido ($0) | corrección a $3.000/kg | 2 kg · $6.000 · $3.000/kg |
 | E10 | bodega A 1 kg a $4.000, bodega B 3 kg a $5.000 | — | costo de la sede $4.750/kg |
 | E11 | bodega A en cero, con costo de $6.000/kg escrito de último; bodega B en cero, movida después | — | costo de la sede $6.000/kg |
+| E12 | −250 g con costo desconocido (se vendió antes de decir cuánto había) | inicial 5 kg a $4.000/kg | 5 kg · $20.000 · $4.000/kg (movimiento +5,25 kg y +$20.000) |
 
 ### Costo de un plato
 
@@ -399,6 +400,85 @@ Casos de prueba (harina $4.400/kg, queso $28.000/kg, tomate $3.000/kg, aceite $2
 | R11 | Merma del insumo y de la sub-receta a la vez ($10.000/kg, 20 % y 20 %, 80 g) | 80 → 100 → 125 g · **$1.250** |
 | R12 | $13 con impuesto del 4 % (neto exacto 12,50) | neto $13 con `half_up`, $12 con `half_even` |
 | R13 | Opción de $2.160 con INC 8 % que suma $400 en insumos | neto $2.000 · margen $1.600 |
+
+### Consumo, devolución y merma de un pedido
+
+Qué evento mueve existencias y cuál no está en la [tabla de MODELO_DATOS.md](MODELO_DATOS.md#qué-hace-cada-evento-con-las-existencias). Lo implementa `packages/core/src/inventory/consumption.ts`; el cuándo y el cómo se registra, el [ADR-022](DECISIONES.md#lo-que-se-precisó-al-construir-la-23).
+
+**Lo que gasta una unidad** del plato, por insumo, en fracción exacta de milésimas y con las recetas vigentes a la hora del envío:
+
+```
+receta del plato  = la de la variante, si tiene; si no, la del producto; si no, ninguna
+gasto(receta)     = Σ línea: bruto_línea × 1000 / R                   (bruto_línea y R, como en el costo de un plato)
+                    una sub-receta se abre en sus insumos: bruto_línea × gasto de cada uno por milésima
+gasto_unidad      = max(0, gasto(receta del plato) + Σ gasto(receta de cada opción))      por insumo
+```
+
+- **Primero se suma todo y después se corta en cero.** «Sin queso» y «Extra queso» juntos dejan solo el extra. Si las opciones quitan más de lo que lleva el plato, ese insumo queda en cero: nunca devuelve existencias.
+- Una opción elegida dos veces cuenta dos veces.
+- Un plato sin receta gasta solo lo que suman sus opciones. Sin nada que gastar no hay movimiento.
+
+**Al enviar** una línea de `u` unidades:
+
+```
+usado = redondeo±(gasto_unidad × u)        una sola vez por línea e insumo; milésimas enteras
+movimiento: consumo de −usado
+```
+
+Desde ahí la línea recuerda lo que **de verdad se descontó** (`usado`), y todo lo que sigue sale de ese número, no de la receta de hoy.
+
+**Al anular** `k` de las `u` unidades que le quedan:
+
+```
+queda  = redondeo±(usado × (u − k) / u)
+sale   = usado − queda                     anular todo saca exactamente todo lo usado
+```
+
+- **No se preparó:** devolución de `+sale`.
+- **Se preparó:** merma de `−sale` y, con ella, un consumo de `+sale`. Las existencias no cambian, porque ya se habían descontado al enviar. El par pasa esa cantidad de «consumo» a «merma», así que la suma de cada tipo es lo que de verdad se vendió, se devolvió y se botó.
+
+**Al cancelar el pedido** se hace lo mismo con cada línea que quede viva, completa. El evento no dice si se preparó, así que decide el estado en cocina, igual que el valor inicial del interruptor al anular: **listo o servido es merma; lo demás es devolución**. **(validar)** con el dueño.
+
+**Al cambiar las opciones** después de enviar, por insumo:
+
+```
+nuevo      = redondeo±(gasto_unidad con las opciones nuevas × u)     con las recetas de la hora del envío
+diferencia = nuevo − usado          0 si el gasto por unidad de ese insumo no cambió
+             > 0: consumo de −diferencia         < 0: devolución de +|diferencia|
+```
+
+**Al dividir una línea** no hay movimiento: lo usado se reparte entre las dos con la misma cuenta de la anulación (la nueva se lleva `sale`), y suman lo mismo que antes.
+
+**Qué hora manda.** La del equipo corregida con el reloj del PC de caja (`hub_estimated_time`), si cae entre 12 horas antes y 1 minuto después de cuando la recibió la caja; si no, la de la caja (`received_at`). Es la misma regla del [día operativo](#día-operativo-e-informes). Nunca es posterior a la hora en que la nube guardó el evento. Esa hora escoge la receta y la bodega, y decide si el envío es posterior a la activación.
+
+**A qué costo.** Todos son salidas o ajustes de la tabla de arriba: usan el promedio del momento en que **se registran**, también una devolución. Por eso devolver un plato no cambia el promedio, aunque su valor puede ser distinto del que tuvo al enviarse.
+
+Casos de prueba. La pizza es la R2: 250 g de harina, 120 g de queso con 10 % de merma (133,333… g) y 80 g de salsa (100 g de tomate y 4 ml de aceite).
+
+| # | Qué pasa | Movimientos |
+|---|---|---|
+| C1 | Se envía 1 pizza | consumo: harina −250 g, queso −133,333 g, tomate −100 g, aceite −4 ml |
+| C2 | Se envían 3 en una línea | queso −**400 g**: se redondea la línea, no cada pizza (3 × 133,333 = 399,999) |
+| C3 | La variante «Grande» tiene receta (400 g de harina) | solo harina −400 g; la del producto no suma |
+| C4 | 1 pizza con «Extra queso» (+50 g) | queso −183,333 g; lo demás, como C1 |
+| C5 | 1 pizza con «Sin queso» (−120 g, 10 % de merma) | sin movimiento de queso; lo demás, como C1 |
+| C6 | 1 pizza con «Sin nada de queso» (−200 g) | igual que C5: queda en cero, no devuelve 66,667 g |
+| C7 | 1 pizza con «Sin queso» y «Extra queso» | queso −50 g |
+| C8 | Un plato sin receta con «Extra queso» | queso −50 g |
+| C9 | De las 3 de C2 se anula 1 sin preparar, y luego las otras 2 | queso +133,333 g y después +266,667 g: suman los 400 g exactos |
+| C10 | De las 3 de C2 se anula 1 ya preparada | queso: consumo +133,333 g y merma −133,333 g; las existencias no cambian |
+| C11 | 2 pizzas enviadas pasan a «Sin queso» | queso: devolución de +266,667 g; lo demás no se mueve |
+| C12 | 2 pizzas enviadas pasan a «Extra queso» | queso: consumo de −100 g (366,667 − 266,667) |
+| C13 | Se envía 1 pizza, la receta pasa a 300 g de harina y se anula sin preparar | harina +250 g, lo que se descontó |
+| C14 | De las 3 de C2 se separa 1 en otra línea y se anula esa sin preparar | nada al separar; queso +133,333 g al anular |
+| C15 | Se cancela un pedido con una pizza lista y otra enviada | la lista, merma; la enviada, devolución |
+| C16 | Hay 100 g de harina a $4.400/kg y se envía 1 pizza | −150 g · −$660 |
+| C17 | La harina no tiene costo y se envía 1 pizza | −250 g · $0 · costo desconocido |
+| C18 | Se envía 1 pizza con la harina a $4.400/kg, una entrada deja el promedio en $4.800/kg y se anula sin preparar | harina +250 g y +$1.200; al enviar fue −$1.100. El promedio sigue en $4.800/kg |
+| C19 | Se envía, se activa el inventario y se anula | nada |
+| C20 | La sal se gasta de a 0,0004 g por plato: se envían 1 y luego 3 | sin movimiento (0,4 milésimas) y −0,001 g (1,2 milésimas) |
+
+Propiedades: la suma del libro es la existencia y su valor; enviar y anular todo sin preparar, en las partes que sea y aunque la línea se divida o cambie de opciones, deja las cantidades como estaban; anular lo preparado no cambia las existencias; el orden en que llegan los eventos no cambia las cantidades.
 
 ## Casos de prueba de la tarea 0.5
 
