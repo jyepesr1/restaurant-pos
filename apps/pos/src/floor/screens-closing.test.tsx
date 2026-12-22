@@ -9,7 +9,7 @@ import type { CatalogProduct } from './order'
 // the other settings. The components run on the tiny hook runtime (no DOM).
 
 vi.mock('react', async () => ({ ...(await vi.importActual<object>('react')), ...hooks }))
-vi.mock('../ui/toasts', () => ({ useNotify: () => vi.fn() }))
+vi.mock('../ui/toasts', () => ({ useNotify: () => Object.assign(vi.fn(), { error: vi.fn() }) }))
 vi.mock('./context', () => ({
   floor: { testPrinter: vi.fn() },
   useFloor: () => ({ printers: [], catalog: null, session: null }),

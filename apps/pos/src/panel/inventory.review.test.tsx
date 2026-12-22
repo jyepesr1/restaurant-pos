@@ -7,7 +7,7 @@ import { INVENTORY_IDS as ID, inventoryAnswerOf } from './testing-inventory'
 // Second round on the review fixes of 2.1 and 2.2: what is typed must keep its meaning, what is
 // said to be saved must be saved, and «Deshacer» must not undo somebody else's change.
 
-const notify = vi.fn()
+const notify = Object.assign(vi.fn(), { error: vi.fn() })
 vi.mock('react', async () => ({
   ...(await vi.importActual<object>('react')),
   ...hooks,

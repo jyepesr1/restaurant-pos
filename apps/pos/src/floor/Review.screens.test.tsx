@@ -10,7 +10,7 @@ vi.mock('./context', () => ({
   floor: {},
 }))
 vi.mock('../ui/route', () => ({ navigate: () => {} }))
-vi.mock('../ui/toasts', () => ({ useNotify: () => () => {} }))
+vi.mock('../ui/toasts', () => ({ useNotify: () => Object.assign(() => {}, { error: () => {} }) }))
 
 const { ReviewList } = await import('./Review')
 

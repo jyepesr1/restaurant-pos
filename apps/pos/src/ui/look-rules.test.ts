@@ -61,17 +61,17 @@ describe.each([
   )
 
   it('the focus ring of a notice’s buttons shows on the notice (3:1, WCAG 1.4.11)', () => {
-    // The notice is dark in light mode and light in dark mode: the usual ring gets lost on it.
-    const rings = [
-      ...readFileSync(join(root, 'ui/toasts.tsx'), 'utf8').matchAll(
-        /focus-visible:outline-([a-z-]+)/g,
-      ),
-    ].map((m) => m[1] as string)
+    // The notice is dark in light mode and light in dark mode, and red when it is an error: the
+    // usual ring gets lost on it, so it takes the color of the notice's own text.
+    const source = readFileSync(join(root, 'ui/toasts.tsx'), 'utf8')
+    const rings = [...source.matchAll(/focus-visible:outline-([a-z-]+)/g)].map((m) => m[1])
     expect(rings.length).toBeGreaterThan(0)
-    for (const ring of rings)
-      expect(contrast(v[ring] as string, v['neutral-text'] as string), ring).toBeGreaterThanOrEqual(
-        3,
-      )
+    expect(new Set(rings)).toEqual(new Set(['current']))
+    expect(source).toContain('bg-neutral-text text-surface')
+    expect(source).toContain('bg-alert-strong text-white')
+    // The text itself needs more (4.5:1), and the ring is the same color.
+    expect(contrast(v.surface as string, v['neutral-text'] as string)).toBeGreaterThanOrEqual(4.5)
+    expect(contrast('#ffffff', v['alert-strong'] as string)).toBeGreaterThanOrEqual(4.5)
   })
 })
 

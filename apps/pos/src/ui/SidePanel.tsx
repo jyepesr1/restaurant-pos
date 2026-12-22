@@ -12,10 +12,26 @@ import { Button } from './Button'
 // A panel can sit on top of another (the order and, above it, an item): Escape closes only the
 // top one, and the background is released when the last one closes.
 const stack: object[] = []
+const watchers = new Set<(top: object | null) => void>()
+/** The panel on top, or null with none open. */
+export const topPanel = (): object | null => stack.at(-1) ?? null
+/** Tells each change of the panel on top; what it returns stops it. */
+export function watchPanels(watcher: (top: object | null) => void) {
+  watchers.add(watcher)
+  return () => {
+    watchers.delete(watcher)
+  }
+}
+const tellWatchers = () => {
+  for (const w of watchers) w(topPanel())
+}
+/** A second tap this soon after a panel opens was meant for the button that opened it. */
+export const DOUBLE_TAP_MS = 500
 let previousOverflow = ''
 
 function lockBackground(panel: object) {
   stack.push(panel)
+  tellWatchers()
   if (stack.length > 1) return
   document.getElementById('root')?.setAttribute('inert', '')
   previousOverflow = document.body.style.overflow
@@ -25,6 +41,7 @@ function lockBackground(panel: object) {
 function releaseBackground(panel: object) {
   const i = stack.lastIndexOf(panel)
   if (i >= 0) stack.splice(i, 1)
+  tellWatchers()
   if (stack.length > 0) return
   document.getElementById('root')?.removeAttribute('inert')
   document.body.style.overflow = previousOverflow
@@ -36,6 +53,7 @@ export function SidePanel({
   onClose,
   footer,
   onlyWithButton = false,
+  ignoreDoubleTap = false,
   descriptionId,
   locked,
   lockFields = true,
@@ -52,6 +70,8 @@ export function SidePanel({
    * be lost, like a PIN that is shown only once.
    */
   onlyWithButton?: boolean
+  /** The second tap of a double tap on what opened it does not close it (the charge). */
+  ignoreDoubleTap?: boolean
   /** What the screen reader reads on open, besides the title. */
   descriptionId?: string
   /**
@@ -74,6 +94,7 @@ export function SidePanel({
   // run again on every keystroke and the field being typed in would lose focus.
   const close = useRef(onClose)
   close.current = onClose
+  const openedAt = useRef(0)
   const onlyRef = useRef(onlyWithButton)
   onlyRef.current = onlyWithButton
 
@@ -82,6 +103,7 @@ export function SidePanel({
     const previous = document.activeElement as HTMLElement | null
     const panelToken = {}
     lockBackground(panelToken)
+    openedAt.current = performance.now()
     panel.current?.focus()
     const onKeystroke = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && stack.at(-1) === panelToken && !onlyRef.current) close.current()
@@ -94,6 +116,8 @@ export function SidePanel({
     }
   }, [opened])
 
+  const secondTap = () => ignoreDoubleTap && performance.now() - openedAt.current < DOUBLE_TAP_MS
+
   if (!opened) return null
   return createPortal(
     <div className="fixed inset-0 z-40">
@@ -104,7 +128,7 @@ export function SidePanel({
         tabIndex={-1}
         className="absolute inset-0 bg-black/40"
         onClick={() => {
-          if (!onlyWithButton) close.current()
+          if (!onlyWithButton && !secondTap()) close.current()
         }}
       />
       <div
@@ -125,7 +149,10 @@ export function SidePanel({
               variant="ghost"
               icon="close"
               aria-label="Cerrar"
-              onClick={() => close.current()}
+              onClick={(e) => {
+                // With a key (`detail` 0) it is never a second tap.
+                if (e.detail === 0 || !secondTap()) close.current()
+              }}
             />
           )}
         </div>

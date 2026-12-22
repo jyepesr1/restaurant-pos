@@ -6,7 +6,7 @@ import { INVENTORY_IDS as ID, inventoryAnswerOf } from './testing-inventory'
 // «Inventario» (tasks 2.1 and 2.2): reading, saving with the version on screen and what happens
 // when someone else saved first. Runs on the tiny hook runtime (no DOM).
 
-const notify = vi.fn()
+const notify = Object.assign(vi.fn(), { error: vi.fn() })
 const press = (tree: unknown, label: string) => {
   const run = byText(tree, label)?.props.onClick as (() => void) | undefined
   if (!run) throw new Error(`no button «${label}»`)
@@ -186,7 +186,7 @@ describe('PanelInventory', () => {
     const undo = notify.mock.lastCall?.[1] as () => void
     undo()
     await e.m.flush()
-    expect(notify).toHaveBeenLastCalledWith('No se deshizo: después hubo otro cambio')
+    expect(notify.error).toHaveBeenLastCalledWith('No se deshizo: después hubo otro cambio')
   })
 
   it('turned on from here, the focus goes to the tabs; on arriving, it does not', async () => {

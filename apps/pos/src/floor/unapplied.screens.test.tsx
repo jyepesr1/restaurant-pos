@@ -33,7 +33,7 @@ vi.mock('../ui/route', () => ({
   useRoute: () => ({ route: '/', params: new URLSearchParams() }),
   navigate: () => {},
 }))
-vi.mock('../ui/toasts', () => ({ useNotify: () => () => {} }))
+vi.mock('../ui/toasts', () => ({ useNotify: () => Object.assign(() => {}, { error: () => {} }) }))
 
 const { FloorFrame } = await import('./FloorFrame')
 const { Closeout, NO_NETWORK, Result, WaitingForHub } = await import('./Register')

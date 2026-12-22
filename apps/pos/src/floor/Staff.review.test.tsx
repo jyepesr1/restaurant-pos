@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('./context', () => ({ useFloor: () => ({}), floor: {} }))
 vi.mock('./FloorFrame', () => ({ FloorFrame: ({ children }: { children: unknown }) => children }))
-vi.mock('../ui/toasts', () => ({ useNotify: () => () => {} }))
+vi.mock('../ui/toasts', () => ({ useNotify: () => Object.assign(() => {}, { error: () => {} }) }))
 
 const {
   AccountStatus,

@@ -9,7 +9,7 @@ import { byText, hooks, mount, textOf } from './hook-runtime'
 
 vi.mock('react', async () => ({ ...(await vi.importActual<object>('react')), ...hooks }))
 
-const notify = vi.fn()
+const notify = Object.assign(vi.fn(), { error: vi.fn() })
 vi.mock('../ui/toasts', () => ({ useNotify: () => notify }))
 vi.mock('./FloorFrame', () => ({ FloorFrame: ({ children }: { children: unknown }) => children }))
 
@@ -162,7 +162,7 @@ describe('the saved draft', () => {
     storage.set(KEY, JSON.stringify(draftOf(newId(), 'Terraza vieja')))
     const m = await open(c)
     await clickText(m, 'Recuperarlo')
-    expect(notify).toHaveBeenCalledWith('Esa zona ya no existe: el borrador se descartó')
+    expect(notify.error).toHaveBeenCalledWith('Esa zona ya no existe: el borrador se descartó')
     expect(textOf(m.tree)).not.toContain('Hay un borrador')
   })
 

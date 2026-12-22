@@ -44,6 +44,7 @@ import {
   trimAssignments,
 } from './checks'
 import { floor, useFloor, useLocalView } from './context'
+import { NotConfirmedError } from './engine'
 import { FloorFrame, focusUnappliedNotice } from './FloorFrame'
 import { CHANNELS, unitsToSend } from './order'
 import type { RemoteAsk } from './RemoteAuthorization'
@@ -84,7 +85,9 @@ export function Check() {
   const notify = useNotify()
   // What was charged and closed the order: it stays visible (the change to hand back).
   const [closed, setClosed] = useState<{ title: string; change: number | null } | null>(null)
-  const [lastChange, setLastChange] = useState<number | null>(null)
+  // The change of each payment made here, in order: the one to hand back is that of the last one the
+  // order has. If the hub refuses a payment, its change goes with it.
+  const [changes, setChanges] = useState<{ paymentId: string; change: number | null }[]>([])
   const [mode, setMode] = useState<Mode>('single')
   const [people, setPeople] = useState(2)
   const [checks, setChecks] = useState(2)
@@ -143,7 +146,20 @@ export function Check() {
       document.getElementById('descuentos')?.scrollIntoView({ block: 'center' })
   }, [toDiscounts, discountCount])
   const [charging, setCharging] = useState<Charging | null>(null)
+  const panelOpen = useRef(false)
+  // Set below, where the panel is drawn: a screen that returns early has none.
+  panelOpen.current = false
+  useEffect(
+    () => () => {
+      panelOpen.current = false
+    },
+    [],
+  )
+  // The payment the hub did not answer in time: the panel says how it is going.
+  const [timedOut, setTimedOut] = useState<string | null>(null)
   const [taken, setTaken] = useState(false)
+  // The same, known at once: two taps before the next render are still one job.
+  const busy = useRef(false)
   const [selectedTip, setSelectedTip] = useState<number | null>(null)
   const [editingTip, setEditingTip] = useState(false)
   // What the hub saved without applying (task 1.7b): said here, the details in the notice above.
@@ -232,6 +248,9 @@ export function Check() {
   const shownTip = selectedTip ?? balanceTip
   const taxes = orderTaxes(order, rules.roundingMode)
   const payments = Object.values(order.payments).filter((p) => !p.voided)
+  // Voided, it is not handed back; and the one before it was already handed back.
+  const latest = changes.findLast((c) => order.payments[c.paymentId])
+  const lastChange = latest && !order.payments[latest.paymentId]?.voided ? latest.change : null
   const unsent = unitsToSend(order)
 
   /**
@@ -239,7 +258,8 @@ export function Check() {
    * the check says if the hub saves it without applying it.
    */
   const act = async (job: () => Promise<void>, whenUnapplied = NOT_CHARGED) => {
-    if (taken) return
+    if (busy.current) return
+    busy.current = true
     setTaken(true)
     setNotApplied(null)
     try {
@@ -253,8 +273,9 @@ export function Check() {
         setVoiding(null)
         setRefunding(null)
         setNotApplied(whenUnapplied)
-      } else notify(message(e))
+      } else notify.error(message(e))
     } finally {
+      busy.current = false
       setTaken(false)
     }
   }
@@ -297,19 +318,45 @@ export function Check() {
   const charge = (payment: NewPayment) =>
     act(async () => {
       if (!shift) throw new Error('Abre la caja para cobrar')
-      await floor.recordConfirmed('PaymentRecorded', order.id, {
-        ...payment,
-        register_shift_id: shift.id,
-      })
+      // The network may have gone since the panel opened: nothing is saved then.
+      if (noCheckout) throw new Error(noCheckout)
+      // Shown once there is an answer, or once it is known to be saved here without one: the guest is
+      // waiting for this change, not for the one of the payment before.
+      const showChange = () =>
+        setChanges((all) => [
+          ...all.filter((c) => c.paymentId !== payment.payment_id),
+          { paymentId: payment.payment_id, change: payment.change },
+        ])
+      setTimedOut(null)
+      try {
+        await floor.recordConfirmed('PaymentRecorded', order.id, {
+          ...payment,
+          register_shift_id: shift.id,
+        })
+      } catch (e) {
+        if (!(e instanceof NotConfirmedError)) throw e
+        showChange()
+        setTimedOut(payment.payment_id)
+        // The open panel tells it and follows it; a notice would still say «pendiente» afterwards.
+        if (panelOpen.current) return
+        throw e
+      }
+      showChange()
       setCharging(null)
-      setLastChange(payment.change)
       // What is left according to what is already saved with the payment (another device may have
       // charged at the same time).
       const after = await floor.sync?.order(order.id)
       const hasRemaining = after ? orderTotals(after).balance : balance - payment.amount
       // The table closes itself when the balance reaches 0 (owner decision, 26-oct-2026). If the
       // close fails, the payment is already recorded and «Cerrar la mesa» tries again.
-      if (hasRemaining === 0 && canClose) await close(payment.change)
+      if (hasRemaining === 0 && canClose)
+        await close(payment.change).catch((e) => {
+          throw new Error(
+            e instanceof NotConfirmedError
+              ? 'El pago quedó registrado. La caja no confirmó a tiempo el cierre de la mesa: revísala en un momento.'
+              : `El pago quedó registrado, pero la mesa no se cerró. ${message(e)}`,
+          )
+        })
       else
         notify(
           hasRemaining === 0 ? 'Pago registrado' : `Pago registrado. Queda ${pesos(hasRemaining)}`,
@@ -493,6 +540,19 @@ export function Check() {
   const openCheckout = (c: Charging) => {
     if (!noCheckout) setCharging(c)
   }
+  const chargedCheck = splitChecks.find((c) => c.id === charging?.checkId)
+  /**
+   * What is owed now of what the panel charges: another device may have changed the order. Null if
+   * that is no longer there (split, or not split any more).
+   */
+  const owed =
+    charging && charging.split !== Boolean(order.checks)
+      ? null
+      : charging?.checkId
+        ? (chargedCheck?.balance ?? null)
+        : order.checks
+          ? unassigned
+          : balance
 
   const byAmountsView = mode === 'amounts' ? byAmounts(order, amounts, rules, newId) : null
   const viewAmounts =
@@ -552,9 +612,12 @@ export function Check() {
             available: balance,
             check: null,
             initialTip: selectedTip,
+            tipPoints: selectedTip !== null && selectedTip === tipFive ? 500 : undefined,
+            split: false,
           })
       : undefined,
   }
+  panelOpen.current = charging !== null
   const hint = (key: string) =>
     withKeyboard ? <kbd className="ml-1 text-sm font-normal">{key}</kbd> : null
 
@@ -915,13 +978,17 @@ export function Check() {
                       large
                       icon="bill"
                       disabled={!!noCheckout || taken}
-                      onClick={() =>
+                      onClick={(e) =>
                         openCheckout({
+                          tappedAt: { x: e.clientX, y: e.clientY },
                           checkId: null,
                           name: title,
                           available: balance,
                           check: null,
                           initialTip: selectedTip,
+                          tipPoints:
+                            selectedTip !== null && selectedTip === tipFive ? 500 : undefined,
+                          split: false,
                         })
                       }
                     >
@@ -1020,10 +1087,25 @@ export function Check() {
       <CheckoutPanel
         charging={charging}
         order={order}
+        owed={owed}
         rules={rules}
         cardTerminals={catalog.cardTerminals ?? []}
         taken={taken}
+        unconfirmed={visibleOrder?.pendingConfirmation ?? false}
         onClose={() => setCharging(null)}
+        timedOut={timedOut}
+        onRefresh={(chosen) =>
+          setCharging(
+            (c) =>
+              c && {
+                ...c,
+                available: owed ?? 0,
+                check: chargedCheck ?? null,
+                chosen,
+                tappedAt: undefined,
+              },
+          )
+        }
         onCharge={charge}
       />
       {discounting && canDiscount && (
@@ -1139,13 +1221,15 @@ function SplitChecks({
                     variant="main"
                     className="flex-1"
                     disabled={taken}
-                    onClick={() =>
+                    onClick={(e) =>
                       onCharge({
+                        tappedAt: { x: e.clientX, y: e.clientY },
                         checkId: c.id,
                         name: c.name,
                         available: c.balance,
                         check: c,
                         initialTip: null,
+                        split: true,
                       })
                     }
                   >
@@ -1166,13 +1250,15 @@ function SplitChecks({
               <Button
                 variant="main"
                 disabled={taken}
-                onClick={() =>
+                onClick={(e) =>
                   onCharge({
+                    tappedAt: { x: e.clientX, y: e.clientY },
                     checkId: null,
                     name: 'Sin asignar',
                     available: unassigned,
                     check: null,
                     initialTip: null,
+                    split: true,
                   })
                 }
               >

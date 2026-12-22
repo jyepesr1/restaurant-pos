@@ -12,7 +12,7 @@ vi.mock('./context', () => ({
   floor: { cloudStatus: async () => status.cloud, connectCloud: async () => status.cloud },
 }))
 vi.mock('./FloorFrame', () => ({ FloorFrame: ({ children }: { children: unknown }) => children }))
-vi.mock('../ui/toasts', () => ({ useNotify: () => () => {} }))
+vi.mock('../ui/toasts', () => ({ useNotify: () => Object.assign(() => {}, { error: () => {} }) }))
 
 const { CloudSettings } = await import('./CloudSettings')
 

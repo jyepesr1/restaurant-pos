@@ -98,7 +98,7 @@ export function KitchenSettings() {
       await floor.testPrinter(id)
       notify(`Prueba enviada a ${name}: revisa que salga el papel`)
     } catch (e) {
-      notify(message(e))
+      notify.error(message(e))
     }
   }
 
@@ -253,7 +253,7 @@ export function KitchenSettings() {
                           )
                           load()
                         } catch (e) {
-                          notify(message(e))
+                          notify.error(message(e))
                         }
                       }}
                     />
@@ -703,12 +703,12 @@ function Screens({ config, onChange }: { config: KitchenConfig; onChange: () => 
   const [error, setError] = useState<string | null>(null)
 
   const changeStations = async (deviceId: string, ids: string[]) => {
-    if (ids.length === 0) return notify('Una pantalla muestra al menos una estación')
+    if (ids.length === 0) return notify.error('Una pantalla muestra al menos una estación')
     try {
       await floor.screenStations(deviceId, ids)
       onChange()
     } catch (e) {
-      notify(message(e))
+      notify.error(message(e))
     }
   }
   const convert = async () => {
@@ -827,7 +827,7 @@ function Timers({ config, onChange }: { config: KitchenConfig; onChange: () => v
       notify('Guardaste los tiempos de cocina')
       onChange()
     } catch (e) {
-      notify(message(e))
+      notify.error(message(e))
     }
   }
   return (
@@ -887,7 +887,7 @@ function Courses({ config, onChange }: { config: KitchenConfig; onChange: () => 
       notify(active ? 'Apagaste los cursos' : 'Prendiste los cursos')
       onChange()
     } catch (e) {
-      notify(message(e))
+      notify.error(message(e))
     }
   }
   return (
@@ -1055,7 +1055,7 @@ function TableLock({ active, onChange }: { active: boolean; onChange: () => void
       )
       onChange()
     } catch (e) {
-      notify(message(e))
+      notify.error(message(e))
     }
   }
   return (

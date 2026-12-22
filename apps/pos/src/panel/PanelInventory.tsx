@@ -192,8 +192,9 @@ export function PanelInventory({
         throw e
       }
     })
-    if (later) notify('No se deshizo: después hubo otro cambio')
-    else notify(why ? `No se deshizo. ${why}` : 'Deshiciste el cambio')
+    if (later) notify.error('No se deshizo: después hubo otro cambio')
+    else if (why) notify.error(`No se deshizo. ${why}`)
+    else notify('Deshiciste el cambio')
   }
   const actions: InventoryActions = {
     lock: offline ? OFFLINE_INVENTORY : null,

@@ -155,6 +155,10 @@ describe('how it is paid', () => {
         check: null,
       } as never,
       order: orderState(),
+      owed: 20000,
+      onRefresh: () => {},
+      unconfirmed: false,
+      timedOut: null,
       rules: {
         paymentMethods: methods,
         customMethods: [custom],

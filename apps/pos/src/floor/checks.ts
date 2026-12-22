@@ -101,6 +101,10 @@ export function methodInSentence(
   return COMMON_NOUNS.has(method) ? name.toLowerCase() : name
 }
 
+/** The same for a way to pay: «en tarjeta crédito», «en Nequi». */
+export const optionInSentence = (o: CheckoutOption) =>
+  COMMON_NOUNS.has(o.method) ? o.name.toLowerCase() : o.name
+
 /** «INC 8 %», «IVA 19 %», «Exento» (the same name as the printed pre-bill). */
 export function taxName(type: 'inc' | 'iva' | 'exempt', rate: number): string {
   if (type === 'exempt' || rate === 0) return 'Exento'

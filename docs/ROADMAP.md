@@ -102,6 +102,7 @@ Orden aprobado por el dueño el 22-dic-2026: facturación electrónica primero, 
 | 2.14 | Importar reportes de Bold y Redeban | ⏳ (necesita un archivo real de cada uno) |
 | 2.15 | Cargar la carta desde una foto con IA | ⏳ |
 | 2.16 | Prueba de aceptación de la Fase 2 | ⏳ |
+| 2.17b | Avisos de error, cobrar con un toque menos y «Cuenta» en el celular | ✅ (sin publicar; falta que el dueño la pruebe) |
 | 2.17 | Un solo look & feel y sin marca por restaurante ([ADR-024](DECISIONES.md#adr-024--un-solo-look--feel-se-quita-la-marca-por-restaurante)) | ✅ (sin publicar; falta que el dueño la pruebe) |
 
 **Decisiones del dueño (22-dic-2026):**
@@ -139,6 +140,43 @@ En cada terminal nueva, desde la carpeta del proyecto:
 1. Escribe `nvm use 24`. Debes ver `Now using node v24…`.
 2. Solo la primera vez: escribe `corepack enable pnpm`. No muestra nada; es normal.
 
+### 2.17b — Avisos de error, cobrar con un toque menos y «Cuenta» en el celular ✅
+
+Tres mejoras que señaló la revisión de pantallas de la 2.17. El dueño eligió cómo quedan el cobro y la barra del celular (22-dic-2026).
+
+**Qué cambió:**
+- **Avisos de error:** lo que falla o no se puede hacer sale en rojo, con el ícono de advertencia, y el lector de pantalla lo lee de inmediato. También funciona con un panel abierto, por ejemplo cuando un cobro falla. Dura 10 s y los avisos de lo que sí se hizo no lo sacan.
+- **Cobrar:** el panel es la confirmación. Su botón dice «Registrar $63.800 en efectivo» y registra con un toque. En efectivo exacto son 2 toques (antes 3); con otro medio, 3 (antes 4).
+  - Un doble toque en «Cobrar» no registra nada, ni cierra el panel, ni cambia el medio o la propina.
+  - Con el teclado, Enter en un campo pasa al botón; otro Enter registra.
+  - Si la caja no confirma a tiempo, el panel sigue abierto, dice que el pago quedó guardado y muestra el cambio a entregar. No ofrece cobrarlo otra vez. Si después la caja lo confirma, no lo acepta u otra caja lo anula, también lo dice.
+  - Si la cuenta cambia con el panel abierto (otro equipo cobró una parte), el botón se bloquea y ofrece cobrar lo que falta.
+  - Si se cae la red con el panel abierto, no se guarda nada y lo dice.
+  - Si el pago entró pero la mesa no se cerró, el aviso dice las dos cosas.
+- **Celular:** con platos en cocina y nada por enviar, «Cuenta» sale en su propia fila, encima de «Pedido» y «Entregar N». Lo mismo con «Marchar».
+- **No cambia:** ningún cálculo, permiso ni lo que sale impreso.
+
+**Cómo probarlo**
+
+1. En la caja, abre una mesa con pedido y toca **Cuenta → Cobrar $…**. Abajo del panel debe decir **Registrar $… en efectivo**.
+2. Toca **Nequi**. El botón debe decir **en Nequi**. Tócalo: la mesa queda «pagada y cerrada», sin otra pregunta.
+3. En otra cuenta, haz doble clic en **Cobrar $…**. El panel se abre y no se registra nada.
+4. Escribe 100.000 en **El cliente entrega** y oprime Enter. No se registra: el botón queda marcado. Oprime Enter otra vez: se registra y se ve el cambio.
+5. En un celular, entra con un PIN de mesero, envía un producto y vuelve a la mesa. Abajo deben salir **Cuenta** en una fila y, debajo, **Pedido** y **Entregar 1**.
+6. Toca **Entregar 1**. La barra vuelve a una fila, con **Pedido** y **Cuenta**. El aviso «Entregado» no debe tapar los botones.
+7. Marca un producto como agotado y tócalo. El aviso «… está agotado» debe salir en **rojo**, con el triángulo de advertencia.
+
+**Queda pendiente** (venía de antes o no cambia lo que el dueño pidió):
+- **Un pago en cuarentena** (guardado, pero que el PC de caja aparta para revisar) se espera 10 s como si no hubiera respuesta, en vez de decirlo de una vez. Además sale de la cuenta: si se cierra el panel y se cobra de nuevo, puede quedar dos veces cuando se resuelva. Antes de repetirlo hay que mirar «Para revisar».
+- **Una propina en pesos pedida en la precuenta** se vuelve a proponer entera después de un pago parcial.
+- **Si otra caja cierra la mesa** mientras el panel dice «guardado, sin confirmar», el panel deja de mostrar el cambio: se ve al tocar «Ver la cuenta».
+- **Reaplicar un descuento** sin que la caja conteste a tiempo puede dejarlo dos veces: hay que revisar la cuenta antes de repetir.
+- **«La caja no confirmó a tiempo… antes de cobrar otra vez»** sale igual en operaciones que no son un cobro (anular, devolver, descuentos), y en rojo aunque quedó guardado. Falta un texto por operación y un tono ámbar de «pendiente».
+- **La propina en efectivo** se redondea a billetes sin explicarlo en el panel.
+- **Al actualizar el saldo con el panel abierto**, dos coincidencias raras: una propina en pesos que da justo el 5 % se recalcula como 5 %, y si en ese momento se archivó el datáfono elegido, queda marcado otro. El botón dice el valor, y el datáfono si hay más de uno.
+- **Un «Deshacer» de cocina** que sale justo cuando se abre otro panel se puede tocar desde ese panel. Deshace lo que dice; no daña nada.
+- **Lector de pantalla:** falta oír los avisos de error con VoiceOver y TalkBack con un panel abierto.
+
 ### 2.17 — Un solo look & feel ✅
 
 Todos los restaurantes ven Faro igual ([ADR-024](DECISIONES.md#adr-024--un-solo-look--feel-se-quita-la-marca-por-restaurante)). El dueño aprobó el estilo sobre capturas de la pantalla de pedido.
@@ -154,10 +192,7 @@ Todos los restaurantes ven Faro igual ([ADR-024](DECISIONES.md#adr-024--un-solo-
 
 **Revisado por** Codex (dos veces), `qa-pruebas`, `auditor-dinero` y `revisor-ux`. Lo encontrado se corrigió, y entró una prueba por cada error.
 
-**Queda pendiente** (venía de antes y no es del estilo; lo señaló `revisor-ux`):
-- un aviso de error sale con el mismo ✓ que uno de éxito (`apps/pos/src/ui/toasts.tsx`);
-- cobrar pide tocar «Cobrar» dos veces antes de «Sí, registrar»;
-- en el celular, con platos en cocina, «Cuenta» no está en la barra de abajo: hay que abrir el pedido.
+**Lo que señaló `revisor-ux`** y venía de antes (los avisos de error con ✓, el «Cobrar» repetido y «Cuenta» en el celular) se resolvió en la [2.17b](#217b--avisos-de-error-cobrar-con-un-toque-menos-y-cuenta-en-el-celular-).
 
 **Cómo probarlo**
 
@@ -2099,9 +2134,9 @@ Decisiones del dueño del 26-oct-2026 ([ADR-011](DECISIONES.md#adr-011--reglas-d
   - propina: la sugerida ya marcada con su porcentaje, 5 %, sin propina u otro valor en pesos o en porcentaje;
   - solo en efectivo: lo que entrega el cliente, el cambio y «Deja el cambio de propina»; con los medios digitales se cobra lo justo;
   - con tarjeta no se pide el datáfono (los de un mismo proveedor tienen un solo cierre; solo se elige el proveedor si hay varios) ni el número de aprobación;
-  - confirmar antes de registrar; el pago se muestra cobrado solo cuando el hub lo acepta;
+  - el panel es la confirmación: su botón dice cuánto y cómo (tarea 2.17b); el pago se muestra cobrado solo cuando el hub lo acepta;
   - al quedar el saldo en 0 la mesa se cierra sola y se ve el cambio a entregar. Si el cierre falla, «Cerrar la mesa».
-  - Atajos en la caja: F2 efectivo, F3 crédito, F4 débito, Enter cobra, Esc vuelve.
+  - Atajos en la caja: F2 efectivo, F3 crédito, F4 débito, Enter registra (en un campo, primero pasa al botón), Esc cierra el panel.
 - **Caja:** abrir la caja con la base y ver lo cobrado en el turno por medio, con el total. El cierre con arqueo es la 1.7.
 - **Caja y pagos** (administración): medios de pago (prender y apagar; crear los propios), propina sugerida (sin propina, 5 %, 8 % o 10 %), impresora de precuentas y datáfonos (el seed crea dos Bold).
 
@@ -2155,7 +2190,7 @@ pnpm seed -- --no-staff
 4. En un celular, un mesero abre la mesa 5, agrega dos productos y los envía. Toca **Cuenta**: debes ver la base sin impuestos, el INC 8 %, el total y la propina sugerida del 10 %.
 5. Toca **Cambiar** junto a la propina y elige **Sin propina**: la última línea pasa a «A pagar». Vuelve a elegir la sugerida.
 6. En la caja, toca la mesa 5 en el salón: se abre la cuenta. Elige **Partes iguales**, deja 2 personas y toca **Dividir en 2**.
-7. En **Persona 1** toca **Cobrar**, deja **Efectivo**, escribe 100.000 en «El cliente entrega» y toca **Cobrar** y **Sí, registrar**. Debe quedar «Pagada» y el cambio a entregar.
+7. En **Persona 1** toca **Cobrar**, deja **Efectivo**, escribe 100.000 en «El cliente entrega» y toca **Registrar $… en efectivo**. Debe quedar «Pagada» y el cambio a entregar.
 8. En **Persona 2** toca **Cobrar**, elige **Tarjeta crédito** (no aparece «El cliente entrega» ni se pregunta el datáfono) y registra. Debes ver «Pagado y cerrado» y, en el salón, la mesa 5 libre.
 9. En **Caja** debes ver lo cobrado por efectivo y por tarjeta, con sus propinas.
 10. En **Caja y pagos** (con el administrador) agrega un medio propio, por ejemplo «Sodexo»: debe salir al cobrar.

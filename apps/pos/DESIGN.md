@@ -72,6 +72,15 @@ Una tarjeta teñida (`SOFT_TONES`) lleva la línea fina de su mismo tono (`EDGE_
 - **Barra superior:** título de la pantalla, conexión y pendientes, acciones de la pantalla y modo oscuro. En el celular cabe en una fila: «Solo red local» se abrevia «Local», y el modo oscuro va en el menú.
 - **Lo que no se aplicó** (tarea 1.7b): una franja roja al pie de la barra superior (es parte de ella, así que no se va al bajar), en todas las pantallas (`alert-soft` con borde superior `alert-strong`, ícono de advertencia, «No se aplicó (lo hizo Ana)» y el texto), con lo que este equipo hizo y el PC de caja guardó sin aplicar. **De a uno**: si hay varios dice «1 de 3» y al tocar «Entendido» sale el siguiente en el mismo lugar (el foco se queda en la franja). No se va solo (no es un aviso de 5 s): es dinero que quizá haya que devolver. Vuelve si se cierra la app sin tocarlo, y se quita solo si el PC de caja (restaurado de un respaldo) al final sí lo aplicó. Tras un cobro o una anulación de pago que no se aplicó, la cuenta dice «No se cobró: la cuenta ya estaba cerrada. Mira el aviso de arriba.» («No se anuló el pago…» para una anulación) y el foco va a la franja.
 
+## Avisos (`src/ui/toasts.tsx`)
+
+Salen abajo y se van solos: a los 5 s lo hecho, a los 10 s un error. El tiempo se detiene mientras el dedo, el mouse o el foco están encima. Hay dos:
+
+- **Hecho** (`notify`): fondo oscuro con ✓. Puede llevar «Deshacer» o un botón que lleva a otra pantalla. El lector de pantalla lo lee cuando termina lo que está diciendo.
+- **No se hizo** (`notify.error`): fondo rojo (`alert-strong`) con el ícono de advertencia. Es para lo que falló y para lo que no se puede hacer ahora («Gin está agotado», «Una línea lleva hasta 99»). El lector de pantalla lo lee de inmediato (`role="alert"`).
+
+En el celular van encima de la barra de abajo, también cuando tiene dos filas. Con un panel lateral abierto se ven y se leen, pero el botón que actúa detrás del panel espera a que se cierre. El «Deshacer» de algo hecho en el mismo panel sí funciona.
+
 ## Panel del dueño en la nube (`panel.html`, tarea 1.11c)
 
 Es otra entrada de la app, con su propio marco (`src/panel/PanelFrame.tsx`) y sin barra lateral:
@@ -111,6 +120,7 @@ Es otra entrada de la app, con su propio marco (`src/panel/PanelFrame.tsx`) y si
   - «−» quita una unidad de quien está elegido en «Para»; si puede ser más de una línea (tamaños, opciones, personas), pregunta cuál (`TakeOnePanel`);
   - en el celular, filas: foto, nombre, precio y el «+» bajo el pulgar;
   - el panel del pedido a la derecha con productos, total y «Enviar N» (N en unidades). Con notas o cambios hechos después del primer envío, el botón lleva una segunda línea más pequeña: «Enviar 3» y «+ 1 cambio», o «Enviar» y «2 cambios» si no hay productos nuevos;
+  - en el celular, la barra de abajo lleva «Pedido» y el botón de lo que sigue: «Enviar», «Marchar», «Entregar N» o «Cuenta». Mientras ese botón es «Marchar» o «Entregar N» y ya se puede cobrar, «Cuenta» va en su propia fila encima (decisión del dueño, 22-dic-2026);
   - arriba del panel, en una franja hundida (`surface-2`) y con controles de borde `line` (`rounded-lg`), lo que es del pedido y no un producto: personas con − y +, «Mesa y pedido» y «Nota del pedido» (o «Cambiar nota», con la nota en un recuadro punteado debajo). Después, el rótulo «Productos» y la lista, cuyas filas solo llevan separador;
   - cada línea sin enviar dice «Toca para nota»; su panel trae cantidad, persona y nota (para una sola unidad se escribe en la nota: «1 sin hielo»). La nota se guarda con «Guardar», como la del pedido; cerrar con algo escrito sin guardar pregunta «Hay cambios sin guardar. ¿Salir sin guardarlos?»;
   - una nota o cambio después del primer envío queda marcado «Cambio sin enviar» (ámbar, con reloj) en su línea o en la nota del pedido, hasta tocar «Enviar»;
@@ -118,7 +128,7 @@ Es otra entrada de la app, con su propio marco (`src/panel/PanelFrame.tsx`) y si
   - «Curso» solo se ve si el restaurante usa cursos (apagado por defecto);
   - en lo que está en cocina, «Entregar» por línea y «Todo entregado».
 - **Estados de la mesa**, de lo más urgente a lo menos: tomando pedido (ámbar), listo para llevar (verde, ícono servir), pidió la cuenta (acción, ícono recibo: hay precuenta o un pago parcial), en preparación (ámbar), servida (gris), libre (verde).
-- **Cuenta y cobro** (tarea 1.6): la precuenta a la izquierda y, a la derecha, cómo se paga (una cuenta, partes iguales, por productos) con un «Cobrar» por cuenta. El cobro va en panel lateral: monto, medio, propina sugerida ya marcada y, en efectivo, billetes rápidos con el cambio grande. Registrar dinero pide confirmar. Al quedar el saldo en 0 se muestra «Pagado y cerrado» con el cambio a entregar.
+- **Cuenta y cobro** (tarea 1.6): la precuenta a la izquierda y, a la derecha, cómo se paga (una cuenta, partes iguales, por productos) con un «Cobrar» por cuenta. El cobro va en panel lateral: monto, medio, propina sugerida ya marcada y, en efectivo, billetes rápidos con el cambio grande. El panel es la confirmación del dinero: su único botón dice cuánto y cómo, «Registrar $63.800 en efectivo», y registra con un toque (decisión del dueño, 22-dic-2026). Un segundo toque apenas abre el panel no hace nada. Si la caja no contesta a tiempo, el panel queda abierto con «guardado, sin confirmar» en ámbar y el cambio a entregar, sin volver a ofrecer el cobro. Si la cuenta cambia mientras tanto, el botón pasa a cobrar lo que falta. Con el teclado, Enter en un campo pasa al botón y otro Enter registra. Al quedar el saldo en 0 se muestra «Pagado y cerrado» con el cambio a entregar.
 - **Pedidos en cocina** (caja): tarjetas por comanda del color de su demora (a tiempo sin color, solo con borde; ámbar y rojo según los minutos del local), con «Listo» y «Reimprimir»; abajo, lo listo para llevar, en verde, con «Volver a cocina». En cocina el verde es solo «listo». Arriba, la alerta de impresoras que no imprimen, con lo que espera y «Descartar».
 - **Pantalla de cocina**: sin barra lateral, para una tablet o un televisor; letra más grande, un solo botón «Listo» por tarjeta, reloj, conexión y sonido. La nota del pedido va en un recuadro neutro con lápiz y el rótulo «Para todo el pedido», sin el color de la demora.
 - **Cocina e impresoras**: cómo recibe cada estación, las impresoras con su prueba y su panel de edición, las pantallas, los minutos del ámbar y el rojo, y «Usar cursos».

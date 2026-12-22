@@ -8,7 +8,7 @@ import type { CatalogProduct } from './order'
 // product panel never keeps the last product's note or quantity.
 
 vi.mock('react', async () => ({ ...(await vi.importActual<object>('react')), ...hooks }))
-vi.mock('../ui/toasts', () => ({ useNotify: () => vi.fn() }))
+vi.mock('../ui/toasts', () => ({ useNotify: () => Object.assign(vi.fn(), { error: vi.fn() }) }))
 vi.mock('./context', () => ({
   floor: {},
   useFloor: () => ({ printers: [], catalog: null, session: null }),

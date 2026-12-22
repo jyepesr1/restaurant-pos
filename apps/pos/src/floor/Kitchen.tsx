@@ -267,10 +267,10 @@ function Dashboard({
         () =>
           void floor
             .record('ItemReturnedToQueue', c.order.status.id, { item_ids: ids })
-            .catch(() => {}),
+            .catch(() => notify.error('No se pudo deshacer: sigue como listo')),
       )
     } catch (e) {
-      notify(e instanceof Error ? e.message : 'No se pudo marcar')
+      notify.error(e instanceof Error ? e.message : 'No se pudo marcar')
     }
   }
   const recover = async (c: KitchenTicket) => {
@@ -280,7 +280,7 @@ function Dashboard({
       })
       notify(`${ticketTarget(catalog, c)} volvió a la cola`)
     } catch (e) {
-      notify(e instanceof Error ? e.message : 'No se pudo recuperar')
+      notify.error(e instanceof Error ? e.message : 'No se pudo recuperar')
     }
   }
   const reprint = async (c: KitchenTicket) => {
@@ -288,7 +288,7 @@ function Dashboard({
       await floor.record('TicketReprinted', c.order.status.id, { ticket_id: c.ticketId })
       notify(`Reimprimiendo ${ticketTarget(catalog, c)}`)
     } catch (e) {
-      notify(e instanceof Error ? e.message : 'No se pudo reimprimir')
+      notify.error(e instanceof Error ? e.message : 'No se pudo reimprimir')
     }
   }
 
@@ -455,7 +455,7 @@ function PrinterAlert({ large = false }: { large?: boolean }) {
       setJobs((ts) => ts?.filter((x) => x.id !== t.id) ?? null)
       notify('Comanda descartada')
     } catch (e) {
-      notify(e instanceof Error ? e.message : 'No se pudo descartar')
+      notify.error(e instanceof Error ? e.message : 'No se pudo descartar')
     }
   }
   return (

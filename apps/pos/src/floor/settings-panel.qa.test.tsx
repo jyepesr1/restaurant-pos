@@ -12,7 +12,7 @@ vi.mock('react', async () => ({
   ...hooks,
   useId: () => 'id',
 }))
-vi.mock('../ui/toasts', () => ({ useNotify: () => vi.fn() }))
+vi.mock('../ui/toasts', () => ({ useNotify: () => Object.assign(vi.fn(), { error: vi.fn() }) }))
 
 const testPrinter = vi.fn()
 const testCashDrawer = vi.fn()

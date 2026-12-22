@@ -104,7 +104,7 @@ export function RegisterSettings() {
       await settings.savePaymentMethods(methods)
       load()
     } catch (e) {
-      notify(message(e))
+      notify.error(message(e))
     }
   }
 
@@ -114,7 +114,7 @@ export function RegisterSettings() {
       await settings.saveCheckoutOrder(keys)
       setRegister((r) => (r ? { ...r, checkout_order: keys } : r))
     } catch (e) {
-      notify(message(e))
+      notify.error(message(e))
     } finally {
       setSavingOrder(false)
     }
@@ -126,7 +126,7 @@ export function RegisterSettings() {
       notify(v === 0 ? 'Toda diferencia se justifica' : `Se justifica desde ${pesos(v)}`)
       load()
     } catch (e) {
-      notify(message(e))
+      notify.error(message(e))
     }
   }
 
@@ -136,7 +136,7 @@ export function RegisterSettings() {
       notify(points === 0 ? 'Sin propina sugerida' : `Propina sugerida: ${percentText(points)}`)
       load()
     } catch (e) {
-      notify(message(e))
+      notify.error(message(e))
     }
   }
 
@@ -148,7 +148,7 @@ export function RegisterSettings() {
       notify(id ? 'La precuenta saldrá impresa' : 'La precuenta solo se verá en pantalla')
       load()
     } catch (e) {
-      notify(message(e))
+      notify.error(message(e))
     }
   }
 
@@ -164,7 +164,7 @@ export function RegisterSettings() {
       notify(id ? 'El cajón se abrirá solo al mover efectivo' : 'Sin cajón monedero')
       load()
     } catch (e) {
-      notify(message(e))
+      notify.error(message(e))
     }
   }
   const testDrawer = async () => {
@@ -173,7 +173,7 @@ export function RegisterSettings() {
       await floor.testCashDrawer()
       notify('Se envió la señal. Si el cajón no se abre, revisa su cable a la impresora.')
     } catch (e) {
-      notify(message(e))
+      notify.error(message(e))
     } finally {
       setTestingDrawer(false)
     }
@@ -188,7 +188,7 @@ export function RegisterSettings() {
       setEditingMethod(null)
       notify(m.active ? `Guardaste ${m.name}` : `Archivaste ${m.name}`)
     } catch (e) {
-      notify(message(e))
+      notify.error(message(e))
     }
   }
 
@@ -199,7 +199,7 @@ export function RegisterSettings() {
       setEditing(null)
       notify(d.active ? `Guardaste ${d.name}` : `Archivaste ${d.name}`)
     } catch (e) {
-      notify(message(e))
+      notify.error(message(e))
     }
   }
 
@@ -482,7 +482,7 @@ function PreBillHeader({
       notify(text, undo && (() => void undo()))
       onSaved()
     } catch (e) {
-      notify(message(e))
+      notify.error(message(e))
     } finally {
       setBusy(null)
     }
@@ -495,7 +495,7 @@ function PreBillHeader({
       converted = await logoFromFile(file)
     } catch {
       setBusy(null)
-      notify('No pudimos leer esa imagen. Prueba con un PNG, un JPG o un SVG.')
+      notify.error('No pudimos leer esa imagen. Prueba con un PNG, un JPG o un SVG.')
       return
     }
     await save('logo', converted, 'La precuenta saldrá con el logo')

@@ -30,6 +30,8 @@
 :root {
   /* The top bar's height; FloorFrame keeps it up to date when it grows. */
   --header-height: 4rem;
+  /* Where notices sit on the phone: above the bottom bar, whatever its height (ui/toasts.tsx). */
+  --toast-bottom: 6rem;
   --background: #f8fafa;
   --surface: #ffffff;
   --surface-2: #f1f5f4;
@@ -161,6 +163,11 @@ body {
   to {
     width: 0;
   }
+}
+
+/* The order's bottom bar with «Cuenta» on its own row. */
+:root:has([data-tall-bar]) {
+  --toast-bottom: 10rem;
 }
 
 /* Money figures and times: equal-width digits so they do not "dance". */

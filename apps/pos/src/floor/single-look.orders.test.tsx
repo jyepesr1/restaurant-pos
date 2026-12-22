@@ -34,7 +34,7 @@ vi.mock('../ui/route', () => ({
   useRoute: () => ({ route: '/order', params: new URLSearchParams(state.search) }),
   navigate: vi.fn(),
 }))
-vi.mock('../ui/toasts', () => ({ useNotify: () => () => {} }))
+vi.mock('../ui/toasts', () => ({ useNotify: () => Object.assign(() => {}, { error: () => {} }) }))
 vi.mock('./order-entry-commands', () => ({ orderCommands: () => ({}) }))
 
 const { OrderCard, openOrdersOf } = await import('./OrderCard')

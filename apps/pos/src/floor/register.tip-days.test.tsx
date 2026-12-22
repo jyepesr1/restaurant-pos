@@ -9,7 +9,7 @@ import { byText, hooks, mount, textOf, walk } from './hook-runtime'
 vi.mock('react', async () => ({ ...(await vi.importActual<object>('react')), ...hooks }))
 vi.mock('./context', () => ({ useFloor: () => ({}), floor: {} }))
 vi.mock('../ui/route', () => ({ navigate: () => {} }))
-vi.mock('../ui/toasts', () => ({ useNotify: () => () => {} }))
+vi.mock('../ui/toasts', () => ({ useNotify: () => Object.assign(() => {}, { error: () => {} }) }))
 
 const { MovementPanel } = await import('./Register')
 const { RefundPanel } = await import('./CheckActions')

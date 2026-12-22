@@ -306,7 +306,7 @@ export function Register() {
     try {
       await job()
     } catch (e) {
-      notify(message(e))
+      notify.error(message(e))
     } finally {
       setTaken(false)
     }
@@ -389,13 +389,14 @@ export function Register() {
                 h.content_hash,
               )
               setStatusTry((n) => n + 1)
-              notify(
-                r.status === 'discarded'
-                  ? 'Quedó descartado, con el motivo.'
-                  : r.conflict
-                    ? 'Quedó registrado, pero como conflicto: sale en lo no aplicado.'
+              if (r.status !== 'discarded' && r.conflict)
+                notify.error('Quedó registrado, pero como conflicto: sale en lo no aplicado.')
+              else
+                notify(
+                  r.status === 'discarded'
+                    ? 'Quedó descartado, con el motivo.'
                     : `Quedó registrado en la caja: ${pesos(heldSigned(h))}`,
-              )
+                )
             }}
             earlier={earlierOfToday(status?.earlier_closes_today ?? [], new Date().toISOString())}
             onBack={() => setClosing(false)}
@@ -1374,7 +1375,7 @@ export function Closeout({
     try {
       await job()
     } catch (e) {
-      notify(message(e))
+      notify.error(message(e))
     } finally {
       setTaken(false)
     }

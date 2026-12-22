@@ -169,7 +169,7 @@ export function FloorPlanEditor() {
     const z = c.zones.find((x) => x.id === recoverable.draft.id)
     // A zone archived or changed meanwhile: the draft still opens, and saving tells what is wrong.
     if (!recoverable.draft.fresh && !z) {
-      notify('Esa zona ya no existe: el borrador se descartó')
+      notify.error('Esa zona ya no existe: el borrador se descartó')
     } else {
       setHistory(b ? [b] : [])
       setB(recoverable.draft)

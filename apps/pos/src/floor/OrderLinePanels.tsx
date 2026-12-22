@@ -476,7 +476,7 @@ function NoteField({
               onChoose={() => {
                 const next = toggleQuickNote(value, n)
                 if (next === null)
-                  notify(
+                  notify.error(
                     `«${n}» no cabe: la nota llega hasta ${NOTE_MAX} letras. Acórtala primero.`,
                   )
                 else onChange(next)

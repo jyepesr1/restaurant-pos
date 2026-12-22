@@ -59,7 +59,7 @@ export function Review() {
       await job()
       notify(done)
     } catch (e) {
-      notify(message(e))
+      notify.error(message(e))
     } finally {
       setBusy(null)
       await load()

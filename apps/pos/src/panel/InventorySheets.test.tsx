@@ -7,7 +7,7 @@ import { INVENTORY_IDS as ID, inventoryAnswerOf } from './testing-inventory'
 // The sheets of «Inventario» (review of 2.1 and 2.2): what is typed is not lost nor saved over
 // someone else's, and nothing shows a cost with something missing.
 
-const notify = vi.fn()
+const notify = Object.assign(vi.fn(), { error: vi.fn() })
 vi.mock('react', async () => ({
   ...(await vi.importActual<object>('react')),
   ...hooks,

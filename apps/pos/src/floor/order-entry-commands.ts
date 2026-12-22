@@ -128,12 +128,12 @@ export function orderCommands(ctx: OrderCommandsContext) {
 
   const inOrder = (job: () => Promise<void>, takesOrder = true) => {
     if (takesOrder && lockedBy) {
-      notify(lockText)
+      notify.error(lockText)
       return
     }
     queue.current = queue.current.then(job).catch((e) => {
       console.error(e)
-      notify(e instanceof Error ? e.message : 'No se pudo guardar')
+      notify.error(e instanceof Error ? e.message : 'No se pudo guardar')
     })
   }
   /**
@@ -220,7 +220,7 @@ export function orderCommands(ctx: OrderCommandsContext) {
   const incrementNow = async (itemId: string, delta: number) => {
     const line = await savedLine(itemId)
     if (!line) {
-      notify('Esa línea ya se envió o ya no está')
+      notify.error('Esa línea ya se envió o ya no está')
       return
     }
     const quantity = line.item.quantity + delta
@@ -229,7 +229,7 @@ export function orderCommands(ctx: OrderCommandsContext) {
       return
     }
     if (quantity > MAX_PER_LINE) {
-      notify(`Una línea lleva hasta ${MAX_PER_LINE}`)
+      notify.error(`Una línea lleva hasta ${MAX_PER_LINE}`)
       return
     }
     await floor.record('ItemChanged', line.status.id, { item_id: itemId, quantity })
@@ -268,7 +268,7 @@ export function orderCommands(ctx: OrderCommandsContext) {
         const quantity = Math.min(MAX_PER_LINE, equal.quantity + data.quantity)
         const summed = quantity - equal.quantity
         if (summed === 0) {
-          notify(`Una línea lleva hasta ${MAX_PER_LINE}`)
+          notify.error(`Una línea lleva hasta ${MAX_PER_LINE}`)
           return
         }
         await floor.record('ItemChanged', id, { item_id: equal.id, quantity })
@@ -299,7 +299,7 @@ export function orderCommands(ctx: OrderCommandsContext) {
     inOrder(async () => {
       const line = await savedLine(itemId)
       if (!line) {
-        notify('Esa línea ya se envió o ya no está')
+        notify.error('Esa línea ya se envió o ya no está')
         return
       }
       await floor.record('ItemChanged', line.status.id, { item_id: itemId, ...change })
@@ -312,7 +312,7 @@ export function orderCommands(ctx: OrderCommandsContext) {
       // Without a change nothing is written, and no empty order is opened on a free table.
       if ((before?.notes ?? null) === notes) return
       if (before && before.status !== 'open') {
-        notify('Este pedido ya se cerró: la nota no se guardó')
+        notify.error('Este pedido ya se cerró: la nota no se guardó')
         return
       }
       const id = await ensureOrder()
@@ -350,7 +350,7 @@ export function orderCommands(ctx: OrderCommandsContext) {
    * to the check, where the discounts are removed.
    */
   const discountsFirst = (orderId: string, text: string) =>
-    notify(text, undefined, {
+    notify.error(text, {
       label: 'Ver descuentos',
       run: () => navigate(`/check?order=${orderId}&discounts=1`),
     })
@@ -665,7 +665,7 @@ export function orderCommands(ctx: OrderCommandsContext) {
       const inUse = Math.max(0, ...currentItems(status).map((i) => i.guest ?? 0))
       const n = status.guests + delta
       if (n < inUse) {
-        notify(`La persona ${inUse} tiene cosas: pásalas a otra antes de quitarla`)
+        notify.error(`La persona ${inUse} tiene cosas: pásalas a otra antes de quitarla`)
         return
       }
       if (n < 0 || n > 200) return
@@ -698,7 +698,7 @@ export function orderCommands(ctx: OrderCommandsContext) {
       if (howMany > 0) {
         const data = ticketsByStation(catalog, status)
         if (!data) {
-          notify('No hay a dónde enviar: la carta no tiene cocina ni barra')
+          notify.error('No hay a dónde enviar: la carta no tiene cocina ni barra')
           return
         }
         await floor.record('ItemsSent', status.id, data)
@@ -790,7 +790,7 @@ export function orderCommands(ctx: OrderCommandsContext) {
     if (markingSoldOut) {
       if (p.variants.length > 0) setSoldOutTarget(p)
       else toggleSoldOut(p, null, !soldOut(p))
-    } else if (soldOut(p)) notify(`${p.name} está agotado`)
+    } else if (soldOut(p)) notify.error(`${p.name} está agotado`)
     else if (asksForOptions(p)) setSelectedProduct(p)
     else add(p, null, {})
   }

@@ -360,6 +360,11 @@ export function OrderEntry() {
       Cuenta
     </Button>
   )
+  // With nothing left to send, the phone's big button fires what waits or delivers what is in the
+  // kitchen; the check then goes above it.
+  const canFire = toSend === 0 && firstHeld !== null
+  const canDeliver = toSend === 0 && !canFire && canServe && inKitchen.length > 0
+  const checkAbove = withCheck && (canFire || canDeliver)
   const ticketFooter = withCheck ? (
     <div className="grid grid-cols-[2fr_3fr] gap-2">
       {checkButton}
@@ -414,7 +419,7 @@ export function OrderEntry() {
 
   return (
     <FloorFrame title={title} back="/" search={searchBox(topSearch)}>
-      <div className="flex pb-24 md:pb-0">
+      <div className={`flex md:pb-0 ${checkAbove ? 'pb-40' : 'pb-24'}`}>
         <div className="min-w-0 flex-1 p-3 md:p-5">
           {/* Register: the other open orders, one tap away. */}
           {openOrders.length > 0 && (
@@ -577,51 +582,59 @@ export function OrderEntry() {
       </div>
 
       {/* Phone: fixed bar at the bottom, within thumb reach. */}
-      <div className="fixed inset-x-0 bottom-0 z-20 flex gap-2 border-t border-divider bg-sidebar p-3 shadow-float md:hidden">
-        <Button
-          variant="secondary"
-          large
-          onClick={() => setViewOrder(true)}
-          className="flex-1 flex-col gap-0! text-base! leading-tight"
-        >
-          <span>{`Pedido (${order ? currentItems(order.status).reduce((n, i) => n + i.quantity - i.voidedQuantity, 0) : 0})`}</span>
-          <span className="figures font-bold">{pesos(order?.total ?? 0)}</span>
-        </Button>
-        {/* With everything sent, the thumb delivers what is in the kitchen at once (ADR-015). */}
-        <div className="flex-1">
-          {toSend === 0 && firstHeld ? (
-            <Button
-              variant="main"
-              large
-              icon="fire"
-              className="w-full flex-col gap-0! leading-tight"
-              onClick={() => fire(firstHeld)}
-            >
-              <span>{`Marchar ${courseName(firstHeld)}`}</span>
-              <span className="text-sm font-semibold">
-                {`${unitsOf(heldItems.filter((i) => i.course === firstHeld))} en espera`}
-              </span>
-            </Button>
-          ) : toSend === 0 && canServe && inKitchen.length > 0 ? (
-            <Button
-              variant="success"
-              large
-              icon="serve"
-              className="w-full"
-              onClick={() =>
-                serve(
-                  inKitchen.map((i) => i.id),
-                  `${unitsOf(inKitchen)} ${unitsOf(inKitchen) === 1 ? 'producto' : 'productos'}`,
-                )
-              }
-            >
-              {`Entregar ${unitsOf(inKitchen)}`}
-            </Button>
-          ) : toSend === 0 && withCheck ? (
-            checkButton
-          ) : (
-            sendButton
-          )}
+      <div
+        data-tall-bar={checkAbove || undefined}
+        className="fixed inset-x-0 bottom-0 z-20 flex flex-col gap-2 border-t border-divider bg-sidebar p-3 shadow-float md:hidden"
+      >
+        {/* Delivering or firing takes the big button: the check goes on its own row, so it does
+            not need opening the order (owner, 22-dec-2026). */}
+        {checkAbove && checkButton}
+        <div className="grid grid-cols-2 gap-2">
+          <Button
+            variant="secondary"
+            large
+            onClick={() => setViewOrder(true)}
+            className="flex-col px-3! gap-0! text-base! leading-tight"
+          >
+            <span>{`Pedido (${order ? currentItems(order.status).reduce((n, i) => n + i.quantity - i.voidedQuantity, 0) : 0})`}</span>
+            <span className="figures font-bold">{pesos(order?.total ?? 0)}</span>
+          </Button>
+          {/* With everything sent, the thumb delivers what is in the kitchen at once (ADR-015). */}
+          <div>
+            {canFire ? (
+              <Button
+                variant="main"
+                large
+                icon="fire"
+                className="w-full flex-col gap-0! leading-tight"
+                onClick={() => fire(firstHeld)}
+              >
+                <span>{`Marchar ${courseName(firstHeld)}`}</span>
+                <span className="text-sm font-semibold">
+                  {`${unitsOf(heldItems.filter((i) => i.course === firstHeld))} en espera`}
+                </span>
+              </Button>
+            ) : canDeliver ? (
+              <Button
+                variant="success"
+                large
+                icon="serve"
+                className="w-full px-3!"
+                onClick={() =>
+                  serve(
+                    inKitchen.map((i) => i.id),
+                    `${unitsOf(inKitchen)} ${unitsOf(inKitchen) === 1 ? 'producto' : 'productos'}`,
+                  )
+                }
+              >
+                {`Entregar ${unitsOf(inKitchen)}`}
+              </Button>
+            ) : toSend === 0 && withCheck ? (
+              checkButton
+            ) : (
+              sendButton
+            )}
+          </div>
         </div>
       </div>
 

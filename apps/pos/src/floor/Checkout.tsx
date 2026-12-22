@@ -1,18 +1,19 @@
 import { newId, type OrderState, type PaymentMethod } from '@pos/core'
 import type { Catalog } from '@pos/sync'
-import { useEffect, useRef, useState } from 'react'
+import { type MouseEvent, useEffect, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
 import { digitsOnly, pesos, withDots } from '../ui/format'
 import type { IconName } from '../ui/icons'
 import { Label } from '../ui/Label'
 import { Group, Option } from '../ui/Options'
-import { SidePanel } from '../ui/SidePanel'
+import { DOUBLE_TAP_MS, SidePanel } from '../ui/SidePanel'
 import {
   type CheckoutOption,
   type CheckoutRules,
   cashPayment,
   cashTip,
   checkoutOptions,
+  optionInSentence,
   paymentTip,
   tipWithPercent,
 } from './checks'
@@ -22,9 +23,14 @@ import { fieldClass } from './SignIn'
 // debit, and the restaurant's custom methods), the tip (the suggested one already selected;
 // changed by percentage or by value) and, only in cash, what the guest hands over and their
 // change. With digital methods the exact amount is always charged. Cash is rounded only in the
-// payment that leaves the check at 0. Recording money asks for confirmation (brief §5, rule 5).
+// payment that leaves the check at 0. This panel is the confirmation of the money (brief §5, rule 5;
+// owner, 22-dec-2026): it opens with everything in view and its only button says how much and how,
+// «Registrar $63.800 en efectivo».
 
 const CARD_TERMINAL_KEY = 'pos-last-card-terminal'
+
+/** Two taps this close are a double tap. */
+const SAME_PLACE_PX = 40
 
 const PROVIDER: Record<string, string> = {
   bold: 'Bold',
@@ -45,6 +51,21 @@ const remember = (id: string) => {
   } catch {}
 }
 
+/** How the tip was chosen: the suggested one, another percentage or a fixed value. */
+type Choice =
+  | { type: 'suggested' }
+  | { type: 'percent'; points: number }
+  | { type: 'value'; pesos: number }
+
+/** What the cashier had already chosen, when the panel opens again because the order changed. */
+export interface Chosen {
+  method: string
+  cardTerminal: string | null
+  tip: Choice
+  /** What the guest hands over in cash, if it was typed. */
+  tendered: number | null
+}
+
 /** What is charged: a check of the split, what did not end up in any, or the whole balance. */
 export interface Charging {
   checkId: string | null
@@ -55,6 +76,13 @@ export interface Charging {
   check: { amount: number; suggestedTip: number } | null
   /** The tip the guest asked for on the pre-bill (no tip, another value), or null. */
   initialTip: number | null
+  /** The percentage that tip was asked as, if it was one: with another balance it is worked out again. */
+  tipPoints?: number
+  /** The bill was split when it opened (a check of it or what is in none). */
+  split: boolean
+  chosen?: Chosen
+  /** Where the «Cobrar» that opened it was tapped; not known if a key opened it. */
+  tappedAt?: { x: number; y: number }
 }
 
 /** The `PaymentRecorded` data without the shift (whoever records it sets it). */
@@ -80,12 +108,6 @@ export interface NewPayment {
   custom_method_id: string | null
 }
 
-/** How the tip was chosen: the suggested one, another percentage or a fixed value. */
-type Choice =
-  | { type: 'suggested' }
-  | { type: 'percent'; points: number }
-  | { type: 'value'; pesos: number }
-
 /** The icon of each way to pay; a method of the restaurant's own (bonos, propias) gets the receipt. */
 const METHOD_ICON: Record<PaymentMethod, IconName> = {
   cash: 'bill',
@@ -103,18 +125,33 @@ const percent = (points: number) => `${`${points / 100}`.replace('.', ',')} %`
 export function CheckoutPanel({
   charging,
   order,
+  owed,
   rules,
   cardTerminals,
   taken,
+  unconfirmed,
+  timedOut,
   onClose,
+  onRefresh,
   onCharge,
 }: {
   charging: Charging | null
   order: OrderState
+  /**
+   * What is owed right now of what is being charged: it may have changed since the panel opened.
+   * Null if it is no longer there: the bill was split, or split again, meanwhile.
+   */
+  owed: number | null
   rules: CheckoutRules
   cardTerminals: NonNullable<Catalog['cardTerminals']>
   taken: boolean
+  /** Something of this order saved here still waits for the hub's answer. */
+  unconfirmed: boolean
+  /** The payment the hub did not answer in time: saved here, it goes out by itself. */
+  timedOut: string | null
   onClose: () => void
+  /** Opens it again with what is owed now, keeping what was chosen. */
+  onRefresh: (chosen: Chosen) => void
   onCharge: (payment: NewPayment) => void
 }) {
   if (!charging)
@@ -128,10 +165,14 @@ export function CheckoutPanel({
       key={`${charging.checkId}-${charging.available}`}
       charging={charging}
       order={order}
+      owed={owed}
       rules={rules}
       cardTerminals={cardTerminals}
       taken={taken}
+      unconfirmed={unconfirmed}
+      timedOut={timedOut}
       onClose={onClose}
+      onRefresh={onRefresh}
       onCharge={onCharge}
     />
   )
@@ -139,26 +180,52 @@ export function CheckoutPanel({
 
 function CheckoutForm({
   charging,
-  order,
+  order: current,
+  owed,
   rules,
   cardTerminals,
   taken,
+  unconfirmed,
+  timedOut,
   onClose,
+  onRefresh,
   onCharge,
 }: {
   charging: Charging
   order: OrderState
+  owed: number | null
   rules: CheckoutRules
   cardTerminals: NonNullable<Catalog['cardTerminals']>
   taken: boolean
+  unconfirmed: boolean
+  timedOut: string | null
   onClose: () => void
+  onRefresh: (chosen: Chosen) => void
   onCharge: (payment: NewPayment) => void
 }) {
   // The same id on every attempt: if the hub is slow and it is retried, there is no double payment.
   const [paymentId] = useState(newId)
+  const inOrder = current.payments[paymentId] !== undefined
+  // The amounts are worked out on the last order that owes `available`: once it owes something else
+  // (this payment went in, another device charged), the panel's amounts are not of that order.
+  const matching = useRef(current)
+  if (!inOrder && owed === charging.available) matching.current = current
+  const order = matching.current
+  // What was sent, as the button said it: what is shown of a saved payment is this.
+  const [sent, setSent] = useState<{ text: string; change: number } | null>(null)
+  // The hub did not answer this payment in time: it is not offered again until there is a verdict.
+  const held = !taken && sent !== null && timedOut === paymentId
+  const voided = held && current.payments[paymentId]?.voided === true
+  // While it waits it may not count in the order: another register's payment may have left less owed
+  // than this one. With nothing waiting, the hub refused it or set it aside for review: this panel
+  // does not offer it again either.
+  const refused = held && !inOrder && !unconfirmed
+  const changed = !taken && !held && !inOrder && owed !== charging.available
   const options = checkoutOptions(rules)
   const { available } = charging
-  const [key, setKey] = useState(options[0]?.key ?? 'cash')
+  const [key, setKey] = useState(
+    options.find((o) => o.key === charging.chosen?.method)?.key ?? options[0]?.key ?? 'cash',
+  )
   const option: CheckoutOption =
     options.find((o) => o.key === key) ??
     ({
@@ -170,14 +237,25 @@ function CheckoutForm({
     } as const)
   const isCash = option.method === 'cash'
   const [amount, setAmount] = useState(available)
-  const [choice, setChoice] = useState<Choice>(() =>
-    charging.initialTip !== null
-      ? { type: 'value', pesos: charging.initialTip }
-      : { type: 'suggested' },
+  /** A tip in pesos was for the whole of before: it stays, but never above the suggested one of now. */
+  const tipAgain = (tip: Choice): Choice =>
+    tip.type === 'value' &&
+    tip.pesos > 0 &&
+    tip.pesos > paymentTip(order, charging.check, available, available, rules)
+      ? { type: 'suggested' }
+      : tip
+  const [choice, setChoice] = useState<Choice>(
+    () =>
+      (charging.chosen && tipAgain(charging.chosen.tip)) ??
+      (charging.initialTip !== null
+        ? { type: 'value', pesos: charging.initialTip }
+        : { type: 'suggested' }),
   )
   // Typing another value: in pesos or as a percentage.
-  const [inPercent, setInPercent] = useState(false)
-  const [tendered, setTendered] = useState<number | null>(null)
+  const [inPercent, setInPercent] = useState(
+    charging.chosen?.tip.type === 'percent' && charging.chosen.tip.points !== 500,
+  )
+  const [tendered, setTendered] = useState<number | null>(charging.chosen?.tendered ?? null)
   // One card terminal per provider: those from the same provider deliver a single settlement
   // (Bold joins all of its own), so it does not matter which one the card went through. It is only
   // chosen if there are different providers (Bold and Redeban), because each one is reconciled
@@ -195,14 +273,14 @@ function CheckoutForm({
       .entries(),
   ].map(([key, d]) => ({ id: d.id, name: PROVIDER[key] ?? d.name }))
   const [cardTerminal, setCardTerminal] = useState(
-    () => byProvider.find((d) => d.id === latest)?.id ?? byProvider[0]?.id ?? null,
+    () =>
+      byProvider.find((d) => d.id === charging.chosen?.cardTerminal)?.id ??
+      byProvider.find((d) => d.id === latest)?.id ??
+      byProvider[0]?.id ??
+      null,
   )
-  const [confirming, setConfirming] = useState(false)
-  const confirm = useRef<HTMLButtonElement>(null)
-
-  useEffect(() => {
-    if (confirming) confirm.current?.focus()
-  }, [confirming])
+  const recordButton = useRef<HTMLButtonElement>(null)
+  const openedAt = useRef(performance.now())
 
   const validAmount = amount > 0 && amount <= available
   const value = validAmount ? amount : 0
@@ -218,16 +296,11 @@ function CheckoutForm({
     choice.type === 'value'
       ? choice.pesos
       : withPercent(choice.type === 'suggested' ? rules.suggestedTip : choice.points)
-  const select = (e: Choice) => {
-    setChoice(e)
-    setConfirming(false)
-  }
   const quickTips = [...new Set([0, 500, rules.suggestedTip])].sort((a, b) => a - b)
 
   const selectOption = (o: CheckoutOption) => {
     setKey(o.key)
     setTendered(null)
-    setConfirming(false)
   }
 
   const cash = validAmount
@@ -240,11 +313,32 @@ function CheckoutForm({
     : null
   const toCharge = isCash ? (calculation?.amountDue ?? 0) : amount + tip
   const noCardTerminal = option.method === 'card' && cardTerminal === null
-  const can = validAmount && !taken && !noCardTerminal && (!isCash || calculation?.missing === 0)
+  const can =
+    validAmount &&
+    !taken &&
+    !held &&
+    !inOrder &&
+    !changed &&
+    !noCardTerminal &&
+    (!isCash || calculation?.missing === 0)
+  // The second tap of a double tap on the «Cobrar» that opened the panel: it was not for what
+  // appeared under the finger. A key has no such second tap (`detail` is 0).
+  const justOpened = () => performance.now() - openedAt.current < DOUBLE_TAP_MS
+  const early = (e: MouseEvent) => e.detail > 0 && justOpened()
+  // Over the rest of the panel only where the first tap was: someone quick may already be choosing
+  // the method somewhere else, and that must not be lost.
+  const strayTap = (e: MouseEvent) =>
+    early(e) &&
+    charging.tappedAt !== undefined &&
+    Math.hypot(e.clientX - charging.tappedAt.x, e.clientY - charging.tappedAt.y) < SAME_PLACE_PX
 
   const record = () => {
     if (!can || !calculation) return
     if (option.method === 'card' && cardTerminal) remember(cardTerminal)
+    setSent({
+      text: `${pesos(toCharge)} en ${where}`,
+      change: isCash ? calculation.change : 0,
+    })
     onCharge({
       payment_id: paymentId,
       check_id: charging.checkId,
@@ -274,11 +368,13 @@ function CheckoutForm({
   const cardTerminalName = byProvider.find((d) => d.id === cardTerminal)?.name
   const where =
     option.method === 'card' && cardTerminalName && byProvider.length > 1
-      ? `${option.name.toLowerCase()} (${cardTerminalName})`
-      : option.name.toLowerCase()
+      ? `${optionInSentence(option)} (${cardTerminalName})`
+      : optionInSentence(option)
 
-  // Register shortcuts (task 0.9): F2 cash, F3 credit, F4 debit, Enter charges and Esc goes back.
-  // The shortcut never beats the button that has focus.
+  // Register shortcuts (task 0.9): F2 cash, F3 credit, F4 debit, Enter records and Esc closes the
+  // panel. The shortcut never beats the button that has focus. In a field, Enter only finishes
+  // typing: it goes to the button, which says what will be recorded, and the next one records it. The
+  // same right after opening, when it could be a second press of the Enter that opened the panel.
   const shortcut: Record<string, string> = { F2: 'cash', F3: 'credit', F4: 'debit' }
   // Shortcuts are only announced where there is a mouse and keyboard (the register); on the
   // phone they get in the way.
@@ -287,20 +383,21 @@ function CheckoutForm({
   )
   const hotkeys = useRef<(e: KeyboardEvent) => void>(() => {})
   hotkeys.current = (e: KeyboardEvent) => {
-    if (e.repeat) return
-    const onButton = (e.target as HTMLElement | null)?.closest('button, a')
+    if (e.repeat) {
+      // Holding Enter must not press the button the focus just moved to.
+      if (e.key === 'Enter') e.preventDefault()
+      return
+    }
+    const target = e.target as HTMLElement | null
+    const onButton = target?.closest('button, a')
     const fromShortcut = options.find((o) => o.key === shortcut[e.key])
     if (fromShortcut) {
       e.preventDefault()
-      selectOption(fromShortcut)
-    } else if (e.key === 'Escape' && confirming) {
-      e.preventDefault()
-      e.stopPropagation()
-      setConfirming(false)
+      if (!taken) selectOption(fromShortcut)
     } else if (e.key === 'Enter' && !onButton && can) {
       e.preventDefault()
-      if (confirming) record()
-      else setConfirming(true)
+      if (target?.closest('input') || justOpened()) recordButton.current?.focus()
+      else record()
     }
   }
   useEffect(() => {
@@ -309,43 +406,127 @@ function CheckoutForm({
     return () => window.removeEventListener('keydown', onKeystroke, true)
   }, [])
 
-  const footer = confirming ? (
-    <div
-      className="rounded-xl border border-action-strong bg-action-soft p-3 text-action-text"
-      role="alertdialog"
-      aria-labelledby="confirm-payment"
-    >
-      <p id="confirm-payment" className="mb-3 text-lg font-semibold">
-        {`¿Registrar ${pesos(toCharge)} en ${where}?`}
+  const footer = held ? (
+    <Button variant="main" large className="w-full" onClick={onClose}>
+      Ver la cuenta
+    </Button>
+  ) : changed ? (
+    <div className="flex flex-col gap-3">
+      <p role="alert" className="rounded-lg bg-progress-soft p-3 text-progress-text">
+        {owed === null
+          ? 'La división de la cuenta cambió mientras cobrabas: vuelve a la cuenta para cobrarla.'
+          : owed > 0
+            ? `La cuenta cambió mientras cobrabas: ahora faltan ${pesos(owed)}.`
+            : 'La cuenta cambió mientras cobrabas: aquí ya no falta nada por cobrar.'}
       </p>
-      <div className="flex gap-2">
-        <Button onClick={() => setConfirming(false)}>Volver</Button>
-        <button
-          ref={confirm}
-          type="button"
-          disabled={taken}
-          className="inline-flex min-h-12 flex-1 items-center justify-center rounded-lg bg-action-strong px-4 font-semibold text-white focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-60"
-          onClick={record}
+      {owed ? (
+        <Button
+          variant="main"
+          large
+          className="w-full"
+          onClick={() =>
+            onRefresh({
+              method: key,
+              cardTerminal,
+              tip:
+                charging.tipPoints !== undefined &&
+                choice.type === 'value' &&
+                choice.pesos === charging.initialTip
+                  ? { type: 'percent', points: charging.tipPoints }
+                  : choice,
+              tendered,
+            })
+          }
         >
-          {taken ? 'Registrando…' : `Sí, registrar ${pesos(toCharge)}`}
-        </button>
-      </div>
+          {`Cobrar ${pesos(owed)}`}
+        </Button>
+      ) : (
+        <Button variant="main" large className="w-full" onClick={onClose}>
+          Ver la cuenta
+        </Button>
+      )}
     </div>
   ) : (
     <Button
+      ref={recordButton}
       variant="main"
       large
-      className="w-full"
+      className="w-full flex-col gap-0! py-2 leading-tight"
       disabled={!can}
-      onClick={() => setConfirming(true)}
+      onClick={(e) => {
+        if (!early(e)) record()
+      }}
     >
-      {`Cobrar ${pesos(toCharge)}`}
+      {taken ? (
+        'Registrando…'
+      ) : (
+        <>
+          <span className="figures text-lg">{`Registrar ${pesos(toCharge)}`}</span>{' '}
+          <span className="text-sm">{`en ${where}`}</span>
+        </>
+      )}
     </Button>
   )
 
+  if (held)
+    return (
+      <SidePanel opened title={`Cobrar · ${charging.name}`} onClose={onClose} footer={footer}>
+        <div className="flex flex-col gap-4">
+          {refused || voided ? (
+            <div role="alert" className="rounded-xl bg-alert-soft p-4 text-alert-text">
+              <p className="text-lg font-semibold">
+                {`Pago de ${sent.text}: ${voided ? 'anulado' : 'no entró a la cuenta'}`}
+              </p>
+              <p className="mt-2">
+                {voided
+                  ? 'Otra caja lo anuló. Vuelve a la cuenta para ver cuánto falta.'
+                  : 'La caja no lo aceptó o lo apartó para revisar. Mira «Para revisar» antes de cobrarlo otra vez.'}
+              </p>
+            </div>
+          ) : unconfirmed ? (
+            <div role="alert" className="rounded-xl bg-progress-soft p-4 text-progress-text">
+              <p className="text-lg font-semibold">
+                {`Pago de ${sent.text}: guardado, sin confirmar`}
+              </p>
+              <p className="mt-2">
+                La caja no contestó a tiempo. Se registra solo cuando conteste: no lo cobres otra
+                vez.
+              </p>
+            </div>
+          ) : (
+            <div className="rounded-xl bg-free-soft p-4 text-free-text">
+              <p className="text-lg font-semibold">{`Pago de ${sent.text}: registrado`}</p>
+              <p className="mt-2">La caja ya lo confirmó.</p>
+            </div>
+          )}
+          {sent.change > 0 && !refused && !voided && (
+            <p className="rounded-xl bg-free-soft p-4 text-free-text">
+              <span className="block">Cambio a entregar</span>
+              <span className="figures text-4xl font-bold">{pesos(sent.change)}</span>
+            </p>
+          )}
+        </div>
+      </SidePanel>
+    )
+
   return (
-    <SidePanel opened title={`Cobrar · ${charging.name}`} onClose={onClose} footer={footer}>
-      <div className="flex flex-col gap-4">
+    <SidePanel
+      opened
+      ignoreDoubleTap
+      title={`Cobrar · ${charging.name}`}
+      onClose={onClose}
+      footer={footer}
+    >
+      <fieldset
+        // What is being recorded does not change while the hub answers.
+        disabled={taken}
+        className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0"
+        onClickCapture={(e) => {
+          if (!strayTap(e)) return
+          e.preventDefault()
+          e.stopPropagation()
+        }}
+      >
         <section
           className="rounded-xl border border-divider bg-surface-2/60 p-4"
           aria-label="Saldo"
@@ -361,7 +542,6 @@ function CheckoutForm({
               onChange={(e) => {
                 setAmount(Math.min(digitsOnly(e.target.value), available))
                 setTendered(null)
-                setConfirming(false)
               }}
             />
           </label>
@@ -408,7 +588,7 @@ function CheckoutForm({
                   key={p}
                   selected={selected}
                   onChoose={() =>
-                    select(
+                    setChoice(
                       p === 0
                         ? { type: 'value', pesos: 0 }
                         : p === rules.suggestedTip
@@ -446,8 +626,8 @@ function CheckoutForm({
                 }
                 onChange={(e) => {
                   const n = digitsOnly(e.target.value)
-                  if (inPercent) select({ type: 'percent', points: Math.min(n, 100) * 100 })
-                  else select({ type: 'value', pesos: n })
+                  if (inPercent) setChoice({ type: 'percent', points: Math.min(n, 100) * 100 })
+                  else setChoice({ type: 'value', pesos: n })
                 }}
               />
             </label>
@@ -481,7 +661,6 @@ function CheckoutForm({
                 value={withDots(served)}
                 onChange={(e) => {
                   setTendered(digitsOnly(e.target.value))
-                  setConfirming(false)
                 }}
               />
             </label>
@@ -495,7 +674,9 @@ function CheckoutForm({
                 <Label tone="free" icon="check">{`Cambio ${pesos(calculation.change)}`}</Label>
               )}
               {calculation.change > 0 && (
-                <Button onClick={() => select({ type: 'value', pesos: tip + calculation.change })}>
+                <Button
+                  onClick={() => setChoice({ type: 'value', pesos: tip + calculation.change })}
+                >
                   Deja el cambio de propina
                 </Button>
               )}
@@ -539,7 +720,7 @@ function CheckoutForm({
             )}
           </section>
         )}
-      </div>
+      </fieldset>
     </SidePanel>
   )
 }

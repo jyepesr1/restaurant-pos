@@ -2106,6 +2106,7 @@ export function reasonInWords(reason: string | undefined): string {
     register_in_use:
       'Esa caja sigue funcionando: cobra y cierra el turno allá, o retírala primero en Personal y roles → Equipos.',
     rounding_mismatch: 'Cambió la regla del redondeo del efectivo: vuelve a abrir el cobro.',
+    invalid_adjustment: 'La cuenta cambió mientras cobrabas: vuelve a abrir el cobro.',
     method_not_enabled: 'Ese medio de pago no está habilitado en «Caja y pagos».',
     unknown_card_terminal: 'Ese datáfono ya no está: elige otro.',
     payment_exceeds_balance: 'El pago supera lo que falta: alguien más ya cobró una parte.',

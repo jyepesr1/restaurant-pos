@@ -108,7 +108,7 @@ export function Menu() {
                 .then(() => notify('Deshiciste el cambio'))
                 .catch((e) => {
                   void load()
-                  notify(e instanceof Error ? e.message : 'No se pudo deshacer')
+                  notify.error(e instanceof Error ? e.message : 'No se pudo deshacer')
                 })
           : undefined,
       )

@@ -61,7 +61,7 @@ export function SoldOutPanel({
         undoable ? () => void toggle(productId, variantId, name, !markSoldOut, false) : undefined,
       )
     } catch (e) {
-      notify(message(e))
+      notify.error(message(e))
     }
   }
 

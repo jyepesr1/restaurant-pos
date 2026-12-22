@@ -14,7 +14,7 @@ vi.mock('./context', () => ({
   floor: {},
 }))
 vi.mock('../ui/route', () => ({ navigate: () => {} }))
-vi.mock('../ui/toasts', () => ({ useNotify: () => () => {} }))
+vi.mock('../ui/toasts', () => ({ useNotify: () => Object.assign(() => {}, { error: () => {} }) }))
 vi.mock('../ui/SidePanel', () => ({
   SidePanel: ({
     opened,
