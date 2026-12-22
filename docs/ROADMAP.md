@@ -58,7 +58,7 @@ Orden aprobado por el dueño el 24-oct-2026.
 - **1.11b**, la carta: editar la carta y los precios.
 
 **Estado de la Fase 1 (22-dic-2026):** el código está completo y `pnpm check` pasa entero (core 1128, db 447, printing 165, sync 565, app 2265, hub 2892 y nube 974 pruebas). Falta:
-- actualizar el PC de caja y los equipos, con los pasos 5 a 7 de [Publicar la Fase 1 completa](PUESTA_EN_MARCHA.md#publicar-la-fase-1-completa-diciembre-de-2026). La caja del piloto es hoy el Faro del Mac: tiene que subir su copia a la nube antes de instalar el PC de Windows;
+- actualizar el PC de caja y los equipos, con los pasos 5 a 7 de [Publicar la Fase 1 completa](PUESTA_EN_MARCHA.md#publicar-la-fase-1-completa-diciembre-de-2026). Los datos de La Spritzzería ya subieron desde el Mac (22-dic-2026: 237 registros, comparados con la base del Mac); falta darle a su dueño acceso con su cuenta de Faro antes de instalar el PC de Windows;
 - probar el instalador en el PC piloto (1.13);
 - la prueba de aceptación, con las pruebas Playwright (1.14).
 
