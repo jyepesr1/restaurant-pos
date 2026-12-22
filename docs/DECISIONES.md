@@ -1197,3 +1197,43 @@ Lo que cambió del diseño:
 - **Dueño:** qué motivos cuentan como preparado (propuesta: «Producto dañado o mal hecho» y «Demora», sí; «Error del mesero» y «El cliente cambió», según el estado del plato en cocina, como hoy).
 - **Dueño:** quién registra mermas, compras y conteos. Propuesta: un permiso «Administrar inventario» y otro «Registrar mermas y conteos».
 - **Registrar una merma sin internet** no se podrá en la primera versión.
+
+## ADR-023 · Facturación electrónica: la emite la nube con un proveedor intercambiable
+
+**Fecha:** 22-dic-2026 · **Estado:** propuesta (falta elegir el proveedor y validar con el contador) · **Tareas:** 2.7 a 2.12 · **Investigación:** [proveedores](integraciones/dian-proveedores.md) y [qué lleva cada documento](integraciones/dian-documentos-venta.md)
+
+### Decisiones del dueño (22-dic-2026)
+
+- **Faro contrata un solo proveedor** para todos los restaurantes, cada uno con su NIT.
+- **La Spritzzería sigue facturando con Vendty** hasta que Faro emita documentos aceptados.
+
+### Propuesta
+
+**Proveedor recomendado: Alegra Proveedor Electrónico (la API); alternativa: The Factory HKA.** Los dos están habilitados por la DIAN (corte 30-nov-2026), emiten el documento equivalente POS y dejan que Faro lleve el consecutivo. La elección espera las dos cotizaciones. Alegra también vende un POS: es un riesgo comercial, y por eso el proveedor debe poder cambiarse.
+
+**`packages/dian` separa a Faro del proveedor.** Faro arma su propio documento y un adaptador lo traduce. Hay un proveedor simulado (acepta, rechaza, tarda o no responde) para construir y probar sin contrato. Las llaves del proveedor viven solo en la nube.
+
+**Qué se emite.** Al quedar pagada una cuenta sale un documento equivalente POS a consumidor final, o una factura si el cliente la pide con sus datos. Una cuenta dividida emite uno por parte. Reabrir, devolver o anular emite la nota que corresponde; un documento emitido nunca se edita ni se borra.
+
+**El cobro nunca espera a la factura.** El pago se guarda primero; el documento sigue su propio camino: pendiente, enviado, aceptado o rechazado.
+
+**Numeración.**
+- **Con internet numera la nube**, por caja y resolución, dentro de una transacción: un número no se repite ni se salta. Pedir el mismo documento dos veces devuelve el mismo número.
+- **Sin internet numera el PC de caja**, con una numeración aparte para contingencia. Imprime el documento sin CUDE ni QR y lo sube al volver.
+- Esto cambiaría lo previsto en `MODELO_DATOS.md`, donde siempre numera el hub.
+
+**Los impuestos** salen del desglose fiscal que ya existe en `DINERO.md`; los reportes suman documentos emitidos y no recalculan. La propina va fuera de la base.
+
+**Nada tributario queda fijo en el código:** plazos, textos, resoluciones y tarifas son configurables.
+
+### Alternativas descartadas
+
+- **Conectarse directo a la DIAN:** exige habilitarse como proveedor o software propio por cada restaurante, firmar y mantener el estándar.
+- **Que el hub hable con el proveedor:** pondría las llaves de Faro en cada PC de caja.
+- **Esperar la aprobación para cobrar:** una DIAN lenta detendría la caja.
+
+### Lo que queda por validar
+
+- **Proveedor:** precio, propina en el documento POS, tiempo de respuesta, fecha de la venta en una transmisión tardía y numeración de contingencia. Mensajes listos en [solicitudes-proveedores.md](integraciones/solicitudes-proveedores.md).
+- **Contador:** contingencia (el plazo leído en la norma es de 48 horas después de superada la falla), propina, resoluciones y el paso desde Vendty.
+- **Qué imprime la caja si el proveedor tarda** pero sí hay internet. Depende de su tiempo de respuesta.

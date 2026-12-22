@@ -85,13 +85,13 @@ Orden aprobado por el dueño el 22-dic-2026: facturación electrónica primero, 
 
 | # | Tarea | Estado |
 |---|---|---|
-| 2.1 | Inventario: insumos con unidades de compra y de uso, bodegas y existencias ([ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-descuenta-de-los-eventos-del-pedido)) | ⏳ |
-| 2.2 | Recetas y sub-recetas; costo y margen por plato | ⏳ |
+| 2.1 | Inventario: insumos con unidades de compra y de uso, bodegas y existencias ([ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-descuenta-de-los-eventos-del-pedido)) | 🚧 |
+| 2.2 | Recetas y sub-recetas; costo y margen por plato | 🚧 |
 | 2.3 | Descuento automático al enviar a cocina, con anulaciones y cambios | ⏳ |
 | 2.4 | Compras, mermas, traslados y conteo físico; alertas de existencias mínimas | ⏳ |
 | 2.5 | Entradas desde la factura XML del proveedor | ⏳ |
 | 2.6 | Reportes de inventario y costos | ⏳ |
-| 2.7 | Facturación: diseño (ADR) y elección del proveedor tecnológico | 🚧 (en investigación) |
+| 2.7 | Facturación: diseño ([ADR-023](DECISIONES.md#adr-023--facturación-electrónica-la-emite-la-nube-con-un-proveedor-intercambiable)) y elección del [proveedor tecnológico](integraciones/dian-proveedores.md) | 🚧 (diseño propuesto; faltan las cotizaciones: [mensajes](integraciones/solicitudes-proveedores.md)) |
 | 2.8 | Documentos electrónicos, numeración y resoluciones con un proveedor simulado | ⏳ |
 | 2.9 | Factura a nombre del cliente; notas de ajuste y notas crédito | ⏳ |
 | 2.10 | Contingencia sin internet y comprobante de informe diario | ⏳ |

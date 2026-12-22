@@ -1,0 +1,55 @@
+# Mensajes para pedir información (Fase 2)
+
+Listos para copiar y enviar. Los envía el dueño de Faro desde su correo. Ninguna clave ni token se manda por correo ni por chat: cuando lleguen, se guardan en un gestor de contraseñas.
+
+## 1. Alegra Proveedor Electrónico y The Factory HKA
+
+El mismo mensaje sirve para los dos. Con dos cotizaciones se puede comparar.
+
+- **Alegra:** pídelo para **«Proveedor Electrónico» (la API)**, no para el programa de contabilidad ni su POS.
+- **The Factory HKA:** entra por su página de [casas de software](https://thefactoryhka.com.co/casa-de-software/).
+
+> **Asunto:** Cotización de API de facturación electrónica para un software POS con varios restaurantes
+>
+> Hola. Desarrollo un software POS para restaurantes en Colombia y quiero integrar la facturación electrónica por API: documento equivalente electrónico tiquete POS, factura electrónica de venta, notas de ajuste y notas crédito. Un solo contrato mío atendería a muchos restaurantes, cada uno con su NIT.
+>
+> Les pido, por favor:
+>
+> 1. Precio por documento o por paquete, si hay mínimo mensual o costo de entrada, y si los documentos vencen.
+> 2. Costo del certificado digital por cada NIT.
+> 3. Acceso al ambiente de pruebas y requisitos para pasar a producción.
+> 4. Cómo se da de alta y de baja cada restaurante, y si puede llevarse sus XML.
+> 5. Cómo se envía la propina voluntaria para que quede fuera de la base del impuesto al consumo.
+> 6. Cuánto tarda en responder la emisión, y si devuelve CUDE y QR cuando la DIAN está lenta o caída.
+> 7. En contingencia por falta de internet en el local: qué numeración lleva el documento impreso, cuál el transmitido, y si conserva la fecha y hora de la venta.
+> 8. Límites de uso de la API, y firma y reintentos de los webhooks.
+> 9. Contrato de tratamiento de datos personales y tiempo de conservación de los XML.
+>
+> Gracias.
+
+## 2. Bold
+
+> **Asunto:** Integrar el datáfono Smart Pro con un software POS
+>
+> Hola. Desarrollo un software POS para restaurantes y quiero enviar los cobros al datáfono Smart Pro con la API Integrations.
+>
+> 1. ¿Un comercio puede entregarle sus llaves de «API datáfono» a un software de terceros para que las guarde y las use en su nombre? Necesito la confirmación por escrito. ¿Tienen un programa para integradores?
+> 2. Si se envía dos veces un cobro con la misma referencia, ¿se cobra una sola vez?
+> 3. ¿Cuándo vence un cobro que nadie atiende en el datáfono? ¿Se puede cancelar?
+> 4. ¿El webhook avisa también las ventas que el cajero digita a mano en el Smart Pro, y las anulaciones?
+> 5. ¿El cobro puede abrir solo en el datáfono, sin que el cajero toque la notificación?
+>
+> Gracias.
+
+**También sirve conseguir** un reporte de ventas en Excel descargado de Bold que tenga alguna propina y una anulación. Antes de compartirlo, revisa que no tenga datos de clientes.
+
+## 3. Contador de La Spritzzería
+
+> Vamos a cambiar de Vendty a otro POS y necesito confirmar:
+>
+> 1. ¿Emitimos hoy documento equivalente POS, factura electrónica o los dos? ¿Con qué prefijos y resoluciones, y cuándo vencen?
+> 2. ¿Somos responsables del impuesto al consumo del 8 %? ¿Hay productos con IVA o exentos?
+> 3. Para el cambio, ¿pedimos una resolución y un prefijo nuevos, o se sigue con los actuales?
+> 4. Si se cae el internet, ¿cómo debemos numerar y marcar el documento de contingencia, y qué prueba de la falla se guarda?
+> 5. ¿Cómo se muestra y se registra la propina?
+> 6. ¿Está bien valorar el inventario con costo promedio ponderado? ¿Cómo se tratan las cortesías y el consumo del personal?

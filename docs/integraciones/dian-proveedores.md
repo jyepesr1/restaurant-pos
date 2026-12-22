@@ -10,7 +10,7 @@
 
 ## 2. Recomendación
 
-**Alegra Proveedor Electrónico (la API «e-provider», no el programa de contabilidad ni el POS de Alegra)**, con **The Factory HKA** como segunda opción. Es una recomendación condicionada: falta confirmar el precio y la lista vigente de la DIAN.
+**Alegra Proveedor Electrónico (la API «e-provider», no el programa de contabilidad ni el POS de Alegra)**, con **The Factory HKA** como segunda opción. Es una recomendación condicionada: falta confirmar el precio. Los dos están en la lista vigente de la DIAN (corte 30-nov-2026).
 
 Por qué Alegra:
 
@@ -29,6 +29,7 @@ The Factory HKA como plan B: está en la lista de la DIAN de 2020, documenta DEE
 
 | Criterio | Alegra | The Factory HKA | Factus | Plemsi | Dataico | Siigo |
 |---|---|---|---|---|---|---|
+| **Lista vigente, corte 30-nov-2026** ([D-ZIP]) | **Sí** (NIT 900559088) | **Sí** (900390126) | No aparece | No aparece | Sí (901223648) | Sí (830048145) |
 | Lista DIAN del 9-sep-2020 ([D-2020]) | Sí (NIT 900559088) | Sí (900390126) | No aparece | No aparece (tampoco ECA) | Sí (901223648) | Sí (830048145) |
 | Lista vigente (30-nov-2026, [D-ZIP]) | **Sin verificar** | **Sin verificar** | **Sin verificar** | **Sin verificar** | **Sin verificar** | **Sin verificar** |
 | Lo que dice de sí mismo | Se elige como proveedor en el portal DIAN ([A-HAB]) | Proveedor tecnológico ([H-CASA]) | «Tu proveedor tecnológico» ([F-WEB]) | «Proveedores tecnológicos autorizados» ([P-WEB]) | «Proveedor Tecnológico Autorizado» ([T-API]) | No verificado en lo leído |
@@ -157,7 +158,7 @@ Diseño que se desprende (propuesta, no norma):
 
 **Antes de decidir**
 
-1. Abrir la [lista vigente de la DIAN][D-ZIP] (ZIP con un Excel, corte 30-nov-2026 según su nombre) y buscar el NIT de Alegra (900559088) y The Factory HKA (900390126). No pude leer ese archivo.
+1. ~~Revisar la [lista vigente de la DIAN][D-ZIP]~~ Hecho el 22-dic-2026 (Excel con corte 30-nov-2026): aparecen Alegra (900559088), The Factory HKA (900390126), Siigo y Dataico. No aparecen Factus ni Plemsi, buscados por nombre.
 2. Pedir a Alegra Proveedor Electrónico, por escrito:
    - Precio por documento o paquete para una casa de software con muchos NIT, y si hay mínimo, costo de entrada o vencimiento de documentos.
    - Costo del certificado digital por NIT.
@@ -204,7 +205,7 @@ Diseño que se desprende (propuesta, no norma):
 **DIAN y normograma**
 
 - [D-2020] Lista de proveedores tecnológicos, corte 9-sep-2020 (desactualizada)
-- [D-ZIP] Lista vigente, enlazada desde el [micrositio de proveedores tecnológicos](https://micrositios.dian.gov.co/sistema-de-facturacion-electronica/proveedores-tecnologicos/) (contenido no leído)
+- [D-ZIP] Lista vigente, enlazada desde el [micrositio de proveedores tecnológicos](https://micrositios.dian.gov.co/sistema-de-facturacion-electronica/proveedores-tecnologicos/) (leída el 22-dic-2026)
 - [D-165] Resolución 165 de 2023, arts. 21 y 37 (compilada después en la Res. 227 de 2025)
 - [D-9544] Concepto DIAN 9544 de 2024
 
