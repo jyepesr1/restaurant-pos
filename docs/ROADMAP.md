@@ -85,8 +85,8 @@ Orden aprobado por el dueño el 22-dic-2026: facturación electrónica primero, 
 
 | # | Tarea | Estado |
 |---|---|---|
-| 2.1 | Inventario: insumos con unidades de compra y de uso, bodegas y existencias ([ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-descuenta-de-los-eventos-del-pedido)) | 🚧 (construida y revisada; falta publicarla) |
-| 2.2 | Recetas y sub-recetas; costo y margen por plato | 🚧 (construida y revisada; falta publicarla) |
+| 2.1 | Inventario: insumos con unidades de compra y de uso, bodegas y existencias ([ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-descuenta-de-los-eventos-del-pedido)) | ✅ (publicada el 22-dic-2026; falta probarla a mano) |
+| 2.2 | Recetas y sub-recetas; costo y margen por plato | ✅ (publicada el 22-dic-2026; falta probarla a mano) |
 | 2.3 | Descuento automático al enviar a cocina, con anulaciones y cambios | ⏳ |
 | 2.4 | Compras, mermas, traslados y conteo físico; alertas de existencias mínimas ([lo que dejó anotado la 2.1](#21-y-22--inventario-insumos-bodegas-existencias-recetas-y-margen-)) | ⏳ |
 | 2.5 | Entradas desde la factura XML del proveedor | ⏳ |
@@ -138,9 +138,9 @@ En cada terminal nueva, desde la carpeta del proyecto:
 1. Escribe `nvm use 24`. Debes ver `Now using node v24…`.
 2. Solo la primera vez: escribe `corepack enable pnpm`. No muestra nada; es normal.
 
-### 2.1 y 2.2 — Inventario: insumos, bodegas, existencias, recetas y margen 🚧
+### 2.1 y 2.2 — Inventario: insumos, bodegas, existencias, recetas y margen ✅
 
-Construidas y revisadas (código, pruebas, dinero y pantallas); falta publicarlas. Diseño en el [ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-descuenta-de-los-eventos-del-pedido), fórmulas en [DINERO.md](DINERO.md#inventario-existencias-costo-y-margen), tablas en [MODELO_DATOS.md](MODELO_DATOS.md#inventario-fase-2) y rutas en [PANEL.md](PANEL.md#inventario-21-y-22).
+Construidas, revisadas (código, pruebas, dinero y pantallas) y publicadas el 22-dic-2026: la migración 13 y el Worker. La migración se aplicó con el conector de Neon, en una sola transacción, después de comprobar en una base local que daba el mismo resultado que `migrate`. En La Spritzzería el panel se puede usar cuando el PC de caja esté instalado y el administrador entre con su correo. Diseño en el [ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-descuenta-de-los-eventos-del-pedido), fórmulas en [DINERO.md](DINERO.md#inventario-existencias-costo-y-margen), tablas en [MODELO_DATOS.md](MODELO_DATOS.md#inventario-fase-2) y rutas en [PANEL.md](PANEL.md#inventario-21-y-22).
 
 **Qué trae:**
 - La sección **Inventario** del panel del dueño, con Insumos, Recetas y Bodegas. Se activa por restaurante y nace apagada.
