@@ -121,7 +121,7 @@ export function Checkout() {
   return (
     <Frame title={`Cobro · Mesa ${number}`} user="Caja" back={`/mockups/pre-bill?table=${number}`}>
       <div className="mx-auto grid max-w-4xl gap-4 p-3 md:grid-cols-2">
-        <section className="rounded-xl border border-border bg-surface p-4" aria-label="Saldo">
+        <section className="rounded-xl border border-divider bg-surface p-4" aria-label="Saldo">
           <p className="text-muted">Saldo pendiente</p>
           <p className={`figures text-5xl font-bold ${balance === 0 ? 'text-free-text' : ''}`}>
             {pesos(balance)}
@@ -139,7 +139,7 @@ export function Checkout() {
             </p>
           )}
           {table.payments.length > 0 && (
-            <ul className="figures mt-4 flex flex-col gap-1 border-t border-border pt-3">
+            <ul className="figures mt-4 flex flex-col gap-1 border-t border-divider pt-3">
               {table.payments.map((p, i) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: payments are never reordered
                 <li key={i} className="flex justify-between gap-2">
@@ -187,7 +187,7 @@ export function Checkout() {
               ))}
             </Group>
 
-            <div className="rounded-xl border border-border bg-surface p-4">
+            <div className="rounded-xl border border-divider bg-surface p-4">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="font-semibold">Propina (voluntaria)</span>
                 <span className="figures text-sm text-muted">{`sugerida ${pesos(suggested)}`}</span>
@@ -209,7 +209,7 @@ export function Checkout() {
             </div>
 
             {method === 'cash' && calculation ? (
-              <div className="rounded-xl border border-border bg-surface p-4">
+              <div className="rounded-xl border border-divider bg-surface p-4">
                 <p className="text-muted">
                   {amount === balance
                     ? 'A cobrar (venta redondeada a $100 + propina)'
@@ -250,7 +250,7 @@ export function Checkout() {
                 </div>
               </div>
             ) : (
-              <div className="rounded-xl border border-border bg-surface p-4">
+              <div className="rounded-xl border border-divider bg-surface p-4">
                 <p className="text-muted">Total en el datáfono (venta + propina)</p>
                 <p className="figures text-3xl font-bold">{pesos(toCharge)}</p>
                 <label className="mt-3 block">

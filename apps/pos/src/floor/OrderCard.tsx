@@ -1,6 +1,6 @@
 import type { Catalog } from '@pos/sync'
 import { minutes, pesos } from '../ui/format'
-import { Label, SOFT_TONES, type Tone } from '../ui/Label'
+import { EDGE_TONES, Label, SOFT_TONES } from '../ui/Label'
 import { navigate } from '../ui/route'
 import { currentItems, tableStatus, type VisibleOrder } from './projection'
 import { orderName, STATUSES } from './TablesView'
@@ -8,14 +8,6 @@ import { orderName, STATUSES } from './TablesView'
 // An open order as a card with the faint color of its status, its table, its products, how long
 // ago it was opened and the status in a solid pill. «Salón» and the register's order screen draw
 // the same one.
-
-const EDGE: Record<Tone, string> = {
-  free: 'border-free-strong/25',
-  progress: 'border-progress-strong/25',
-  warning: 'border-alert-strong/25',
-  action: 'border-action-strong/25',
-  neutral: 'border-neutral-strong/25',
-}
 
 /** The orders worth a card, newest first: with something in them, or without a table. */
 export const openOrdersOf = (orders: readonly VisibleOrder[]) =>
@@ -52,7 +44,7 @@ export function OrderCard({
       aria-current={current ? 'true' : undefined}
       onClick={() => goToOrder(p)}
       className={`flex h-full w-full flex-col gap-2 rounded-xl border p-3.5 text-left transition active:scale-[0.98] focus-visible:outline-3 focus-visible:outline-focus ${SOFT_TONES[v.tone]} ${
-        current ? 'border-action-strong ring-1 ring-action-strong ring-inset' : EDGE[v.tone]
+        current ? 'border-action-strong ring-1 ring-action-strong ring-inset' : EDGE_TONES[v.tone]
       }`}
     >
       <span className="flex w-full items-baseline justify-between gap-2">

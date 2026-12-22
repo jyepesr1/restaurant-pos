@@ -98,10 +98,10 @@ export function PreBill() {
   return (
     <Frame title={`Precuenta · Mesa ${number}`} user="Caja" back="/mockups/floor-plan">
       <div className="mx-auto grid max-w-5xl gap-4 p-3 pb-28 md:grid-cols-[1fr_22rem] md:pb-3">
-        <section className="rounded-xl border border-border bg-surface" aria-label="Ítems">
+        <section className="rounded-xl border border-divider bg-surface" aria-label="Ítems">
           <ul>
             {items.map((i) => (
-              <li key={i.id} className="border-b border-border px-4 py-3">
+              <li key={i.id} className="border-b border-divider px-4 py-3">
                 <div className="flex items-start gap-3">
                   <span className="figures w-6 font-semibold">{i.quantity}</span>
                   <span className="flex-1">
@@ -203,7 +203,7 @@ export function PreBill() {
                 <li
                   // biome-ignore lint/suspicious/noArrayIndexKey: the checks are positions
                   key={c}
-                  className="flex items-center gap-2 rounded-lg border border-border bg-surface p-2 pl-3"
+                  className="flex items-center gap-2 rounded-lg border border-divider bg-surface p-2 pl-3"
                 >
                   <span className="flex-1">
                     <span className="block font-semibold">{`Cuenta ${c + 1}`}</span>
@@ -234,7 +234,7 @@ export function PreBill() {
       </div>
 
       {/* Phone: the actions at the bottom, within thumb reach. */}
-      <div className="fixed inset-x-0 bottom-0 z-20 flex gap-2 border-t border-border bg-surface p-3 md:hidden">
+      <div className="fixed inset-x-0 bottom-0 z-20 flex gap-2 border-t border-divider bg-surface p-3 md:hidden">
         {actions}
       </div>
     </Frame>
@@ -255,7 +255,7 @@ function Accountant({
   onChange: (n: number) => void
 }) {
   return (
-    <div className="flex items-center gap-3 rounded-xl border border-border bg-surface p-3">
+    <div className="flex items-center gap-3 rounded-xl border border-divider bg-surface p-3">
       <span className="flex-1 font-semibold">{name}</span>
       <Button
         icon="minus"

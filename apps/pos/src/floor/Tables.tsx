@@ -142,7 +142,7 @@ export function Tables() {
                   aria-pressed={view === v}
                   onClick={() => selectView(v)}
                   className={`flex min-h-12 items-center gap-2 rounded-lg px-3 font-semibold transition-colors focus-visible:outline-3 focus-visible:outline-focus ${
-                    view === v ? 'bg-surface text-foreground shadow-sm' : 'text-muted'
+                    view === v ? 'bg-surface text-foreground ring-1 ring-line' : 'text-muted'
                   }`}
                 >
                   <Icon name={v === 'floorPlan' ? 'floorPlan' : 'list'} className="size-4" />

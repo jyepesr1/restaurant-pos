@@ -61,7 +61,7 @@ export function Index() {
                   e.preventDefault()
                   navigate(p.route)
                 }}
-                className="flex min-h-20 items-center gap-4 rounded-xl border border-border bg-surface p-4 hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus"
+                className="flex min-h-20 items-center gap-4 rounded-xl border border-divider bg-surface p-4 hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus"
               >
                 <span className="rounded-lg bg-action-soft p-3 text-action-text">
                   <Icon name={p.icon} width="1.5em" height="1.5em" />
@@ -74,7 +74,7 @@ export function Index() {
             </li>
           ))}
         </ul>
-        <section className="mt-8 rounded-xl border border-border bg-surface p-4">
+        <section className="mt-8 rounded-xl border border-divider bg-surface p-4">
           <h2 className="mb-1 text-lg font-semibold">Simular</h2>
           <p className="mb-3 text-sm text-muted">
             Para ver en cada pantalla el indicador de conexión, los eventos por enviar y una

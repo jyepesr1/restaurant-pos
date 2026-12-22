@@ -88,8 +88,8 @@ export function Kds() {
             const t = ticketAge(m)
             const all = c.items.every((i) => readyIds.has(i.id))
             return (
-              <li key={c.key} className="flex flex-col rounded-xl border border-border bg-surface">
-                <div className="flex items-center justify-between gap-2 border-b border-border p-3">
+              <li key={c.key} className="flex flex-col rounded-xl border border-divider bg-surface">
+                <div className="flex items-center justify-between gap-2 border-b border-divider p-3">
                   <div>
                     <p className="text-3xl font-bold">Mesa {c.table.number}</p>
                     <p className="text-muted">
@@ -110,7 +110,7 @@ export function Kds() {
                           type="button"
                           aria-pressed={ready}
                           onClick={() => toggle(i.id)}
-                          className={`flex min-h-14 w-full items-start gap-3 border-b border-border px-3 py-2 text-left text-lg ${ready ? 'bg-free-soft text-free-text' : ''}`}
+                          className={`flex min-h-14 w-full items-start gap-3 border-b border-divider px-3 py-2 text-left text-lg ${ready ? 'bg-free-soft text-free-text' : ''}`}
                         >
                           <span className="figures w-8 font-bold">{i.quantity}×</span>
                           <span className="flex-1">

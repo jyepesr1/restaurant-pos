@@ -13,6 +13,15 @@ export const SOFT_TONES: Record<Tone, string> = {
   neutral: 'bg-neutral-soft text-neutral-text',
 }
 
+/** The thin line around a card with a soft tone. */
+export const EDGE_TONES: Record<Tone, string> = {
+  free: 'border-free-strong/25',
+  progress: 'border-progress-strong/25',
+  warning: 'border-alert-strong/25',
+  action: 'border-action-strong/25',
+  neutral: 'border-neutral-strong/25',
+}
+
 export const STRONG_TONES: Record<Tone, string> = {
   free: 'bg-free-strong text-white',
   progress: 'bg-progress-strong text-white',

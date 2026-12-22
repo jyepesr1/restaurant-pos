@@ -14,7 +14,7 @@ const TONES: { tone: Tone; name: string; use: string }[] = [
   { tone: 'free', name: 'Verde', use: 'Libre, listo, pagado' },
   { tone: 'progress', name: 'Ámbar', use: 'En proceso, en espera' },
   { tone: 'warning', name: 'Rojo', use: 'Demora, error, quitar' },
-  { tone: 'action', name: 'Azul', use: 'La acción principal' },
+  { tone: 'action', name: 'Verde azulado', use: 'La acción principal' },
   { tone: 'neutral', name: 'Gris', use: 'Lo demás' },
 ]
 
@@ -34,7 +34,7 @@ export function Components() {
             {TONES.map((t) => (
               <li
                 key={t.tone}
-                className="flex items-center gap-3 rounded-lg border border-border bg-surface p-3"
+                className="flex items-center gap-3 rounded-lg border border-divider bg-surface p-3"
               >
                 <Label tone={t.tone} main>
                   {t.name}
@@ -108,7 +108,7 @@ export function Components() {
           <p className="mb-3 text-sm text-muted">
             De prueba: el PIN correcto es 2468. Tras tres errores pide esperar.
           </p>
-          <div className="rounded-xl border border-border bg-surface p-4">
+          <div className="rounded-xl border border-divider bg-surface p-4">
             <PinPad
               error={error}
               attempt={attempts}

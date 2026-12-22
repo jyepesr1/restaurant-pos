@@ -127,12 +127,11 @@ export function PanelEdit({
             idBase={idTabs}
             selected={tab}
             onSelect={choose}
-            className="px-3 pt-3"
             tabs={tabs.map((t) => ({ key: t.tab, name: t.name }))}
           />
         )}
         {/* Below the tabs and short: on a phone the editor stays in view (UX review). */}
-        <p className="px-3 pt-3 text-sm text-muted">
+        <p className="pt-3 text-sm text-muted">
           Llega a los PC de caja en segundos (al que está sin internet, al volver). El plano, las
           impresoras y los datáfonos son de esta sede.
         </p>

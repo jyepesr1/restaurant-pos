@@ -230,7 +230,7 @@ export function Order() {
                   <button
                     type="button"
                     onClick={() => tapProduct(p)}
-                    className="relative flex min-h-20 w-full flex-col justify-between rounded-lg border border-border bg-surface p-3 text-left hover:bg-surface-2 active:scale-[0.98] focus-visible:outline-3 focus-visible:outline-focus"
+                    className="relative flex min-h-20 w-full flex-col justify-between rounded-lg border border-divider bg-surface p-3 text-left hover:bg-surface-2 active:scale-[0.98] focus-visible:outline-3 focus-visible:outline-focus"
                   >
                     {quantity > 0 && (
                       <span className="figures absolute -top-2 -right-2 flex size-7 items-center justify-center rounded-full bg-action-strong text-sm font-bold text-white">
@@ -265,9 +265,9 @@ export function Order() {
         </section>
 
         {/* Tablet and register: the order always visible. */}
-        <aside className="sticky top-20 hidden h-[calc(100dvh-6rem)] w-96 shrink-0 flex-col rounded-xl border border-border bg-surface md:flex">
+        <aside className="sticky top-20 hidden h-[calc(100dvh-6rem)] w-96 shrink-0 flex-col rounded-xl border border-divider bg-surface md:flex">
           {ticket}
-          <div className="flex gap-2 border-t border-border p-3">
+          <div className="flex gap-2 border-t border-divider p-3">
             {checkButton}
             <div className="flex-1">{sendButton}</div>
           </div>
@@ -275,7 +275,7 @@ export function Order() {
       </div>
 
       {/* Phone: fixed bar at the bottom, within reach of the thumb. */}
-      <div className="fixed inset-x-0 bottom-0 z-20 flex gap-2 border-t border-border bg-surface p-3 md:hidden">
+      <div className="fixed inset-x-0 bottom-0 z-20 flex gap-2 border-t border-divider bg-surface p-3 md:hidden">
         <Button
           variant="secondary"
           large
@@ -381,7 +381,7 @@ function Ticket({
   const { items, guests } = table
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center gap-2 border-b border-border p-3">
+      <div className="flex items-center gap-2 border-b border-divider p-3">
         <Icon name="people" />
         <span className="font-semibold">{`${guests} ${guests === 1 ? 'persona' : 'personas'}`}</span>
         <Button
@@ -400,7 +400,7 @@ function Ticket({
       </div>
       <Group
         label="Para quién es lo próximo que agregues"
-        className="flex gap-2 overflow-x-auto border-b border-border p-3"
+        className="flex gap-2 overflow-x-auto border-b border-divider p-3"
       >
         {[null, ...Array.from({ length: guests }, (_, i) => i + 1)].map((c) => (
           <Option
@@ -422,7 +422,7 @@ function Ticket({
             <button
               type="button"
               onClick={() => !i.voided && onItemTap(i)}
-              className={`flex min-h-14 w-full items-start gap-3 border-b border-border px-3 py-2 text-left hover:bg-surface-2 ${i.voided ? 'text-muted' : ''}`}
+              className={`flex min-h-14 w-full items-start gap-3 border-b border-divider px-3 py-2 text-left hover:bg-surface-2 ${i.voided ? 'text-muted' : ''}`}
             >
               <span className="figures w-6 font-semibold">{i.quantity}</span>
               <span className="flex-1">

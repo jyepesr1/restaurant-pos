@@ -33,7 +33,7 @@ export function Frame({
 
   return (
     <div className="flex min-h-dvh flex-col">
-      <header className="sticky top-0 z-30 flex flex-wrap items-center gap-2 border-b border-border bg-surface/95 px-2 py-2 backdrop-blur">
+      <header className="sticky top-0 z-30 flex flex-wrap items-center gap-2 border-b border-divider bg-surface/95 px-2 py-2 backdrop-blur">
         <Button variant="ghost" icon="back" aria-label="Volver" onClick={() => navigate(back)} />
         <h1
           ref={heading}

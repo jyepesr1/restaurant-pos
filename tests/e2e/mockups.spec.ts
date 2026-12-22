@@ -414,7 +414,6 @@ test.describe('AA contrast in light and dark', () => {
 
 test.describe('dark mode', () => {
   test.use({ colorScheme: 'light' })
-  // Exact: the Bagno brand card also mentions dark mode in its description.
   const button = (page: Page) => page.getByRole('button', { name: 'Modo oscuro', exact: true })
 
   test('changes the colors and persists after reloading', async ({ page }) => {

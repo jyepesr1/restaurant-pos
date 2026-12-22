@@ -66,17 +66,17 @@ function formatDuration(ms: number): string {
 const plural = (n: number, singular: string, many: string) => `${n} ${n === 1 ? singular : many}`
 
 const levelStyles: Record<Severity, { icon: string; cssClass: string }> = {
-  ok: { icon: '✓', cssClass: 'text-green-700 dark:text-green-400' },
-  error: { icon: '✕', cssClass: 'text-red-700 dark:text-red-400' },
-  alert: { icon: '⚠', cssClass: 'text-amber-700 dark:text-amber-400' },
-  measuring: { icon: '…', cssClass: 'text-amber-700 dark:text-amber-400' },
-  info: { icon: '', cssClass: 'text-slate-700 dark:text-slate-300' },
+  ok: { icon: '✓', cssClass: 'text-free-text' },
+  error: { icon: '✕', cssClass: 'text-alert-text' },
+  alert: { icon: '⚠', cssClass: 'text-progress-text' },
+  measuring: { icon: '…', cssClass: 'text-progress-text' },
+  info: { icon: '', cssClass: 'text-muted' },
 }
 
 function Row({ title, severity, text }: { title: string; severity: Severity; text: string }) {
   const { icon, cssClass } = levelStyles[severity]
   return (
-    <li className="flex items-start justify-between gap-4 border-b border-slate-200 py-3 dark:border-slate-800">
+    <li className="flex items-start justify-between gap-4 border-b border-divider py-3">
       <span className="font-medium">{title}</span>
       <span className={`text-right ${cssClass}`}>
         {icon && <span aria-hidden="true">{icon} </span>}
@@ -137,15 +137,15 @@ function computeVerdict(
 }
 
 const verdictClass: Record<Verdict['severity'], string> = {
-  ok: 'bg-green-100 text-green-900 dark:bg-green-950 dark:text-green-200',
-  alert: 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200',
-  error: 'bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-200',
+  ok: 'bg-free-soft text-free-text',
+  alert: 'bg-progress-soft text-progress-text',
+  error: 'bg-alert-soft text-alert-text',
 }
 const verdictIcon: Record<Verdict['severity'], string> = { ok: '✓', alert: '⚠', error: '✕' }
 
 const buttonClass =
   'min-h-12 rounded-lg px-4 font-semibold transition active:scale-[0.98] disabled:opacity-50'
-const secondaryClass = `${buttonClass} bg-slate-200 dark:bg-slate-800`
+const secondaryClass = `${buttonClass} border border-line bg-surface`
 
 export function Diagnostics() {
   const capabilities = detectCapabilities()
@@ -219,14 +219,11 @@ export function Diagnostics() {
   const latest = summary.hiddenPeriods.at(-1)
 
   return (
-    <div className="min-h-dvh bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+    <div className="min-h-dvh bg-background text-foreground">
       <main className="mx-auto max-w-xl p-4 pb-44">
         <header className="mb-4 flex items-center justify-between gap-4">
           <h1 className="text-xl font-semibold">Diagnóstico del dispositivo</h1>
-          <a
-            href="/"
-            className="min-h-12 content-center px-2 text-blue-700 underline dark:text-blue-400"
-          >
+          <a href="/" className="min-h-12 content-center px-2 text-action-text underline">
             Volver
           </a>
         </header>
@@ -248,7 +245,7 @@ export function Diagnostics() {
           )}
         </section>
 
-        <ol className="mb-4 list-decimal space-y-1 pl-5 text-slate-700 dark:text-slate-300">
+        <ol className="mb-4 list-decimal space-y-1 pl-5 text-muted">
           <li>Escribe un nombre para este equipo.</li>
           <li>Toca «Probar vibración» y «Probar sonido».</li>
           <li>Bloquea el equipo 30 segundos y vuelve a esta pantalla. Repite con 5 minutos.</li>
@@ -263,13 +260,11 @@ export function Diagnostics() {
             onChange={(e) => changeName(e.target.value)}
             placeholder="Ej.: iPhone de caja, Android mesero 1"
             aria-invalid={submission === 'missing-name'}
-            className="min-h-12 w-full rounded-lg border border-slate-400 bg-white px-3 placeholder:text-slate-500 dark:border-slate-600 dark:bg-slate-900"
+            className="min-h-12 w-full rounded-lg border border-border bg-surface px-3 placeholder:text-muted focus-visible:outline-3 focus-visible:outline-focus"
           />
         </label>
 
-        <h2 className="mt-2 font-semibold text-slate-600 dark:text-slate-400">
-          Conexión con el hub
-        </h2>
+        <h2 className="mt-2 font-semibold text-muted">Conexión con el hub</h2>
         <ul>
           <Row title="Canal en tiempo real" {...channelText[channel]} />
           <Row
@@ -316,9 +311,7 @@ export function Diagnostics() {
           />
         </ul>
 
-        <h2 className="mt-6 font-semibold text-slate-600 dark:text-slate-400">
-          Capacidades del navegador
-        </h2>
+        <h2 className="mt-6 font-semibold text-muted">Capacidades del navegador</h2>
         <ul>
           <Row
             title="Datos locales (IndexedDB)"
@@ -364,13 +357,13 @@ export function Diagnostics() {
             Probar sonido
           </button>
         </div>
-        <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+        <p className="mt-2 text-sm text-muted">
           Si no suena, revisa que el equipo no esté en silencio.
         </p>
 
-        <div className="mt-8 border-t border-slate-200 pt-4 dark:border-slate-800">
+        <div className="mt-8 border-t border-divider pt-4">
           {confirmDelete ? (
-            <div className="rounded-lg bg-red-50 p-3 dark:bg-red-950">
+            <div className="rounded-lg bg-alert-soft p-3">
               <p className="mb-3 font-medium">
                 ¿Borrar los resultados guardados en este equipo? No se puede deshacer.
               </p>
@@ -385,7 +378,7 @@ export function Diagnostics() {
                 <button
                   type="button"
                   onClick={erase}
-                  className={`${buttonClass} bg-red-700 text-white`}
+                  className={`${buttonClass} bg-alert-strong text-white`}
                 >
                   Borrar
                 </button>
@@ -395,7 +388,7 @@ export function Diagnostics() {
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
-              className={`${buttonClass} w-full text-red-700 underline dark:text-red-400`}
+              className={`${buttonClass} w-full text-alert-text underline`}
             >
               Borrar registro y empezar de nuevo
             </button>
@@ -403,13 +396,13 @@ export function Diagnostics() {
         </div>
       </main>
 
-      <footer className="fixed inset-x-0 bottom-0 border-t border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950">
+      <footer className="fixed inset-x-0 bottom-0 border-t border-divider bg-surface p-4">
         <div className="mx-auto max-w-xl">
           <button
             type="button"
             onClick={send}
             disabled={submission === 'sending'}
-            className={`${buttonClass} w-full bg-blue-700 text-white`}
+            className={`${buttonClass} w-full bg-action-strong text-white`}
           >
             {submission === 'sending' ? 'Enviando…' : 'Enviar resultados al hub'}
           </button>

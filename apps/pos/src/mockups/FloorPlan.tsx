@@ -43,7 +43,7 @@ const active = (m: Table) => ACTIVE_TABLE_STATUSES.includes(m.status)
 /** Free ones are shown in white: that way the ones needing attention stand out. */
 const tableClass = (table: Table, v: Visible) =>
   table.status === 'free'
-    ? 'border-border bg-surface text-free-text'
+    ? 'border-divider bg-surface text-free-text'
     : v.tone === 'warning'
       ? `border-alert-strong ${SOFT_TONES.warning}`
       : `border-transparent ${SOFT_TONES[v.tone]}`
@@ -122,7 +122,7 @@ export function FloorPlan() {
                 <button
                   type="button"
                   onClick={() => navigate(`/mockups/pre-bill?table=${table.number}`)}
-                  className="flex min-h-14 w-full items-center justify-between gap-3 rounded-lg border border-border bg-surface px-4 text-left hover:bg-surface-2"
+                  className="flex min-h-14 w-full items-center justify-between gap-3 rounded-lg border border-divider bg-surface px-4 text-left hover:bg-surface-2"
                 >
                   <span>
                     <span className="font-semibold">Mesa {table.number}</span>
@@ -183,7 +183,7 @@ function TableInList({ table, now, onTap }: { table: Table; now: number; onTap: 
     <button
       type="button"
       onClick={onTap}
-      className="flex min-h-16 w-full items-center gap-3 rounded-xl border border-border bg-surface px-3 text-left hover:bg-surface-2"
+      className="flex min-h-16 w-full items-center gap-3 rounded-xl border border-divider bg-surface px-3 text-left hover:bg-surface-2"
     >
       <span className="w-10 text-center text-3xl font-bold">{table.number}</span>
       <span className="flex-1">

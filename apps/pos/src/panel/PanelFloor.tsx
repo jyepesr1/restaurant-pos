@@ -15,7 +15,7 @@ import {
 } from '../floor/TablesView'
 import { minutes, pesos } from '../ui/format'
 import { Icon } from '../ui/icons'
-import { Label, SOFT_TONES } from '../ui/Label'
+import { EDGE_TONES, Label, SOFT_TONES } from '../ui/Label'
 import { useNow } from '../ui/now'
 import { Group, Option } from '../ui/Options'
 import { SidePanel } from '../ui/SidePanel'
@@ -233,7 +233,7 @@ function Floor({
               aria-pressed={view === v}
               onClick={() => onView(v)}
               className={`flex min-h-12 items-center gap-2 rounded-lg px-3 font-semibold transition-colors focus-visible:outline-3 focus-visible:outline-focus ${
-                view === v ? 'bg-surface text-foreground shadow-sm' : 'text-muted'
+                view === v ? 'bg-surface text-foreground ring-1 ring-line' : 'text-muted'
               }`}
             >
               <Icon name={v === 'floorPlan' ? 'floorPlan' : 'list'} className="size-4" />
@@ -396,10 +396,10 @@ function OrderCards({
               <button
                 type="button"
                 onClick={() => onSelect(p.status.id)}
-                className={`flex w-full flex-col gap-2 rounded-xl p-4 text-left transition active:scale-[0.98] focus-visible:outline-3 focus-visible:outline-focus ${SOFT_TONES[v.tone]}`}
+                className={`flex w-full flex-col gap-2 rounded-xl border p-3.5 text-left transition active:scale-[0.98] focus-visible:outline-3 focus-visible:outline-focus ${SOFT_TONES[v.tone]} ${EDGE_TONES[v.tone]}`}
               >
                 <span className="flex items-baseline justify-between gap-2">
-                  <span className="text-lg font-bold">{orderName(place, p)}</span>
+                  <span className="font-semibold">{orderName(place, p)}</span>
                   <span className="figures font-semibold">{pesos(p.total)}</span>
                 </span>
                 <span className="text-sm">
@@ -411,9 +411,11 @@ function OrderCards({
                     .filter(Boolean)
                     .join(' · ')}
                 </span>
-                <Label tone={v.tone} icon={v.icon} main>
-                  {v.text}
-                </Label>
+                <span className="self-start">
+                  <Label tone={v.tone} icon={v.icon} main>
+                    {v.text}
+                  </Label>
+                </span>
               </button>
             </li>
           )

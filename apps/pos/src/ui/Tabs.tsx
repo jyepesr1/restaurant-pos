@@ -1,5 +1,6 @@
 import type { KeyboardEvent, ReactNode } from 'react'
 import { tabClass } from './Options'
+import { ScrollRow } from './ScrollRow'
 
 // Tabs that change what a screen shows («Productos · Grupos de opciones · Categorías», «Personas ·
 // Roles»), marked as tabs for the screen reader (review of 1.11b): a `tablist` of `tab`s with
@@ -16,6 +17,16 @@ export interface TabItem<T extends string> {
 
 const tabId = (base: string, key: string) => `${base}-tab-${key}`
 const panelId = (base: string) => `${base}-panel`
+
+/** The chosen tab stays in sight when the row scrolls (a phone); only the row moves, not the page. */
+const showChosen = (tab: HTMLElement | null) => {
+  const row = tab?.closest<HTMLElement>('[role="tablist"]')?.parentElement
+  if (!tab || !row) return
+  const t = tab.getBoundingClientRect()
+  const r = row.getBoundingClientRect()
+  if (t.left < r.left) row.scrollLeft -= r.left - t.left + 40
+  else if (t.right > r.right) row.scrollLeft += t.right - r.right + 40
+}
 
 export function Tabs<T extends string>({
   label,
@@ -53,31 +64,36 @@ export function Tabs<T extends string>({
     e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus()
   }
   return (
-    <div
-      role="tablist"
-      aria-label={label}
-      onKeyDown={move}
-      // One line that scrolls sideways when the tabs do not fit (a phone): never two rows.
-      className={`flex min-w-0 gap-1 overflow-x-auto border-b border-divider ${className}`}
-    >
-      {tabs.map((t) => {
-        const on = t.key === selected
-        return (
-          <button
-            key={t.key}
-            type="button"
-            role="tab"
-            id={tabId(idBase, t.key)}
-            aria-selected={on}
-            aria-controls={on ? panelId(idBase) : undefined}
-            tabIndex={on ? 0 : -1}
-            onClick={() => onSelect(t.key)}
-            className={tabClass(on)}
-          >
-            {t.name}
-          </button>
-        )
-      })}
+    <div className={`min-w-0 ${className}`}>
+      {/* One line that scrolls sideways, with an arrow, when the tabs do not fit (a phone). */}
+      <ScrollRow className="-mx-3">
+        <div
+          role="tablist"
+          aria-label={label}
+          onKeyDown={move}
+          className="flex w-max min-w-full gap-1 border-b border-divider"
+        >
+          {tabs.map((t) => {
+            const on = t.key === selected
+            return (
+              <button
+                key={t.key}
+                ref={on ? showChosen : undefined}
+                type="button"
+                role="tab"
+                id={tabId(idBase, t.key)}
+                aria-selected={on}
+                aria-controls={on ? panelId(idBase) : undefined}
+                tabIndex={on ? 0 : -1}
+                onClick={() => onSelect(t.key)}
+                className={`${tabClass(on)} -mb-px`}
+              >
+                {t.name}
+              </button>
+            )
+          })}
+        </div>
+      </ScrollRow>
     </div>
   )
 }

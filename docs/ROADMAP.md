@@ -102,6 +102,7 @@ Orden aprobado por el dueño el 22-dic-2026: facturación electrónica primero, 
 | 2.14 | Importar reportes de Bold y Redeban | ⏳ (necesita un archivo real de cada uno) |
 | 2.15 | Cargar la carta desde una foto con IA | ⏳ |
 | 2.16 | Prueba de aceptación de la Fase 2 | ⏳ |
+| 2.17 | Un solo look & feel y sin marca por restaurante ([ADR-024](DECISIONES.md#adr-024--un-solo-look--feel-se-quita-la-marca-por-restaurante)) | ✅ (sin publicar; falta que el dueño la pruebe) |
 
 **Decisiones del dueño (22-dic-2026):**
 - **Faro contrata un solo proveedor de facturación** para todos los restaurantes, si el proveedor lo permite.
@@ -137,6 +138,33 @@ En cada terminal nueva, desde la carpeta del proyecto:
 
 1. Escribe `nvm use 24`. Debes ver `Now using node v24…`.
 2. Solo la primera vez: escribe `corepack enable pnpm`. No muestra nada; es normal.
+
+### 2.17 — Un solo look & feel ✅
+
+Todos los restaurantes ven Faro igual ([ADR-024](DECISIONES.md#adr-024--un-solo-look--feel-se-quita-la-marca-por-restaurante)). El dueño aprobó el estilo sobre capturas de la pantalla de pedido.
+
+**Qué cambió:**
+- **Se quitó la marca por restaurante:** la pantalla «Marca del restaurante» de la caja, la pestaña «Marca» del panel, los temas y sus logos, y `POST /api/restaurant/brand`.
+- **Estilo nuevo en todas las pantallas** (caja, celulares, cocina, instalación, diagnóstico, panel y bocetos), en claro y en oscuro: letra Inter empaquetada, superficies blancas con líneas finas, pestañas de texto y tarjetas pastel ([DESIGN.md](../apps/pos/DESIGN.md)).
+- **Toma de pedido:** en el computador de la caja, los «Pedidos abiertos» van arriba de la carta. En el celular, los productos van en filas.
+- **Cobro:** los medios de pago son botones con su ícono.
+- **No cambia:** cálculos, permisos, flujos, ni lo que sale impreso.
+
+**Un PC de caja con la 0.15** sigue viéndose como antes, con su marca, hasta que se actualice. La nube sigue aceptando lo que manda.
+
+**Cómo probarlo**
+
+Prepara la caja y un celular como en [Antes de probar cualquier tarea](#antes-de-probar-cualquier-tarea).
+
+1. Abre la caja en el computador. Debes ver el logo del faro, en verde azulado, y el nombre del restaurante.
+2. Entra con el Administrador del sistema y mira el menú de la izquierda. **No** debe estar «Marca del restaurante».
+3. Entra con un PIN y abre una mesa con pedido. Arriba de la carta debes ver **Pedidos abiertos**. Toca otro pedido de la fila: se abre ese.
+4. Agrega un producto con **+** y quítalo con **−**. El número de la tarjeta y el total de la derecha deben cambiar.
+5. Toca **Cobrar** en la cuenta. Los medios de pago deben salir como botones con ícono, y el elegido con borde y ✓.
+6. En un celular, entra con un PIN de mesero y abre una mesa. Los productos deben salir en filas, con el **+** a la derecha, y **no** debe salir la fila de «Pedidos abiertos».
+7. En el menú, cambia **Modo de pantalla** a «Oscuro». Recorre Salón, un pedido y la cuenta: todo se debe leer bien.
+8. Abre el panel y toca **Editar**. Debes ver **Carta y precios**, **Plano**, **Cocina e impresoras**, **Caja y pagos** y **Personal y roles**, sin **Marca**.
+9. Desconecta el computador de internet y recarga la caja. La letra debe seguir igual.
 
 ### 2.1 y 2.2 — Inventario: insumos, bodegas, existencias, recetas y margen ✅
 
@@ -243,7 +271,7 @@ Prepara la caja y un celular como en [Antes de probar cualquier tarea](#antes-de
 
 *Panel*
 1. En el celular abre el panel y entra con tu correo de Administrador del sistema. En la barra de abajo debe estar **Editar** (con el lápiz) y **Más** con tres puntos; **Cocina** está dentro de **Más**.
-2. Toca **Editar**. Debes ver las pestañas **Carta y precios**, **Plano**, **Cocina e impresoras**, **Caja y pagos**, **Personal y roles** y **Marca**.
+2. Toca **Editar**. Debes ver las pestañas **Carta y precios**, **Plano**, **Cocina e impresoras**, **Caja y pagos** y **Personal y roles**.
 3. En **Cocina e impresoras**, prende **Timbre al llegar una comanda** de una impresora, agrega la nota rápida «Sin limón» y prende **Mesas por mesero**. En la caja, en unos segundos, **Cocina e impresoras** debe mostrar los tres cambios. En el panel no deben salir «Imprimir prueba» ni las pantallas de cocina, sino «Las pantallas de cocina se configuran desde la caja del local…».
 4. En **Caja y pagos**, agrega un datáfono «Bold 2» y cambia la propina sugerida. En la caja, **Caja y pagos** debe tenerlos.
 5. En **Personal y roles**, crea un mesero «Prueba» con PIN: debe salir su PIN una vez. En un celular del local, entra con ese PIN. En el panel, al abrir a esa persona, no debe haber «Bloquear» ni «Contraseña temporal», sino el texto que manda a **Más → Personal**.
@@ -897,7 +925,7 @@ Prepara la caja y un celular como en [Antes de probar cualquier tarea](#antes-de
 31. En la cuenta de una mesa, presiona **F6**: sale la precuenta. **F9** abre el cobro de toda la cuenta. En Reportes, **1**, **2**, **3**… cambian el período. Al entrar, la primera tecla **Tab** muestra «Saltar al contenido».
 32. En la carta, cambia el precio de un producto y toca **Guardar** (o Enter en el campo): sale el aviso de guardado con **Deshacer**; tócalo y vuelve el precio anterior.
 33. En **Caja y pagos → Encabezado de la precuenta**, sube un logo SVG: debe verse en blanco y negro y salir en la precuenta. Un SVG con un script se acepta sin el script.
-34. En el menú, **Modo de pantalla**: «Según el equipo», «Claro» u «Oscuro». Con «Según el equipo», cambia el modo del sistema: la app lo sigue. Con la marca de La Spritzzería en oscuro, el logo y los títulos se leen bien.
+34. En el menú, **Modo de pantalla**: «Según el equipo», «Claro» u «Oscuro». Con «Según el equipo», cambia el modo del sistema: la app lo sigue.
 
 **Pruebas:** `pnpm check` pasa: 7.079 pruebas (app 1.738, hub 2.534, core 982, cloud 712, sync 529, db 421, printing 163). Unas 300 nuevas en esta tarea: `ItemSplit` y los eventos de mesa en el núcleo; en el hub, mesa inexistente o archivada, bloqueo por mesero, rutas nuevas, timbre, «NOTA NUEVA» a platos traídos y comandas de líneas separadas; en la app, marcas de mesa, anillo de demora, «Listos para llevar», uniones, mesas encimadas, borrador del plano, atrás, atajos, Deshacer de la carta, SVG con intentos de saltarlo, marca tardía y cortes de red (unir sin respuesta de la caja, bloqueo y marcas sin conexión). Playwright queda para el final (1.14).
 
