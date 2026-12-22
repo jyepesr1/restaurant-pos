@@ -197,7 +197,9 @@ describe('a stock that moved while a movement was being typed', () => {
     return {
       ...answer,
       balances: answer.balances.map((b) =>
-        b.ingredient_id === ID.flour ? { ...b, quantity: 2_000_000, sequence: 9, ...over } : b,
+        b.ingredient_id === ID.flour
+          ? { ...b, quantity: 2_000_000, sequence: 9, by_hand: 9, ...over }
+          : b,
       ),
     }
   }
@@ -214,6 +216,8 @@ describe('a stock that moved while a movement was being typed', () => {
     reason: 'Conteo',
     user: 'Ana',
     at: '2026-12-22T15:00:00.000Z',
+    order: null,
+    correction: false,
   })
   async function typing(stockMovements: unknown, over: object = {}) {
     const s = openIngredient(ID.flour, over, stockMovements)
@@ -257,6 +261,19 @@ describe('a stock that moved while a movement was being typed', () => {
     await s.m.act(() => {})
     await s.m.flush()
     expect(s.form()).toMatchObject({ news, draft: { quantity: '2' } })
+  })
+
+  it('by the sales: nobody else fixed anything, and there is nothing to look up', async () => {
+    const lookUp = vi.fn()
+    const move = vi.fn(async () => null)
+    const s = await typing(lookUp, { move })
+    s.reads(inventoryOf(moved({ sequence: 12, by_hand: 7 })))
+    await s.m.act(() => {})
+    expect(s.form()).toMatchObject({ news: null, draft: { quantity: '2' } })
+    await s.m.act(() => footerOf(s.m.tree).onSave())
+    // It goes with what is on screen, sales included.
+    expect(move).toHaveBeenCalledWith(expect.anything(), 12, 'Ajuste: Harina')
+    expect(lookUp).not.toHaveBeenCalled()
   })
 
   it('by saving it, there is nothing to look up', async () => {

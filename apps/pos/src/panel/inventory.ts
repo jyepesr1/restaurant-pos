@@ -29,8 +29,9 @@ import {
   WASTE_LIMIT,
 } from '@pos/core'
 import { readPesos, rebase } from '../floor/drafts'
+import { CHANNELS } from '../floor/order'
 import { pesos } from '../ui/format'
-import type { FractionText, InventoryAnswer, PanelRecord } from './api'
+import type { FractionText, InventoryAnswer, PanelRecord, StockMovement } from './api'
 
 // «Inventario» in the owner's panel (tasks 2.1 and 2.2, ADR-022): the cloud's answer turned into
 // what the screens show, and the drafts of its sheets turned into what the cloud saves. The money
@@ -43,6 +44,8 @@ export interface WarehouseStock {
   average: Fraction | null
   /** Its last movement: null if it never had one. */
   sequence: number | null
+  /** The last one that is not a sale's: null while nobody has said what there is. */
+  byHand: number | null
 }
 
 export interface IngredientView {
@@ -61,10 +64,14 @@ export interface IngredientView {
   value: number
   /** Hundredths of a peso per thousandth, or null while nobody has said it. */
   cost: Fraction | null
-  /** Someone has already recorded a movement of it. */
+  /** It already has movements, someone's or the sales'. */
   moved: boolean
-  /** Below its minimum; without one (0) it never warns, not even below zero. */
+  /** Someone has said how much there is of it, in some warehouse. */
+  counted: boolean
+  /** Below its minimum; without one (0) it never warns, not even below zero: that is `negative`. */
   low: boolean
+  /** Some warehouse has less than nothing: more went out than what was recorded. */
+  negative: boolean
 }
 
 export interface WarehouseView {
@@ -159,6 +166,7 @@ export function inventoryOf(answer: InventoryAnswer): InventoryModel {
       value: b.value,
       average: fraction(b.average),
       sequence: b.sequence,
+      byHand: b.by_hand,
       costSequence: b.cost_sequence,
     })
     stocksOf.set(b.ingredient_id, list)
@@ -168,6 +176,7 @@ export function inventoryOf(answer: InventoryAnswer): InventoryModel {
       const known = stocksOf.get(r.id) ?? []
       const quantity = known.reduce((n, s) => n + s.quantity, 0)
       const minimum = Number(r.content.minimum_stock ?? 0)
+      const counted = known.some((s) => s.byHand !== null)
       return {
         id: r.id,
         name: nameOf(r),
@@ -186,13 +195,17 @@ export function inventoryOf(answer: InventoryAnswer): InventoryModel {
                 value: 0,
                 average: null,
                 sequence: null,
+                byHand: null,
               },
           ),
         quantity,
         value: known.reduce((n, s) => n + s.value, 0),
         cost: costInLocation(known),
         moved: known.length > 0,
+        counted,
         low: on(r) && minimum > 0 && quantity < minimum,
+        // Until someone says what there is, below zero only says what was sold.
+        negative: on(r) && counted && known.some((s) => s.quantity < 0),
       }
     })
     .sort(byName)
@@ -585,7 +598,7 @@ export interface MovementDraft {
   /** What `expire` took out, until it is typed again. */
   lostQuantity: Lost | null
   lostCost: Lost | null
-  /** The stock's last movement when the form opened: if there is a newer one, the form says it. */
+  /** Someone's last movement of the stock when the form opened: if there is a newer one, it says so. */
   seen: number | null
 }
 
@@ -607,7 +620,7 @@ export const newMovement = (
   costAs: presentationOf(i),
   lostQuantity: null,
   lostCost: null,
-  seen: i.stocks.find((s) => s.warehouseId === warehouseId)?.sequence ?? null,
+  seen: i.stocks.find((s) => s.warehouseId === warehouseId)?.byHand ?? null,
 })
 
 /** Whether something was typed: what would be lost by closing. */
@@ -737,8 +750,37 @@ const MOVEMENT_NAMES: Record<string, string> = {
   initial: 'Existencia inicial',
   adjustment: 'Ajuste',
   cost_adjustment: 'Corrección del costo',
+  consumption: 'Consumo',
+  return: 'Devolución',
+  waste: 'Merma',
 }
 export const movementName = (type: string) => MOVEMENT_NAMES[type] ?? 'Movimiento'
+
+/**
+ * What an order's movement was of: «2 Pizza Margarita · Mesa 5», «1 Pizza Margarita · Para llevar
+ * #12».
+ */
+export function orderText(o: NonNullable<StockMovement['order']>): string {
+  const number = o.number ? ` #${o.number}` : ''
+  const channel = CHANNELS[o.channel as keyof typeof CHANNELS]
+  const where = o.table
+    ? `Mesa ${o.table}`
+    : channel
+      ? `${channel}${number}`
+      : number
+        ? `Pedido${number}`
+        : 'Mesa que ya no está en el plano'
+  return `${o.units} ${o.dish} · ${where}`
+}
+
+/** What its name does not say of an order's movement, or null. */
+export function movementNote(m: Pick<StockMovement, 'type' | 'correction' | 'order'>) {
+  if (!m.order) return null
+  if (m.correction) return 'Corrige lo que se descontó: un cambio del pedido llegó tarde.'
+  if (m.type === 'waste') return 'Ya se había descontado al enviarlo: lo que hay no cambia.'
+  if (m.type === 'return') return 'No se alcanzó a preparar: volvió a lo que hay.'
+  return null
+}
 
 // ── Recipe ─────────────────────────────────────────────────────────────────────────────────────
 

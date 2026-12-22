@@ -63,6 +63,10 @@ function NeedsInternet({ shown }: { shown: boolean }) {
 /** While there is no internet, it tries to read again this often. */
 export const RETRY_MS = 15_000
 
+/** While some sales are being taken from the stock, it reads again this often, and so many times. */
+export const SETTLING_MS = 4_000
+export const SETTLING_READS = 15
+
 interface Failure {
   message: string
   offline: boolean
@@ -152,6 +156,20 @@ export function PanelInventory({
     const again = setInterval(() => void load(), RETRY_MS)
     return () => clearInterval(again)
   }, [offline, load])
+  // Reading it is what makes the cloud take what is pending: a moment later it is there.
+  const settling =
+    !offline && answer !== null && answer.pending.orders > answer.pending.failing && answer.enabled
+  const reads = useRef(0)
+  useEffect(() => {
+    if (!settling) {
+      reads.current = 0
+      return
+    }
+    const again = setInterval(() => {
+      if (reads.current++ < SETTLING_READS) void load()
+    }, SETTLING_MS)
+    return () => clearInterval(again)
+  }, [settling, load])
   useEffect(() => {
     if (typeof window === 'undefined') return
     const down = () => setFailure({ message: 'Sin conexión a internet.', offline: true })
@@ -234,6 +252,7 @@ export function PanelInventory({
         shown
         onRetry={() => void load()}
       />
+      {model.enabled && answer && <PendingNotice {...answer.pending} />}
       {model.enabled ? (
         <InventoryTabs
           model={model}
@@ -283,8 +302,8 @@ export function Activation({
       </ol>
       <p className="text-muted">
         {before
-          ? 'Lo que ya habías registrado sigue guardado.'
-          : 'Por ahora las ventas no descuentan insumos: las existencias cambian con lo que registras.'}
+          ? 'Lo que ya habías registrado sigue guardado. Lo que vendas con el inventario apagado no se descuenta: al activarlo, cuenta lo que hay y ajústalo.'
+          : 'Desde que lo actives, cada plato que se envía a cocina descuenta los insumos de su receta. Lo enviado antes no se descuenta.'}
       </p>
       {error && (
         <p role="alert" className="text-alert-text">
@@ -461,11 +480,59 @@ function Empty({ children, onFirst }: { children: ReactNode; onFirst?: () => voi
   )
 }
 
+const ingredientsText = (n: number) => (n === 1 ? '1 insumo' : `${n} insumos`)
+
+/** What needs a look, above the list: each one opens its own. */
+export function StockNotice({
+  negative,
+  low,
+  onSee,
+}: {
+  negative: number
+  low: number
+  onSee: (filter: 'negative' | 'low') => void
+}) {
+  return (
+    <>
+      {negative > 0 && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-alert-soft p-3 text-alert-text">
+          <p>
+            <strong>{ingredientsText(negative)} en negativo.</strong> Salió más de lo registrado:
+            cuenta lo que hay y ajústalo.
+          </p>
+          <Button onClick={() => onSee('negative')}>Ver en negativo</Button>
+        </div>
+      )}
+      {low > 0 && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-progress-soft p-3 text-progress-text">
+          <p>
+            <strong>{ingredientsText(low)} bajo el mínimo.</strong>
+          </p>
+          <Button onClick={() => onSee('low')}>Ver bajo el mínimo</Button>
+        </div>
+      )}
+    </>
+  )
+}
+
+/** The sales not taken from the stock yet: they are safe, only what there is is behind. */
+export function PendingNotice({ orders, failing }: InventoryAnswer['pending']) {
+  if (orders === 0) return null
+  const text = (n: number) => (n === 1 ? '1 pedido' : `${n} pedidos`)
+  return (
+    <p role="status" className="mb-3 rounded-xl bg-progress-soft p-3 text-progress-text">
+      {failing > 0
+        ? `No se han podido descontar los insumos de ${text(failing)}. Las ventas están completas; Faro lo intenta otra vez solo. Si sigue así mañana, avisa a Faro.`
+        : `Descontando los insumos de ${text(orders)}…`}
+    </p>
+  )
+}
+
 // ── Ingredients ────────────────────────────────────────────────────────────────────────────────
 
-type IngredientFilter = 'all' | 'low' | 'no_cost' | 'archived'
+type IngredientFilter = 'all' | 'negative' | 'low' | 'no_cost' | 'archived'
 
-function Ingredients({
+export function Ingredients({
   model,
   actions,
   api,
@@ -480,12 +547,13 @@ function Ingredients({
   const [filter, setFilter] = useState<IngredientFilter>('all')
   const [open, setOpen] = useState<string | 'new' | null>(null)
   const active = model.ingredients.filter((i) => i.active)
+  const negative = active.filter((i) => i.negative)
   const low = active.filter((i) => i.low)
   const noCost = active.filter((i) => !i.cost)
   const archived = model.ingredients.filter((i) => !i.active)
   const shown = text.trim()
     ? search(model.ingredients, text, (i) => i.name)
-    : { all: active, low, no_cost: noCost, archived }[filter]
+    : { all: active, negative, low, no_cost: noCost, archived }[filter]
   const opened = model.ingredients.find((i) => i.id === open) ?? null
   return (
     <section aria-label="Insumos">
@@ -501,11 +569,15 @@ function Ingredients({
           onSelect={setFilter}
           options={[
             { key: 'all', name: 'Todos' },
+            { key: 'negative', name: `En negativo (${negative.length})` },
             { key: 'low', name: `Bajo el mínimo (${low.length})` },
             { key: 'no_cost', name: `Sin costo (${noCost.length})` },
             { key: 'archived', name: `Archivados (${archived.length})` },
           ]}
         />
+      )}
+      {filter === 'all' && !text.trim() && (
+        <StockNotice negative={negative.length} low={low.length} onSee={setFilter} />
       )}
       <ul className={listClass}>
         {shown.length === 0 &&
@@ -523,11 +595,11 @@ function Ingredients({
             key={i.id}
             title={i.name}
             detail={i.cost ? `Cuesta ${averageText(i.cost, i)}` : averageText(null, i)}
-            trailing={i.moved ? quantityText(i.quantity, i.unit) : 'Sin registrar'}
+            trailing={i.counted ? quantityText(i.quantity, i.unit) : 'Sin registrar'}
             mark={
-              i.low && (
+              (i.negative || i.low) && (
                 <Label tone="warning" icon="warning">
-                  Bajo el mínimo
+                  {i.negative ? 'En negativo' : 'Bajo el mínimo'}
                 </Label>
               )
             }

@@ -493,6 +493,8 @@ export interface StockBalance {
   sequence: number
   /** The last movement that said what it costs. */
   cost_sequence: number | null
+  /** The last movement that is not a sale's, or null: nobody has said yet what there is. */
+  by_hand: number | null
 }
 
 /** `GET /v1/panel/inventory`: the records are the menu's and the inventory's. */
@@ -503,6 +505,8 @@ export interface InventoryAnswer {
   rounding_mode: RoundingMode
   records: PanelRecord[]
   balances: StockBalance[]
+  /** Orders whose stock is still to be taken; `failing`, the ones that could not be yet. */
+  pending: { orders: number; failing: number }
 }
 
 export interface StockMovement {
@@ -519,6 +523,17 @@ export interface StockMovement {
   reason: string | null
   user: string | null
   at: string
+  /** What an order's movement is of (task 2.3); null in the rest. */
+  order: {
+    dish: string
+    units: number
+    /** The table's name, or null: without a table, or one that left the floor plan. */
+    table: string | null
+    channel: string
+    number: number | null
+  } | null
+  /** It fixes one recorded before something of the order arrived late. */
+  correction: boolean
 }
 
 /** `GET /v1/panel/inventory/movements`. */

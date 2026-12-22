@@ -24,8 +24,10 @@ import {
   movedQuantity,
   movementData,
   movementName,
+  movementNote,
   newIngredient,
   newMovement,
+  orderText,
   PURCHASE_UNITS,
   presentationOf,
   previewText,
@@ -227,7 +229,7 @@ export function IngredientSheet({
 type News = 'checking' | 'other' | 'unknown' | null
 
 /**
- * Whether the stock moved since the form opened, and who did it. If its answer was lost, it may
+ * Whether someone moved the stock since the form opened, and who. If its answer was lost, it may
  * have been this very form's: it is looked for by its id, however many came after, so that nobody
  * is told that someone else did it and records it twice.
  */
@@ -239,7 +241,8 @@ function useNews(
   onOwn: (m: StockMovement) => void,
 ): News {
   const stock = ingredient?.stocks.find((s) => s.warehouseId === movement?.warehouseId)
-  const sequence = stock?.sequence ?? null
+  // The sales move it all the time: that is not someone fixing the same thing.
+  const sequence = stock?.byHand ?? null
   // While it is being sent, what changes is this one being saved.
   const moved = !sending && movement !== null && ingredient !== null && sequence !== movement.seen
   const [found, setFound] = useState<{ sequence: number | null; news: News } | null>(null)
@@ -460,7 +463,7 @@ export function QuantityInput({
 
 // ── Stock ──────────────────────────────────────────────────────────────────────────────────────
 
-function Stock({
+export function Stock({
   ingredient: i,
   model,
   onMove,
@@ -472,7 +475,7 @@ function Stock({
   const nameOf = (id: string) => model.warehouses.find((w) => w.id === id)?.name ?? 'Bodega'
   return (
     <>
-      {i.low && (
+      {i.low && !i.negative && (
         <p className="mb-3">
           <Label tone="warning" icon="warning">
             Bajo el mínimo de {quantityText(i.minimum, i.unit)}
@@ -484,9 +487,13 @@ function Stock({
         {i.stocks.map((s) => (
           <li key={s.warehouseId} className="rounded-2xl border border-border p-4">
             <h3 className="font-semibold">{nameOf(s.warehouseId)}</h3>
-            {s.sequence === null ? (
+            {s.byHand === null ? (
               <>
-                <p className="mb-3 text-muted">Todavía no has dicho cuánto hay.</p>
+                <p className="mb-3 text-muted">
+                  Todavía no has dicho cuánto hay.
+                  {s.quantity < 0 &&
+                    ` Lo que se ha enviado a cocina ya gastó ${bothUnits(-s.quantity, i)}: escribe lo que hay ahora, sin sumarlo.`}
+                </p>
                 <Button
                   variant="main"
                   disabled={!i.active}
@@ -506,8 +513,9 @@ function Stock({
                     {s.average && (
                       <span className="block text-sm text-muted">
                         {/* Until purchases exist (2.4) it is never their average. */}
-                        Costo que escribiste. Todo lo que hay vale{' '}
-                        {pesos(pesosPerUnit({ n: BigInt(s.value), d: 1n }, 1))}.
+                        Costo que escribiste.
+                        {s.quantity > 0 &&
+                          ` Todo lo que hay vale ${pesos(pesosPerUnit({ n: BigInt(s.value), d: 1n }, 1))}.`}
                       </span>
                     )}
                   </dd>
@@ -715,7 +723,7 @@ export function MovementForm({
 
 // ── History ────────────────────────────────────────────────────────────────────────────────────
 
-function History({
+export function History({
   api,
   ingredient: i,
   model,
@@ -768,7 +776,9 @@ function History({
               <span className="font-semibold">{movementName(m.type)}</span>
               <span className="figures">{movedText(m, i)}</span>
             </div>
-            {m.reason && <p>{m.reason}</p>}
+            {m.order && <p>{orderText(m.order)}</p>}
+            {m.reason && <p>{m.order ? `Motivo: ${m.reason}` : m.reason}</p>}
+            {movementNote(m) && <p className="text-sm text-muted">{movementNote(m)}</p>}
             <p className="text-sm text-muted">
               {[
                 when(m.at),
