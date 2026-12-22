@@ -105,7 +105,7 @@ export function AlertsView({
       {notice && (
         <p
           role="status"
-          className="rounded-xl bg-progress-soft px-3 py-2 text-sm text-progress-text"
+          className="rounded-lg bg-progress-soft px-3 py-2 text-sm text-progress-text"
         >
           {notice}
         </p>
@@ -169,7 +169,7 @@ function AlertList({
 
   if (answer.alerts.length === 0)
     return (
-      <p className="flex items-center gap-2 rounded-2xl border border-divider bg-surface p-4 text-muted">
+      <p className="flex items-center gap-2 rounded-xl border border-divider bg-surface p-4 text-muted">
         <Icon name="check" className="shrink-0 text-free-text" />
         {today ? 'Sin alertas hoy por ahora.' : 'Sin alertas ese día.'}
       </p>
@@ -191,11 +191,11 @@ function AlertList({
       <Legend />
 
       {shown.length === 0 ? (
-        <p className="rounded-2xl border border-divider bg-surface p-4 text-muted">
+        <p className="rounded-xl border border-divider bg-surface p-4 text-muted">
           {`Sin ${ALERT_KINDS[kind as AlertType].name.toLowerCase()} ${today ? 'hoy' : 'ese día'}.`}
         </p>
       ) : (
-        <ul className="flex flex-col divide-y divide-divider rounded-2xl border border-divider bg-surface">
+        <ul className="flex flex-col divide-y divide-divider rounded-xl border border-divider bg-surface">
           {shown.map((a) => {
             const k = ALERT_KINDS[a.type]
             const t = alertText(a, words)

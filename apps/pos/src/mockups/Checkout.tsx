@@ -121,11 +121,9 @@ export function Checkout() {
   return (
     <Frame title={`Cobro · Mesa ${number}`} user="Caja" back={`/mockups/pre-bill?table=${number}`}>
       <div className="mx-auto grid max-w-4xl gap-4 p-3 md:grid-cols-2">
-        <section className="rounded-2xl border border-border bg-surface p-4" aria-label="Saldo">
+        <section className="rounded-xl border border-border bg-surface p-4" aria-label="Saldo">
           <p className="text-muted">Saldo pendiente</p>
-          <p
-            className={`figures font-heading text-5xl font-bold ${balance === 0 ? 'text-free-text' : ''}`}
-          >
+          <p className={`figures text-5xl font-bold ${balance === 0 ? 'text-free-text' : ''}`}>
             {pesos(balance)}
           </p>
           <p className="figures mt-1 text-muted">{`de ${pesos(total)}`}</p>
@@ -135,7 +133,7 @@ export function Checkout() {
             </p>
           )}
           {lastChange !== null && (
-            <p className="mt-4 rounded-xl bg-free-soft p-3 text-free-text">
+            <p className="mt-4 rounded-lg bg-free-soft p-3 text-free-text">
               <span className="block">Cambio a entregar</span>
               <span className="figures text-3xl font-bold">{pesos(lastChange)}</span>
             </p>
@@ -189,7 +187,7 @@ export function Checkout() {
               ))}
             </Group>
 
-            <div className="rounded-2xl border border-border bg-surface p-4">
+            <div className="rounded-xl border border-border bg-surface p-4">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="font-semibold">Propina (voluntaria)</span>
                 <span className="figures text-sm text-muted">{`sugerida ${pesos(suggested)}`}</span>
@@ -200,7 +198,7 @@ export function Checkout() {
                 value={withDots(tip)}
                 onChange={(e) => setTip(digitsOnly(e.target.value))}
                 placeholder="0"
-                className="figures mt-2 min-h-12 w-full rounded-xl border border-border bg-surface px-3 text-xl focus-visible:outline-3 focus-visible:outline-focus"
+                className="figures mt-2 min-h-12 w-full rounded-lg border border-border bg-surface px-3 text-xl focus-visible:outline-3 focus-visible:outline-focus"
               />
               <div className="mt-2 flex flex-wrap gap-2">
                 <Button onClick={() => setTip(method === 'cash' ? cashTip(suggested) : suggested)}>
@@ -211,22 +209,20 @@ export function Checkout() {
             </div>
 
             {method === 'cash' && calculation ? (
-              <div className="rounded-2xl border border-border bg-surface p-4">
+              <div className="rounded-xl border border-border bg-surface p-4">
                 <p className="text-muted">
                   {amount === balance
                     ? 'A cobrar (venta redondeada a $100 + propina)'
                     : 'A cobrar (venta + propina)'}
                 </p>
-                <p className="figures font-heading text-3xl font-bold">
-                  {pesos(calculation.amountDue)}
-                </p>
+                <p className="figures text-3xl font-bold">{pesos(calculation.amountDue)}</p>
                 <label className="mt-3 block">
                   <span className="font-semibold">El cliente entrega</span>
                   <input
                     inputMode="numeric"
                     value={withDots(served)}
                     onChange={(e) => setTendered(digitsOnly(e.target.value))}
-                    className="figures mt-2 min-h-14 w-full rounded-xl border border-border bg-surface px-3 text-2xl focus-visible:outline-3 focus-visible:outline-focus"
+                    className="figures mt-2 min-h-14 w-full rounded-lg border border-border bg-surface px-3 text-2xl focus-visible:outline-3 focus-visible:outline-focus"
                   />
                 </label>
                 <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-2 lg:grid-cols-4">
@@ -254,16 +250,16 @@ export function Checkout() {
                 </div>
               </div>
             ) : (
-              <div className="rounded-2xl border border-border bg-surface p-4">
+              <div className="rounded-xl border border-border bg-surface p-4">
                 <p className="text-muted">Total en el datáfono (venta + propina)</p>
-                <p className="figures font-heading text-3xl font-bold">{pesos(toCharge)}</p>
+                <p className="figures text-3xl font-bold">{pesos(toCharge)}</p>
                 <label className="mt-3 block">
                   <span className="font-semibold">Número de aprobación</span>
                   <input
                     inputMode="numeric"
                     value={approval_code}
                     onChange={(e) => setApprovalCode(e.target.value.replace(/\D/g, '').slice(0, 8))}
-                    className="figures mt-2 min-h-14 w-full rounded-xl border border-border bg-surface px-3 text-2xl focus-visible:outline-3 focus-visible:outline-focus"
+                    className="figures mt-2 min-h-14 w-full rounded-lg border border-border bg-surface px-3 text-2xl focus-visible:outline-3 focus-visible:outline-focus"
                   />
                 </label>
               </div>
@@ -271,7 +267,7 @@ export function Checkout() {
 
             {confirming ? (
               <div
-                className="rounded-2xl border-2 border-action-strong bg-action-soft p-4 text-action-text"
+                className="rounded-xl border-2 border-action-strong bg-action-soft p-4 text-action-text"
                 role="alertdialog"
                 aria-labelledby="confirm-payment"
               >
@@ -283,7 +279,7 @@ export function Checkout() {
                   <button
                     ref={confirm}
                     type="button"
-                    className="inline-flex min-h-12 flex-1 items-center justify-center rounded-xl bg-action-strong px-4 font-semibold text-white focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                    className="inline-flex min-h-12 flex-1 items-center justify-center rounded-lg bg-action-strong px-4 font-semibold text-white focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-focus"
                     onClick={record}
                   >
                     Confirmar

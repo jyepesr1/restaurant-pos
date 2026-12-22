@@ -1,11 +1,11 @@
 import type { KeyboardEvent, ReactNode } from 'react'
-import { Icon } from './icons'
+import { tabClass } from './Options'
 
 // Tabs that change what a screen shows («Productos · Grupos de opciones · Categorías», «Personas ·
 // Roles»), marked as tabs for the screen reader (review of 1.11b): a `tablist` of `tab`s with
 // `aria-selected`, and the content in a `tabpanel` named by its tab. The arrows, Home and End move
-// between them and choose (automatic activation). They look like the pills of `Option`: the chosen
-// one shows by its color, its ✓ and its border, never by color alone (brief §5, rule 11).
+// between them and choose (automatic activation). They are text tabs: the chosen one shows by its
+// color, its weight and its underline, never by color alone (brief §5, rule 11).
 
 const STEP: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1 }
 
@@ -53,7 +53,13 @@ export function Tabs<T extends string>({
     e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus()
   }
   return (
-    <div role="tablist" aria-label={label} onKeyDown={move} className={`min-w-0 ${className}`}>
+    <div
+      role="tablist"
+      aria-label={label}
+      onKeyDown={move}
+      // One line that scrolls sideways when the tabs do not fit (a phone): never two rows.
+      className={`flex min-w-0 gap-1 overflow-x-auto border-b border-divider ${className}`}
+    >
       {tabs.map((t) => {
         const on = t.key === selected
         return (
@@ -66,13 +72,8 @@ export function Tabs<T extends string>({
             aria-controls={on ? panelId(idBase) : undefined}
             tabIndex={on ? 0 : -1}
             onClick={() => onSelect(t.key)}
-            className={`inline-flex min-h-12 min-w-12 shrink-0 items-center gap-2 rounded-full border-2 px-4 font-semibold transition focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-focus ${
-              on
-                ? 'border-action-strong bg-action-strong text-white'
-                : 'border-border bg-surface text-foreground'
-            }`}
+            className={tabClass(on)}
           >
-            {on && <Icon name="check" />}
             {t.name}
           </button>
         )

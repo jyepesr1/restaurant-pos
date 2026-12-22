@@ -14,7 +14,7 @@ import type {
 } from './engine'
 import { FloorFrame } from './FloorFrame'
 
-// Where the editors read and save (task 1.11b, ADR-021): the menu, the floor plan, the brand, the
+// Where the editors read and save (task 1.11b, ADR-021): the menu, the floor plan, the
 // kitchen and printers, the register and payments, and the staff and roles. On the register they go
 // through its hub (which forwards to the cloud); in the owner's panel the same screens go straight
 // to the cloud. One set of screens, two sources.
@@ -36,7 +36,6 @@ export interface EditingSource {
   uploadPhoto(productId: string, image: string | null): Promise<string | null>
   /** Where a saved photo (its file name) is shown. */
   photoSrc(name: string): string
-  changeBrand(brand: string): Promise<void>
 }
 
 /** A person as «Personal y roles» saves them (`staff.person`). */
@@ -107,7 +106,6 @@ export interface Editing {
   userId: string | null
   /** Why it cannot save now (no internet on a register PC of the cloud), or `null`. */
   lock: string | null
-  brand: string
   Frame: (props: FrameProps) => ReactNode
 }
 
@@ -121,7 +119,6 @@ const FLOOR_SOURCE: EditingSource = {
   editCatalog: (changes) => floor.editCatalog(changes),
   uploadPhoto: (productId, image) => floor.uploadPhoto(productId, image),
   photoSrc: (name) => `/photos/${name}`,
-  changeBrand: (brand) => floor.changeBrand(brand),
 }
 
 export const FLOOR_SETTINGS: SettingsSource = {
@@ -151,7 +148,7 @@ export const FLOOR_SETTINGS: SettingsSource = {
 
 export function useEditing(): Editing {
   const given = useContext(Given)
-  const { session, catalog } = useFloor()
+  const { session } = useFloor()
   const lock = useEditLock()
   return (
     given ?? {
@@ -160,7 +157,6 @@ export function useEditing(): Editing {
       permissions: session?.permissions ?? [],
       userId: session?.user.id ?? null,
       lock,
-      brand: catalog?.restaurant.brand ?? 'faro',
       Frame: FloorFrame,
     }
   )

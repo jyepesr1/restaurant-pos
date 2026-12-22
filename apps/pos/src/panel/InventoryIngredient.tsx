@@ -167,7 +167,7 @@ export function IngredientSheet({
           idBase={idTabs}
           selected={tab}
           onSelect={choose}
-          className="mb-4 flex flex-wrap gap-2"
+          className="mb-4"
           tabs={[
             { key: 'stock', name: 'Cuánto hay' },
             { key: 'data', name: 'Datos' },
@@ -200,7 +200,7 @@ export function IngredientSheet({
               {recorded && (
                 <p
                   role="status"
-                  className="mb-4 rounded-xl bg-progress-soft p-3 text-progress-text"
+                  className="mb-4 rounded-lg bg-progress-soft p-3 text-progress-text"
                 >
                   Lo que enviaste ya había quedado guardado: {movementName(recorded.type)},{' '}
                   {movedText(recorded, ingredient)}. No lo registres otra vez.
@@ -273,7 +273,7 @@ const movedText = (m: StockMovement, i: IngredientView) =>
     : `${m.quantity > 0 ? '+' : ''}${quantityText(m.quantity, i.unit)}`
 
 function Note({ children }: { children: ReactNode }) {
-  return <p className="mb-4 rounded-xl bg-neutral-soft p-3 text-neutral-text">{children}</p>
+  return <p className="mb-4 rounded-lg bg-neutral-soft p-3 text-neutral-text">{children}</p>
 }
 
 // ── Data ───────────────────────────────────────────────────────────────────────────────────────
@@ -482,7 +482,7 @@ function Stock({
       {!i.active && <Note>Archivado: vuelve a usarlo en «Datos» para registrar movimientos.</Note>}
       <ul className="flex flex-col gap-3">
         {i.stocks.map((s) => (
-          <li key={s.warehouseId} className="rounded-2xl border border-border p-4">
+          <li key={s.warehouseId} className="rounded-xl border border-divider p-4">
             <h3 className="font-semibold">{nameOf(s.warehouseId)}</h3>
             {s.sequence === null ? (
               <>
@@ -588,14 +588,14 @@ export function MovementForm({
         {d.type !== 'initial' && ` · hay ${bothUnits(before, i)}`}
       </p>
       {news && (
-        <p role="status" className="mb-4 rounded-xl bg-progress-soft p-3 text-progress-text">
+        <p role="status" className="mb-4 rounded-lg bg-progress-soft p-3 text-progress-text">
           {news === 'checking'
             ? 'Cambió cuánto hay. Revisando quién lo registró…'
             : `${news === 'other' ? 'Otra persona registró un movimiento' : 'Cambió cuánto hay'} mientras escribías: ahora hay ${bothUnits(before, i)}. Revisa antes de guardar.`}
         </p>
       )}
       {lost && (
-        <p role="status" className="mb-4 rounded-xl bg-progress-soft p-3 text-progress-text">
+        <p role="status" className="mb-4 rounded-lg bg-progress-soft p-3 text-progress-text">
           {lost}
         </p>
       )}
@@ -641,7 +641,7 @@ export function MovementForm({
           {doubt && (
             <div
               ref={question}
-              className="-mt-2 rounded-xl bg-progress-soft p-3 text-progress-text"
+              className="-mt-2 rounded-lg bg-progress-soft p-3 text-progress-text"
             >
               <p role="status" className="mb-2 font-semibold">
                 ¿{doubt.map((x) => x.text).join(' o ')}?
@@ -763,7 +763,7 @@ function History({
     <>
       <ul className="flex flex-col">
         {movements.map((m) => (
-          <li key={m.sequence} className="border-b border-border py-3">
+          <li key={m.sequence} className="border-b border-divider py-3">
             <div className="flex items-baseline justify-between gap-3">
               <span className="font-semibold">{movementName(m.type)}</span>
               <span className="figures">{movedText(m, i)}</span>

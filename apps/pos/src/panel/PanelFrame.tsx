@@ -1,7 +1,8 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
 import { Icon, type IconName } from '../ui/icons'
-import { BrandMark } from '../ui/Logo'
+import { FaroMark } from '../ui/Logo'
+import { tabClass } from '../ui/Options'
 import { leaveThen, navigate } from '../ui/route'
 import { ScrollRow } from '../ui/ScrollRow'
 import { SidePanel } from '../ui/SidePanel'
@@ -47,7 +48,7 @@ export const SECTIONS: readonly Section[] = [
     needs: 'manage_inventory',
     more: true,
   },
-  // Task 1.11b: the menu, the floor plan, the brand and the register's rules, edited in the cloud.
+  // Task 1.11b: the menu, the floor plan and the register's rules, edited in the cloud.
   {
     route: '/edit',
     name: 'Editar',
@@ -126,7 +127,7 @@ export function PanelFrame({
   const canSwitch = onSwitchRestaurant !== undefined && restaurants.length > 1
   const sections = sectionsFor(me)
   const { inBar, inMore } = phoneBar(sections)
-  const tab = (s: Section, phone: boolean) => {
+  const tab = (s: Section, look: 'row' | 'bar' | 'list') => {
     const current = s.route === route
     return (
       <button
@@ -139,9 +140,15 @@ export function PanelFrame({
           setMoreOpen(false)
           leaveThen(() => navigate(s.route))
         }}
-        className={`flex min-w-0 items-center gap-2 rounded-xl font-semibold transition-colors focus-visible:outline-3 focus-visible:outline-focus ${
-          current ? 'bg-action-soft text-action-text' : 'text-foreground hover:bg-surface-2'
-        } ${phone ? 'min-h-14 flex-1 flex-col justify-center gap-0.5 text-sm' : 'min-h-12 shrink-0 px-3'}`}
+        className={
+          look === 'row'
+            ? tabClass(current)
+            : `flex min-w-0 items-center gap-2 rounded-lg transition-colors focus-visible:outline-3 focus-visible:outline-focus ${
+                current
+                  ? 'bg-action-soft font-semibold text-action-text'
+                  : 'font-medium text-foreground hover:bg-surface-2'
+              } ${look === 'bar' ? 'min-h-14 flex-1 flex-col justify-center gap-0.5 text-sm' : 'min-h-12 shrink-0 px-3'}`
+        }
       >
         <Icon name={s.icon} className="size-5 shrink-0" />
         {/* Five tabs on a 320 px phone: a long name is cut, never pushes the others out. */}
@@ -155,7 +162,7 @@ export function PanelFrame({
       <button
         type="button"
         onClick={() => document.getElementById('content')?.focus()}
-        className="sr-only z-50 rounded-xl bg-action-strong px-4 py-3 font-semibold text-white focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
+        className="sr-only z-50 rounded-lg bg-action-strong px-4 py-3 font-semibold text-white focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
       >
         Saltar al contenido
       </button>
@@ -163,11 +170,9 @@ export function PanelFrame({
         <div className="mx-auto flex min-h-16 max-w-6xl items-center gap-2 px-3 py-2 md:px-6">
           {/* The restaurant and who entered, where the logo with name says «con Faro». */}
           <span className="mr-auto flex min-w-0 items-center gap-2.5">
-            <BrandMark brand={me.restaurant.brand} />
+            <FaroMark className="size-9 shrink-0" />
             <span className="flex min-w-0 flex-col leading-tight">
-              <span className="font-heading truncate text-lg font-bold tracking-tight">
-                {me.restaurant.name}
-              </span>
+              <span className="truncate text-lg font-semibold">{me.restaurant.name}</span>
               <span className="truncate text-sm text-muted">{me.user.name}</span>
             </span>
           </span>
@@ -202,12 +207,11 @@ export function PanelFrame({
             Salir
           </Button>
         </div>
-        <div className="brand-signature" aria-hidden="true" />
       </header>
       {/* In their own row: ten sections do not fit next to the restaurant's name. One line that
           scrolls sideways, and out of the fixed bar: it leaves with the page, so on a tablet it
           never covers what is being read. */}
-      <SectionsRow route={route}>{sections.map((s) => tab(s, false))}</SectionsRow>
+      <SectionsRow route={route}>{sections.map((s) => tab(s, 'row'))}</SectionsRow>
 
       <main
         id="content"
@@ -218,11 +222,7 @@ export function PanelFrame({
         <PendingRequests />
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <h1
-              ref={heading}
-              tabIndex={-1}
-              className="font-heading text-2xl font-bold tracking-tight outline-none"
-            >
+            <h1 ref={heading} tabIndex={-1} className="text-xl font-semibold outline-none">
               {title}
             </h1>
             {/* «Inventario» reads when it opens and after each save, not every few seconds. */}
@@ -237,14 +237,14 @@ export function PanelFrame({
         aria-label="Secciones"
         className="fixed inset-x-0 bottom-0 z-30 flex gap-1 border-t border-divider bg-sidebar px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:hidden"
       >
-        {inBar.map((s) => tab(s, true))}
+        {inBar.map((s) => tab(s, 'bar'))}
         {inMore.length > 0 && (
           <button
             type="button"
             aria-haspopup="dialog"
             aria-current={inMore.some((s) => s.route === route) ? 'page' : undefined}
             onClick={() => setMoreOpen(true)}
-            className={`flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl text-sm font-semibold transition-colors focus-visible:outline-3 focus-visible:outline-focus ${
+            className={`flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg text-sm font-medium transition-colors focus-visible:outline-3 focus-visible:outline-focus ${
               inMore.some((s) => s.route === route)
                 ? 'bg-action-soft text-action-text'
                 : 'text-foreground hover:bg-surface-2'
@@ -279,7 +279,7 @@ export function PanelFrame({
       )}
       <SidePanel opened={moreOpen} title="Más" onClose={() => setMoreOpen(false)}>
         <nav aria-label="Más secciones" className="flex flex-col gap-2">
-          {inMore.map((s) => tab(s, false))}
+          {inMore.map((s) => tab(s, 'list'))}
         </nav>
       </SidePanel>
     </div>

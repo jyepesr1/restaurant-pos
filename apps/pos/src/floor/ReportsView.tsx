@@ -217,7 +217,7 @@ export function ReportsBody({
       {error && (
         <div
           role="alert"
-          className="flex flex-wrap items-center gap-3 rounded-2xl border border-alert-strong bg-alert-soft p-4"
+          className="flex flex-wrap items-center gap-3 rounded-xl border border-alert-strong bg-alert-soft p-4"
         >
           <p className="text-alert-text">
             {shown ? `${error} Abajo sigue lo de ${periodInWords(shown.period)}.` : error}
@@ -360,9 +360,7 @@ export function ReportContent({
   return (
     <div aria-busy={loading} className="flex flex-col gap-4">
       <div className="flex flex-wrap items-baseline gap-x-3">
-        <h2 className="font-heading text-2xl font-bold tracking-tight first-letter:uppercase">
-          {periodInWords(period)}
-        </h2>
+        <h2 className="text-xl font-semibold first-letter:uppercase">{periodInWords(period)}</h2>
         {loading && (
           <p aria-hidden="true" className="text-sm text-muted">
             {progress ? preparingMessage(progress) : 'Actualizando…'}
@@ -383,7 +381,7 @@ export function ReportContent({
       </dl>
 
       {noSales && (
-        <p className="rounded-2xl border border-divider bg-surface p-4 text-muted">
+        <p className="rounded-xl border border-divider bg-surface p-4 text-muted">
           No hay ventas cerradas en este período.
         </p>
       )}
@@ -675,7 +673,7 @@ function Closeout({
       timeZone: rules?.timeZone ?? 'America/Bogota',
     }).format(new Date(iso))
   return (
-    <li className="flex flex-col gap-3 rounded-xl border border-divider bg-surface-2 p-3">
+    <li className="flex flex-col gap-3 rounded-lg border border-divider bg-surface-2 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="font-semibold">
           {`${many ? `${shortDay(c.businessDay)} · ` : ''}Abrió ${who(c.openedBy)} ${time(c.openedAt)} · Cerró ${who(c.closedBy)} ${time(closed.time)}`}
@@ -760,7 +758,7 @@ function Figure({
 }) {
   return (
     <div
-      className={`flex flex-col gap-1 rounded-2xl border p-4 ${
+      className={`flex flex-col gap-1 rounded-xl border p-4 ${
         highlighted
           ? 'col-span-2 border-action-strong bg-action-soft md:col-span-1'
           : 'border-divider bg-surface'
@@ -785,7 +783,7 @@ function Card({
   return (
     <section
       aria-label={title}
-      className={`flex flex-col rounded-2xl border border-divider bg-surface p-4 ${wide ? 'lg:col-span-2' : ''}`}
+      className={`flex flex-col rounded-xl border border-divider bg-surface p-4 ${wide ? 'lg:col-span-2' : ''}`}
     >
       <h3 className="mb-3 text-lg font-semibold">{title}</h3>
       {children}

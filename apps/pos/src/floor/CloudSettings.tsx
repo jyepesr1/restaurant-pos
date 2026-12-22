@@ -87,7 +87,7 @@ export function CloudSettings() {
         {!cloud && loading && <p className="text-muted">Leyendo el estado…</p>}
         {!cloud && loadError && !loading && (
           <div
-            className="flex flex-col gap-3 rounded-xl bg-alert-soft p-4 text-alert-text"
+            className="flex flex-col gap-3 rounded-lg bg-alert-soft p-4 text-alert-text"
             role="alert"
           >
             <p>{loadError}</p>
@@ -102,7 +102,7 @@ export function CloudSettings() {
             ref={statusSection}
             tabIndex={-1}
             aria-labelledby="cloud-status"
-            className="flex flex-col gap-3 rounded-2xl border border-divider bg-surface p-5 outline-none focus-visible:outline-3 focus-visible:outline-focus"
+            className="flex flex-col gap-3 rounded-xl border border-divider bg-surface p-5 outline-none focus-visible:outline-3 focus-visible:outline-focus"
           >
             <h2 id="cloud-status" className="sr-only">
               Estado
@@ -147,7 +147,7 @@ export function CloudSettings() {
         {asksForCode && (
           <form
             onSubmit={connect}
-            className="flex flex-col gap-3 rounded-2xl border border-divider bg-surface p-5"
+            className="flex flex-col gap-3 rounded-xl border border-divider bg-surface p-5"
           >
             <label className="font-semibold">
               Código de conexión
@@ -168,7 +168,7 @@ export function CloudSettings() {
               vence a las 24 horas.
             </p>
             {error && (
-              <p className="flex gap-2 rounded-xl bg-alert-soft p-3 text-alert-text" role="alert">
+              <p className="flex gap-2 rounded-lg bg-alert-soft p-3 text-alert-text" role="alert">
                 <Icon name="warning" className="mt-0.5 size-5 shrink-0" />
                 {error}
               </p>

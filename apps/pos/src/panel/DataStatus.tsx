@@ -29,7 +29,7 @@ export function DataStatus({
         <div className="flex flex-col gap-2">
           {/* A block, not a pill: a long state wraps well on a narrow phone. */}
           <div
-            className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl px-3 py-2 text-sm sm:self-start ${SOFT_TONES[state.tone]}`}
+            className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg px-3 py-2 text-sm sm:self-start ${SOFT_TONES[state.tone]}`}
           >
             <p className="flex min-w-0 flex-1 items-start gap-2">
               <Icon name={state.icon} className="mt-0.5 shrink-0" />
@@ -41,7 +41,7 @@ export function DataStatus({
             {failed && onRetry && <RetryButton onRetry={onRetry} />}
           </div>
           {state.pending && (
-            <p className="flex items-start gap-2 rounded-xl bg-progress-soft px-3 py-2 text-sm font-semibold text-progress-text sm:self-start">
+            <p className="flex items-start gap-2 rounded-lg bg-progress-soft px-3 py-2 text-sm font-semibold text-progress-text sm:self-start">
               <Icon name="clock" className="mt-0.5 shrink-0" />
               {state.pending}
             </p>
@@ -92,7 +92,7 @@ export function FirstAnswer({
     return (
       <div
         role="status"
-        className="flex flex-col gap-3 rounded-2xl border border-alert-strong bg-alert-soft p-4 text-alert-text"
+        className="flex flex-col gap-3 rounded-xl border border-alert-strong bg-alert-soft p-4 text-alert-text"
       >
         <p>{`${polled.error ?? failure} Lo intentamos de nuevo solos cada 15 s.`}</p>
         {polled.retry && (

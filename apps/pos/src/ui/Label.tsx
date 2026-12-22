@@ -34,7 +34,7 @@ export function Label({
 }) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-semibold ${(main ? STRONG_TONES : SOFT_TONES)[tone]}`}
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-sm font-medium ${(main ? STRONG_TONES : SOFT_TONES)[tone]}`}
     >
       {icon && <Icon name={icon} />}
       {children}

@@ -29,12 +29,12 @@ export function Components() {
     <Frame title="Design system">
       <div className="mx-auto flex max-w-4xl flex-col gap-8 p-4">
         <section>
-          <h2 className="font-heading mb-3 text-2xl font-semibold">Colores con significado</h2>
+          <h2 className="mb-3 text-2xl font-semibold">Colores con significado</h2>
           <ul className="grid gap-2 sm:grid-cols-2">
             {TONES.map((t) => (
               <li
                 key={t.tone}
-                className="flex items-center gap-3 rounded-xl border border-border bg-surface p-3"
+                className="flex items-center gap-3 rounded-lg border border-border bg-surface p-3"
               >
                 <Label tone={t.tone} main>
                   {t.name}
@@ -50,7 +50,7 @@ export function Components() {
         </section>
 
         <section>
-          <h2 className="font-heading mb-3 text-2xl font-semibold">Botones (mínimo 48 px)</h2>
+          <h2 className="mb-3 text-2xl font-semibold">Botones (mínimo 48 px)</h2>
           <div className="flex flex-wrap gap-2">
             <Button variant="main" icon="send">
               Enviar
@@ -71,7 +71,7 @@ export function Components() {
         </section>
 
         <section>
-          <h2 className="font-heading mb-3 text-2xl font-semibold">Estado de conexión</h2>
+          <h2 className="mb-3 text-2xl font-semibold">Estado de conexión</h2>
           <div className="flex flex-col gap-2">
             <ConnectionIndicator status="online" />
             <ConnectionIndicator status="local_only" />
@@ -80,9 +80,7 @@ export function Components() {
         </section>
 
         <section>
-          <h2 className="font-heading mb-3 text-2xl font-semibold">
-            Aviso con Deshacer y panel lateral
-          </h2>
+          <h2 className="mb-3 text-2xl font-semibold">Aviso con Deshacer y panel lateral</h2>
           <div className="flex flex-wrap gap-2">
             <Button
               onClick={() => notify('Quitaste Aperol Spritz', () => notify('Volvió Aperol Spritz'))}
@@ -106,11 +104,11 @@ export function Components() {
         </section>
 
         <section>
-          <h2 className="font-heading mb-3 text-2xl font-semibold">Teclado del PIN</h2>
+          <h2 className="mb-3 text-2xl font-semibold">Teclado del PIN</h2>
           <p className="mb-3 text-sm text-muted">
             De prueba: el PIN correcto es 2468. Tras tres errores pide esperar.
           </p>
-          <div className="rounded-2xl border border-border bg-surface p-4">
+          <div className="rounded-xl border border-border bg-surface p-4">
             <PinPad
               error={error}
               attempt={attempts}

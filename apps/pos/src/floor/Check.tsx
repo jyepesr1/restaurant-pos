@@ -170,14 +170,12 @@ export function Check() {
     return (
       <FloorFrame title={closed.title} back="/">
         <div className="mx-auto flex max-w-md flex-col gap-4 p-4">
-          <p className="rounded-2xl bg-free-soft p-4 text-free-text">
+          <p className="rounded-xl bg-free-soft p-4 text-free-text">
             <span className="block text-lg font-semibold">Pagado y cerrado</span>
             {closed.change !== null && closed.change > 0 && (
               <>
                 <span className="mt-2 block">Cambio a entregar</span>
-                <span className="figures font-heading text-4xl font-bold">
-                  {pesos(closed.change)}
-                </span>
+                <span className="figures text-4xl font-bold">{pesos(closed.change)}</span>
               </>
             )}
           </p>
@@ -562,12 +560,9 @@ export function Check() {
 
   return (
     <FloorFrame title={`Cuenta · ${title}`} back={backToOrder}>
-      <div className="mx-auto grid max-w-5xl gap-4 p-3 pb-28 md:grid-cols-[1fr_24rem] md:p-5">
+      <div className="mx-auto grid max-w-5xl gap-4 p-3 pb-28 md:grid-cols-[minmax(0,1fr)_20rem] md:p-5 lg:grid-cols-[minmax(0,1fr)_24rem]">
         {notApplied && <NotApplied text={notApplied} className="md:col-span-2" />}
-        <section
-          className="rounded-2xl border border-divider bg-surface shadow-float"
-          aria-label="Precuenta"
-        >
+        <section className="rounded-xl border border-divider bg-surface" aria-label="Precuenta">
           <ul>
             {lines.map((l) => (
               <li key={l.id} className="border-b border-divider px-4 py-3">
@@ -653,17 +648,13 @@ export function Check() {
                   </Button>
                 </dt>
                 <dd className="self-center text-right text-muted">{pesos(shownTip)}</dd>
-                <dt className="font-heading text-2xl font-bold">
-                  {shownTip > 0 ? 'Con propina' : 'A pagar'}
-                </dt>
-                <dd className="font-heading text-right text-2xl font-bold">
-                  {pesos(balance + shownTip)}
-                </dd>
+                <dt className="text-2xl font-bold">{shownTip > 0 ? 'Con propina' : 'A pagar'}</dt>
+                <dd className="text-right text-2xl font-bold">{pesos(balance + shownTip)}</dd>
               </>
             )}
           </dl>
           {editingTip && balance > 0 && (
-            <div className="mx-4 mb-4 flex flex-col gap-2 rounded-xl bg-surface-2/60 p-3">
+            <div className="mx-4 mb-4 flex flex-col gap-2 rounded-lg bg-surface-2/60 p-3">
               <Group label="Propina" className="flex flex-wrap gap-2">
                 <Option
                   selected={selectedTip === null}
@@ -771,7 +762,7 @@ export function Check() {
                 </p>
               )}
               {lastChange !== null && lastChange > 0 && (
-                <p className="mt-3 rounded-xl bg-free-soft p-3 text-free-text">
+                <p className="mt-3 rounded-lg bg-free-soft p-3 text-free-text">
                   <span className="block">Cambio a entregar</span>
                   <span className="figures text-3xl font-bold">{pesos(lastChange)}</span>
                 </p>
@@ -786,7 +777,7 @@ export function Check() {
           aria-label="Cómo se paga"
         >
           {isClosed && (
-            <div className="flex flex-col gap-3 rounded-2xl bg-free-soft p-4 text-free-text">
+            <div className="flex flex-col gap-3 rounded-xl bg-free-soft p-4 text-free-text">
               <p>
                 <span className="block text-lg font-semibold">Cuenta cerrada</span>
                 {order.closedAt &&
@@ -841,7 +832,7 @@ export function Check() {
               )}
 
               {unsent > 0 && (
-                <div className="rounded-xl bg-progress-soft p-3 text-progress-text">
+                <div className="rounded-lg bg-progress-soft p-3 text-progress-text">
                   <p>
                     {unsent === 1
                       ? 'Hay 1 producto que no se ha enviado a cocina.'
@@ -858,7 +849,7 @@ export function Check() {
               )}
 
               {noCheckout && (
-                <div className="rounded-xl bg-progress-soft p-3 text-progress-text">
+                <div className="rounded-lg bg-progress-soft p-3 text-progress-text">
                   <p>{noCheckout}</p>
                   {!shift && online && (
                     <Button
@@ -977,7 +968,7 @@ export function Check() {
                         </p>
                       </>
                     ) : (
-                      <p className="rounded-xl bg-progress-soft p-3 text-progress-text">
+                      <p className="rounded-lg bg-progress-soft p-3 text-progress-text">
                         Ya hay pagos: divide lo que queda en partes iguales.
                       </p>
                     ))}
@@ -990,14 +981,14 @@ export function Check() {
                         {viewAmounts.map((c) => (
                           <li
                             key={c.check_id}
-                            className="figures flex justify-between rounded-xl border border-divider bg-surface p-3"
+                            className="figures flex justify-between rounded-lg border border-divider bg-surface p-3"
                           >
                             <span className="font-semibold">{c.name}</span>
                             <span>{`${pesos(c.amount)} + propina ${pesos(c.suggested_tip)}`}</span>
                           </li>
                         ))}
                         {unassignedView > 0 && (
-                          <li className="figures flex justify-between rounded-xl bg-progress-soft p-3 text-progress-text">
+                          <li className="figures flex justify-between rounded-lg bg-progress-soft p-3 text-progress-text">
                             <span>Sin asignar (se cobra aparte)</span>
                             <span className="font-semibold">{pesos(unassignedView)}</span>
                           </li>
@@ -1120,7 +1111,7 @@ function SplitChecks({
         {checks.map((c) => (
           <li
             key={c.id}
-            className="flex flex-col gap-2 rounded-xl border border-divider bg-surface p-3"
+            className="flex flex-col gap-2 rounded-lg border border-divider bg-surface p-3"
           >
             <span className="flex items-baseline justify-between gap-2">
               <span className="font-semibold">{c.name}</span>
@@ -1165,7 +1156,7 @@ function SplitChecks({
           </li>
         ))}
         {unassigned > 0 && (
-          <li className="flex flex-col gap-2 rounded-xl bg-progress-soft p-3 text-progress-text">
+          <li className="flex flex-col gap-2 rounded-lg bg-progress-soft p-3 text-progress-text">
             <span className="figures flex justify-between">
               <span className="font-semibold">Sin asignar</span>
               <span>{pesos(unassigned)}</span>
@@ -1280,7 +1271,7 @@ function AmountsEditor({
         </label>
       ))}
       {total > balance ? (
-        <p className="rounded-xl bg-alert-soft p-3 text-alert-text">
+        <p className="rounded-lg bg-alert-soft p-3 text-alert-text">
           {`Suman ${pesos(total)}: es más que el saldo (${pesos(balance)}).`}
         </p>
       ) : (
@@ -1314,7 +1305,7 @@ function Accountant({
   onChange: (n: number) => void
 }) {
   return (
-    <div className="flex items-center gap-3 rounded-2xl border border-divider bg-surface p-3">
+    <div className="flex items-center gap-3 rounded-xl border border-divider bg-surface p-3">
       <span className="flex-1 font-semibold">{name}</span>
       <Button
         icon="minus"
@@ -1375,7 +1366,7 @@ export function VoidPaymentPanel({
         <p>El saldo vuelve a quedar por cobrar. Si fue en efectivo, devuelve el dinero.</p>
         {/* Allowed (the payment did not happen), but the pool goes below zero: say so first. */}
         {tip > 0 && tipPool !== null && tip > tipPool && (
-          <p role="alert" className="rounded-xl bg-alert-soft p-3 text-alert-text">
+          <p role="alert" className="rounded-lg bg-alert-soft p-3 text-alert-text">
             {`La propina de este pago ya se repartió: el fondo de propinas quedará en ${pesos(tipPool - tip)}. No se podrá pagar propina hasta que entren más.`}
           </p>
         )}
@@ -1410,7 +1401,7 @@ export function NotApplied({ text, className = '' }: { text: string; className?:
   return (
     <p
       role="status"
-      className={`rounded-2xl border-2 border-alert-strong bg-alert-soft p-3 font-semibold text-alert-text ${className}`}
+      className={`rounded-xl border border-alert-strong bg-alert-soft p-3 font-semibold text-alert-text ${className}`}
     >
       {text}
     </p>

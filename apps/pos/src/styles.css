@@ -1,154 +1,95 @@
 @import "tailwindcss";
 
 /*
- * Faro design system (tasks 0.9 and 1.3c). The status colors have a fixed meaning across
- * the whole product (brief §5), with any brand:
+ * Faro design system: one look for every restaurant (ADR-024). The status colors have a fixed
+ * meaning across the whole product (brief §5):
  *   free     green  · free, ready, paid
  *   progress amber  · in progress, waiting
  *   alert    red    · delay, error, destructive action
- *   action   teal (Faro) or the restaurant brand's color · the main action
+ *   action   teal   · the main action and what is chosen
  *   neutral  gray   · everything else
  * Each has three tones: `-strong` (button or label background, with white text), `-soft`
- * (faint background) and `-text` (text over `-soft`). Every pair meets AA contrast
+ * (pastel background) and `-text` (text over `-soft`). Every pair meets AA contrast
  * (4.5:1) in light and dark (measured by ui/contrast.test.ts). Color never goes alone.
  *
  * Layers: `background` (the canvas), `surface` (cards and panels), `surface-2` (the sunken:
- * fields, tappable rows), `sidebar` (side and top bar). `divider` separates without being a
- * control; `border` is the border of controls (3:1 against its background, WCAG 1.4.11).
+ * tappable rows, photos), `sidebar` (side and top bar). Lines, from soft to firm: `divider`
+ * separates and frames cards; `line` frames buttons and chips, which their text already
+ * identifies; `border` frames what is typed into (3:1 against its background, WCAG 1.4.11).
  *
  * Dark mode follows the system, unless the person picks another (ui/theme.ts): the `dark` class
  * on <html>, which index.html sets before painting.
  *
- * Type: Figtree (bundled, works without internet), a single family for everything. Fixed scale:
- * 14 px secondary (`text-sm`), 16 px body, 18 px products and large buttons, 20 to 24 px
- * headings, 30 to 36 px large figures. Nothing below 14 px.
- *
- * Restaurant brand (`data-brand` on <html>, see ui/brand.ts): optional. It changes surfaces,
- * type and the action color; the status colors (free, progress, alert) are Faro's with
- * any brand (checked by ui/contrast.test.ts). With no brand, the POS
- * looks like Faro (the `:root` values). La Spritzzería's comes from its «Bagno» system
- * (la-spritzzeria-menu/DESIGN.md): by day the sand and the navy, by night the terrace; `--brand` is
- * the Aperol orange and only works for large headings (3.27:1 over the sand).
+ * Type: Inter (bundled, works without internet), a single family for everything. Fixed scale:
+ * 14 px secondary (`text-sm`), 16 px body, 18 to 20 px headings, 24 to 36 px large figures.
+ * Nothing below 14 px.
  */
 
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --background: #f2f5f5;
+  --background: #f8fafa;
   --surface: #ffffff;
-  --surface-2: #eaf0ef;
+  --surface-2: #f1f5f4;
   --sidebar: #ffffff;
-  --divider: #dfe6e5;
-  --border: #778987;
-  --foreground: #12201f;
-  --muted: #51625f;
+  --divider: #e2e8e7;
+  --line: #cfd8d6;
+  --border: #7f8f8d;
+  --foreground: #101918;
+  --muted: #566462;
   /* Keyboard focus ring. */
   --focus: #0f766e;
-  --shadow: 0 1px 2px rgb(16 42 40 / 0.06), 0 8px 24px -12px rgb(16 42 40 / 0.18);
+  --shadow: 0 1px 2px rgb(16 42 40 / 0.05), 0 6px 16px -8px rgb(16 42 40 / 0.12);
 
   --action-strong: #0f766e;
-  --action-soft: #d9f2ee;
-  --action-text: #0b4d48;
+  --action-soft: #e6f5f2;
+  --action-text: #0b5f58;
   --free-strong: #15803d;
-  --free-soft: #dcfce7;
+  --free-soft: #e5f8eb;
   --free-text: #14532d;
   --progress-strong: #b45309;
-  --progress-soft: #fef3c7;
+  --progress-soft: #fdf1dc;
   --progress-text: #78350f;
   --alert-strong: #b91c1c;
-  --alert-soft: #fee2e2;
+  --alert-soft: #fdeaea;
   --alert-text: #7f1d1d;
   --neutral-strong: #475569;
-  --neutral-soft: #e3e9ef;
+  --neutral-soft: #edf1f5;
   --neutral-text: #1e293b;
 
-  --brand: #0f766e;
-  --font-body: "Figtree Variable", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-headings: var(--font-body);
+  --font-body: "Inter Variable", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 
   color-scheme: light;
 }
 
 :root.dark {
-  --background: #0a1213;
-  --surface: #111c1d;
-  --surface-2: #182627;
-  --sidebar: #0d1718;
-  --divider: #213233;
-  --border: #64807d;
-  --foreground: #e4eeed;
-  --muted: #9cb3b0;
+  --background: #0c1212;
+  --surface: #141c1c;
+  --surface-2: #1c2626;
+  --sidebar: #111919;
+  --divider: #263332;
+  --line: #3a4a48;
+  --border: #6b827f;
+  --foreground: #e8efee;
+  --muted: #9db0ad;
   --focus: #2dd4bf;
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 32px -12px rgb(0 0 0 / 0.6);
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 20px -10px rgb(0 0 0 / 0.55);
 
   --action-strong: #0f766e;
-  --action-soft: #0c2e2b;
+  --action-soft: #0d2f2c;
   --action-text: #7ee0d3;
   --free-strong: #15803d;
-  --free-soft: #052e16;
+  --free-soft: #0a2e19;
   --free-text: #86efac;
   --progress-strong: #b45309;
-  --progress-soft: #422006;
+  --progress-soft: #3a210b;
   --progress-text: #fcd34d;
   --alert-strong: #b91c1c;
-  --alert-soft: #450a0a;
+  --alert-soft: #401010;
   --alert-text: #fca5a5;
   --neutral-strong: #5b6b80;
-  --neutral-soft: #1e293b;
+  --neutral-soft: #202b38;
   --neutral-text: #cbd5e1;
-
-  --brand: #2dd4bf;
-
-  color-scheme: dark;
-}
-
-/* ── La Spritzzería by day (Bagno): the sand floor, the navy that writes and acts, the Aperol
-   that headlines. League Gothic labels, Alegreya Sans explains. ── */
-:root[data-brand="la-spritzzeria"] {
-  --background: #f8ecda;
-  --surface: #fff8ec;
-  --surface-2: #efdcc0;
-  --sidebar: #fff8ec;
-  --divider: #e6d3b6;
-  --border: #8c7b66;
-  --foreground: #1d3552;
-  --muted: #3c4f66;
-  --focus: #1d3552;
-  --shadow: 0 1px 2px rgb(29 53 82 / 0.08), 0 8px 24px -12px rgb(29 53 82 / 0.22);
-
-  --action-strong: #1d3552;
-  --action-soft: #dce4ee;
-  --action-text: #1d3552;
-  --neutral-strong: #5e6b7a;
-  --neutral-soft: #eadfcf;
-  --neutral-text: #2b3645;
-
-  --brand: #dc5a0f;
-  --font-body: "Alegreya Sans", system-ui, sans-serif;
-  --font-headings: "League Gothic", "Arial Narrow", sans-serif;
-}
-
-/* ── La Spritzzería by night (on the terrace): the navy from the menu's footer as the floor. ── */
-:root[data-brand="la-spritzzeria"].dark {
-  --background: #0f1b2b;
-  --surface: #172a40;
-  --surface-2: #21364f;
-  --sidebar: #13233a;
-  --divider: #24405e;
-  --border: #6a809b;
-  --foreground: #eedecb;
-  --muted: #b9c2ce;
-  --focus: #f59255;
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 32px -12px rgb(0 0 0 / 0.6);
-
-  --action-strong: #c24e14;
-  --action-soft: #3b2014;
-  --action-text: #f7a574;
-  --neutral-strong: #5e6b7a;
-  --neutral-soft: #1f2d3e;
-  --neutral-text: #cbd3dd;
-
-  --brand: #f59255;
 
   color-scheme: dark;
 }
@@ -159,6 +100,7 @@
   --color-surface-2: var(--surface-2);
   --color-sidebar: var(--sidebar);
   --color-divider: var(--divider);
+  --color-line: var(--line);
   --color-border: var(--border);
   --color-foreground: var(--foreground);
   --color-muted: var(--muted);
@@ -178,9 +120,7 @@
   --color-neutral-strong: var(--neutral-strong);
   --color-neutral-soft: var(--neutral-soft);
   --color-neutral-text: var(--neutral-text);
-  --color-brand: var(--brand);
   --font-sans: var(--font-body);
-  --font-heading: var(--font-headings);
   --shadow-float: var(--shadow);
 }
 
@@ -188,11 +128,13 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-sans);
+  /* Inter reads tighter than its default at these sizes. */
+  letter-spacing: -0.011em;
   -webkit-tap-highlight-color: transparent;
   -webkit-font-smoothing: antialiased;
 }
 
-/* What is not drawn carries the brand too: selection, cursor and scrollbars. */
+/* What is not drawn follows the palette too: selection, cursor and scrollbars. */
 ::selection {
   background: var(--action-soft);
   color: var(--action-text);
@@ -201,34 +143,6 @@ body {
   caret-color: var(--action-strong);
   accent-color: var(--action-strong);
   scrollbar-color: var(--border) transparent;
-}
-
-/* League Gothic is narrow and tall: it is used large and with a little air between letters. */
-:root[data-brand="la-spritzzeria"] .font-heading {
-  font-weight: 400;
-  letter-spacing: 0.02em;
-}
-
-/* The restaurant logo in the mockups: it only shows with its brand on. */
-.brand-logo {
-  display: none;
-}
-:root[data-brand] .brand-logo {
-  display: block;
-}
-
-/* Under the top bar: the menu's striped awning (by day) or an Aperol rule (by night). */
-.brand-signature {
-  display: none;
-  height: 0.375rem;
-}
-:root[data-brand="la-spritzzeria"] .brand-signature {
-  display: block;
-  background: repeating-linear-gradient(90deg, #dc5a0f 0 1.25rem, #fff8ec 1.25rem 2.5rem);
-}
-:root[data-brand="la-spritzzeria"].dark .brand-signature {
-  height: 0.25rem;
-  background: #dc5a0f;
 }
 
 /* The bar that shows how much time a notice has left. */

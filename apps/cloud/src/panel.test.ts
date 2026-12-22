@@ -86,7 +86,6 @@ describe('signing in', () => {
         name: 'Restaurante de prueba',
         slug,
         time_zone: 'America/Bogota',
-        brand: 'spritzzeria',
         payment_methods: CHECKOUT,
       },
       // With a username from before ADR-019: not a Faro account.
@@ -481,7 +480,7 @@ describe('dashboard and reports', () => {
     expect(r.status).toBe(200)
     const me = (await r.json()) as { restaurant: Record<string, unknown> }
     expect(me.restaurant.time_zone).toBe('America/Bogota')
-    expect(me.restaurant.brand).toBeNull()
+    expect(me.restaurant).not.toHaveProperty('brand')
     expect(me.restaurant.payment_methods).toBeNull()
     const summary = await get('/v1/panel/summary', cookieFrom(r))
     expect(summary.status).toBe(200)

@@ -30,14 +30,10 @@ const json = (body: unknown, status = 200) =>
 const PRODUCT = 'P'.repeat(26)
 const OTHER_PRODUCT = 'Q'.repeat(26)
 
-function menu(
-  version: number,
-  brand: string | null = 'faro',
-  photo: string | null = null,
-): Catalog {
+function menu(version: number, photo: string | null = null): Catalog {
   return testCatalog({
     version,
-    restaurant: { name: 'Prueba', sessionIdleMin: 30, brand },
+    restaurant: { name: 'Prueba', sessionIdleMin: 30 },
     categories: [
       {
         id: newId(),

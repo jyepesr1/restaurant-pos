@@ -16,7 +16,7 @@ import { type AnyOperation, type EditContext, type EditOutcome, operation } from
 import { EditError, type RecordSet } from './record-set'
 
 // The restaurant's configuration, its printers and its card terminals (tasks 1.3c, 1.6, 1.13;
-// ADR-015), as edited from «Cocina e impresoras», «Caja y pagos» and the brand screen. The same
+// ADR-015), as edited from «Cocina e impresoras», «Caja y pagos» and, until 0.15, the brand screen. The same
 // rules in the cloud and in a hub without the cloud (task 1.11b, ADR-021). The kitchen screens
 // (the `devices` table) are the hub's alone and are not here.
 
@@ -343,7 +343,10 @@ export const SETTINGS_OPERATIONS: Record<string, AnyOperation> = {
     z.strictObject({ pesos: z.int().min(0).max(MAX_VARIANCE_THRESHOLD) }),
     (d) => ({ register_variance_threshold: d.pesos }),
   ),
-  /** The brand the POS shows on every device (task 1.3c): whoever manages the staff picks it. */
+  /**
+   * The brand (task 1.3c). No screen offers it any more (ADR-024): it stays for the register PCs
+   * on 0.15, which still send it through the cloud.
+   */
   'settings.brand': operation({
     schema: z.strictObject({ brand: z.enum(BRANDS) }),
     permission: () => 'manage_users',

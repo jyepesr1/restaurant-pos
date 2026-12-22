@@ -71,7 +71,7 @@ export function Review() {
       <div className="mx-auto flex max-w-3xl flex-col gap-6 p-4 md:p-6">
         {!review && !error && <p className="text-muted">Leyendo lo que apartó el PC de caja…</p>}
         {error && (
-          <div className="flex flex-col items-start gap-2 rounded-xl bg-alert-soft p-3">
+          <div className="flex flex-col items-start gap-2 rounded-lg bg-alert-soft p-3">
             <p role="alert" className="text-alert-text">
               {error}
             </p>
@@ -132,11 +132,11 @@ export function ReviewList({
       </p>
 
       <section aria-labelledby="review-pending" className="flex flex-col gap-3">
-        <h2 id="review-pending" className="text-xl font-bold tracking-tight">
+        <h2 id="review-pending" className="text-lg font-semibold">
           {waiting === 0 ? 'Por revisar' : `Por revisar (${waiting})`}
         </h2>
         {waiting === 0 && (
-          <p className="rounded-2xl border border-dashed border-border p-4 text-muted">
+          <p className="rounded-xl border border-dashed border-line p-4 text-muted">
             No hay nada por revisar.
           </p>
         )}
@@ -196,7 +196,7 @@ export function ReviewList({
 
       {review.rejected.length > 0 && (
         <section aria-labelledby="review-rejected" className="flex flex-col gap-3">
-          <h2 id="review-rejected" className="text-xl font-bold tracking-tight">
+          <h2 id="review-rejected" className="text-lg font-semibold">
             No aceptado en los últimos 7 días
           </h2>
           <p className="text-sm text-muted">
@@ -278,7 +278,7 @@ function Card({
 }) {
   const meta = whoAndWhen(entry)
   return (
-    <li className="flex flex-col gap-2 rounded-2xl border border-divider bg-surface p-4">
+    <li className="flex flex-col gap-2 rounded-xl border border-divider bg-surface p-4">
       <div className="flex flex-wrap items-center gap-2">
         <Label tone={KIND[kind].tone}>{KIND[kind].name}</Label>
         {settled && (

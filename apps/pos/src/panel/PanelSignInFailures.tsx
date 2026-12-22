@@ -55,11 +55,11 @@ export function SignInFailuresView({
         {`Intentos fallidos de entrar hoy (${list.length === 50 ? '50 o más' : list.length})`}
       </h2>
       {list.length === 0 ? (
-        <p className="rounded-2xl border border-divider bg-surface p-4 text-muted">
+        <p className="rounded-xl border border-divider bg-surface p-4 text-muted">
           Nadie se ha equivocado de PIN ni de contraseña hoy.
         </p>
       ) : (
-        <ul className="flex flex-col gap-1 rounded-2xl bg-alert-soft p-4 text-alert-text">
+        <ul className="flex flex-col gap-1 rounded-xl bg-alert-soft p-4 text-alert-text">
           {list.map((f, i) => (
             // Two can share the second and the person: the place in the list tells them apart.
             // biome-ignore lint/suspicious/noArrayIndexKey: the list is read whole every time.

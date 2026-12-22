@@ -82,7 +82,7 @@ export function PinPad({
   }, [tap, erase])
 
   const hotkey =
-    'flex h-16 items-center justify-center rounded-2xl bg-surface-2 text-2xl font-semibold text-foreground active:scale-95 transition disabled:opacity-45 focus-visible:outline-3 focus-visible:outline-focus'
+    'flex h-16 items-center justify-center rounded-xl border border-line bg-surface text-2xl hover:bg-surface-2 font-semibold text-foreground active:scale-95 transition disabled:opacity-45 focus-visible:outline-3 focus-visible:outline-focus'
   const seconds = Math.ceil(remaining / 1000)
 
   return (

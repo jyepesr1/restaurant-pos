@@ -1,8 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button } from '../ui/Button'
-import { applyBrand, isBrand } from '../ui/brand'
 import { Account, NewPassword } from './Account'
-import { Brand } from './Brand'
 import { Check } from './Check'
 import { CloudSettings } from './CloudSettings'
 import { floor, useFloor } from './context'
@@ -28,15 +26,6 @@ const CHECK_SESSION_MS = 30_000
 
 export function Operation({ route, params }: { route: string; params: URLSearchParams }) {
   const status = useFloor()
-  // The restaurant's brand arrives with the menu: when it changes, the whole device shows it.
-  // With no menu yet (it is being read, or the device just signed in) the one index.html painted
-  // stays.
-  const withMenu = status.catalog !== null
-  const brand = status.catalog?.restaurant.brand
-  useEffect(() => {
-    if (withMenu) applyBrand(isBrand(brand) ? brand : 'faro')
-  }, [withMenu, brand])
-
   useEffect(() => {
     floor.load().catch((e) => console.error('Could not open the device database:', e))
     const onVisibilityChange = () => floor.changeVisibility(!document.hidden)
@@ -93,7 +82,6 @@ function Screen({
   if (route === '/check') return <Check key={params.get('order')} />
   if (route === '/kitchen') return <OrdersInKitchen />
   if (route === '/staff' && permissions.includes('manage_users')) return <Staff />
-  if (route === '/brand' && permissions.includes('manage_users')) return <Brand />
   if (route === '/menu') return <Menu />
   if (route === '/floor-plan') return <FloorPlanEditor />
   if (route === '/order') return <OrderEntry key={params.get('table')} />
@@ -115,7 +103,7 @@ function OtherTab() {
   }
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-4 p-4">
-      <h1 className="font-heading text-3xl font-semibold">Faro está abierto en otra pestaña</h1>
+      <h1 className="text-2xl font-semibold">Faro está abierto en otra pestaña</h1>
       <p>
         En este equipo solo una pestaña puede usar el POS a la vez. Cierra esta, o úsala aquí: la
         otra queda en espera.
@@ -136,9 +124,7 @@ function RejectedDevice({ code, message }: { code: string; message: string }) {
   const forget = () => void floor.forgetDevice()
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-4 p-4">
-      <h1 className="font-heading text-3xl font-semibold">
-        Este equipo no puede entrar al POS del restaurante
-      </h1>
+      <h1 className="text-2xl font-semibold">Este equipo no puede entrar al POS del restaurante</h1>
       <p role="alert">{message}</p>
       {code === 'outdated_app' ? (
         <Button variant="main" large onClick={() => location.reload()}>

@@ -181,16 +181,16 @@ function ChooseNewPassword() {
   }
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-6 p-4">
-      <Logo name={catalog?.restaurant.name} brand={catalog?.restaurant.brand} />
+      <Logo name={catalog?.restaurant.name} />
       <section
         aria-labelledby="title-new-password"
-        className="flex flex-col gap-4 rounded-3xl border border-divider bg-surface p-5 shadow-float sm:p-8"
+        className="flex flex-col gap-4 rounded-xl border border-divider bg-surface p-5 sm:p-8"
       >
         <h1
           id="title-new-password"
           ref={title}
           tabIndex={-1}
-          className="font-heading text-2xl font-bold tracking-tight outline-none"
+          className="text-xl font-semibold outline-none"
         >
           Pon tu contraseña nueva
         </h1>
@@ -199,7 +199,7 @@ function ChooseNewPassword() {
         </p>
         {offline ? (
           <div className="flex flex-col gap-3">
-            <p role="status" className="rounded-xl bg-progress-soft p-3 text-progress-text">
+            <p role="status" className="rounded-lg bg-progress-soft p-3 text-progress-text">
               {offline}
             </p>
             <p>
@@ -238,7 +238,7 @@ export function Account() {
   return (
     <FloorFrame title="Mi cuenta" back="/">
       <div className="mx-auto flex w-full max-w-md flex-col gap-4 p-4">
-        <section className="flex flex-col gap-1 rounded-2xl border border-divider bg-surface p-4">
+        <section className="flex flex-col gap-1 rounded-xl border border-divider bg-surface p-4">
           <p className="font-semibold">{status.session?.user.name}</p>
           <p className="text-muted">
             {status.session?.withUsername
@@ -249,13 +249,13 @@ export function Account() {
         <h2 className="text-xl font-semibold">Cambiar contraseña</h2>
         <p className="text-sm text-muted">{SHARED_EMAIL}</p>
         {notice && (
-          <p role="status" className="rounded-xl bg-progress-soft p-3 text-progress-text">
+          <p role="status" className="rounded-lg bg-progress-soft p-3 text-progress-text">
             {notice}
           </p>
         )}
         {done ? (
           <div className="flex flex-col gap-3">
-            <p role="status" className="rounded-xl bg-free-soft p-3 text-free-text">
+            <p role="status" className="rounded-lg bg-free-soft p-3 text-free-text">
               Listo: desde ahora entras con tu contraseña nueva, aquí y en el panel.
             </p>
             <Button onClick={() => setDone(false)}>Cambiarla otra vez</Button>
@@ -326,16 +326,16 @@ export function ConfirmAccount() {
   }
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-6 p-4">
-      <Logo name={catalog?.restaurant.name} brand={catalog?.restaurant.brand} />
+      <Logo name={catalog?.restaurant.name} />
       <section
         aria-labelledby="title-confirm-account"
-        className="flex flex-col gap-4 rounded-3xl border border-divider bg-surface p-5 shadow-float sm:p-8"
+        className="flex flex-col gap-4 rounded-xl border border-divider bg-surface p-5 sm:p-8"
       >
         <h1
           id="title-confirm-account"
           ref={title}
           tabIndex={-1}
-          className="font-heading text-2xl font-bold tracking-tight outline-none"
+          className="text-xl font-semibold outline-none"
         >
           Liga tu cuenta de Faro
         </h1>

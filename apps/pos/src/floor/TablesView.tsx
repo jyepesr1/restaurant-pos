@@ -448,8 +448,8 @@ function TableOnFloorPlan({
         onClick={onTap}
         aria-label={`${describeTable(table, r)}, ${table.capacity} ${table.capacity === 1 ? 'puesto' : 'puestos'}`}
         style={tappable}
-        className={`flex items-center justify-center border-2 p-1 shadow-float transition active:scale-95 focus-visible:outline-3 focus-visible:outline-focus ${
-          table.shape === 'round' ? 'rounded-full' : 'rounded-2xl'
+        className={`flex items-center justify-center border-2 p-1 transition active:scale-95 focus-visible:outline-3 focus-visible:outline-focus ${
+          table.shape === 'round' ? 'rounded-full' : 'rounded-xl'
         } ${tableClass(r)} ${late ? DELAY_RING[r.delay] : ''}`}
       >
         {/* The content does not rotate with the table: it always reads upright. */}
@@ -458,7 +458,7 @@ function TableOnFloorPlan({
           style={table.rotation ? { transform: `rotate(${-table.rotation}deg)` } : undefined}
         >
           <span className="flex items-center gap-1">
-            <span className="font-heading text-xl font-bold">{table.name}</span>
+            <span className="text-xl font-semibold">{table.name}</span>
             <Icon
               name={r.pendingConfirmation ? 'clock' : late ? 'warning' : v.icon}
               className="size-4"
@@ -476,7 +476,9 @@ function TableOnFloorPlan({
             <span className="max-w-full truncate text-sm font-semibold">{`con la ${r.mergedIntoTable}`}</span>
           )}
           {detail && late && (
-            <span className="max-w-full truncate text-sm font-bold">{DELAY_TEXT[r.delay]}</span>
+            <span className="max-w-full truncate text-sm font-semibold tracking-tighter">
+              {DELAY_TEXT[r.delay]}
+            </span>
           )}
           {detail && !isFree(r) && !r.mergedIntoTable && (
             <span className="figures text-sm">
@@ -500,7 +502,7 @@ function TableOnFloorPlan({
           // upright like the rest of the content. The button is absolute, so it is the anchor.
           <span
             style={table.rotation ? { transform: `rotate(${-table.rotation}deg)` } : undefined}
-            className={`absolute -top-3 -right-3 flex items-center gap-1 rounded-full px-2 py-0.5 text-sm font-bold shadow-float ${
+            className={`absolute -top-3 -right-3 flex items-center gap-1 rounded-full px-2 py-0.5 text-sm font-semibold ${
               lateOf(r) === 'very_late' ? STRONG_TONES.warning : STRONG_TONES.progress
             }`}
           >
@@ -547,10 +549,10 @@ export function TableInList({
       type="button"
       onClick={onTap}
       aria-label={describeTable(table, r)}
-      className={`flex min-h-18 w-full items-center gap-3 rounded-2xl border border-divider bg-surface px-3 py-2 text-left transition-colors hover:border-border focus-visible:outline-3 focus-visible:outline-focus ${late ? DELAY_RING[r.delay] : ''}`}
+      className={`flex min-h-18 w-full items-center gap-3 rounded-xl border border-divider bg-surface px-3 py-2 text-left transition-colors hover:border-border focus-visible:outline-3 focus-visible:outline-focus ${late ? DELAY_RING[r.delay] : ''}`}
     >
       <span
-        className={`font-heading flex size-12 shrink-0 items-center justify-center rounded-xl text-2xl font-bold ${tableClass(r)}`}
+        className={`flex size-12 shrink-0 items-center justify-center rounded-lg text-xl font-semibold ${tableClass(r)}`}
       >
         {table.name}
       </span>

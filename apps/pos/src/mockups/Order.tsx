@@ -206,7 +206,7 @@ export function Order() {
               autoCorrect="off"
               autoCapitalize="off"
               spellCheck={false}
-              className="min-h-12 w-full rounded-xl border border-border bg-surface pr-3 pl-11 text-lg placeholder:text-muted focus-visible:outline-3 focus-visible:outline-focus"
+              className="min-h-12 w-full rounded-lg border border-border bg-surface pr-3 pl-11 text-lg placeholder:text-muted focus-visible:outline-3 focus-visible:outline-focus"
             />
           </label>
           {!searchQuery.trim() && (
@@ -230,7 +230,7 @@ export function Order() {
                   <button
                     type="button"
                     onClick={() => tapProduct(p)}
-                    className="relative flex min-h-20 w-full flex-col justify-between rounded-xl border border-border bg-surface p-3 text-left hover:bg-surface-2 active:scale-[0.98] focus-visible:outline-3 focus-visible:outline-focus"
+                    className="relative flex min-h-20 w-full flex-col justify-between rounded-lg border border-border bg-surface p-3 text-left hover:bg-surface-2 active:scale-[0.98] focus-visible:outline-3 focus-visible:outline-focus"
                   >
                     {quantity > 0 && (
                       <span className="figures absolute -top-2 -right-2 flex size-7 items-center justify-center rounded-full bg-action-strong text-sm font-bold text-white">
@@ -240,7 +240,7 @@ export function Order() {
                     )}
                     <span className="font-semibold leading-snug">{p.name}</span>
                     <span className="figures mt-1 flex items-center justify-between text-muted">
-                      <span className="font-heading text-lg">
+                      <span className="text-lg">
                         {p.variants.length > 0 ? `desde ${pesos(p.price)}` : pesos(p.price)}
                       </span>
                       {needsPanel(p) && (
@@ -265,7 +265,7 @@ export function Order() {
         </section>
 
         {/* Tablet and register: the order always visible. */}
-        <aside className="sticky top-20 hidden h-[calc(100dvh-6rem)] w-96 shrink-0 flex-col rounded-2xl border border-border bg-surface md:flex">
+        <aside className="sticky top-20 hidden h-[calc(100dvh-6rem)] w-96 shrink-0 flex-col rounded-xl border border-border bg-surface md:flex">
           {ticket}
           <div className="flex gap-2 border-t border-border p-3">
             {checkButton}
@@ -283,7 +283,7 @@ export function Order() {
           className="flex-1 flex-col gap-0! text-base! leading-tight"
         >
           <span>{`Pedido (${items.filter((i) => !i.voided).length})`}</span>
-          <span className="figures font-heading text-lg">{pesos(tableTotal(table))}</span>
+          <span className="figures text-lg">{pesos(tableTotal(table))}</span>
         </Button>
         <div className="flex-1">{sendButton}</div>
       </div>
@@ -568,7 +568,7 @@ function ProductPanel({
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
           placeholder="Sin cebolla, bien caliente…"
-          className="mt-2 min-h-12 w-full rounded-xl border border-border bg-surface px-3 focus-visible:outline-3 focus-visible:outline-focus"
+          className="mt-2 min-h-12 w-full rounded-lg border border-border bg-surface px-3 focus-visible:outline-3 focus-visible:outline-focus"
         />
       </label>
     </SidePanel>
@@ -767,7 +767,7 @@ function PanelItem({
         <input
           value={draft.notes}
           onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
-          className="mt-2 min-h-12 w-full rounded-xl border border-border bg-surface px-3 focus-visible:outline-3 focus-visible:outline-focus"
+          className="mt-2 min-h-12 w-full rounded-lg border border-border bg-surface px-3 focus-visible:outline-3 focus-visible:outline-focus"
         />
       </label>
     </SidePanel>

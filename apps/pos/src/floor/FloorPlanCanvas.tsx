@@ -62,7 +62,7 @@ export function Canvas({
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: see above */}
       <section
         aria-label={label}
-        className="relative overflow-hidden rounded-2xl border border-divider bg-surface [background-image:radial-gradient(var(--color-divider)_1.5px,transparent_1.5px)]"
+        className="relative overflow-hidden rounded-xl border border-divider bg-surface [background-image:radial-gradient(var(--color-divider)_1.5px,transparent_1.5px)]"
         style={{
           height: Math.max(200, box.height * scale),
           backgroundSize: `${50 * scale}px ${50 * scale}px`,

@@ -27,7 +27,7 @@ export function TableMarkBar({
   }, [tableId])
   if (mark?.kind === 'dirty')
     return (
-      <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border-2 border-neutral-strong bg-neutral-soft p-3 text-neutral-text">
+      <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-neutral-strong bg-neutral-soft p-3 text-neutral-text">
         <Icon name="broom" className="size-5 shrink-0" />
         <span className="flex-1 font-semibold">Esta mesa está sucia</span>
         <Button variant="main" icon="check" onClick={() => onMark('TableCleaned', null)}>
@@ -37,7 +37,7 @@ export function TableMarkBar({
     )
   if (mark?.kind === 'reserved')
     return (
-      <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border-2 border-action-strong bg-action-soft p-3 text-action-text">
+      <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-action-strong bg-action-soft p-3 text-action-text">
         <Icon name="calendar" className="size-5 shrink-0" />
         <span className="flex-1 font-semibold">
           {mark.note ? `Reservada: ${mark.note}` : 'Reservada'}
@@ -51,7 +51,7 @@ export function TableMarkBar({
   if (reserving)
     return (
       <form
-        className="mb-3 flex flex-wrap items-end gap-2 rounded-xl border border-divider bg-surface p-3"
+        className="mb-3 flex flex-wrap items-end gap-2 rounded-lg border border-divider bg-surface p-3"
         onSubmit={(e) => {
           e.preventDefault()
           onMark('TableReserved', note.trim() || null)

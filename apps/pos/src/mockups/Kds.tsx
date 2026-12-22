@@ -88,10 +88,10 @@ export function Kds() {
             const t = ticketAge(m)
             const all = c.items.every((i) => readyIds.has(i.id))
             return (
-              <li key={c.key} className="flex flex-col rounded-2xl border border-border bg-surface">
+              <li key={c.key} className="flex flex-col rounded-xl border border-border bg-surface">
                 <div className="flex items-center justify-between gap-2 border-b border-border p-3">
                   <div>
-                    <p className="font-heading text-3xl font-bold">Mesa {c.table.number}</p>
+                    <p className="text-3xl font-bold">Mesa {c.table.number}</p>
                     <p className="text-muted">
                       {c.table.waiter} · <span className="capitalize">{c.station}</span>
                     </p>

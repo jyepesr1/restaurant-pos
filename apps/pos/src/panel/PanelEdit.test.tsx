@@ -59,7 +59,7 @@ const OWNER = ['remote_access', 'edit_catalog', 'manage_devices', 'manage_users'
 describe('PanelEdit', () => {
   it('shows the tabs the role may open, each editor for its permission', () => {
     const e = open(me(OWNER))
-    expect(e.tabs()).toEqual(['menu', 'floor_plan', 'kitchen', 'register', 'staff', 'brand'])
+    expect(e.tabs()).toEqual(['menu', 'floor_plan', 'kitchen', 'register', 'staff'])
     expect(e.shown()).toBe('menu')
     expect(open(me(['remote_access', 'manage_devices'])).tabs()).toEqual(['kitchen', 'register'])
   })

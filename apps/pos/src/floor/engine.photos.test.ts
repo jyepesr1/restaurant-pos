@@ -7,7 +7,7 @@ import { type Device, Floor, type Session } from './engine'
 import { DeviceDatabase } from './store'
 import { testCatalog } from './testing'
 
-// Uploading a product's photo and changing the brand from the app engine (task 1.3c). The hub
+// Uploading a product's photo from the app engine (task 1.3c). The hub
 // is a fake `fetch`: this tests what the device sends, what it saves and how it is left when the
 // network or the session fail. No fixed waits and no real network.
 
@@ -33,14 +33,10 @@ const OTHER_PRODUCT = 'Q'.repeat(26)
 const PHOTO = `/photos/${'a'.repeat(24)}.webp`
 const IMAGE = 'data:image/webp;base64,UklGRgAAAABXRUJQ'
 
-function menu(
-  version: number,
-  brand: string | null = 'faro',
-  photo: string | null = null,
-): Catalog {
+function menu(version: number, photo: string | null = null): Catalog {
   return testCatalog({
     version,
-    restaurant: { name: 'Prueba', sessionIdleMin: 30, brand },
+    restaurant: { name: 'Prueba', sessionIdleMin: 30 },
     categories: [
       {
         id: newId(),
@@ -134,7 +130,7 @@ describe('uploadPhoto', () => {
   it("sends the image with the session and the device's token, and leaves the new menu saved", async () => {
     const hub = fakeHub((l) => {
       if (l.route === '/api/catalog/photos') return json({ photo: PHOTO })
-      if (l.route === '/api/catalog') return json(menu(6, 'faro', PHOTO))
+      if (l.route === '/api/catalog') return json(menu(6, PHOTO))
       return undefined
     })
     const { floor, db, session } = await open()
@@ -163,10 +159,10 @@ describe('uploadPhoto', () => {
   it('removing the photo sends image: null and returns null', async () => {
     const hub = fakeHub((l) => {
       if (l.route === '/api/catalog/photos') return json({ photo: null })
-      if (l.route === '/api/catalog') return json(menu(7, 'faro', null))
+      if (l.route === '/api/catalog') return json(menu(7))
       return undefined
     })
-    const { floor } = await open({ catalog: menu(6, 'faro', PHOTO) })
+    const { floor } = await open({ catalog: menu(6, PHOTO) })
     expect(productOf(floor)?.photo).toBe(PHOTO)
     expect(await floor.uploadPhoto(PRODUCT, null)).toBeNull()
     expect(hub.forRoute('/api/catalog/photos')[0]?.body).toMatchObject({ image: null })
@@ -362,7 +358,7 @@ describe('uploadPhoto', () => {
         version += 1
         return json({ photo: `/photos/${String(version).repeat(24)}.webp` })
       }
-      if (l.route === '/api/catalog') return json(menu(version, 'faro', PHOTO))
+      if (l.route === '/api/catalog') return json(menu(version, PHOTO))
       return undefined
     })
     const { floor } = await open()
@@ -378,10 +374,10 @@ describe('uploadPhoto', () => {
   it('a menu older than the local one (arrived late) does not replace it', async () => {
     fakeHub((l) => {
       if (l.route === '/api/catalog/photos') return json({ photo: PHOTO })
-      if (l.route === '/api/catalog') return json(menu(3, 'faro', null))
+      if (l.route === '/api/catalog') return json(menu(3))
       return undefined
     })
-    const { floor } = await open({ catalog: menu(9, 'faro', null) })
+    const { floor } = await open({ catalog: menu(9) })
     await floor.uploadPhoto(PRODUCT, IMAGE)
     expect(floor.snapshot().catalog?.version).toBe(9)
   })
@@ -398,178 +394,19 @@ describe('uploadPhoto', () => {
   })
 })
 
-describe('changeBrand', () => {
-  it('a menu from before the change, arriving late, does not bring the old brand back (closing of phase 1)', async () => {
-    let served = 5
+describe('photos without network', () => {
+  it('when reopening the app offline, the photos of the last menu are still there', async () => {
     fakeHub((l) => {
-      if (l.route === '/api/restaurant/brand') return json({ brand: 'la-spritzzeria' })
-      // The first answers are a menu from before the change (same version), the last one the new.
-      if (l.route === '/api/catalog')
-        return json(served++ < 7 ? menu(5, 'faro') : menu(6, 'la-spritzzeria'))
+      if (l.route === '/api/catalog') return json(menu(6, PHOTO))
       return undefined
     })
-    const { floor } = await open()
-    await floor.changeBrand('la-spritzzeria')
-    expect(floor.snapshot().catalog?.restaurant.brand).toBe('la-spritzzeria')
-    await floor.updateCatalog()
-    expect(floor.snapshot().catalog?.restaurant.brand).toBe('la-spritzzeria')
-    await floor.updateCatalog()
-    expect(floor.snapshot().catalog?.version).toBe(6)
-    expect(floor.snapshot().catalog?.restaurant.brand).toBe('la-spritzzeria')
-  })
-
-  it('sends the brand with the session and the token, and the new menu brings the brand to this device', async () => {
-    const hub = fakeHub((l) => {
-      if (l.route === '/api/restaurant/brand') return json({ brand: 'la-spritzzeria' })
-      if (l.route === '/api/catalog') return json(menu(6, 'la-spritzzeria'))
-      return undefined
-    })
-    const { floor, db, session } = await open()
-    expect(floor.snapshot().catalog?.restaurant.brand).toBe('faro')
-    await floor.changeBrand('la-spritzzeria')
-    expect(hub.forRoute('/api/restaurant/brand')[0]).toMatchObject({
-      httpMethod: 'POST',
-      token: device.token,
-      body: { session_id: session?.sessionId, secret: session?.secret, brand: 'la-spritzzeria' },
-    })
-    expect(floor.snapshot().catalog?.restaurant.brand).toBe('la-spritzzeria')
-    expect(((await db.readSetting('catalog')) as Catalog).restaurant.brand).toBe('la-spritzzeria')
-  })
-
-  it('an old hub that sends no brand in the menu does not break: it is left without a brand (it will look like Faro)', async () => {
-    const old = menu(6)
-    // A menu from a hub older than the task: the restaurant object has no `brand`.
-    old.restaurant = { name: 'Prueba', sessionIdleMin: 30 }
-    fakeHub((l) => {
-      if (l.route === '/api/restaurant/brand') return json({ brand: 'faro' })
-      if (l.route === '/api/catalog') return json(old)
-      return undefined
-    })
-    const { floor } = await open()
-    await floor.changeBrand('faro')
-    expect(floor.snapshot().catalog?.restaurant.brand ?? null).toBeNull()
-    expect(floor.snapshot().catalog?.version).toBe(6)
-  })
-
-  it('offline: «offline» and the local brand does not change', async () => {
-    const hub = fakeHub(() => new TypeError('Failed to fetch'))
-    const { floor, db } = await open()
-    await expect(floor.changeBrand('la-spritzzeria')).rejects.toMatchObject({
-      code: 'offline',
-    })
-    expect(hub.forRoute('/api/catalog')).toEqual([])
-    expect(floor.snapshot().catalog?.restaurant.brand).toBe('faro')
-    expect(((await db.readSetting('catalog')) as Catalog).restaurant.brand).toBe('faro')
-    expect(floor.snapshot().session).not.toBeNull()
-  })
-
-  it('with the simulated outage it does not call the hub', async () => {
-    const hub = fakeHub(() => json({ brand: 'faro' }))
-    const { floor } = await open()
-    floor.simulateOffline(true)
-    await expect(floor.changeBrand('faro')).rejects.toMatchObject({ code: 'offline' })
-    expect(hub.fakeFetch).not.toHaveBeenCalled()
-  })
-
-  it('the network drops right after changing it: it does not fail, the new brand shows here and storage catches up with the next menu', async () => {
-    let cutOff = true
-    fakeHub((l) => {
-      if (l.route === '/api/restaurant/brand') return json({ brand: 'la-spritzzeria' })
-      if (l.route === '/api/catalog')
-        return cutOff ? new TypeError('Failed to fetch') : json(menu(6, 'la-spritzzeria'))
-      return undefined
-    })
-    const { floor, db } = await open()
-    await expect(floor.changeBrand('la-spritzzeria')).resolves.toBeUndefined()
-    // The hub already accepted it: this device shows it right away, with the same menu version.
-    expect(floor.snapshot().catalog?.restaurant.brand).toBe('la-spritzzeria')
-    expect(floor.snapshot().catalog?.version).toBe(5)
-    // What is saved on the device is still the previous menu until the new one arrives.
-    expect(((await db.readSetting('catalog')) as Catalog).restaurant.brand).toBe('faro')
-    cutOff = false
-    await floor.updateCatalog()
-    expect(floor.snapshot().catalog?.version).toBe(6)
-    expect(((await db.readSetting('catalog')) as Catalog).restaurant.brand).toBe('la-spritzzeria')
-  })
-
-  it('session expired (401): the session is closed here and the brand does not change', async () => {
-    fakeHub((l) => {
-      if (l.route === '/api/restaurant/brand')
-        return json({ error: 'invalid_session', message: 'La sesión se cerró' }, 401)
-      if (l.route === '/api/sessions/close') return new Response(null, { status: 204 })
-      return undefined
-    })
-    const { floor, db } = await open()
-    await expect(floor.changeBrand('faro')).rejects.toMatchObject({ code: 'invalid_session' })
-    expect(floor.snapshot().session).toBeNull()
-    expect(await db.readSetting('session')).toBeUndefined()
-    expect(floor.snapshot().catalog?.restaurant.brand).toBe('faro')
-  })
-
-  it('someone who does not administer (403): the reason arrives and the session stays', async () => {
-    fakeHub((l) =>
-      l.route === '/api/restaurant/brand'
-        ? json({ error: 'no_permission', message: 'Tu rol no tiene permiso para esto' }, 403)
-        : undefined,
-    )
-    const { floor } = await open({ session: oneSession({ permissions: ['take_order'] }) })
-    await expect(floor.changeBrand('faro')).rejects.toMatchObject({
-      code: 'no_permission',
-      message: 'Tu rol no tiene permiso para esto',
-    })
-    expect(floor.snapshot().session).not.toBeNull()
-  })
-
-  it('a brand the hub does not know (400) is reported and nothing changes', async () => {
-    const hub = fakeHub((l) =>
-      l.route === '/api/restaurant/brand'
-        ? json({ error: 'invalid_data', message: 'Esa marca no existe' }, 400)
-        : undefined,
-    )
-    const { floor } = await open()
-    await expect(floor.changeBrand('inventada')).rejects.toMatchObject({
-      code: 'invalid_data',
-      message: 'Esa marca no existe',
-    })
-    expect(hub.forRoute('/api/restaurant/brand')[0]?.body?.brand).toBe('inventada')
-    expect(floor.snapshot().catalog?.restaurant.brand).toBe('faro')
-  })
-
-  it('without a session: it does not call the hub', async () => {
-    const hub = fakeHub(() => json({ brand: 'faro' }))
-    const { floor } = await open({ session: null })
-    await expect(floor.changeBrand('faro')).rejects.toThrow(/Sin sesión/)
-    expect(hub.fakeFetch).not.toHaveBeenCalled()
-  })
-
-  it('choosing the same brand again is harmless: the menu that comes back is the same', async () => {
-    fakeHub((l) => {
-      if (l.route === '/api/restaurant/brand') return json({ brand: 'faro' })
-      if (l.route === '/api/catalog') return json(menu(5, 'faro'))
-      return undefined
-    })
-    const { floor } = await open()
-    await floor.changeBrand('faro')
-    await floor.changeBrand('faro')
-    expect(floor.snapshot().catalog?.restaurant.brand).toBe('faro')
-    expect(floor.snapshot().catalog?.version).toBe(5)
-  })
-
-  it('when reopening the app offline, the brand and the photos of the last menu are still there', async () => {
-    fakeHub((l) => {
-      if (l.route === '/api/restaurant/brand') return json({ brand: 'la-spritzzeria' })
-      if (l.route === '/api/catalog') return json(menu(6, 'la-spritzzeria', PHOTO))
-      return undefined
-    })
-    const { floor, db } = await open()
-    await floor.changeBrand('la-spritzzeria')
+    const { floor, db } = await open({ catalog: menu(6, PHOTO) })
     floor.simulateOffline(true)
 
     fakeHub(() => new TypeError('Failed to fetch'))
     const reopenedInstance = new Floor({ db, open: noNetwork })
     floors.push(reopenedInstance)
     await reopenedInstance.load()
-    expect(reopenedInstance.snapshot().catalog?.restaurant.brand).toBe('la-spritzzeria')
     expect(productOf(reopenedInstance)?.photo).toBe(PHOTO)
   })
 })

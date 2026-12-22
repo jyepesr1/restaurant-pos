@@ -1,10 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { BRANDS } from './brand'
 
 // New colors from task 1.3c: `sidebar` (side and top bar) and `divider` (separators that
-// are not controls), in Faro and in each restaurant brand, in light and dark. They are read from
-// styles.css, same as contrast.test.ts.
+// are not controls), in light and dark. They are read from styles.css, same as contrast.test.ts.
 
 const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8')
 const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '')
@@ -18,13 +16,8 @@ const blocks = [...withoutComments.matchAll(/([^{};]+)\{([^{}]*)\}/g)].map((m) =
 
 const blockOf = (selector: string) => blocks.find((b) => b.selectors.includes(selector))
 
-function variables(brand: string | null, dark: boolean): Record<string, string> {
-  const applying = [
-    ':root',
-    ...(dark ? [':root.dark'] : []),
-    ...(brand ? [`:root[data-brand="${brand}"]`] : []),
-    ...(brand && dark ? [`:root[data-brand="${brand}"].dark`] : []),
-  ]
+function variables(dark: boolean): Record<string, string> {
+  const applying = [':root', ...(dark ? [':root.dark'] : [])]
   const v: Record<string, string> = {}
   for (const b of blocks)
     if (b.selectors.some((x) => applying.includes(x))) Object.assign(v, b.variables)
@@ -43,40 +36,16 @@ function contrast(a: string, b: string): number {
   return (x + 0.05) / (y + 0.05)
 }
 
-// Faro is the base design (no attribute); the others, those in the code.
-const CASES = BRANDS.flatMap(({ brand, name }) =>
-  [false, true].map(
-    (dark) =>
-      [`${name} ${dark ? 'dark' : 'light'}`, brand === 'faro' ? null : brand, dark] as const,
-  ),
-)
+const CASES = [
+  ['light', false],
+  ['dark', true],
+] as const
 
 describe('sidebar and divider: defined', () => {
-  it('Faro defines them in its light base and in the dark one', () => {
+  it('defined in the light base and in the dark one', () => {
     for (const selector of [':root', ':root.dark'])
       for (const name of ['sidebar', 'divider'])
         expect(blockOf(selector)?.variables[name], `${selector} ${name}`).toMatch(/^#[0-9a-f]{6}$/i)
-  })
-
-  it.each(BRANDS.filter((m) => m.brand !== 'faro'))(
-    '$name defines them in its own block, by day and by night (does not inherit them from Faro)',
-    ({ brand }) => {
-      for (const selector of [`:root[data-brand="${brand}"]`, `:root[data-brand="${brand}"].dark`])
-        for (const name of ['sidebar', 'divider'])
-          expect(blockOf(selector)?.variables[name], `${selector} ${name}`).toMatch(
-            /^#[0-9a-f]{6}$/i,
-          )
-    },
-  )
-
-  it('the restaurant brand does not repeat the sidebar or divider of Faro (it shows it is another one)', () => {
-    for (const { brand } of BRANDS.filter((m) => m.brand !== 'faro'))
-      for (const dark of [false, true]) {
-        const faro = variables(null, dark)
-        const ownItem = variables(brand, dark)
-        expect(ownItem.sidebar, `${brand} ${dark} sidebar`).not.toBe(faro.sidebar)
-        expect(ownItem.divider, `${brand} ${dark} divider`).not.toBe(faro.divider)
-      }
   })
 
   it('they are written as six-digit #rrggbb (the contrast test would not read another format)', () => {
@@ -101,8 +70,8 @@ describe('sidebar and divider: defined', () => {
   })
 })
 
-describe.each(CASES)('sidebar and divider: %s', (_name, brand, dark) => {
-  const v = variables(brand, dark)
+describe.each(CASES)('sidebar and divider: %s', (_name, dark) => {
+  const v = variables(dark)
 
   it('the text and the soft text read over the sidebar (AA, 4.5:1)', () => {
     for (const text of ['foreground', 'muted'])
@@ -114,10 +83,6 @@ describe.each(CASES)('sidebar and divider: %s', (_name, brand, dark) => {
 
   it('the focus ring shows over the sidebar (3:1)', () => {
     expect(contrast(v.focus as string, v.sidebar as string)).toBeGreaterThanOrEqual(3)
-  })
-
-  it('the brand color (logo, headings) is enough over the sidebar (3:1)', () => {
-    expect(contrast(v.brand as string, v.sidebar as string)).toBeGreaterThanOrEqual(3)
   })
 
   it('the action tone text over its soft background (active menu option) is readable', () => {

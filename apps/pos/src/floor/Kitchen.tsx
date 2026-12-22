@@ -47,9 +47,7 @@ export function KitchenScreen() {
   return (
     <div className="flex min-h-dvh flex-col bg-background text-foreground">
       <header className="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-divider bg-sidebar px-4 py-3">
-        <h1 className="text-2xl font-bold tracking-tight">
-          {device?.name ?? 'Pantalla de cocina'}
-        </h1>
+        <h1 className="text-xl font-semibold">{device?.name ?? 'Pantalla de cocina'}</h1>
         <span className="figures text-2xl font-semibold text-muted">
           {new Intl.DateTimeFormat('es-CO', { hour: 'numeric', minute: '2-digit' }).format(now)}
         </span>
@@ -86,7 +84,7 @@ export function KitchenScreen() {
       {panel === 'settings' && <ScreenSettingsPanel onClose={() => setPanel(null)} />}
       <main className="flex flex-1 flex-col gap-4 p-4">
         {connection !== 'connected' && (
-          <p className="rounded-2xl bg-alert-soft p-4 text-xl font-semibold text-alert-text">
+          <p className="rounded-xl bg-alert-soft p-4 text-xl font-semibold text-alert-text">
             Sin conexión con la caja: los pedidos nuevos no llegan hasta que vuelva. Revisa el
             Wi-Fi.
           </p>
@@ -210,7 +208,7 @@ function WithSound() {
         }
         if (soundActive) playSound()
       }}
-      className={`inline-flex min-h-12 items-center gap-2 rounded-xl border px-4 font-semibold focus-visible:outline-3 focus-visible:outline-focus ${active && muted ? 'border-progress-strong bg-progress-soft text-progress-text' : 'border-border bg-surface'}`}
+      className={`inline-flex min-h-12 items-center gap-2 rounded-lg border px-4 font-semibold focus-visible:outline-3 focus-visible:outline-focus ${active && muted ? 'border-progress-strong bg-progress-soft text-progress-text' : 'border-border bg-surface'}`}
     >
       <Icon name={active ? 'check' : 'close'} />
       {!active ? 'Sonido: no' : muted ? 'Toca para activar el sonido' : 'Sonido: sí'}
@@ -313,7 +311,7 @@ function Dashboard({
       )}
 
       {mode === 'register' && withoutReceipt.length > 0 && (
-        <p className="rounded-2xl bg-progress-soft p-4 text-progress-text">
+        <p className="rounded-xl bg-progress-soft p-4 text-progress-text">
           {`${withoutReceipt.map((e) => e.name).join(' y ')} no ${withoutReceipt.length === 1 ? 'tiene' : 'tienen'} impresora ni pantalla: lo que se envía allá no le llega a nadie. Configúralo en «Cocina e impresoras».`}
         </p>
       )}
@@ -339,7 +337,7 @@ function Dashboard({
       </ul>
 
       {inProgress.length === 0 ? (
-        <p className="rounded-2xl border border-dashed border-border p-8 text-center text-lg text-muted">
+        <p className="rounded-xl border border-dashed border-line p-8 text-center text-lg text-muted">
           {mode === 'screen'
             ? 'Nada por preparar. Lo nuevo aparece aquí con un sonido.'
             : 'Nada en cocina por ahora.'}
@@ -396,7 +394,7 @@ function Dashboard({
             {readyTickets.map((c) => (
               <li
                 key={c.key}
-                className={`flex min-h-14 items-center gap-3 rounded-2xl py-2 pr-2 pl-4 ${SOFT_TONES.free}`}
+                className={`flex min-h-14 items-center gap-3 rounded-xl py-2 pr-2 pl-4 ${SOFT_TONES.free}`}
               >
                 <Icon name="serve" />
                 <span className="font-semibold">{ticketTarget(catalog, c)}</span>
@@ -463,7 +461,7 @@ function PrinterAlert({ large = false }: { large?: boolean }) {
   return (
     <section
       role="alert"
-      className={`flex flex-col gap-3 rounded-2xl border-2 border-alert-strong bg-alert-soft p-4 text-alert-text ${large ? 'text-xl' : ''}`}
+      className={`flex flex-col gap-3 rounded-xl border border-alert-strong bg-alert-soft p-4 text-alert-text ${large ? 'text-xl' : ''}`}
     >
       {downPrinters.map((i) => (
         <p key={i.id} className="flex items-start gap-2">
@@ -481,7 +479,7 @@ function PrinterAlert({ large = false }: { large?: boolean }) {
           {jobs.map((t) => (
             <li
               key={t.id}
-              className="flex flex-wrap items-center gap-2 rounded-xl bg-surface p-2 pl-3 text-foreground"
+              className="flex flex-wrap items-center gap-2 rounded-lg bg-surface p-2 pl-3 text-foreground"
             >
               <span className="flex-1">
                 <span className="font-semibold">{t.what}</span>

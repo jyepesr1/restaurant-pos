@@ -77,17 +77,17 @@ export function AuthorizeWithPin({
   const [waitingRemote, setWaitingRemote] = useState(false)
   const layout = authorizeLayout(online, ready, waitingRemote)
   if (layout === 'offline')
-    return <p className="rounded-xl bg-alert-soft p-3 text-alert-text">{NO_CONNECTION}</p>
+    return <p className="rounded-lg bg-alert-soft p-3 text-alert-text">{NO_CONNECTION}</p>
   if (layout === 'missing') return <p className="text-muted">{missing}</p>
   return (
     <div className="flex flex-col gap-3">
       {layout === 'waiting_offline' && (
-        <p role="alert" className="rounded-xl bg-alert-soft p-3 text-alert-text">
+        <p role="alert" className="rounded-lg bg-alert-soft p-3 text-alert-text">
           Se perdió la conexión con la caja: la solicitud sigue en pie y se revisa al volver.
         </p>
       )}
       {!waitingRemote && (
-        <div className="flex flex-col gap-2 rounded-2xl border border-divider bg-surface-2/60 p-3">
+        <div className="flex flex-col gap-2 rounded-xl border border-divider bg-surface-2/60 p-3">
           <p className="font-semibold">Pásale el celular al cajero o al administrador</p>
           <PinPad
             title={taken ? 'Comprobando el PIN…' : 'Que escriba su PIN para autorizar'}
@@ -339,7 +339,7 @@ function SelectTable({
                 return locked ? (
                   <span
                     key={m.id}
-                    className="inline-flex min-h-12 items-center rounded-full border-2 border-dashed border-border px-4 text-muted"
+                    className="inline-flex min-h-12 items-center rounded-full border border-dashed border-line px-4 text-muted"
                   >
                     {`${m.name} · ${takenPath}`}
                   </span>
@@ -406,7 +406,7 @@ export function ChangeTablePanel({
       }
     >
       {!online && (
-        <p className="mb-4 rounded-xl bg-alert-soft p-3 text-alert-text">{NO_NETWORK_TABLES}</p>
+        <p className="mb-4 rounded-lg bg-alert-soft p-3 text-alert-text">{NO_NETWORK_TABLES}</p>
       )}
       <p className="mb-4 text-muted">
         Todo el pedido pasa a la mesa nueva. Si la cocina ya tiene algo, le llega «CAMBIO DE MESA».
@@ -471,7 +471,7 @@ export function MergeTablesPanel({
       }
     >
       {!online && (
-        <p className="mb-4 rounded-xl bg-alert-soft p-3 text-alert-text">{NO_NETWORK_TABLES}</p>
+        <p className="mb-4 rounded-lg bg-alert-soft p-3 text-alert-text">{NO_NETWORK_TABLES}</p>
       )}
       <p className="mb-4 text-muted">
         Para un grupo grande: las mesas que elijas quedan ocupadas con este mismo pedido y en el
@@ -726,11 +726,11 @@ export function CancelPanel({
     >
       <div className="flex flex-col gap-5">
         {withPayments ? (
-          <p className="rounded-xl bg-alert-soft p-3 text-alert-text">
+          <p className="rounded-lg bg-alert-soft p-3 text-alert-text">
             Este pedido ya tiene pagos: primero hay que anularlos en caja.
           </p>
         ) : (
-          <p className="rounded-xl bg-alert-soft p-3 text-alert-text">
+          <p className="rounded-lg bg-alert-soft p-3 text-alert-text">
             {inKitchen > 0
               ? `Se quita todo el pedido y la cocina recibe «ANULAR» de lo que tenía (${inKitchen}). La mesa queda libre.`
               : 'Se quita todo el pedido y la mesa queda libre.'}
@@ -882,7 +882,7 @@ export function JoinOrdersPanel({
       }
     >
       {!online && (
-        <p className="mb-4 rounded-xl bg-alert-soft p-3 text-alert-text">
+        <p className="mb-4 rounded-lg bg-alert-soft p-3 text-alert-text">
           Sin conexión con la caja: para juntar cuentas hay que ver las dos como están de verdad.
           Revisa el Wi-Fi.
         </p>
@@ -1023,7 +1023,7 @@ export function OrderActionsPanel({
       : []),
   ]
   const cssClass =
-    'flex min-h-16 w-full items-center gap-3 rounded-xl border border-border bg-surface px-4 text-left focus-visible:outline-3 focus-visible:outline-focus'
+    'flex min-h-16 w-full items-center gap-3 rounded-lg border border-line bg-surface px-4 text-left focus-visible:outline-3 focus-visible:outline-focus'
   return (
     <SidePanel opened title="Mesa y pedido" onClose={onClose}>
       <ul className="flex flex-col gap-2">
@@ -1140,7 +1140,7 @@ export function WaiterPanel({
             ? `Hoy la atiende ${currentName}. Sus ventas pasan a quien la reciba desde ahora.`
             : 'Lo que se venda desde ahora queda a nombre de quien la reciba.'}
         </p>
-        {!online && <p className="rounded-xl bg-alert-soft p-3 text-alert-text">{NO_CONNECTION}</p>}
+        {!online && <p className="rounded-lg bg-alert-soft p-3 text-alert-text">{NO_CONNECTION}</p>}
         <fieldset disabled={frozen} className="m-0 min-w-0 border-0 p-0">
           <Group label="Mesero" single className="grid grid-cols-2 gap-2">
             {others.map((p) => (

@@ -143,7 +143,7 @@ export function ProductPanel({
       onClose={close}
       footer={
         leaving ? (
-          <div className="flex flex-col gap-2 rounded-xl bg-progress-soft p-3" role="alertdialog">
+          <div className="flex flex-col gap-2 rounded-lg bg-progress-soft p-3" role="alertdialog">
             <p className="text-progress-text">
               Escribiste una nota y el producto no se agregó. ¿Salir sin agregarlo?
             </p>
@@ -185,7 +185,7 @@ export function ProductPanel({
             soldOutVariant(v.id) ? (
               <p
                 key={v.id}
-                className="flex min-h-14 items-center rounded-xl border-2 border-dashed border-alert-strong px-3 text-alert-text"
+                className="flex min-h-14 items-center rounded-lg border border-dashed border-alert-strong px-3 text-alert-text"
               >
                 {`${v.name} · agotado`}
               </p>
@@ -357,7 +357,7 @@ export function PanelItem({
     >
       {!unsent && item.status === 'served' && (
         <div className="flex flex-col gap-3">
-          <p className="rounded-xl bg-neutral-soft p-3 text-neutral-text">
+          <p className="rounded-lg bg-neutral-soft p-3 text-neutral-text">
             Ya se entregó en la mesa. Si se marcó por error, vuelve a cocina; si hay que anularlo,
             toca «Anular».
           </p>
@@ -370,7 +370,7 @@ export function PanelItem({
       )}
       {!unsent && item.status !== 'served' && (
         <div className="flex flex-col gap-4">
-          <p className="rounded-xl bg-neutral-soft p-3 text-neutral-text">
+          <p className="rounded-lg bg-neutral-soft p-3 text-neutral-text">
             Ya salió a cocina. Al guardar un cambio en la nota, queda pendiente y sale como «CAMBIO»
             cuando toques «Enviar».
           </p>

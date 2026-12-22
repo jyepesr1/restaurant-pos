@@ -162,7 +162,7 @@ export function OutcomeLine({ command }: { command: PanelCommand | null }) {
   return (
     <p
       role="status"
-      className={`flex items-start gap-2 rounded-xl px-3 py-2 text-sm ${SOFT_TONES[o.tone]}`}
+      className={`flex items-start gap-2 rounded-lg px-3 py-2 text-sm ${SOFT_TONES[o.tone]}`}
     >
       <Icon name={o.icon} className="mt-0.5 shrink-0" />
       <span>{o.text}</span>
@@ -176,7 +176,7 @@ export function LocationOffline({ answer }: { answer: ActionsAnswer | null }) {
   return (
     <p
       role="status"
-      className={`flex items-start gap-2 rounded-xl px-3 py-2 ${SOFT_TONES.warning}`}
+      className={`flex items-start gap-2 rounded-lg px-3 py-2 ${SOFT_TONES.warning}`}
     >
       <Icon name="cloudOff" className="mt-0.5 shrink-0" />
       <span>{`${LOCATION_OFFLINE}. Cuando el PC de caja vuelva a tener internet, inténtalo de nuevo.`}</span>
@@ -235,7 +235,7 @@ export function RequestsView({ remote, deviceNow }: { remote: Remote; deviceNow:
   return (
     <section
       aria-labelledby="pending-requests"
-      className="flex flex-col gap-3 rounded-2xl border-2 border-progress-strong bg-surface p-3 sm:p-4"
+      className="flex flex-col gap-3 rounded-xl border border-progress-strong bg-surface p-3 sm:p-4"
     >
       <h2 id="pending-requests" className="flex items-center gap-2 text-lg font-semibold">
         <Icon name="key" />
@@ -282,7 +282,7 @@ function PendingRequest({ r, remote, now }: { r: PanelRequest; remote: Remote; n
   }
   const s = r.summary
   return (
-    <li className="flex flex-col gap-2 rounded-xl bg-surface-2/60 p-3">
+    <li className="flex flex-col gap-2 rounded-lg bg-surface-2/60 p-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <span className="font-semibold">{AUTHORIZABLE_ACTION_NAMES[r.action] ?? r.action}</span>
         <span className="figures text-sm text-muted">
@@ -327,7 +327,7 @@ function PendingRequest({ r, remote, now }: { r: PanelRequest; remote: Remote; n
  */
 export function Forbidden({ polled }: { polled: Polled<unknown> }) {
   return (
-    <p role="alert" className="rounded-xl bg-alert-soft p-3 text-alert-text">
+    <p role="alert" className="rounded-lg bg-alert-soft p-3 text-alert-text">
       {polled.error ?? 'Ya no tienes permiso para ver esto.'}
     </p>
   )
@@ -471,7 +471,7 @@ export function MenuView({
         {catchingUp ? (
           <p
             role="status"
-            className={`flex items-start gap-2 rounded-xl px-3 py-2 text-sm ${SOFT_TONES.progress}`}
+            className={`flex items-start gap-2 rounded-lg px-3 py-2 text-sm ${SOFT_TONES.progress}`}
           >
             <Icon name="clock" className="mt-0.5 shrink-0" />
             <span>{`${outcomeOf(last).text}. Esperando que la carta se actualice…`}</span>
@@ -494,7 +494,7 @@ export function MenuView({
   return (
     <div className="flex flex-col gap-4">
       {!allowed && (
-        <p className="rounded-xl bg-neutral-soft p-3 text-neutral-text">
+        <p className="rounded-lg bg-neutral-soft p-3 text-neutral-text">
           Tu rol no puede marcar productos agotados: aquí solo se ve qué está agotado.
         </p>
       )}
@@ -514,7 +514,7 @@ export function MenuView({
         <section
           key={c.id}
           aria-label={c.name}
-          className="rounded-2xl border border-divider bg-surface p-3"
+          className="rounded-xl border border-divider bg-surface p-3"
         >
           <h2 className="mb-1 text-lg font-semibold">{c.name}</h2>
           <ul className="flex flex-col">
@@ -621,7 +621,7 @@ export function StaffView({
           return (
             <li
               key={p.id}
-              className="flex flex-col gap-2 rounded-2xl border border-divider bg-surface p-3"
+              className="flex flex-col gap-2 rounded-xl border border-divider bg-surface p-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="flex min-w-0 flex-col">
@@ -651,7 +651,7 @@ export function StaffView({
               {open === 'close' ? (
                 <div
                   role="alertdialog"
-                  className="flex flex-col gap-2 rounded-xl bg-alert-soft p-3"
+                  className="flex flex-col gap-2 rounded-lg bg-alert-soft p-3"
                 >
                   <p className="text-alert-text">
                     {`¿Seguro? Se cierran ya las sesiones de ${p.name} en todos los equipos del local.`}
@@ -673,7 +673,7 @@ export function StaffView({
               ) : open === 'block' ? (
                 <div
                   role="alertdialog"
-                  className="flex flex-col gap-2 rounded-xl bg-alert-soft p-3"
+                  className="flex flex-col gap-2 rounded-lg bg-alert-soft p-3"
                 >
                   <label className="flex flex-col gap-1">
                     <span className="font-semibold text-alert-text">Motivo del bloqueo</span>

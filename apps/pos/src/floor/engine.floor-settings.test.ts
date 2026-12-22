@@ -7,8 +7,8 @@ import { DeviceDatabase } from './store'
 import { testCatalog } from './testing'
 
 // The engine's calls for quick notes, the table lock, the printers' buzzer and «Dejar de ser
-// pantalla» (closing of phase 1), what a tablet does when the hub answers badly, the brand chosen
-// here against late menus, and the 10 s wait for the hub to confirm.
+// pantalla» (closing of phase 1), what a tablet does when the hub answers badly, and the 10 s
+// wait for the hub to confirm.
 
 const floors: Floor[] = []
 const databases: DeviceDatabase[] = []
@@ -61,8 +61,8 @@ const adminSession = (): Session => ({
   lastUsed: Date.now(),
 })
 
-function menu(version: number, brand: string | null): Catalog {
-  return testCatalog({ version, restaurant: { name: 'Prueba', sessionIdleMin: 30, brand } })
+function menu(version: number): Catalog {
+  return testCatalog({ version, restaurant: { name: 'Prueba', sessionIdleMin: 30 } })
 }
 
 async function open(
@@ -73,7 +73,7 @@ async function open(
   const session = options.session === undefined ? adminSession() : options.session
   await db.saveSetting('device', options.device ?? admin)
   if (session) await db.saveSetting('session', session)
-  await db.saveSetting('catalog', options.catalog ?? menu(5, 'faro'))
+  await db.saveSetting('catalog', options.catalog ?? menu(5))
   const floor = new Floor({ db, open: noNetwork })
   floors.push(floor)
   await floor.load()
@@ -204,7 +204,7 @@ describe('leaveScreen', () => {
 
   it('sends the email and password to its own route, with the device token and no PIN', async () => {
     const hub = fakeHub((c) =>
-      c.route === '/api/screens/leave' ? json(answer('register'), 201) : json(menu(6, 'faro')),
+      c.route === '/api/screens/leave' ? json(answer('register'), 201) : json(menu(6)),
     )
     const { floor } = await open({ device: screen, session: screenSession() })
     await floor.leaveScreen('gloria@spritz.test', 'clave-de-gloria')
@@ -221,7 +221,7 @@ describe('leaveScreen', () => {
   it('the tablet becomes a register or a phone, stored, with the new session', async () => {
     for (const type of ['register', 'waiter'] as const) {
       const r = answer(type)
-      fakeHub((c) => (c.route === '/api/screens/leave' ? json(r, 201) : json(menu(6, 'faro'))))
+      fakeHub((c) => (c.route === '/api/screens/leave' ? json(r, 201) : json(menu(6))))
       const { floor, db } = await open({ device: screen, session: screenSession() })
       await floor.leaveScreen('gloria@spritz.test', 'clave')
       expect(floor.snapshot().device).toEqual({ ...screen, type })
@@ -260,56 +260,6 @@ describe('leaveScreen', () => {
     })
     expect(floor.snapshot().device).toEqual(screen)
     expect(floor.snapshot().session).toEqual(kept)
-  })
-})
-
-describe('the brand chosen here and late menus', () => {
-  it('a later menu from another administrator wins over the brand chosen here', async () => {
-    let served = 0
-    fakeHub((c) => {
-      if (c.route === '/api/restaurant/brand') return json({ brand: 'la-spritzzeria' })
-      if (c.route === '/api/catalog') {
-        served += 1
-        return json(served === 1 ? menu(6, 'la-spritzzeria') : menu(7, 'faro'))
-      }
-      return undefined
-    })
-    const { floor } = await open()
-    await floor.changeBrand('la-spritzzeria')
-    expect(floor.snapshot().catalog?.restaurant.brand).toBe('la-spritzzeria')
-    await floor.updateCatalog()
-    expect(floor.snapshot().catalog?.version).toBe(7)
-    expect(floor.snapshot().catalog?.restaurant.brand).toBe('faro')
-  })
-
-  it('choosing twice in a row, the old menu arriving late does not bring back the first brand', async () => {
-    const queue: Catalog[] = [menu(5, 'faro'), menu(5, 'faro'), menu(6, 'la-spritzzeria')]
-    fakeHub((c) => {
-      if (c.route === '/api/restaurant/brand') return json({ ok: true })
-      if (c.route === '/api/catalog') return json(queue.shift() ?? menu(6, 'la-spritzzeria'))
-      return undefined
-    })
-    const { floor } = await open()
-    await floor.changeBrand('otra')
-    await floor.changeBrand('la-spritzzeria')
-    expect(floor.snapshot().catalog?.restaurant.brand).toBe('la-spritzzeria')
-    await floor.updateCatalog()
-    expect(floor.snapshot().catalog?.restaurant.brand).toBe('la-spritzzeria')
-  })
-
-  it('if the hub refuses the brand, the one on screen does not change', async () => {
-    fakeHub((c) =>
-      c.route === '/api/restaurant/brand'
-        ? json({ error: 'invalid_data', message: 'Marca desconocida' }, 400)
-        : undefined,
-    )
-    const { floor } = await open()
-    await expect(floor.changeBrand('inventada')).rejects.toMatchObject({ code: 'invalid_data' })
-    expect(floor.snapshot().catalog?.restaurant.brand).toBe('faro')
-    // A later menu of the same version does not flip it either.
-    fakeHub((c) => (c.route === '/api/catalog' ? json(menu(5, 'faro')) : undefined))
-    await floor.updateCatalog()
-    expect(floor.snapshot().catalog?.restaurant.brand).toBe('faro')
   })
 })
 

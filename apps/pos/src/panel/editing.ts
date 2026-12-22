@@ -301,7 +301,7 @@ type Api = Pick<PanelApi, 'records' | 'edit' | 'uploadPhoto'>
  */
 export function panelSources(
   api: Api,
-  { restaurantId, onBrand }: { restaurantId: string; onBrand?: (brand: string) => void },
+  { restaurantId }: { restaurantId: string },
 ): { source: EditingSource; settings: SettingsSource } {
   let base: number | null = null
   const conflictListeners = new Set<() => void>()
@@ -381,10 +381,6 @@ export function panelSources(
       return photo === null ? null : photoPath(restaurantId, photo)
     },
     photoSrc: (name) => photoPath(restaurantId, name),
-    async changeBrand(brand) {
-      await edit('settings.brand', { brand })
-      onBrand?.(brand)
-    },
   }
   const save = async (operation: string, data: object) => {
     await checked(operation, data)
@@ -456,10 +452,8 @@ export function panelSources(
 }
 
 /** The menu's source alone (see `panelSources`). */
-export const panelSource = (
-  api: Api,
-  options: { restaurantId: string; onBrand?: (brand: string) => void },
-): EditingSource => panelSources(api, options).source
+export const panelSource = (api: Api, options: { restaurantId: string }): EditingSource =>
+  panelSources(api, options).source
 
 /** Where the panel shows a product's photo: the cloud serves it to the restaurant's sessions. */
 export const photoPath = (restaurantId: string, name: string) =>

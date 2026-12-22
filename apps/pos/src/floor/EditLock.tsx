@@ -32,7 +32,7 @@ export function LockNotice({ lock }: { lock: string | null }) {
   return (
     <p
       role="status"
-      className="mb-4 flex items-start gap-2 rounded-xl bg-neutral-soft p-3 text-neutral-text"
+      className="mb-4 flex items-start gap-2 rounded-lg bg-neutral-soft p-3 text-neutral-text"
     >
       <Icon name="cloudOff" className="mt-0.5 shrink-0" />
       <span>{lock}</span>

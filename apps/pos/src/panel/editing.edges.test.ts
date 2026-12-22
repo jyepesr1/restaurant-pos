@@ -147,17 +147,4 @@ describe('when the version a screen loaded is armed', () => {
     await source.editCatalog(change)
     expect(c.edits().map((e) => e.body?.after)).toEqual([undefined, 9, 10, 12])
   })
-
-  it('another screen’s save in between spends it: the load of one editor is not another’s', async () => {
-    // Two editors of one source (menu and brand): the brand's save does not consume the menu's version.
-    const c = cloud({
-      '/v1/panel/records': records,
-      '/v1/panel/edits': () => json({ result: {}, version: 10, records: [] }),
-    })
-    const source = panelSource(c.api, { restaurantId: ID('R') })
-    await source.catalogForEditing()
-    await source.changeBrand('faro')
-    await source.editCatalog(change)
-    expect(c.edits().map((e) => e.body?.after)).toEqual([undefined, 9])
-  })
 })

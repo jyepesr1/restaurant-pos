@@ -116,7 +116,7 @@ function Card({
   }, [title, focus])
   return (
     <main className="min-h-dvh bg-background px-3 py-6 sm:py-12">
-      <div className="mx-auto flex max-w-lg flex-col gap-6 rounded-3xl border border-divider bg-surface p-5 shadow-float sm:p-8">
+      <div className="mx-auto flex max-w-lg flex-col gap-6 rounded-xl border border-divider bg-surface p-5 sm:p-8">
         <Logo />
         <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold outline-none">
           {title}
@@ -641,7 +641,7 @@ function Done({ installed }: { installed: Installed }) {
         </ul>
       )}
       {installed.admin && (
-        <section className="flex flex-col gap-1 rounded-2xl border border-divider bg-surface-2/60 p-4">
+        <section className="flex flex-col gap-1 rounded-xl border border-divider bg-surface-2/60 p-4">
           <p>Entras a la caja con:</p>
           <p>
             Correo: <strong className="font-mono">{installed.admin.email}</strong>
@@ -654,7 +654,7 @@ function Done({ installed }: { installed: Installed }) {
         </section>
       )}
       {installed.printersDown.length > 0 && (
-        <p role="alert" className="rounded-2xl border border-alert-strong p-4">
+        <p role="alert" className="rounded-xl border border-alert-strong p-4">
           {installed.printersDown.length === 1 ? 'La impresora ' : 'Las impresoras '}
           <strong>{installed.printersDown.join(', ')}</strong>{' '}
           {installed.printersDown.length === 1 ? 'no responde' : 'no responden'} desde este PC.

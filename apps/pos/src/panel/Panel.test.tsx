@@ -500,19 +500,6 @@ describe('changing restaurant', () => {
   })
 })
 
-describe('the restaurant brand', () => {
-  const frame = (brand: string | null) =>
-    renderToStaticMarkup(
-      <PanelFrame me={me(undefined, { brand })} route="/" title="Tablero" onSignOut={() => {}}>
-        x
-      </PanelFrame>,
-    )
-  it('shows the restaurant logo with its brand, Faro with none', () => {
-    expect(frame('la-spritzzeria')).toContain('/brand/la-spritzzeria.svg')
-    expect(frame(null)).not.toContain('/brand/la-spritzzeria.svg')
-  })
-})
-
 describe('the reports in the panel', () => {
   const closing = {
     shiftId: 's1',

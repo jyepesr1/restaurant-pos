@@ -120,8 +120,6 @@ export function sameIdentity(a: Me, b: Me): boolean {
   return (
     a.restaurant.id === b.restaurant.id &&
     a.user.id === b.user.id &&
-    // Another brand paints the panel again (task 1.11b: it is edited from the panel).
-    (a.restaurant.brand ?? null) === (b.restaurant.brand ?? null) &&
     a.user.permissions.length === b.user.permissions.length &&
     a.user.permissions.every((p) => b.user.permissions.includes(p))
   )

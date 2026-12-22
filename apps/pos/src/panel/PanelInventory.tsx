@@ -268,7 +268,7 @@ export function Activation({
   }, [focused])
   const before = model.ingredients.length > 0
   return (
-    <section className="flex flex-col gap-4 rounded-2xl border border-divider bg-surface p-5">
+    <section className="flex flex-col gap-4 rounded-xl border border-divider bg-surface p-5">
       <h2 ref={title} tabIndex={-1} className="text-lg font-semibold outline-none">
         El inventario está apagado
       </h2>
@@ -342,7 +342,7 @@ function InventoryTabs({
         idBase={idTabs}
         selected={tab}
         onSelect={setTab}
-        className="mb-4 flex flex-wrap gap-2"
+        className="mb-4"
         tabs={[
           { key: 'ingredients', name: 'Insumos' },
           { key: 'recipes', name: 'Recetas' },
@@ -381,7 +381,7 @@ export function Announce({ text }: { text: string }) {
 export function ChangedNotice({ shown }: { shown: boolean }) {
   if (!shown) return null
   return (
-    <p role="status" className="mb-4 rounded-xl bg-progress-soft p-3 text-progress-text">
+    <p role="status" className="mb-4 rounded-lg bg-progress-soft p-3 text-progress-text">
       Otra persona guardó antes. Ya se ve lo que cambió; lo que escribiste sigue aquí. Revísalo y
       toca Guardar.
     </p>
@@ -446,7 +446,7 @@ function Filters<T extends string>({
   )
 }
 
-const listClass = 'rounded-2xl border border-border bg-surface'
+const listClass = 'rounded-xl border border-divider bg-surface'
 
 function Empty({ children, onFirst }: { children: ReactNode; onFirst?: () => void }) {
   return (
@@ -684,7 +684,7 @@ function Recipes({ model, actions }: { model: InventoryModel; actions: Inventory
             starts && (
               <li
                 key={`${d.id}-section`}
-                className="border-b border-border bg-surface-2 px-3 py-2 text-sm font-semibold first:rounded-t-2xl"
+                className="border-b border-divider bg-surface-2 px-3 py-2 text-sm font-semibold first:rounded-t-xl"
               >
                 {d.section}
               </li>
@@ -815,7 +815,7 @@ function Warehouses({ model, actions }: { model: InventoryModel; actions: Invent
 
       <section
         aria-labelledby="off-title"
-        className="flex flex-col items-start gap-3 rounded-2xl border border-divider bg-surface p-4"
+        className="flex flex-col items-start gap-3 rounded-xl border border-divider bg-surface p-4"
       >
         <h2 id="off-title" className="text-lg font-semibold">
           Apagar el inventario

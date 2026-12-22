@@ -92,7 +92,7 @@ export function RegisterView({
           {`Cajas abiertas (${data.open.length})`}
         </h2>
         {data.open.length === 0 ? (
-          <p className="rounded-2xl border border-divider bg-surface p-4 text-muted">
+          <p className="rounded-xl border border-divider bg-surface p-4 text-muted">
             No hay cajas abiertas ahora.
           </p>
         ) : (
@@ -109,7 +109,7 @@ export function RegisterView({
           {`Cerradas hoy (${data.closed.length})`}
         </h2>
         {data.closed.length === 0 ? (
-          <p className="rounded-2xl border border-divider bg-surface p-4 text-muted">
+          <p className="rounded-xl border border-divider bg-surface p-4 text-muted">
             Ninguna caja se ha cerrado hoy.
           </p>
         ) : (
@@ -151,7 +151,7 @@ function OpenCard({
       </div>
     )
   return (
-    <li className="flex flex-col gap-3 rounded-2xl border border-divider bg-surface p-4">
+    <li className="flex flex-col gap-3 rounded-xl border border-divider bg-surface p-4">
       <p className="font-semibold">{`Abrió ${who(open.opened_by)} · ${at(open.opened_at)}`}</p>
       <dl className="figures grid grid-cols-[1fr_auto] gap-x-4 gap-y-1">
         <dt>Fondo inicial</dt>
@@ -213,7 +213,7 @@ function ClosedCard({
     isLargeVariance(closed.variance, threshold) ||
     closed.otherMethods.some((m) => isLargeVariance(m.variance, threshold))
   return (
-    <li className="flex flex-col gap-3 rounded-2xl border border-divider bg-surface p-4">
+    <li className="flex flex-col gap-3 rounded-xl border border-divider bg-surface p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="flex flex-col font-semibold">
           <span>{`Abrió ${who(c.openedBy)} · ${at(c.openedAt)}`}</span>

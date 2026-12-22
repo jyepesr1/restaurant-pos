@@ -16,7 +16,11 @@ const CASH_MODES = [
   'up',
 ] as const satisfies readonly CashRoundingMode[]
 
-/** The brands the app knows how to render (apps/pos/src/styles.css). */
+/**
+ * The brands the app could show until version 0.15 (task 1.3c). No screen offers or applies them
+ * any more (ADR-024: every restaurant sees Faro), but restaurants have one saved and register PCs
+ * on 0.15 still send it: it is kept and accepted.
+ */
 export const BRANDS = ['faro', 'la-spritzzeria'] as const
 
 const TimeOfDay = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Hora en formato HH:MM')
@@ -112,8 +116,8 @@ export const RestaurantConfig = z.strictObject({
     .max(24 * 60)
     .default(30),
   /**
-   * Which brand the POS shows on every device (task 1.3c). It is optional: `faro` is the
-   * system style; the others are restaurant brands already built into the app.
+   * No longer used (ADR-024): the brand a restaurant had chosen, kept as it was saved. A register
+   * PC on 0.15 still reads it and shows it.
    */
   brand: z.enum(BRANDS).default('faro'),
   /**

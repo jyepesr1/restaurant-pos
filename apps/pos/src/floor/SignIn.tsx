@@ -79,12 +79,12 @@ export function SignIn() {
   const fromPanel = sessionClosedBy === 'remote'
   return (
     <FloorFrame title={catalog?.restaurant.name ?? device?.name ?? 'Entrar'}>
-      <div className="mx-3 my-4 flex max-w-md sm:mx-auto flex-col gap-6 rounded-3xl border border-divider bg-surface p-5 shadow-float sm:my-10 sm:p-8">
+      <div className="mx-3 my-4 flex max-w-md sm:mx-auto flex-col gap-6 rounded-xl border border-divider bg-surface p-5 sm:my-10 sm:p-8">
         {fromPanel && (
           // Closed by someone else, not by this person: it must be read before anything else.
           <p
             role="alert"
-            className="flex items-start gap-2 rounded-xl bg-alert-soft p-3 text-alert-text"
+            className="flex items-start gap-2 rounded-lg bg-alert-soft p-3 text-alert-text"
           >
             <Icon name="warning" className="mt-0.5 size-5 shrink-0" />
             <span>{REMOTE_CLOSE}</span>

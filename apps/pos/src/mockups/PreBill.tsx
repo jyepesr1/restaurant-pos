@@ -98,7 +98,7 @@ export function PreBill() {
   return (
     <Frame title={`Precuenta · Mesa ${number}`} user="Caja" back="/mockups/floor-plan">
       <div className="mx-auto grid max-w-5xl gap-4 p-3 pb-28 md:grid-cols-[1fr_22rem] md:pb-3">
-        <section className="rounded-2xl border border-border bg-surface" aria-label="Ítems">
+        <section className="rounded-xl border border-border bg-surface" aria-label="Ítems">
           <ul>
             {items.map((i) => (
               <li key={i.id} className="border-b border-border px-4 py-3">
@@ -147,8 +147,8 @@ export function PreBill() {
             )}
             <dt className="text-muted">Propina sugerida (10 %, voluntaria)</dt>
             <dd className="text-right text-muted">{pesos(tip)}</dd>
-            <dt className="font-heading text-2xl font-bold">Con propina</dt>
-            <dd className="font-heading text-right text-2xl font-bold">{pesos(balance + tip)}</dd>
+            <dt className="text-2xl font-bold">Con propina</dt>
+            <dd className="text-right text-2xl font-bold">{pesos(balance + tip)}</dd>
           </dl>
           <p className="px-4 pb-4 text-sm text-muted">Precios con INC incluido.</p>
         </section>
@@ -192,7 +192,7 @@ export function PreBill() {
                 </p>
               </>
             ) : (
-              <p className="rounded-xl bg-progress-soft p-3 text-progress-text">
+              <p className="rounded-lg bg-progress-soft p-3 text-progress-text">
                 Ya hay pagos: divide el saldo en partes iguales.
               </p>
             ))}
@@ -203,7 +203,7 @@ export function PreBill() {
                 <li
                   // biome-ignore lint/suspicious/noArrayIndexKey: the checks are positions
                   key={c}
-                  className="flex items-center gap-2 rounded-xl border border-border bg-surface p-2 pl-3"
+                  className="flex items-center gap-2 rounded-lg border border-border bg-surface p-2 pl-3"
                 >
                   <span className="flex-1">
                     <span className="block font-semibold">{`Cuenta ${c + 1}`}</span>
@@ -221,7 +221,7 @@ export function PreBill() {
                 </li>
               ))}
               {unassigned > 0 && (
-                <li className="figures flex justify-between rounded-xl bg-progress-soft p-3 text-progress-text">
+                <li className="figures flex justify-between rounded-lg bg-progress-soft p-3 text-progress-text">
                   <span>Sin asignar</span>
                   <span className="font-semibold">{pesos(unassigned)}</span>
                 </li>
@@ -255,7 +255,7 @@ function Accountant({
   onChange: (n: number) => void
 }) {
   return (
-    <div className="flex items-center gap-3 rounded-2xl border border-border bg-surface p-3">
+    <div className="flex items-center gap-3 rounded-xl border border-border bg-surface p-3">
       <span className="flex-1 font-semibold">{name}</span>
       <Button
         icon="minus"
