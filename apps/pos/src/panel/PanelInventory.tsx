@@ -13,7 +13,7 @@ import { search } from '../ui/search'
 import { TabPanel, Tabs } from '../ui/Tabs'
 import { useNotify } from '../ui/toasts'
 import { type InventoryAnswer, type PanelApi, PanelError } from './api'
-import { DataStatus } from './DataStatus'
+import { DataStatus, FirstAnswer } from './DataStatus'
 import { IngredientSheet } from './InventoryIngredient'
 import { RecipeSheet, type RecipeTargetView } from './InventoryRecipe'
 import {
@@ -37,7 +37,10 @@ type Tab = 'ingredients' | 'recipes' | 'warehouses'
 
 export type InventoryApi = Pick<PanelApi, 'inventory' | 'edit' | 'stockMovements' | 'moveStock'>
 
-/** An edit that puts things back as they were; several, if the first one changed more things. */
+/**
+ * The edits that put things back as they were; several, if the first one changed more things. They
+ * are saved all together over what that one left, or none is.
+ */
 export type Undo = readonly { operation: string; data: object }[]
 
 /** What the sheets do; each one returns why it was not saved, or null. */
@@ -51,6 +54,11 @@ export interface InventoryActions {
 
 export const OFFLINE_INVENTORY =
   'Sin internet no se puede guardar. Lo que escribiste sigue aquí: guárdalo cuando vuelva la conexión.'
+
+/** Next to a button that needs internet, while there is none. */
+function NeedsInternet({ shown }: { shown: boolean }) {
+  return shown ? <p className="text-sm text-muted">Disponible cuando vuelva el internet.</p> : null
+}
 
 /** While there is no internet, it tries to read again this often. */
 export const RETRY_MS = 15_000
@@ -171,14 +179,14 @@ export function PanelInventory({
     await load()
     return null
   }
-  /** Puts it back, unless someone saved after: each edit goes with the version of the previous. */
+  /** Puts it back, unless someone saved after: everything it writes is checked against `from`. */
   const undoing = async (undo: Undo, from: number) => {
     let later = false
     const why = await run(async () => {
-      let version = from
+      const [only] = undo
       try {
-        for (const step of undo)
-          version = (await api.edit(step.operation, step.data, version)).version
+        if (only && undo.length === 1) await api.edit(only.operation, only.data, from)
+        else await api.edit('inventory.changes', { changes: undo }, from)
       } catch (e) {
         later = e instanceof PanelError && e.kind === 'conflict'
         throw e
@@ -213,7 +221,11 @@ export function PanelInventory({
         <Button onClick={() => void load()}>Intentar de nuevo</Button>
       </div>
     ) : (
-      <p className="text-muted">Leyendo el inventario…</p>
+      <FirstAnswer
+        polled={{ data: null, receivedAt: null, failed: false, error: null }}
+        reading="Leyendo el inventario…"
+        failure="No se pudo leer el inventario."
+      />
     )
   return (
     <>
@@ -298,6 +310,7 @@ export function Activation({
       >
         {saving ? 'Activando…' : 'Activar el inventario'}
       </Button>
+      <NeedsInternet shown={actions.lock !== null} />
     </section>
   )
 }
@@ -490,7 +503,7 @@ function Ingredients({
             { key: 'all', name: 'Todos' },
             { key: 'low', name: `Bajo el mínimo (${low.length})` },
             { key: 'no_cost', name: `Sin costo (${noCost.length})` },
-            { key: 'archived', name: 'Archivados' },
+            { key: 'archived', name: `Archivados (${archived.length})` },
           ]}
         />
       )}
@@ -582,6 +595,7 @@ function Recipes({ model, actions }: { model: InventoryModel; actions: Inventory
   const missing = (onMenu ?? []).filter((d) => d.sold && !d.cost)
   // What left the menu with its recipe on: it still keeps its ingredients from being archived.
   const gone = [...model.dishes, ...model.options].filter((d) => d.archived)
+  const goneSubs = model.subRecipes.filter((s) => !s.active)
   const searching = text.trim() !== ''
   const dishes =
     (searching
@@ -589,9 +603,11 @@ function Recipes({ model, actions }: { model: InventoryModel; actions: Inventory
       : { dishes: onMenu, missing, options, sub_recipes: [], archived: gone }[filter]) ?? []
   const subs = searching
     ? search(model.subRecipes, text, (s) => s.name)
-    : filter === 'sub_recipes' || filter === 'archived'
-      ? model.subRecipes.filter((s) => s.active === (filter === 'sub_recipes'))
-      : []
+    : filter === 'sub_recipes'
+      ? model.subRecipes.filter((s) => s.active)
+      : filter === 'archived'
+        ? goneSubs
+        : []
   const showsSubs = filter === 'sub_recipes' && !searching
   let section = ''
   return (
@@ -615,7 +631,7 @@ function Recipes({ model, actions }: { model: InventoryModel; actions: Inventory
             { key: 'missing', name: `Sin receta (${missing.length})` },
             { key: 'sub_recipes', name: 'Sub-recetas' },
             { key: 'options', name: 'Opciones' },
-            { key: 'archived', name: 'Archivados' },
+            { key: 'archived', name: `Archivados (${gone.length + goneSubs.length})` },
           ]}
         />
       )}
@@ -743,7 +759,7 @@ function Warehouses({ model, actions }: { model: InventoryModel; actions: Invent
           ))}
         </ul>
         <p className="mt-2 text-sm text-muted">
-          El valor es lo que hay en la bodega a su costo promedio.
+          El valor es lo que hay en la bodega por lo que te cuesta cada insumo.
         </p>
       </section>
 
@@ -760,6 +776,7 @@ function Warehouses({ model, actions }: { model: InventoryModel; actions: Invent
           <p className="mb-3 text-muted">
             Cada plato gastará insumos de la bodega de la estación que lo prepara.
           </p>
+          <NeedsInternet shown={locked} />
           <div className="grid gap-x-4 sm:grid-cols-2">
             {model.stations.map((s) => (
               <Field key={s.id} label={s.name}>
@@ -831,6 +848,7 @@ function Warehouses({ model, actions }: { model: InventoryModel; actions: Invent
             Apagar el inventario
           </Button>
         )}
+        <NeedsInternet shown={locked} />
       </section>
       {(open === 'new' || opened) && (
         <WarehouseSheet
@@ -929,7 +947,7 @@ export function WarehouseSheet({
           </Button>
           <p className="mt-2 text-sm text-muted">
             {d.active
-              ? 'Archivada no recibe movimientos y sus estaciones pasan a la primera bodega. Antes debe quedar sin existencias.'
+              ? 'Archivada no recibe movimientos y sus estaciones pasan a la primera bodega. Solo se puede si queda sin existencias.'
               : 'Al guardar, queda archivada. Su historial se conserva.'}
           </p>
         </>

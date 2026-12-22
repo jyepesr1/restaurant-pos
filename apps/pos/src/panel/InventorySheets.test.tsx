@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { hooks, mount, textOf, walk } from '../floor/hook-runtime'
-import type { InventoryAnswer } from './api'
+import type { InventoryAnswer, StockMovement } from './api'
 import { type InventoryModel, inventoryOf, newMovement } from './inventory'
 import { INVENTORY_IDS as ID, inventoryAnswerOf } from './testing-inventory'
 
@@ -56,16 +56,17 @@ const changed = (id: string, content: object): InventoryAnswer => {
   }
 }
 
-function openIngredient(id: string, over: object = {}) {
+function openIngredient(id: string, over: object = {}, stockMovements: unknown = vi.fn()) {
   let model = inventoryOf(inventoryAnswerOf())
   const actions = actionsOf(over)
   const onClose = vi.fn()
+  const api = { stockMovements }
   const m = mount(() =>
     IngredientSheet({
       ingredient: model.ingredients.find((i) => i.id === id) ?? null,
       model,
       actions: actions as never,
-      api: { stockMovements: vi.fn() },
+      api: api as never,
       timeZone: 'America/Bogota',
       onCreated: () => {},
       onClose,
@@ -125,12 +126,107 @@ describe('an ingredient', () => {
     expect(undo).toEqual([{ operation, data: { ...(data as object), active: true } }])
   })
 
+  it('a new one has nothing to undo', async () => {
+    const s = openIngredient('new')
+    await s.m.act(() =>
+      (find(s.m.tree, (p) => 'fixedUnit' in p).patch as (p: object) => void)({ name: 'Queso' }),
+    )
+    await s.m.act(() => footerOf(s.m.tree).onSave())
+    expect(s.actions.edit.mock.calls[0]).toEqual([
+      'inventory.ingredient',
+      expect.objectContaining({ name: 'Queso' }),
+      'Guardaste Queso',
+      undefined,
+    ])
+  })
+
   it('without internet the sheet keeps what was typed and cannot save', async () => {
     const s = openIngredient(ID.flour, { lock: 'Sin internet' })
     await s.tab('data')
     expect(footerOf(s.m.tree).locked).toBe(true)
     // Its fields stay alive: nothing typed is lost.
     expect((s.m.tree as { props: Props }).props.lockFields).toBe(false)
+  })
+})
+
+describe('a stock that moved while a movement was being typed', () => {
+  const moved = (over: object = {}) => {
+    const answer = inventoryAnswerOf()
+    return {
+      ...answer,
+      balances: answer.balances.map((b) =>
+        b.ingredient_id === ID.flour ? { ...b, quantity: 2_000_000, sequence: 9, ...over } : b,
+      ),
+    }
+  }
+  const row = (id: string | null): StockMovement => ({
+    sequence: 9,
+    id,
+    warehouse_id: ID.warehouse,
+    type: 'adjustment',
+    quantity: -2_000_000,
+    value: -800_000,
+    quantity_after: 2_000_000,
+    value_after: 800_000,
+    average: { n: '4', d: '10' },
+    reason: 'Conteo',
+    user: 'Ana',
+    at: '2026-12-22T15:00:00.000Z',
+  })
+  async function typing(stockMovements: unknown, over: object = {}) {
+    const s = openIngredient(ID.flour, over, stockMovements)
+    await s.m.act(() =>
+      (find(s.m.tree, (p) => 'onMove' in p).onMove as (...a: string[]) => void)(
+        'adjustment',
+        ID.warehouse,
+      ),
+    )
+    const form = () => find(s.m.tree, (p) => 'onBack' in p)
+    await s.m.act(() => (form().patch as (p: object) => void)({ quantity: '2', reason: 'Conteo' }))
+    return { ...s, form, id: (form().draft as { id: string }).id }
+  }
+
+  it('by itself, with its answer lost: it is recognized and closed, not blamed on anybody', async () => {
+    let id = ''
+    const lookUp = vi.fn(async () => ({ movements: [row('other'), row(id)], more: false }))
+    const s = await typing(lookUp, { move: vi.fn(async () => 'Sin conexión a internet.') })
+    id = s.id
+    await s.m.act(() => footerOf(s.m.tree).onSave())
+    expect(footerOf(s.m.tree).error).toBe('Sin conexión a internet.')
+    // It had been saved; the connection comes back and the panel reads again.
+    s.reads(inventoryOf(moved()))
+    await s.m.act(() => {})
+    expect(s.form().news).toBe('checking')
+    await s.m.flush()
+    expect(lookUp).toHaveBeenCalledExactlyOnceWith(ID.flour)
+    expect(s.form()).toEqual({})
+    expect(textOf(s.m.tree)).toContain(
+      'Lo que enviaste ya había quedado guardado: Ajuste, −2.000 g. No lo registres otra vez.',
+    )
+    expect(textOf(s.m.tree)).not.toContain('Otra persona')
+  })
+
+  it.each([
+    ['someone else’s', async () => ({ movements: [row('other')], more: false }), 'other'],
+    ['nobody knows whose', async () => Promise.reject(new Error('caído')), 'unknown'],
+  ])('%s: what was typed stays, to look at it', async (_, answer, news) => {
+    const s = await typing(vi.fn(answer))
+    s.reads(inventoryOf(moved()))
+    await s.m.act(() => {})
+    await s.m.flush()
+    expect(s.form()).toMatchObject({ news, draft: { quantity: '2' } })
+  })
+
+  it('by saving it, there is nothing to look up', async () => {
+    const lookUp = vi.fn()
+    const s = await typing(lookUp, {
+      move: vi.fn(async () => {
+        s.reads(inventoryOf(moved()))
+        return null
+      }),
+    })
+    await s.m.act(() => footerOf(s.m.tree).onSave())
+    expect([s.form(), lookUp.mock.calls]).toEqual([{}, []])
   })
 })
 
@@ -141,6 +237,7 @@ describe('a movement', () => {
   const form = (
     over: object,
     type: 'initial' | 'adjustment' | 'cost_adjustment' = 'adjustment',
+    news: 'checking' | 'other' | 'unknown' | null = null,
   ) => {
     const patch = vi.fn()
     const m = mount(() =>
@@ -148,6 +245,7 @@ describe('a movement', () => {
         ingredient: flour,
         model,
         draft: { ...newMovement(type, flour, ID.warehouse), ...over },
+        news,
         patch,
         onBack: () => {},
       }),
@@ -166,14 +264,57 @@ describe('a movement', () => {
   })
 
   it('says it if someone else moved it meanwhile', () => {
-    expect(textOf(form({}).m.tree)).not.toContain('Otra persona')
-    expect(textOf(form({ seen: 3 }).m.tree)).toContain('ahora hay 4.000 g (4 kilos)')
+    const said = (news: 'checking' | 'other' | 'unknown' | null) =>
+      textOf(form({}, 'adjustment', news).m.tree)
+    expect(said(null)).not.toContain('mientras escribías')
+    expect(said('checking')).toContain('Revisando quién lo registró…')
+    expect(said('unknown')).toContain('Cambió cuánto hay mientras escribías')
+    expect(said('other')).toContain(
+      'Otra persona registró un movimiento mientras escribías: ahora hay 4.000 g (4 kilos).',
+    )
+    for (const news of ['checking', 'unknown'] as const)
+      expect(said(news)).not.toContain('Otra persona')
   })
 
   it('a new price is not a correction of the cost', () => {
     const text = textOf(form({}, 'cost_adjustment').m.tree)
-    expect(text).toContain('el precio nuevo entra con la siguiente compra')
-    expect(text).not.toContain('Cambió el precio')
+    expect(text).toContain('Si el proveedor subió el precio, déjalo como está')
+    // There are no purchases yet (2.4): none is promised.
+    expect(text).not.toContain('siguiente compra')
+  })
+
+  it('shows how it ends as it is bought, and no reason is chosen beforehand', () => {
+    const { m } = form({ quantity: '2' })
+    expect(textOf(m.tree)).toContain('Queda en 2 kilos (2.000 gramos)')
+    const reasons = [...walk(m.tree)].filter((e) => 'selected' in e.props && !e.props.radio)
+    expect(reasons.map((e) => [e.props.children, e.props.selected])).toEqual([
+      ['Conteo', false],
+      ['Error al registrar', false],
+      ['Se dañó', false],
+      ['Consumo interno', false],
+    ])
+  })
+
+  it('bought another way since, its fields are empty and it says why', () => {
+    const before = { unit: 'g', factor: 500_000, purchaseUnit: 'Libra' }
+    const { m, patch } = form(
+      { quantity: '2', cost: '4000', quantityAs: before, costAs: before },
+      'initial',
+    )
+    expect(textOf(m.tree)).toContain(
+      'antes por libra de 500 gramos, ahora por kilo de 1.000 gramos. Habías escrito 2 y $4000',
+    )
+    expect(textOf(m.tree)).not.toContain('Son')
+    const fields = [...walk(m.tree)].filter((e) => 'value' in e.props && 'onChange' in e.props)
+    expect(fields.map((e) => e.props.value)).toEqual(['', ''])
+    // Typed again, it is for how it is bought now.
+    const [quantity] = fields
+    if (!quantity) throw new Error('no quantity')
+    ;(quantity.props.onChange as (t: string) => void)('2')
+    expect(patch).toHaveBeenLastCalledWith({
+      quantity: '2',
+      quantityAs: { unit: 'g', factor: 1_000_000, purchaseUnit: 'Kilo' },
+    })
   })
 
   it('warns that it is recorded', () => {
@@ -205,7 +346,87 @@ function openRecipe(id: string) {
   }
 }
 
+describe('a sub-recipe that is archived', () => {
+  const open = (first: InventoryAnswer) => {
+    let model = inventoryOf(first)
+    const actions = actionsOf()
+    const m = mount(() =>
+      RecipeSheet({
+        target: { kind: 'sub_recipe', id: ID.sauce },
+        model,
+        actions: actions as never,
+        onClose: () => {},
+      }),
+    )
+    const rename = (value: string) =>
+      m.act(() =>
+        (find(m.tree, (p) => p.placeholder === 'Salsa de tomate').onChange as (e: object) => void)({
+          target: { value },
+        }),
+      )
+    const editable = () =>
+      ![...walk(m.tree)].some((e) => e.type === 'fieldset' && e.props.disabled === true)
+    return {
+      m,
+      actions,
+      rename,
+      editable,
+      reads: (a: InventoryAnswer) => {
+        model = inventoryOf(a)
+      },
+    }
+  }
+  const archived = () => changed(ID.sauce, { active: 0 })
+
+  it('is only read until it is used again; then what is typed is saved', async () => {
+    const s = open(archived())
+    expect([s.editable(), footerOf(s.m.tree).noChanges]).toEqual([false, true])
+    await s.m.act(() => click(s.m.tree, 'Volver a usarla'))
+    expect(s.editable()).toBe(true)
+    await s.rename('Salsa nueva')
+    await s.m.act(() => footerOf(s.m.tree).onSave())
+    expect(s.actions.edit.mock.calls[0]?.[1]).toMatchObject({ name: 'Salsa nueva', active: true })
+  })
+
+  it('by someone else while it is edited: nothing is saved nor lost until it is used again', async () => {
+    const s = open(inventoryAnswerOf())
+    await s.rename('Salsa nueva')
+    s.reads(archived())
+    await s.m.act(() => {})
+    expect(s.editable()).toBe(false)
+    expect(textOf(s.m.tree)).toContain('Lo que escribiste sigue aquí, sin guardar')
+    expect(footerOf(s.m.tree)).toMatchObject({
+      noChanges: false,
+      issues: ['Está archivada: toca «Volver a usarla» para guardar lo que escribiste'],
+    })
+    await s.m.act(() => footerOf(s.m.tree).onSave())
+    expect(s.actions.edit).not.toHaveBeenCalled()
+    await s.m.act(() => click(s.m.tree, 'Volver a usarla'))
+    await s.m.act(() => footerOf(s.m.tree).onSave())
+    expect(s.actions.edit.mock.calls[0]?.[1]).toMatchObject({ name: 'Salsa nueva', active: true })
+  })
+})
+
 describe('a recipe open while someone else changes it', () => {
+  it('a line typed in grams is typed again if it is now measured in units', async () => {
+    const s = openRecipe(ID.salad)
+    const add = find(s.m.tree, (p) => 'onAdd' in p).onAdd as (p: object, q: string) => void
+    await s.m.act(() => add({ id: ID.salt, type: 'ingredient', unit: 'g' }, '250'))
+    s.reads(changed(ID.salt, { unit: 'unit' }))
+    await s.m.act(() => {})
+    expect(footerOf(s.m.tree).issues).toEqual([
+      'Sal ahora se mide en unidades: escribe de nuevo la cantidad',
+    ])
+    const line = mount(() => Line(s.lines()[0] as never))
+    expect(textOf(line.tree)).toContain('Habías escrito 250 gramos')
+    const field = find(line.tree, (p) => 'onEnter' in p)
+    expect(field.value).toBe('')
+    await s.m.act(() => (field.onChange as (t: string) => void)('2'))
+    await s.m.act(() => footerOf(s.m.tree).onSave())
+    const sent = s.actions.edit.mock.calls[0]?.[1] as { items: object[] }
+    expect(sent.items).toMatchObject([{ id: ID.salt, unit: 'unit', quantity: 2_000 }])
+  })
+
   it('taken away by them, saving does not put it back until it is asked for', async () => {
     const s = openRecipe(ID.pizza)
     await s.m.act(() => s.lines()[0]?.onChange({ quantity: '300' }))
@@ -237,8 +458,19 @@ describe('what a recipe takes', () => {
     const before = s.lines().map((l) => l.line)
     await s.m.act(() => s.lines()[0]?.onRemove())
     expect(s.lines()).toHaveLength(before.length - 1)
+    expect(notify.mock.lastCall?.[0]).toBe('Quitaste Harina (falta Guardar)')
     await s.m.act(() => notify.mock.lastCall?.[1]())
     expect(s.lines().map((l) => l.line)).toEqual(before)
+  })
+
+  it('its notice goes away with the sheet: there would be nothing to put it back in', async () => {
+    const dismiss = vi.fn()
+    notify.mockReturnValueOnce(dismiss)
+    const s = openRecipe(ID.pizza)
+    await s.m.act(() => s.lines()[0]?.onRemove())
+    expect(dismiss).not.toHaveBeenCalled()
+    s.m.unmount()
+    expect(dismiss).toHaveBeenCalledOnce()
   })
 
   it('taking the recipe away can be undone', async () => {
@@ -262,7 +494,7 @@ describe('what a recipe takes', () => {
     ['harina 2,5 g', ['flour', 'fine'], '2,5'],
     ['aceite 30ml', ['oil'], '30'],
     // Millilitres of something measured in grams: nothing, never a guess.
-    ['harina 250 ml', [], '250'],
+    ['harina 250 ml', [], ''],
     // A name that ends in a number is the name.
     ['harina 000', ['fine'], ''],
     ['harina 000 250', ['fine'], '250'],
@@ -288,10 +520,38 @@ describe('what a recipe takes', () => {
       await m.act(() => (input().onKeyDown as (e: object) => void)(key))
     }
     expect(onAdd).toHaveBeenCalledTimes(6)
-    expect(onAdd).toHaveBeenLastCalledWith(picks[2], '30')
+    expect(onAdd).toHaveBeenLastCalledWith(expect.objectContaining(picks[2]), '30')
     expect(field.current.focus).toHaveBeenCalledTimes(6)
     // Enter here never saves the recipe.
     expect(key.stopPropagation).toHaveBeenCalledTimes(6)
+  })
+
+  it('read in two ways, Enter adds nothing until one is tapped', async () => {
+    const onAdd = vi.fn()
+    const pound = [{ ...picks[0], factor: 500_000, purchaseUnit: 'Libra' }]
+    const m = mount(() => AddLine({ field: { current: null }, picks: pound, empty: false, onAdd }))
+    const input = find(m.tree, (p) => p.type === 'search')
+    await m.act(() =>
+      (input.onChange as (e: object) => void)({ target: { value: 'harina 1.250' } }),
+    )
+    expect(textOf(m.tree)).toContain('¿1.250 gramos o 1,25 libras? Toca la que es.')
+    const key = { key: 'Enter', preventDefault: vi.fn(), stopPropagation: vi.fn() }
+    const typed = find(m.tree, (p) => p.type === 'search')
+    await m.act(() => (typed.onKeyDown as (e: object) => void)(key))
+    expect(onAdd).not.toHaveBeenCalled()
+    await m.act(() => click(m.tree, 'Harina1,25 libras (625 gramos)'))
+    expect(onAdd).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(pound[0] ?? {}), '625')
+  })
+
+  it('what is already in the recipe is not said to be missing', async () => {
+    const s = openRecipe(ID.pizza)
+    const { unavailable } = find(s.m.tree, (p) => 'onAdd' in p) as {
+      unavailable: { name: string; why: string }[]
+    }
+    expect(unavailable).toEqual([
+      { name: 'Harina', why: 'Harina ya está en la receta: cambia su cantidad arriba.' },
+      { name: 'Salsa', why: 'Salsa ya está en la receta: cambia su cantidad arriba.' },
+    ])
   })
 
   it('picked without its quantity, that is where the focus goes, and Enter returns to the search', async () => {
@@ -335,12 +595,11 @@ describe('what it costs', () => {
   }
 
   it('says what is missing instead of a total', () => {
-    expect(text({ cost: null, waiting: [ID.flour], lines: [] })).toBe(
-      'Falta la cantidad de Harina.',
-    )
-    expect(text({ cost: null, waiting: [ID.flour, ID.salt], lines: [] })).toBe(
-      'Falta la cantidad de Harina y Sal.',
-    )
+    const pending = (waiting: string[], wrongWaste: string[] = []) =>
+      text({ cost: null, waiting, wrongWaste, lines: [] })
+    expect(pending([ID.flour])).toBe('Falta la cantidad de Harina.')
+    expect(pending([ID.flour, ID.salt])).toBe('Falta la cantidad de Harina y Sal.')
+    expect(pending([], [ID.flour])).toBe('Revisa la merma de Harina: va de 0 a 99.')
     expect(
       text({ cost: { ...cost, pesos: null, exact: null, missing: [ID.salt] }, waiting: [] }),
     ).toBe('Falta el costo de Sal. Se escribe en Insumos.')
@@ -356,5 +615,14 @@ describe('what it costs', () => {
     const unknown = text({ cost, waiting: [], lines: [] }, pizza && { ...pizza, taxRate: null })
     expect(unknown).not.toContain('Te deja$')
     expect(unknown).toContain('el producto no tiene su impuesto')
+    // Of an option, which one of the three.
+    const option = (taxUnknown: string) =>
+      text(
+        { cost, waiting: [], lines: [] },
+        pizza && ({ ...pizza, target: 'modifier', taxRate: null, taxUnknown } as never),
+      )
+    expect(option('not_offered')).toContain('ningún plato de la carta la ofrece')
+    expect(option('missing')).toContain('le falta su impuesto')
+    expect(option('different')).toContain('no tienen todos el mismo impuesto')
   })
 })

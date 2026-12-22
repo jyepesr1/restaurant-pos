@@ -156,6 +156,8 @@ export async function importCopy(
   // Saved together at the end: one trip per record would outlast the register PC's wait.
   const changes: RecordChange[] = []
   const skipped: string[] = []
+  const elsewhere = (entity: RecordEntity, id: string) =>
+    skipped.push(`${entity} ${id}: it belongs to another location`)
   const collisions: string[] = []
 
   const bring = (
@@ -168,7 +170,7 @@ export async function importCopy(
     const current = existing.get(key)
     if (current && current.location_id !== recordLocation) {
       // A location's copy never writes what is another one's (task 2.1).
-      skipped.push(`${entity} ${id}: it belongs to another location`)
+      elsewhere(entity, id)
       return
     }
     if (current && sameContent(current.content, content)) return
@@ -226,25 +228,38 @@ export async function importCopy(
         row,
         entity === 'locations' && id === locationId ? locationConfig : undefined,
       )
-      const recordLocation =
-        entity === 'locations'
-          ? id
-          : entity === 'zones'
-            ? String(row.location_id ?? locationId)
-            : LOCATION_ENTITIES.has(entity)
-              ? locationId
-              : null
-      return { entity, id, content, recordLocation }
+      return { entity, id, content, locationId: LOCATION_ENTITIES.has(entity) ? locationId : null }
     }),
   )
+  // The hub's credential says which location this is, not the copy: another one's record, even one
+  // the cloud does not have yet, never comes in (its warehouse would be created too). A table or a
+  // wall goes with its zone.
+  const foreignZones = new Set(
+    [...existing.values()]
+      .filter((r) => r.entity === 'zones' && r.location_id !== locationId)
+      .map((r) => r.id),
+  )
+  for (const r of rows)
+    if (r.entity === 'zones' && (r.content.location_id ?? locationId) !== locationId)
+      foreignZones.add(r.id)
+  const isForeign = (r: (typeof rows)[number]) =>
+    r.entity === 'locations'
+      ? r.id !== locationId
+      : r.entity === 'zones'
+        ? foreignZones.has(r.id)
+        : r.locationId !== null && foreignZones.has(String(r.content.zone_id))
   const refused = options.validate ? refusedMenuRecords(rows, existing) : new Map<string, string>()
   for (const r of rows) {
+    if (isForeign(r)) {
+      elsewhere(r.entity, r.id)
+      continue
+    }
     const problem = refused.get(`${r.entity}:${r.id}`)
     if (problem) {
       skipped.push(`${r.entity} ${r.id}: ${problem}`)
       continue
     }
-    bring(r.entity, r.id, r.content, r.recordLocation)
+    bring(r.entity, r.id, r.content, r.locationId)
   }
   for (const c of copy.credentials) {
     const content = contentOf('user_credentials', c)

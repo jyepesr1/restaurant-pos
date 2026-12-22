@@ -3,6 +3,7 @@ import { newId } from '../id'
 import type { RecordEntity, RecordRow } from './entities'
 import { operationNamed } from './index'
 import {
+  byCreation,
   INVENTORY_OPERATIONS,
   inventoryEnabled,
   inventoryOperationNamed,
@@ -80,10 +81,13 @@ const ingredient = (name: string, changes: object = {}) => ({
 const line = (id: string, quantity = 1000, changes: object = {}) => ({
   type: 'ingredient',
   id,
+  unit: 'g',
   quantity,
   waste: 0,
   ...changes,
 })
+/** As a recipe keeps its lines: without the unit the screen sent to check it. */
+const kept = (items: object[]) => items.map(({ unit: _, ...item }: { unit?: string }) => item)
 const inner = (id: string, quantity = 1000) => line(id, quantity, { type: 'sub_recipe' })
 const recipe = (
   target: string,
@@ -244,6 +248,53 @@ describe('warehouses', () => {
     expect(warehouseOfStation(BAR, [], [])).toBeNull()
   })
 
+  it('the first one is the one the cloud created first, whatever its id', () => {
+    const [low, high, last] = [newId(), newId(), newId()]
+    const made = (id: string, created_at: string, active = 1) => ({ id, created_at, active })
+    const at = (n: number) => `2026-12-22T15:00:0${n}.000Z`
+    // The device of the second one had its clock behind: its id is lower.
+    const all = [made(low, at(5)), made(high, at(1)), made(last, at(1))]
+    expect([...all].sort(byCreation).map((w) => w.id)).toEqual([high, last, low])
+    expect(warehouseOfStation(BAR, all, [])).toBe(high)
+    // At the same instant, the lowest id; archived, it is no longer the first.
+    expect(warehouseOfStation(BAR, [made(high, at(1), 0), all[2] as RecordRow], [])).toBe(last)
+    expect(warehouseOfStation(BAR, [{ id: low, active: 1 }, made(last, at(9))], [])).toBe(last)
+  })
+
+  it('one is put back with its stations in one edit, or nothing is', () => {
+    const set = on()
+    const bar = warehouse('Bar')
+    run(set, 'inventory.warehouse', bar)
+    const link = (warehouse_id: string) => ({
+      operation: 'inventory.station_warehouse',
+      data: { station_id: BAR, warehouse_id },
+    })
+    run(set, 'inventory.station_warehouse', link(bar.id).data)
+    run(set, 'inventory.warehouse', { ...bar, active: false })
+    // The order matters: the station cannot take from a warehouse that is not back yet.
+    const back = { operation: 'inventory.warehouse', data: bar }
+    expect(() => run(set, 'inventory.changes', { changes: [link(bar.id), back] })).toThrow(
+      'no existe',
+    )
+    run(set, 'inventory.changes', { changes: [back, link(bar.id)] })
+    expect(set.active('station_warehouses')).toMatchObject([{ warehouse_id: bar.id }])
+    // It runs any other edit of the inventory, and only those.
+    const flour = ingredient('Harina')
+    run(set, 'inventory.changes', {
+      changes: [
+        { operation: 'inventory.ingredient', data: flour },
+        { operation: 'inventory.recipe', data: recipe('product', PIZZA, [line(flour.id)]) },
+      ],
+    })
+    expect(set.active('recipes')).toHaveLength(1)
+    for (const changes of [
+      [],
+      [{ operation: 'inventory.activation', data: { enabled: false } }],
+      [{ operation: 'inventory.warehouse', data: { ...bar, extra: 1 } }],
+    ])
+      expect(() => run(set, 'inventory.changes', { changes })).toThrow()
+  })
+
   it('refuse the last one, one with stock, a repeated name and what does not exist', () => {
     const set = on()
     const first = set.active('warehouses')[0] as RecordRow
@@ -289,7 +340,7 @@ describe('recipes', () => {
       name: null,
       unit: null,
       yield: 4000,
-      items: r.items,
+      items: kept(r.items),
     })
     // The same content again changes nothing: the order of an object's keys does not count.
     const again = new RecordSet(
@@ -317,6 +368,29 @@ describe('recipes', () => {
     run(set, 'inventory.recipe', { ...first, active: false })
     run(set, 'inventory.recipe', second)
     expect(() => run(set, 'inventory.recipe', first)).toThrow(EditConflict)
+  })
+
+  it('a line typed in another unit is a conflict: 250 grams are not 250 units', () => {
+    const { set, flour } = kitchen()
+    const dough = sub('Masa', [line(flour)])
+    run(set, 'inventory.recipe', dough)
+    const cheese = ingredient('Queso crema')
+    run(set, 'inventory.ingredient', cheese)
+    const typed = recipe('product', PIZZA, [line(cheese.id, 250_000), inner(dough.id)])
+    // Nothing used them yet, so another screen could change their units.
+    run(set, 'inventory.ingredient', { ...cheese, unit: 'unit' })
+    expect(() => run(set, 'inventory.recipe', typed)).toThrow(EditConflict)
+    run(set, 'inventory.recipe', { ...dough, unit: 'ml' })
+    const inUnits = line(cheese.id, 2_000, { unit: 'unit' })
+    expect(() =>
+      run(set, 'inventory.recipe', { ...typed, items: [inUnits, inner(dough.id)] }),
+    ).toThrow(EditConflict)
+    run(set, 'inventory.recipe', {
+      ...typed,
+      items: [inUnits, line(dough.id, 1000, { type: 'sub_recipe', unit: 'ml' })],
+    })
+    const { unit: _, ...without } = line(cheese.id)
+    expect(() => run(set, 'inventory.recipe', { ...typed, items: [without] })).toThrow()
   })
 
   it('only an option takes away', () => {
@@ -433,7 +507,7 @@ describe('archiving a recipe', () => {
     })
     const row = set.get('recipes', pizza.id) as RecordRow
     expect(row.active).toBe(0)
-    expect(recipeOf(row)).toMatchObject({ yield: 1000, items: pizza.items })
+    expect(recipeOf(row)).toMatchObject({ yield: 1000, items: kept(pizza.items) })
   })
 })
 

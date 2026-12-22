@@ -46,6 +46,73 @@ describe('the unit a movement was typed in', () => {
   })
 })
 
+describe('the unit a recipe’s line was typed in', () => {
+  it('is what the ingredient has now, or the recipe is not saved', async () => {
+    const m = await createWorld()
+    const w = await stocked(m)
+    const typed = recipeData(w.ids.product, [w.flour])
+    const { version } = await w.read()
+    await w.edit('inventory.ingredient', { ...w.flourData, unit: 'unit' })
+    expect(await w.tryEdit('inventory.recipe', typed, version)).toMatchObject({
+      status: 409,
+      body: { error: 'conflict', message: CONFLICT },
+    })
+    expect((await w.read()).records.some((r) => r.entity === 'recipes')).toBe(false)
+    const items = [{ type: 'ingredient', id: w.flour, unit: 'unit', quantity: 2000, waste: 0 }]
+    await w.edit('inventory.recipe', { ...typed, items })
+    const saved = (await w.read()).records.find((r) => r.entity === 'recipes')
+    expect(JSON.parse(String(saved?.content.items))).toEqual([
+      { type: 'ingredient', id: w.flour, quantity: 2000, waste: 0 },
+    ])
+  })
+})
+
+describe('«Deshacer» of an archived warehouse', () => {
+  async function archived(m: World) {
+    const w = await stocked(m)
+    const [bar, cellar] = ['Barra', 'Cava'].map((name) => ({ id: newId(), name, active: true }))
+    if (!bar || !cellar) throw new Error('two warehouses')
+    for (const x of [bar, cellar]) await w.edit('inventory.warehouse', x)
+    const link = (warehouse_id: string) => ({ station_id: w.ids.station, warehouse_id })
+    await w.edit('inventory.station_warehouse', link(bar.id))
+    const { version } = await w.edit('inventory.warehouse', { ...bar, active: false })
+    const undo = () =>
+      w.tryEdit(
+        'inventory.changes',
+        {
+          changes: [
+            { operation: 'inventory.warehouse', data: bar },
+            { operation: 'inventory.station_warehouse', data: link(bar.id) },
+          ],
+        },
+        version,
+      )
+    const now = async () => {
+      const { records } = await w.read()
+      return [bar.id, records.find((r) => r.entity === 'station_warehouses')?.id].map(
+        (id) => records.find((r) => r.id === id)?.content,
+      )
+    }
+    return { ...w, bar, cellar, link, undo, now }
+  }
+
+  it('puts back the warehouse and its stations', async () => {
+    const m = await createWorld()
+    const w = await archived(m)
+    expect((await w.undo()).status).toBe(200)
+    expect(await w.now()).toMatchObject([{ active: 1 }, { active: 1, warehouse_id: w.bar.id }])
+  })
+
+  it('does nothing at all if someone moved one of its stations since', async () => {
+    const m = await createWorld()
+    const w = await archived(m)
+    await w.edit('inventory.station_warehouse', w.link(w.cellar.id))
+    expect(await w.undo()).toMatchObject({ status: 409, body: { message: CONFLICT } })
+    // Not half of it: the warehouse stays archived too.
+    expect(await w.now()).toMatchObject([{ active: 0 }, { active: 1, warehouse_id: w.cellar.id }])
+  })
+})
+
 describe('the same id again', () => {
   it('with another reason or from another location is a conflict, not a repeat', async () => {
     const m = await createWorld()
@@ -55,6 +122,8 @@ describe('the same id again', () => {
     await w.move(less, first.balance.sequence)
     expect((await w.tryMove({ ...less, reason: 'Se dañó' })).status).toBe(409)
     expect((await w.move(less)).repeated).toBe(true)
+    // The same number of something else: 1 millilitre is not 1 gram.
+    expect((await w.tryMove({ ...less, unit: 'ml' })).status).toBe(409)
     // The session moved to another location: the answer is not about this one's stock.
     m.clock.now = new Date(m.clock.now.getTime() + 60_000)
     const south = await inventoryWorld(m, { hub: await m.newHub(w.hub.restaurantId) })
@@ -129,7 +198,9 @@ describe('a recipe nobody could cook', () => {
     const answer = await w.tryEdit('inventory.recipe', {
       ...recipeData(w.ids.product, [w.flour]),
       yield: 1,
-      items: [{ type: 'ingredient', id: w.flour, quantity: 10_000_000_000, waste: 9900 }],
+      items: [
+        { type: 'ingredient', id: w.flour, unit: 'g', quantity: 10_000_000_000, waste: 9900 },
+      ],
     })
     expect(answer.status).toBe(400)
     expect(answer.body.message).toContain('«Pizza» lleva más de diez toneladas')

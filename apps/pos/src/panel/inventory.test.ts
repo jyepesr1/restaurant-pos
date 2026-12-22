@@ -10,13 +10,16 @@ import {
   ingredientDraft,
   inventoryOf,
   isTyped,
+  knownOf,
   type MovementDraft,
   movedQuantity,
   movementData,
   newIngredient,
   newMovement,
   newRecipe,
+  outdated,
   percentText,
+  previewText,
   purchaseText,
   quantityDoubt,
   recipeData,
@@ -39,6 +42,17 @@ const named = <T extends { id: string }>(list: readonly T[], id: string) => {
   if (!found) throw new Error(`missing ${id}`)
   return found
 }
+
+describe('warehouses', () => {
+  it('the first one is the one the cloud created first, as for the cloud', () => {
+    const at = (name: string, created_at: string) =>
+      record('warehouses', { name, created_at }, newId())
+    // Made on a device with its clock behind: the lowest id, and the last one saved.
+    const late = at('Barra', '2026-12-22T15:00:05.000Z')
+    const m = model({}, [late, at('Cava', '2026-12-22T15:00:01.000Z')])
+    expect(m.warehouses.map((w) => w.name).slice(0, 2)).toEqual(['Cava', 'Barra'])
+  })
+})
 
 describe('ingredients', () => {
   it('shows what there is, what it costs and which are under the minimum', () => {
@@ -214,8 +228,19 @@ describe('dishes', () => {
     // 2.160 with 8 % included is 2.000; 100 g of flour are 400.
     expect(named(withLinks.options, extra).margin).toMatchObject({ netPrice: 2_000, margin: 1_600 })
     expect(named(withLinks.options, free).margin).toBeNull()
-    // Nobody offers it: which tax it has is not known.
-    expect(named(model({}, base).options, extra).margin).toBeNull()
+    // Its tax is not known, and why: nobody offers it, a dish has none, or they are different.
+    const why = (...links: PanelRecord[]) => {
+      const o = named(model({}, [...base, ...links]).options, extra)
+      expect([o.margin, o.taxRate]).toEqual([null, null])
+      return o.taxUnknown
+    }
+    const dish = (tax_id: string) =>
+      record('products', { name: 'X', price: 1, position: 9, category_id: ID.category, tax_id })
+    const [untaxed, tax] = [dish(newId()), record('taxes', { name: 'IVA', rate: 1900 })]
+    const other = dish(tax.id)
+    expect(why()).toBe('not_offered')
+    expect(why(untaxed, offered(untaxed.id), offered(ID.pizza))).toBe('missing')
+    expect(why(tax, other, offered(other.id), offered(ID.pizza))).toBe('different')
   })
 
   it('a recipe that costs too much to be true says so, and the rest still shows', () => {
@@ -354,12 +379,15 @@ describe('movements', () => {
     expect(movementData(draft(type, over), flour()).issue).toBe(issue)
   })
 
-  it('an adjustment starts as a count: only the quantity is left to type', () => {
-    const d = draft('adjustment')
-    expect([d.reason, isTyped(d)]).toEqual(['Conteo', false])
-    expect(movementData({ ...d, quantity: '1' }, flour()).data).toMatchObject({ reason: 'Conteo' })
-    expect(isTyped({ ...d, reason: 'Se dañó' })).toBe(true)
-    expect(isTyped({ ...d, quantity: '1' })).toBe(true)
+  it('nobody chose the reason of an adjustment yet: something broken is not a count', () => {
+    const d = draft('adjustment', { quantity: '1' })
+    expect([d.reason, isTyped(draft('adjustment'))]).toEqual(['', false])
+    expect(movementData(d, flour()).issue).toBe('Escoge o escribe el motivo')
+    expect(movementData({ ...d, reason: 'Se dañó' }, flour()).data).toMatchObject({
+      reason: 'Se dañó',
+    })
+    for (const typed of [{ reason: 'Conteo' }, { quantity: '1' }])
+      expect(isTyped(draft('adjustment', typed))).toBe(true)
   })
 
   it('«1.250» by the kilo asks which one, and each answer is read in only one way', () => {
@@ -373,19 +401,55 @@ describe('movements', () => {
     expect(quantityDoubt({ ...d, quantity: '1,250' }, flour())).toBeNull()
   })
 
-  it('typed in grams, it is not sent as millilitres if someone changes the unit meanwhile', () => {
-    const d = draft('initial', { quantity: '5' })
-    expect(movementData(d, { ...flour(), unit: 'ml' }).issue).toBe(
-      'Ahora se mide en mililitros: escribe la cantidad de nuevo',
-    )
+  describe('typed before the ingredient changed', () => {
+    const sack = () => ({ ...flour(), purchaseUnit: 'Bulto', factor: 50_000_000 })
+
+    it('how it is bought: the quantity and the cost are typed again, and it says why', () => {
+      const d = draft('initial', { quantity: '2', cost: '4.000' })
+      expect(outdated(d, flour())).toBeNull()
+      expect(outdated(d, sack())).toEqual({
+        quantity: true,
+        cost: true,
+        issue: 'Cambió cómo se compra: escribe de nuevo la cantidad y el costo',
+        why: 'Cambió cómo se compra: antes por kilo de 1.000 gramos, ahora por Bulto de 50.000 gramos. Habías escrito 2 y $4.000: escribe de nuevo la cantidad y el costo.',
+      })
+      expect(movementData(d, sack())).toEqual({
+        data: null,
+        issue: 'Cambió cómo se compra: escribe de nuevo la cantidad y el costo',
+      })
+      const { unit, factor, purchaseUnit } = sack()
+      const again = { unit, factor, purchaseUnit }
+      expect(movementData({ ...d, quantityAs: again }, sack()).issue).toBe(
+        'Cambió cómo se compra: escribe de nuevo el costo',
+      )
+      expect(movementData({ ...d, quantityAs: again, costAs: again }, sack()).data).toMatchObject({
+        quantity: 100_000_000,
+        cost: { pesos: 4000, factor: 50_000_000 },
+      })
+      // Only its name: «Bulto» of a kilo is not what was on the screen either.
+      expect(outdated(d, { ...flour(), purchaseUnit: 'Bulto' })).not.toBeNull()
+    })
+
+    it('a quantity in grams is still what it was, however it is bought', () => {
+      const d = draft('adjustment', { quantity: '500', inPurchase: false, reason: 'Conteo' })
+      expect(movementData(d, sack()).data).toMatchObject({ quantity: -500_000 })
+    })
+
+    it('how it is measured: grams are not sent as millilitres', () => {
+      const d = draft('initial', { quantity: '5', inPurchase: false })
+      expect(movementData(d, { ...flour(), unit: 'ml' }).issue).toBe(
+        'Cambió cómo se mide: escribe de nuevo la cantidad',
+      )
+    })
   })
 })
 
 describe('recipes', () => {
-  const name = () => 'Harina'
+  const known = knownOf(model())
   const line = (over: object = {}) => ({
     id: ID.flour,
     type: 'ingredient' as const,
+    unit: 'g' as const,
     quantity: '100',
     takes: false,
     waste: '',
@@ -395,36 +459,47 @@ describe('recipes', () => {
   it('one opened and saved is the same', () => {
     const pizza = named(model().dishes, ID.pizza)
     if (!pizza.recipe) throw new Error('no recipe')
-    const { data } = recipeData(recipeDraft(pizza.recipe), name)
+    const { data } = recipeData(recipeDraft(pizza.recipe, known), known)
     expect(data).toMatchObject({ id: ID.pizzaRecipe, target_id: ID.pizza, yield: 1000 })
-    expect(data?.items).toEqual(pizza.recipe.items)
+    expect(data?.items).toEqual(pizza.recipe.items.map((x) => ({ ...x, unit: 'g' })))
   })
 
   it('the waste goes in basis points, with two decimals at most', () => {
     const waste = (text: string) =>
-      recipeData({ ...newRecipe('product', ID.pizza), items: [line({ waste: text })] }, name)
+      recipeData({ ...newRecipe('product', ID.pizza), items: [line({ waste: text })] }, known)
     expect(waste('12,5').data?.items[0]?.waste).toBe(1250)
     expect(waste('99').data?.items[0]?.waste).toBe(9900)
     for (const wrong of ['99,5', '100', '-1', '1,555', 'algo'])
       expect(waste(wrong).issue).toBe('La merma de Harina va de 0 a 99: escribe 10 o 12,5')
   })
 
+  it('a line typed for another unit is typed again', () => {
+    const units = { ...known, unitOf: () => 'unit' as const }
+    const d = { ...newRecipe('product', ID.pizza), items: [line()] }
+    expect(recipeData(d, units).issue).toBe(
+      'Harina ahora se mide en unidades: escribe de nuevo la cantidad',
+    )
+    expect(draftCost(d, model().costs, units)).toMatchObject({ cost: null, waiting: [ID.flour] })
+    const again = { ...d, items: [line({ unit: 'unit', quantity: '2' })] }
+    expect(recipeData(again, units).data?.items[0]).toMatchObject({ unit: 'unit', quantity: 2000 })
+  })
+
   it('an option can take away', () => {
     const d = { ...newRecipe('modifier', newId()), items: [line({ takes: true })] }
-    expect(recipeData(d, name).data?.items[0]?.quantity).toBe(-100_000)
-    expect(draftCost(d, model().costs)?.cost?.pesos).toBe(-400)
+    expect(recipeData(d, known).data?.items[0]?.quantity).toBe(-100_000)
+    expect(draftCost(d, model().costs, known)?.cost?.pesos).toBe(-400)
   })
 
   it('says what is missing', () => {
     const issue = (over: object) =>
-      recipeData({ ...newRecipe('product', ID.pizza), items: [line()], ...over }, name).issue
+      recipeData({ ...newRecipe('product', ID.pizza), items: [line()], ...over }, known).issue
     expect(issue({ items: [] })).toBe('Agrega al menos un insumo')
     expect(issue({ yield: '' })).toBe('Escribe cuántas porciones salen: 1 o 4')
     expect(issue({ items: [line({ quantity: '' })] })).toBe('Falta la cantidad de Harina')
     expect(issue({ items: [line({ quantity: 'x' })] })).toBe(
       'La cantidad de Harina va con números: 1.200 o 1,5',
     )
-    expect(recipeData(newRecipe('sub_recipe', null), name).issue).toBe(
+    expect(recipeData(newRecipe('sub_recipe', null), known).issue).toBe(
       'Escribe el nombre de la sub-receta',
     )
   })
@@ -434,32 +509,53 @@ describe('recipes', () => {
       draftCost(
         { ...newRecipe('product', ID.pizza), yield: '2', items: items as never },
         model().costs,
+        known,
       )
     // The sauce has no quantity yet: a total would be only the flour's (300 g for two: 600).
     const waiting = typed([
       line({ id: ID.sauce, type: 'sub_recipe', quantity: '' }),
       line({ quantity: '300' }),
     ])
-    expect(waiting).toEqual({ cost: null, waiting: [ID.sauce], lines: [null, 600] })
+    expect(waiting).toEqual({
+      cost: null,
+      waiting: [ID.sauce],
+      wrongWaste: [],
+      lines: [null, 600],
+    })
     // Salt has no known cost: the dish has none, but flour shows its own.
     const unknown = typed([line({ id: ID.salt }), line({ quantity: '300' })])
     expect(unknown?.cost).toMatchObject({ pesos: null, missing: [ID.salt] })
     expect([unknown?.waiting, unknown?.lines]).toEqual([[], [null, 600]])
-    expect(draftCost({ ...newRecipe('product', ID.pizza), yield: '0' }, model().costs)).toBeNull()
+    expect(
+      draftCost({ ...newRecipe('product', ID.pizza), yield: '0' }, model().costs, known),
+    ).toBeNull()
+    // Its waste is what is wrong, not its quantity.
+    expect(
+      typed([line({ waste: '120' }), line({ id: ID.salt, quantity: 'x', waste: '120' })]),
+    ).toEqual({
+      cost: null,
+      waiting: [ID.salt],
+      wrongWaste: [ID.flour],
+      lines: [null, null],
+    })
   })
 
   it('a sub-recipe shows what everything it yields costs', () => {
     const sauce = named(model().subRecipes, ID.sauce)
     expect(sauce.cost.pesos).toBe(10_000)
-    expect(draftCost(recipeDraft(sauce.recipe), model().costs)?.cost?.pesos).toBe(10_000)
+    expect(draftCost(recipeDraft(sauce.recipe, known), model().costs, known)?.cost?.pesos).toBe(
+      10_000,
+    )
   })
 
   it('a size starts from its product’s recipe without its id', () => {
     const recipe = named(model().dishes, ID.pizza).recipe
     if (!recipe) throw new Error('no recipe')
-    const copy = { ...newRecipe('variant', ID.glass), ...copiedFrom(recipe) }
+    const copy = { ...newRecipe('variant', ID.glass), ...copiedFrom(recipe, known) }
     expect(copy.id).not.toBe(recipe.id)
-    expect(recipeData(copy, name).data?.items).toEqual(recipe.items)
+    expect(recipeData(copy, known).data?.items).toEqual(
+      recipe.items.map((x) => ({ ...x, unit: 'g' })),
+    )
   })
 })
 
@@ -478,6 +574,20 @@ describe('reading quantities and values', () => {
     [0, '0 g'],
   ])('%s thousandths: %s', (quantity, text) => {
     expect(bothUnits(quantity, flour)).toBe(text)
+  })
+
+  it.each([
+    [250_000_000, '250 kilos (250.000 gramos)'],
+    [-1_250_000, '−1,25 kilos (−1.250 gramos)'],
+    [1_000, '0,001 kilos (1 gramo)'],
+    // Not an exact amount of kilos: only the grams.
+    [1_500, '1,5 gramos'],
+    [0, '0 gramos'],
+  ])('before saving, %s thousandths: %s', (quantity, text) => {
+    expect(previewText(quantity, flour)).toBe(text)
+    expect(previewText(4_000, { unit: 'unit', factor: 12_000, purchaseUnit: 'Docena' })).toBe(
+      '4 unidades',
+    )
   })
 
   it('names the purchase unit as it was typed if it is not a usual one', () => {

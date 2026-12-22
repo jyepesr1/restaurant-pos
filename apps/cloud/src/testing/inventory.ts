@@ -110,7 +110,13 @@ export const recipeData = (
   name: null,
   unit: null,
   yield: 1000,
-  items: ingredients.map((id) => ({ type: 'ingredient', id, quantity: 250_000, waste: 0 })),
+  items: ingredients.map((id) => ({
+    type: 'ingredient',
+    id,
+    unit: 'g',
+    quantity: 250_000,
+    waste: 0,
+  })),
   active: true,
   ...extra,
 })

@@ -25,7 +25,7 @@ vi.mock('../ui/toasts', () => ({ useNotify: () => notify }))
 const { PanelInventory, Activation, OFFLINE_INVENTORY, WarehouseSheet } = await import(
   './PanelInventory'
 )
-const { DataStatus } = await import('./DataStatus')
+const { DataStatus, FirstAnswer } = await import('./DataStatus')
 const { useDraft } = await import('./useDraft')
 type Actions = Parameters<typeof Activation>[0]['actions']
 type Model = Parameters<typeof Activation>[0]['model']
@@ -155,22 +155,20 @@ describe('PanelInventory', () => {
     expect(e.props().actions.lock).toBeNull()
   })
 
-  it('«Deshacer» puts it back with the version that came of the change, one step after another', async () => {
+  it('«Deshacer» puts everything back at once, over the version that came of the change', async () => {
     let version = 40
     const edit = vi.fn(async () => ({ result: {}, version: ++version, records: [] }))
     const e = await open(async () => inventoryAnswerOf({ version }), { edit })
-    await e.props().actions.edit('inventory.warehouse', { active: false }, 'Archivaste Barra', [
+    const back = [
       { operation: 'inventory.warehouse', data: { active: true } },
       { operation: 'inventory.station_warehouse', data: { station_id: 's' } },
-    ])
+    ]
+    await e.props().actions.edit('inventory.warehouse', { active: false }, 'Archivaste Barra', back)
     expect(edit).toHaveBeenLastCalledWith('inventory.warehouse', { active: false }, 40)
     const undo = notify.mock.lastCall?.[1] as () => void
     undo()
     await e.m.flush()
-    expect(edit.mock.calls.slice(1)).toEqual([
-      ['inventory.warehouse', { active: true }, 41],
-      ['inventory.station_warehouse', { station_id: 's' }, 42],
-    ])
+    expect(edit.mock.calls.slice(1)).toEqual([['inventory.changes', { changes: back }, 41]])
     expect(notify).toHaveBeenLastCalledWith('Deshiciste el cambio')
   })
 
@@ -215,6 +213,80 @@ describe('PanelInventory', () => {
     answers[1]?.(inventoryAnswerOf({ version: 41 }))
     await e.m.flush()
     expect(e.props().model.version).toBe(42)
+  })
+})
+
+describe('what the lists say', () => {
+  type El = { type: (props: object) => unknown; props: { [k: string]: unknown } }
+  /** The section of a tab, rendered. */
+  async function section(tab: string, answer: InventoryAnswer, offline = false) {
+    let up = true
+    const e = await open(async () => {
+      if (!up) throw new PanelError('offline', 'Sin conexión a internet.')
+      return answer
+    })
+    if (offline) {
+      up = false
+      const status = [...walk(e.m.tree)].find((x) => x.type === DataStatus)
+      if (!status) throw new Error('no status')
+      await e.m.act(() => (status.props.onRetry as () => void)())
+      await e.m.flush()
+    }
+    const inner = (tree: unknown) =>
+      [...walk(tree)].find((x) => typeof x.type === 'function' && 'actions' in x.props) as
+        | El
+        | undefined
+    const tabs = inner(e.m.tree)
+    if (!tabs) throw new Error('no tabs')
+    const t = mount(() => tabs.type(tabs.props))
+    const bar = [...walk(t.tree)].find((x) => 'onSelect' in x.props)
+    if (!bar) throw new Error('no bar')
+    await t.act(() => (bar.props.onSelect as (k: string) => void)(tab))
+    const list = inner(t.tree)
+    if (!list) throw new Error('no section')
+    return mount(() => list.type(list.props)).tree
+  }
+  const filters = (tree: unknown) =>
+    [...walk(tree)].flatMap((e) =>
+      'options' in e.props ? (e.props.options as { name: string }[]).map((o) => o.name) : [],
+    )
+  const archivedAnswer = () => {
+    const a = inventoryAnswerOf()
+    const off = new Set([ID.salt, ID.sauce, ID.pizza])
+    return {
+      ...a,
+      records: a.records.map((r) =>
+        off.has(r.id) ? { ...r, content: { ...r.content, active: 0 } } : r,
+      ),
+    }
+  }
+
+  it('how many are archived', async () => {
+    expect(filters(await section('ingredients', archivedAnswer()))).toContain('Archivados (1)')
+    // The sauce, and the pizza that left the menu with its recipe.
+    expect(filters(await section('recipes', archivedAnswer()))).toContain('Archivados (2)')
+  })
+
+  it('why its buttons are off without internet, next to them', async () => {
+    const needs = async (offline: boolean) => {
+      const a = inventoryAnswerOf()
+      const cellar = { ...(a.records[0] as (typeof a.records)[number]), id: ID.station }
+      const tree = await section('warehouses', { ...a, records: [...a.records, cellar] }, offline)
+      expect(textOf(tree)).not.toContain('costo promedio')
+      return [...walk(tree)].flatMap((e) =>
+        typeof e.type === 'function' && 'shown' in e.props ? [textOf((e as El).type(e.props))] : [],
+      )
+    }
+    const text = 'Disponible cuando vuelva el internet.'
+    // The stations' warehouses and turning it off.
+    expect(await needs(true)).toEqual([text, text])
+    expect(await needs(false)).toEqual(['', ''])
+  })
+
+  it('while it opens, it says if it is taking long', async () => {
+    const e = await open(() => new Promise(() => {}))
+    expect((e.m.tree as El).type).toBe(FirstAnswer)
+    expect((e.m.tree as El).props).toMatchObject({ reading: 'Leyendo el inventario…' })
   })
 })
 

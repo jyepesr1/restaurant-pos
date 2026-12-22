@@ -34,7 +34,8 @@ interface Toast {
   action?: ToastAction
 }
 
-type Notify = (text: string, undo?: () => void, action?: ToastAction) => void
+/** Shows it; what it returns takes it away before its time, if what it can undo is gone. */
+type Notify = (text: string, undo?: () => void, action?: ToastAction) => () => void
 
 const ToastContext = createContext<Notify | null>(null)
 
@@ -49,12 +50,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [alerts, setAlerts] = useState<Toast[]>([])
   const next = useRef(0)
 
-  const notify = useCallback<Notify>((text, undo, action) => {
-    next.current += 1
-    const alert = { id: next.current, text, undo, action }
-    setAlerts((a) => [...a, alert].slice(-MAXIMUM))
-  }, [])
   const remove = useCallback((id: number) => setAlerts((a) => a.filter((x) => x.id !== id)), [])
+  const notify = useCallback<Notify>(
+    (text, undo, action) => {
+      next.current += 1
+      const alert = { id: next.current, text, undo, action }
+      setAlerts((a) => [...a, alert].slice(-MAXIMUM))
+      return () => remove(alert.id)
+    },
+    [remove],
+  )
 
   return (
     <ToastContext.Provider value={notify}>

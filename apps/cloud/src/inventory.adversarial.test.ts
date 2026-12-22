@@ -91,7 +91,7 @@ describe('references to another restaurant', () => {
       b.tryEdit('inventory.recipe', recipeData(a.ids.product, [b.flour])),
       b.tryEdit('inventory.recipe', {
         ...recipeData(b.ids.product, [b.flour]),
-        items: [{ type: 'sub_recipe', id: sub.id, quantity: 1000, waste: 0 }],
+        items: [{ type: 'sub_recipe', id: sub.id, unit: 'g', quantity: 1000, waste: 0 }],
       }),
       b.tryEdit('inventory.station_warehouse', {
         station_id: a.ids.station,
@@ -205,7 +205,7 @@ describe('archiving a recipe', () => {
     await w.tryEdit('inventory.recipe', {
       ...recipe,
       active: false,
-      items: [{ type: 'ingredient', id: ghost, quantity: -5, waste: 0 }],
+      items: [{ type: 'ingredient', id: ghost, unit: 'g', quantity: -5, waste: 0 }],
     })
     const stored = (await w.read()).records.find((r) => r.id === recipe.id)
     expect(String(stored?.content.items)).not.toContain(ghost)

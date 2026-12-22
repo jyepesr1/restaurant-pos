@@ -24,7 +24,10 @@ import {
   movementName,
   newIngredient,
   newMovement,
+  outdated,
   PURCHASE_UNITS,
+  presentationOf,
+  previewText,
   purchaseWord,
   quantityDoubt,
   typedQuantity,
@@ -76,6 +79,14 @@ export function IngredientSheet({
   const { draft, patch, noChanges, changed, accept } = useDraft(initial, saved)
   const [movement, setMovement] = useState<MovementDraft | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [sending, setSending] = useState(false)
+  /** One of this sheet's whose answer was lost, found among the saved ones. */
+  const [recorded, setRecorded] = useState<StockMovement | null>(null)
+  const news = useNews(ingredient, movement, sending, api, (own) => {
+    setMovement(null)
+    setError(null)
+    setRecorded(own)
+  })
   const panel = usePanel(noChanges && !isTyped(movement), onClose)
   const ready = ingredientData(draft)
   const moving =
@@ -97,7 +108,7 @@ export function IngredientSheet({
     if (why) return
     if (!ingredient) onCreated(draft.id)
     else if (isTyped(movement)) {
-      // A movement half typed in «Existencias» is not lost: the sheet goes back to it.
+      // A movement half typed in «Cuánto hay» is not lost: the sheet goes back to it.
       accept()
       setTab('stock')
     } else onClose()
@@ -105,11 +116,13 @@ export function IngredientSheet({
   const saveMovement = async () => {
     if (!moving?.data || !movement || !ingredient) return
     const stock = ingredient.stocks.find((s) => s.warehouseId === movement.warehouseId)
+    setSending(true)
     const why = await actions.move(
       moving.data,
       stock?.sequence ?? null,
       `${movementName(movement.type)}: ${ingredient.name}`,
     )
+    setSending(false)
     setError(why)
     if (!why) setMovement(null)
   }
@@ -118,7 +131,8 @@ export function IngredientSheet({
       locked={actions.lock !== null}
       issues={moving ? [moving.issue ?? ''].filter(Boolean) : ready.issue ? [ready.issue] : []}
       noChanges={moving ? false : noChanges}
-      error={error}
+      // Until it is known whose movement came first, nobody is blamed for it.
+      error={news === 'checking' ? null : error}
       onSave={moving ? saveMovement : saveData}
       confirmingClose={panel.confirming}
       onContinue={panel.proceed}
@@ -134,7 +148,7 @@ export function IngredientSheet({
       opened
       title={ingredient?.name ?? 'Nuevo insumo'}
       onClose={panel.close}
-      // «Existencias» without a form and «Movimientos» have nothing to save.
+      // «Cuánto hay» without a form and «Movimientos» have nothing to save.
       footer={tab === 'data' || moving || panel.confirming ? footer : undefined}
       locked={actions.lock && <LockNotice lock={actions.lock} />}
       lockFields={false}
@@ -149,7 +163,7 @@ export function IngredientSheet({
           onSelect={choose}
           className="mb-4 flex flex-wrap gap-2"
           tabs={[
-            { key: 'stock', name: 'Existencias' },
+            { key: 'stock', name: 'Cuánto hay' },
             { key: 'data', name: 'Datos' },
             { key: 'history', name: 'Movimientos' },
           ]}
@@ -168,6 +182,7 @@ export function IngredientSheet({
               ingredient={ingredient}
               model={model}
               draft={movement}
+              news={news}
               patch={(p) => setMovement((m) => m && { ...m, ...p })}
               onBack={() => {
                 setError(null)
@@ -175,20 +190,81 @@ export function IngredientSheet({
               }}
             />
           ) : (
-            <Stock
-              ingredient={ingredient}
-              model={model}
-              onMove={(type, warehouseId) => {
-                setError(null)
-                setMovement(newMovement(type, ingredient, warehouseId))
-              }}
-            />
+            <>
+              {recorded && (
+                <p
+                  role="status"
+                  className="mb-4 rounded-xl bg-progress-soft p-3 text-progress-text"
+                >
+                  Lo que enviaste ya había quedado guardado: {movementName(recorded.type)},{' '}
+                  {movedText(recorded, ingredient)}. No lo registres otra vez.
+                </p>
+              )}
+              <Stock
+                ingredient={ingredient}
+                model={model}
+                onMove={(type, warehouseId) => {
+                  setError(null)
+                  setRecorded(null)
+                  setMovement(newMovement(type, ingredient, warehouseId))
+                }}
+              />
+            </>
           )}
         </TabPanel>
       )}
     </SidePanel>
   )
 }
+
+/** What moved the stock while a form was open; `checking`: it is being looked up. */
+type News = 'checking' | 'other' | 'unknown' | null
+
+/**
+ * Whether the stock moved since the form opened, and who did it. If its answer was lost, it may
+ * have been this very form's: it is looked for by its id among the latest movements, so that nobody
+ * is told that someone else did it and records it twice.
+ */
+function useNews(
+  ingredient: IngredientView | null,
+  movement: MovementDraft | null,
+  sending: boolean,
+  api: Pick<InventoryApi, 'stockMovements'>,
+  onOwn: (m: StockMovement) => void,
+): News {
+  const stock = ingredient?.stocks.find((s) => s.warehouseId === movement?.warehouseId)
+  const sequence = stock?.sequence ?? null
+  // While it is being sent, what changes is this one being saved.
+  const moved = !sending && movement !== null && ingredient !== null && sequence !== movement.seen
+  const [found, setFound] = useState<{ sequence: number | null; news: News } | null>(null)
+  const [ingredientId, id] = [ingredient?.id, movement?.id]
+  const own = useRef(onOwn)
+  own.current = onOwn
+  useEffect(() => {
+    if (!moved || !ingredientId) return
+    let open = true
+    api
+      .stockMovements(ingredientId)
+      .then(({ movements }) => {
+        if (!open) return
+        const mine = movements.find((m) => m.id === id)
+        if (mine) own.current(mine)
+        else setFound({ sequence, news: 'other' })
+      })
+      .catch(() => open && setFound({ sequence, news: 'unknown' }))
+    return () => {
+      open = false
+    }
+  }, [moved, sequence, ingredientId, id, api])
+  if (!moved) return null
+  return found?.sequence === sequence ? found.news : 'checking'
+}
+
+/** What a movement did: «−2.000 g», or the new cost. */
+const movedText = (m: StockMovement, i: IngredientView) =>
+  m.type === 'cost_adjustment'
+    ? averageText(m.average && { n: BigInt(m.average.n), d: BigInt(m.average.d) }, i)
+    : `${m.quantity > 0 ? '+' : ''}${quantityText(m.quantity, i.unit)}`
 
 function Note({ children }: { children: ReactNode }) {
   return <p className="mb-4 rounded-xl bg-neutral-soft p-3 text-neutral-text">{children}</p>
@@ -301,7 +377,7 @@ function DataFields({
           {d.active && (
             <p className="mt-2 text-sm text-muted">
               Archivado deja de salir en las recetas y no recibe movimientos; su historial se
-              conserva. Antes debe estar en cero y fuera de todas las recetas.
+              conserva. Solo se puede si queda sin existencias y fuera de todas las recetas.
             </p>
           )}
         </>
@@ -423,7 +499,8 @@ function Stock({
                     {averageText(s.average, i)}
                     {s.average && (
                       <span className="block text-sm text-muted">
-                        Es el promedio de tus compras. Todo lo que hay vale{' '}
+                        {/* Until purchases exist (2.4) it is never their average. */}
+                        Costo que escribiste. Todo lo que hay vale{' '}
                         {pesos(pesosPerUnit({ n: BigInt(s.value), d: 1n }, 1))}.
                       </span>
                     )}
@@ -463,18 +540,22 @@ export function MovementForm({
   ingredient: i,
   model,
   draft: d,
+  news = null,
   patch,
   onBack,
 }: {
   ingredient: IngredientView
   model: InventoryModel
   draft: MovementDraft
+  /** The stock moved while this was being typed. */
+  news?: News
   patch: (p: Partial<MovementDraft>) => void
   onBack: () => void
 }) {
   const stock = i.stocks.find((s) => s.warehouseId === d.warehouseId)
   const warehouse = model.warehouses.find((w) => w.id === d.warehouseId)?.name ?? ''
-  const quantity = movedQuantity(d, i.factor)
+  const old = outdated(d, i)
+  const quantity = old?.quantity ? null : movedQuantity(d, i.factor)
   const before = stock?.quantity ?? 0
   const after =
     d.type === 'initial'
@@ -482,9 +563,7 @@ export function MovementForm({
       : quantity === null
         ? null
         : before + (d.takes ? -quantity : quantity)
-  const doubt = d.type === 'cost_adjustment' ? null : quantityDoubt(d, i)
-  // Someone recorded another movement while this one was typed: what there is changed.
-  const stale = (stock?.sequence ?? null) !== d.seen
+  const doubt = d.type === 'cost_adjustment' || old?.quantity ? null : quantityDoubt(d, i)
   const buys = purchaseWord(i.purchaseUnit)
   // On a phone the question would come out under the footer: it scrolls into sight.
   const question = useRef<HTMLDivElement>(null)
@@ -502,16 +581,23 @@ export function MovementForm({
         {warehouse}
         {d.type !== 'initial' && ` · hay ${bothUnits(before, i)}`}
       </p>
-      {stale && (
+      {news && (
         <p role="status" className="mb-4 rounded-xl bg-progress-soft p-3 text-progress-text">
-          Otra persona registró un movimiento mientras escribías: ahora hay {bothUnits(before, i)}.
-          Revisa antes de guardar.
+          {news === 'checking'
+            ? 'Cambió cuánto hay. Revisando quién lo registró…'
+            : `${news === 'other' ? 'Otra persona registró un movimiento' : 'Cambió cuánto hay'} mientras escribías: ahora hay ${bothUnits(before, i)}. Revisa antes de guardar.`}
+        </p>
+      )}
+      {old && (
+        <p role="status" className="mb-4 rounded-xl bg-progress-soft p-3 text-progress-text">
+          {old.why}
         </p>
       )}
       {d.type === 'cost_adjustment' && (
         <Note>
-          Es para corregir un costo mal escrito: cambia el valor de lo que ya hay. Si el proveedor
-          subió el precio, no lo cambies aquí: el precio nuevo entra con la siguiente compra.
+          Es solo para corregir un costo mal escrito: cambia el valor de todo lo que ya hay. Si el
+          proveedor subió el precio, déjalo como está: lo que tienes lo compraste al precio de
+          antes. Faro todavía no registra compras.
         </Note>
       )}
       {d.type === 'adjustment' && (
@@ -540,8 +626,9 @@ export function MovementForm({
             label={d.type === 'initial' ? 'Cuánto hay' : d.takes ? 'Cuánto menos' : 'Cuánto más'}
           >
             <QuantityInput
-              value={d.quantity}
-              onChange={(text) => patch({ quantity: text, unit: i.unit })}
+              // Empty, so that typing the same number again counts.
+              value={old?.quantity ? '' : d.quantity}
+              onChange={(text) => patch({ quantity: text, quantityAs: presentationOf(i) })}
             />
           </Field>
           {doubt && (
@@ -566,11 +653,11 @@ export function MovementForm({
               <p className="-mt-2 text-muted">
                 {d.type === 'initial' ? 'Son ' : 'Queda en '}
                 <span className="figures font-semibold text-foreground">
-                  {quantityText(after, i.unit)}
+                  {previewText(after, i)}
                 </span>
               </p>
               <Announce
-                text={`${d.type === 'initial' ? 'Son' : 'Queda en'} ${quantityText(after, i.unit)}`}
+                text={`${d.type === 'initial' ? 'Son' : 'Queda en'} ${previewText(after, i)}`}
               />
             </>
           )}
@@ -581,9 +668,9 @@ export function MovementForm({
           <input
             inputMode="numeric"
             className={`${fieldClass} figures text-right`}
-            value={d.cost}
+            value={old?.cost ? '' : d.cost}
             placeholder="$"
-            onChange={(e) => patch({ cost: e.target.value })}
+            onChange={(e) => patch({ cost: e.target.value, costAs: presentationOf(i) })}
           />
         </Field>
       )}
@@ -670,11 +757,7 @@ function History({
           <li key={m.sequence} className="border-b border-border py-3">
             <div className="flex items-baseline justify-between gap-3">
               <span className="font-semibold">{movementName(m.type)}</span>
-              <span className="figures">
-                {m.type === 'cost_adjustment'
-                  ? averageText(m.average && { n: BigInt(m.average.n), d: BigInt(m.average.d) }, i)
-                  : `${m.quantity > 0 ? '+' : ''}${quantityText(m.quantity, i.unit)}`}
-              </span>
+              <span className="figures">{movedText(m, i)}</span>
             </div>
             {m.reason && <p>{m.reason}</p>}
             <p className="text-sm text-muted">

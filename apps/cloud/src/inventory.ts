@@ -67,6 +67,8 @@ export interface InventoryView {
 
 export interface MovementView {
   sequence: number
+  /** The id the panel gave it, or null: it did not come from the panel. */
+  id: string | null
   warehouse_id: string
   type: string
   quantity: number
@@ -381,6 +383,9 @@ export class Inventory {
     const [row] = await tx.query<{ same: boolean }>(
       `SELECT warehouse_id = $4 AND ingredient_id = $5 AND type = $6 AND quantity = $7
               AND location_id = $10 AND reason IS NOT DISTINCT FROM $11
+              -- The unit it was recorded in: it cannot change once there is a movement.
+              AND EXISTS (SELECT 1 FROM records i WHERE i.restaurant_id = $1
+                AND i.entity = 'ingredients' AND i.id = $5 AND i.content->>'unit' = $12)
               AND (type = 'adjustment' OR (average_n IS NOT DISTINCT FROM $8::bigint
                                            AND average_d IS NOT DISTINCT FROM $9::bigint)) AS same
        FROM stock_movements WHERE restaurant_id = $1 AND source = $2 AND source_id = $3`,
@@ -396,6 +401,7 @@ export class Inventory {
         cost ? String(cost.d) : null,
         scope.locationId,
         d.type === 'initial' ? null : d.reason,
+        d.unit,
       ],
     )
     if (!row) return null
@@ -453,6 +459,7 @@ export class Inventory {
         const rows = await tx.query<
           BalanceRow & {
             type: string
+            panel_id: string | null
             quantity_after: string
             value_after: string
             reason: string | null
@@ -462,18 +469,27 @@ export class Inventory {
         >(
           `SELECT m.sequence::text, m.warehouse_id, m.ingredient_id, m.type, m.quantity::text,
                   m.value::text, m.quantity_after::text, m.value_after::text, m.average_n::text,
-                  m.average_d::text, m.reason, m.at, u.content->>'name' AS user_name
+                  m.average_d::text, m.reason, m.at, u.content->>'name' AS user_name,
+                  CASE WHEN m.source = $6 THEN m.source_id END AS panel_id
            FROM stock_movements m
            LEFT JOIN records u ON u.restaurant_id = m.restaurant_id AND u.entity = 'users'
              AND u.id = m.user_id
            WHERE m.restaurant_id = $1 AND m.location_id = $2 AND m.ingredient_id = $3
              AND ($4::bigint IS NULL OR m.sequence < $4)
            ORDER BY m.sequence DESC LIMIT $5`,
-          [scope.restaurantId, scope.locationId, ingredientId, before, HISTORY_PAGE + 1],
+          [
+            scope.restaurantId,
+            scope.locationId,
+            ingredientId,
+            before,
+            HISTORY_PAGE + 1,
+            PANEL_SOURCE,
+          ],
         )
         return {
           movements: rows.slice(0, HISTORY_PAGE).map((r) => ({
             sequence: Number(r.sequence),
+            id: r.panel_id,
             warehouse_id: r.warehouse_id,
             type: r.type,
             quantity: Number(r.quantity),

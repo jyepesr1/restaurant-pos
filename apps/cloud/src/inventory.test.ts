@@ -171,7 +171,7 @@ describe('editing at the same time', () => {
     const [a, b] = [sub('Masa'), sub('Base')]
     for (const r of [a, b]) await w.edit('inventory.recipe', r)
     const { version } = await w.read()
-    const inside = (id: string) => [{ type: 'sub_recipe', id, quantity: 1000, waste: 0 }]
+    const inside = (id: string) => [{ type: 'sub_recipe', id, unit: 'g', quantity: 1000, waste: 0 }]
     const answers = await Promise.all([
       w.tryEdit('inventory.recipe', { ...a, items: inside(b.id) }, version),
       w.tryEdit('inventory.recipe', { ...b, items: inside(a.id) }, version),
@@ -225,6 +225,8 @@ describe('stock movements', () => {
     const start = initial(w.warehouse, w.flour, KG, 4000)
     const [a, b] = await Promise.all([w.tryMove(start), w.tryMove(start)])
     expect([a.status, b.status]).toEqual([200, 200])
+    // By its id, a screen whose answer was lost knows that it was saved.
+    expect((await w.history(w.flour)).movements.map((x) => x.id)).toEqual([start.id])
     expect([a.body.repeated, b.body.repeated].sort()).toEqual([false, true])
     expect(a.body.balance).toEqual(b.body.balance)
     for (const other of [

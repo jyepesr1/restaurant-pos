@@ -63,6 +63,8 @@ const RecipeQuantity = z
 export const RecipeItemData = z.strictObject({
   type: z.enum(['ingredient', 'sub_recipe']),
   id: Id,
+  /** What it was measured in on that screen: with another unit now, the quantity means something else. */
+  unit: z.enum(BASE_UNITS),
   quantity: RecipeQuantity,
   waste: z.int().min(0).max(WASTE_LIMIT),
 })
@@ -153,20 +155,33 @@ export const recipeOf = (row: Readonly<RecordRow>): Recipe => ({
   items: readItems(row.items),
 })
 
+type Created = { id?: unknown; created_at?: unknown }
 /**
- * The warehouse a station takes from: the one chosen for it, or the location's first. Null if the
- * location has none.
+ * The order the cloud created them in, by its clock; at the same instant, by id. The id alone does
+ * not say it: the screen that makes it may have its clock behind, or be saved much later.
+ */
+export function byCreation(a: Readonly<Created>, b: Readonly<Created>): number {
+  const at = (r: Readonly<Created>) => (typeof r.created_at === 'string' ? r.created_at : '~')
+  const order = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0)
+  return order(at(a), at(b)) || order(String(a.id), String(b.id))
+}
+
+/**
+ * The warehouse a station takes from: the one chosen for it, or the location's first, the oldest
+ * of the ones in use (`byCreation`). Null if the location has none.
  */
 export function warehouseOfStation(
   stationId: string | null,
   warehouses: readonly Readonly<RecordRow>[],
   links: readonly Readonly<RecordRow>[],
 ): string | null {
-  const active = warehouses.filter((w) => w.active === 1).map((w) => String(w.id))
+  const active = warehouses
+    .filter((w) => w.active === 1)
+    .sort(byCreation)
+    .map((w) => String(w.id))
   const chosen = links.find((l) => l.active === 1 && l.station_id === stationId)?.warehouse_id
   if (typeof chosen === 'string' && active.includes(chosen)) return chosen
-  // A ULID starts with its time: the lowest is the first one created.
-  return active.sort()[0] ?? null
+  return active[0] ?? null
 }
 
 // ── Rules ──────────────────────────────────────────────────────────────────────────────────────
@@ -330,6 +345,8 @@ function checkItems(set: RecordSet, data: RecipeData) {
     if (row.active !== 1) throw new EditError(`«${row.name}» está archivado: quítalo de la receta`)
     if (seen.has(item.id)) throw new EditError(`«${row.name}» está dos veces: déjalo en una línea`)
     seen.add(item.id)
+    // Nothing used it yet and someone changed its unit: 250 grams would become 250 units.
+    if (row.unit !== item.unit) throw new EditConflict()
     if (item.quantity < 0 && data.target !== 'modifier')
       throw new EditError(`La cantidad de «${row.name}» debe ser mayor que cero`)
   }
@@ -353,7 +370,8 @@ function saveRecipe(set: RecordSet, data: RecipeData) {
   const out = save(set, 'recipes', id, {
     ...fields,
     // One record per recipe, lines included: its history is what the dish took at each moment.
-    items: canonicalJson(items),
+    // Without the units: what a recipe uses never changes its own.
+    items: canonicalJson(items.map(({ unit: _, ...item }) => item)),
     active: active ? 1 : 0,
   })
   const recipes = activeRecipes(set)
@@ -399,6 +417,39 @@ export const FIRST_WAREHOUSE = 'Bodega principal'
 
 const permission = () => 'manage_inventory' as const
 
+/** Several edits that are one: «Deshacer» of a warehouse puts it back with its stations. */
+export const InventoryChanges = z.strictObject({
+  changes: z
+    .array(
+      z.discriminatedUnion('operation', [
+        z.strictObject({ operation: z.literal('inventory.ingredient'), data: IngredientData }),
+        z.strictObject({ operation: z.literal('inventory.warehouse'), data: WarehouseData }),
+        z.strictObject({
+          operation: z.literal('inventory.station_warehouse'),
+          data: StationWarehouseData,
+        }),
+        z.strictObject({ operation: z.literal('inventory.recipe'), data: RecipeData }),
+      ]),
+    )
+    .min(1)
+    .max(200),
+})
+
+/** One after another over the same records: they are saved all together, or none is. */
+function saveChanges(
+  set: RecordSet,
+  { changes }: z.infer<typeof InventoryChanges>,
+  ctx: EditContext,
+) {
+  for (const c of changes) {
+    if (c.operation === 'inventory.ingredient') saveIngredient(set, c.data, ctx)
+    else if (c.operation === 'inventory.warehouse') saveWarehouse(set, c.data, ctx)
+    else if (c.operation === 'inventory.station_warehouse') saveStationWarehouse(set, c.data)
+    else saveRecipe(set, c.data)
+  }
+  return { result: {}, effects: {} }
+}
+
 /**
  * The inventory's edits. Apart from `OPERATIONS`: only the cloud runs them, from the panel. A hub
  * neither has these records nor forwards these edits.
@@ -440,6 +491,7 @@ export const INVENTORY_OPERATIONS = {
     apply: saveStationWarehouse,
   }),
   'inventory.recipe': operation({ schema: RecipeData, permission, apply: saveRecipe }),
+  'inventory.changes': operation({ schema: InventoryChanges, permission, apply: saveChanges }),
 } satisfies Record<string, AnyOperation>
 
 export const inventoryOperationNamed = (name: string): AnyOperation | undefined =>

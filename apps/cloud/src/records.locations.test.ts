@@ -178,6 +178,50 @@ describe('the other ways in', () => {
     ])
   })
 
+  it('a location’s copy cannot say it is another one: its records stay out, known or new', async () => {
+    const m = await createWorld()
+    const w = await twoLocations(m)
+    const north = w.north.hub.locationId
+    const before = {
+      zone: await w.stored(w.ids.north.zone),
+      table: await w.stored(w.ids.north.table),
+      location: await w.stored(north),
+    }
+    const on = await w.edit('north', 'panel', 'inventory.activation', { enabled: true })
+    expect(on).toMatchObject({ ok: true })
+    const [zone, table, location, own] = [newId(), newId(), newId(), newId()]
+    const copy = copyOf(w.ids.south)
+    const { zones = [], dining_tables = [], locations = [] } = copy.tables
+    const [z, t, l] = [zones[0], dining_tables[0], locations[0]]
+    if (!z || !t || !l) throw new Error('the copy has a zone, a table and a location')
+    zones.push(
+      // Another location's, with its own location: the same as in the cloud, and one nobody knows.
+      { ...z, id: w.ids.north.zone, location_id: north, name: 'Robada' },
+      { ...z, id: zone, location_id: location, name: 'Inventada' },
+    )
+    dining_tables.push(
+      { ...t, id: w.ids.north.table, zone_id: w.ids.north.zone, name: 'Robada' },
+      { ...t, id: table, zone_id: zone, name: 'Inventada' },
+      { ...t, id: own, name: 'Mesa 2' },
+    )
+    locations.push({ ...l, id: north, name: 'Robada' }, { ...l, id: location, name: 'Inventada' })
+    await putCopy(m, w.south, copy)
+    expect({
+      zone: await w.stored(w.ids.north.zone),
+      table: await w.stored(w.ids.north.table),
+      location: await w.stored(north),
+    }).toEqual(before)
+    for (const id of [zone, table, location]) expect(await w.stored(id)).toEqual([])
+    // What is its own does come in, and each real location has one warehouse: the made-up one, none.
+    expect(await w.stored(own)).toMatchObject([{ location_id: w.south.hub.locationId }])
+    const warehouses = await m.db.query<{ location_id: string }>(
+      `SELECT location_id FROM records WHERE entity = 'warehouses' ORDER BY location_id`,
+    )
+    expect(warehouses.rows.map((r) => r.location_id)).toEqual(
+      [north, w.south.hub.locationId].sort(),
+    )
+  })
+
   it('the database itself refuses to move a record to another location, and saves none of them', async () => {
     const m = await createWorld()
     const w = await twoLocations(m)

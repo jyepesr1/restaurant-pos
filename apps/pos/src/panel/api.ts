@@ -506,6 +506,8 @@ export interface InventoryAnswer {
 
 export interface StockMovement {
   sequence: number
+  /** The id its form gave it, or null: it did not come from the panel. */
+  id: string | null
   warehouse_id: string
   type: string
   quantity: number
