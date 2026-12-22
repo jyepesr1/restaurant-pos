@@ -16,6 +16,7 @@ import {
   unitCost,
 } from '@pos/core'
 import { inRestaurant } from './cloud'
+import { settleAllNoted } from './consumption'
 import { type LocalState, localState } from './panel'
 import {
   counterOf,
@@ -26,7 +27,7 @@ import {
   type StoredRecord,
 } from './records'
 import type { Sql } from './sql'
-import { EARLIER } from './stock-queue'
+import { EARLIER, noteMissed } from './stock-queue'
 
 // The inventory in the cloud (tasks 2.1 and 2.2, ADR-022): what each warehouse has, from its
 // movements. A movement is only added; next to it, in the same transaction, `stock_balances` keeps
@@ -70,6 +71,8 @@ export interface PendingOrders {
    * the register PC was offline, or its clock is behind (docs/DINERO.md, «Qué hora manda»).
    */
   before_activation: number
+  /** The notes of some orders could not be written: how many they are is not known yet. */
+  missed: boolean
 }
 
 /** How long the panel says so: by then someone has counted. */
@@ -118,6 +121,11 @@ export interface MovementView {
   } | null
   /** It fixes one recorded before something that arrived late. */
   correction: boolean
+  /**
+   * Half of a waste: the dish had been made, so it stops counting as sold and the waste takes it.
+   * Only among the sales (`sales`), so they add up; with everything together, the waste says it.
+   */
+  to_waste: boolean
 }
 
 /** Movements per page of an ingredient's history. */
@@ -340,6 +348,14 @@ const refused = (
   message: string,
 ): Extract<MovementAnswer, { ok: false }> => ({ ok: false, status, code, message })
 
+/** A count that has to wait for sales the cloud has and could not take yet; null: not known how many. */
+const stillToTake = (orders: number | null) =>
+  refused(
+    409,
+    'stock_pending',
+    `${orders === null ? 'Faltan pedidos' : orders === 1 ? 'Falta 1 pedido' : `Faltan ${orders} pedidos`} por descontar, y tu conteo quedaría mal. Faro lo intenta solo: espera un minuto y guarda otra vez.`,
+  )
+
 /** What a movement by hand does to its stock (docs/DINERO.md, «Existencia, valor y promedio»). */
 function changeOf(d: StockMovementData): (before: Stock) => StockChange {
   if (d.type === 'adjustment') return (before) => moveStock(before, d.quantity)
@@ -395,7 +411,9 @@ export class Inventory {
                   min(retry_at) FILTER (WHERE attempts > 0 AND retry_at > $3) AS retry_at,
                   (SELECT count(DISTINCT order_id)::int FROM stock_queue
                    WHERE restaurant_id = $1 AND location_id = $2 AND error = $4
-                     AND added_at > $5) AS before_activation
+                     AND added_at > $5) AS before_activation,
+                  EXISTS (SELECT 1 FROM hubs WHERE restaurant_id = $1 AND location_id = $2
+                    AND stock_missed_from IS NOT NULL) AS missed
            FROM noted`,
           [
             scope.restaurantId,
@@ -421,6 +439,7 @@ export class Inventory {
             failing: pending?.failing ?? 0,
             retry_at: pending?.retry_at ? new Date(pending.retry_at as string).toISOString() : null,
             before_activation: pending?.before_activation ?? 0,
+            missed: pending?.missed ?? false,
           },
           server_now: now.toISOString(),
           local: await localState(tx, scope.restaurantId, scope.locationId),
@@ -435,8 +454,33 @@ export class Inventory {
    * twice, it counts once. `after` is the last movement the screen had of that stock (null: none);
    * if someone moved it by hand since, it is a conflict: both may be fixing the same thing. So is
    * an ingredient that is no longer measured in the unit the screen had.
+   *
+   * A count says what there is: the sales the cloud already has are taken before it, or it would
+   * take them again when they are. If some cannot be, it is refused saying how many.
    */
   async move(scope: Scope, d: StockMovementData, after: number | null): Promise<MovementAnswer> {
+    const first = await this.tryMove(scope, d, after)
+    if (first !== 'missed') return first
+    // On its own: it locks the register PC's row, which storing events locks too.
+    const noted = await inRestaurant(this.sql, scope.restaurantId, (tx) =>
+      noteMissed(tx, scope, this.clock().toISOString()),
+    ).then(
+      () => true,
+      (e) => {
+        const { code } = (e ?? {}) as { code?: unknown }
+        console.error('Could not note the missed orders yet:', { code })
+        return false
+      },
+    )
+    const second = noted ? await this.tryMove(scope, d, after) : 'missed'
+    return second === 'missed' ? stillToTake(null) : second
+  }
+
+  private async tryMove(
+    scope: Scope,
+    d: StockMovementData,
+    after: number | null,
+  ): Promise<MovementAnswer | 'missed'> {
     const now = this.clock().toISOString()
     try {
       return await inRestaurant(this.sql, scope.restaurantId, async (tx) => {
@@ -447,6 +491,11 @@ export class Inventory {
         if (repeated) return repeated
         const problem = await this.problem(tx, scope, d)
         if (problem) return problem
+        if (d.type === 'count' || d.type === 'initial') {
+          const left = await settleAllNoted(tx, scope, new Date(now))
+          if (left === 'missed') return left
+          if (left > 0) return stillToTake(left)
+        }
         const changed =
           d.type === 'count'
             ? await this.changedSince(tx, scope, d)
@@ -630,6 +679,7 @@ export class Inventory {
             order_number: number | null
             event_type: string | null
             part: number
+            to_waste: boolean
           }
         >(
           `SELECT m.sequence::text, m.warehouse_id, m.ingredient_id, m.type, m.quantity::text,
@@ -637,8 +687,16 @@ export class Inventory {
                   m.average_d::text, m.reason, m.at, u.content->>'name' AS user_name,
                   CASE WHEN m.source = $6 THEN m.source_id END AS panel_id,
                   m.order_id, m.dish, m.units, t.content->>'name' AS table_name, m.channel,
-                  m.order_number, m.part, e.type AS event_type
+                  m.order_number, m.part, e.type AS event_type, w.found AS to_waste
            FROM stock_movements m
+           -- A dish voided after being made stops being a sale and becomes waste: two movements one
+           -- after the other that change nothing. The person reads the second one, except among
+           -- the sales, that have to add up.
+           CROSS JOIN LATERAL (SELECT m.type = 'consumption' AND EXISTS (
+             SELECT 1 FROM stock_movements w
+             WHERE w.restaurant_id = m.restaurant_id AND w.sequence = m.sequence + 1
+               AND w.type = 'waste' AND w.source = m.source AND w.source_id = m.source_id
+               AND w.item_id = m.item_id AND w.ingredient_id = m.ingredient_id) AS found) w
            LEFT JOIN records u ON u.restaurant_id = m.restaurant_id AND u.entity = 'users'
              AND u.id = m.user_id
            LEFT JOIN records t ON t.restaurant_id = m.restaurant_id AND t.entity = 'dining_tables'
@@ -649,13 +707,7 @@ export class Inventory {
              AND ($4::bigint IS NULL OR m.sequence < $4)
              AND ($7::text IS NULL OR (m.source = $6 AND m.source_id = $7))
              ${HISTORY_KINDS[kind]}
-             -- A dish voided after being made stops being a sale and becomes waste: two movements
-             -- one after the other that change nothing. The person reads the second one.
-             AND NOT (m.type = 'consumption' AND EXISTS (
-               SELECT 1 FROM stock_movements w
-               WHERE w.restaurant_id = m.restaurant_id AND w.sequence = m.sequence + 1
-                 AND w.type = 'waste' AND w.source = m.source AND w.source_id = m.source_id
-                 AND w.item_id = m.item_id AND w.ingredient_id = m.ingredient_id))
+             ${kind === 'sales' ? '' : 'AND NOT w.found'}
            ORDER BY m.sequence DESC LIMIT $5`,
           [
             scope.restaurantId,
@@ -693,6 +745,7 @@ export class Inventory {
                     event: r.event_type,
                   },
             correction: r.part > 0,
+            to_waste: r.to_waste,
           })),
           more: rows.length > HISTORY_PAGE,
         }

@@ -409,6 +409,12 @@ describe('where the accuracy ends', () => {
     await w.register.upload()
     expect((await w.left()).flour).toBe(10 * KG)
     const { pending } = await w.read()
-    expect(pending).toEqual({ orders: 0, failing: 0, retry_at: null, before_activation: 1 })
+    expect(pending).toEqual({
+      orders: 0,
+      failing: 0,
+      retry_at: null,
+      before_activation: 1,
+      missed: false,
+    })
   })
 })

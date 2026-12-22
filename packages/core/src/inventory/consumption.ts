@@ -187,6 +187,11 @@ export interface ConsumptionContext {
   enabledAt: string
   /** Told of each event that took nothing for being before `enabledAt`. */
   onEarlier?: (event: StoredEvent) => void
+  /**
+   * Whether an event from before `enabledAt` did take that line: the inventory was on then too, and
+   * was turned off and on since. What was taken is not taken again.
+   */
+  takenEarlier?: (eventId: string, itemId: string) => boolean
   recipesAt: (at: string) => RecipeBook
   /** The warehouse of a line, or null if the location has none. */
   warehouseFor: (line: TakenLine) => string | null
@@ -210,8 +215,27 @@ interface Line {
   used: Map<string, number>
 }
 
+/**
+ * Units of a line charged without sending them before the inventory was on: closing their order
+ * again is not a sale. The rest of its units, if it has more now, are new.
+ */
+interface EarlierUnits {
+  /** Taken from the stock back then: never again, and nothing of them comes back. */
+  taken: number
+  /** Never taken: if they are sent now, the kitchen makes them now. */
+  untaken: number
+}
+
 const isUnsent = (status: ItemStatus) => status === 'pending' || status === 'held'
 const live = (item: OrderItem) => item.quantity - item.voidedQuantity
+/** Takes so many units out of the earlier ones: the last that came are the first to go. */
+function splitEarlier(from: EarlierUnits, units: number): EarlierUnits {
+  const untaken = Math.min(units, from.untaken)
+  const taken = Math.min(units - untaken, from.taken)
+  from.untaken -= untaken
+  from.taken -= taken
+  return { taken, untaken }
+}
 const dishOf = (item: OrderItem): OrderedDish => ({
   productId: item.productId,
   variantId: item.variantId,
@@ -234,8 +258,8 @@ function takeOut(line: Line, units: number, of: number): Map<string, number> {
 }
 
 /**
- * Whether what was in the kitchen when the whole order was canceled was already made: the event
- * does not say it, so it is what «Anular» proposes for a dish in that state.
+ * Whether a dish in the kitchen was already made, when its order is canceled or an option is taken
+ * out of it: the event does not say it, so it is what «Anular» proposes for a dish in that state.
  */
 const wasMade = (status: ItemStatus) => status === 'ready' || status === 'served'
 
@@ -251,8 +275,12 @@ export function orderMovements(
   const orders = new Map<string, OrderState | null>()
   /** Lines taken with the inventory on, by item: the id stays when the dish moves. */
   const lines = new Map<string, Line>()
-  /** Lines charged without sending them before it was on: closing the order again is not a sale. */
-  const chargedEarlier = new Set<string>()
+  const earlier = new Map<string, EarlierUnits>()
+  /** The units of a line that count: all of them but the ones charged before it was on. */
+  const counted = (item: OrderItem) => {
+    const e = earlier.get(item.id)
+    return live(item) - (e ? e.taken + e.untaken : 0)
+  }
   const enabledAt = Date.parse(context.enabledAt)
   const out: OrderMovement[] = []
 
@@ -299,21 +327,44 @@ export function orderMovements(
         orderNumber: before.dayNumber,
         taken: line.taken,
       })
-    /** Leaves a line with what `units` take now of those ingredients: records the difference. */
+    /**
+     * What a line does not use any more: back to the shelf, or wasted if the dish was made. It
+     * already went out when it was sent, so then it only stops being a sale: the two together, so
+     * the stock ends as it was and each type adds up to what really happened.
+     */
+    const giveBack = (
+      item: OrderItem,
+      units: number,
+      line: Line,
+      ingredientId: string,
+      quantity: number,
+      made: boolean,
+    ) => {
+      if (made) {
+        record('consumption', item, units, line, ingredientId, quantity)
+        record('waste', item, units, line, ingredientId, -quantity)
+      } else record('return', item, units, line, ingredientId, quantity)
+    }
+    /**
+     * Leaves a line with what its units take now of those ingredients: records the difference, as
+     * of `moved` units.
+     */
     const settle = (
       item: OrderItem,
       line: Line,
-      units: number,
+      moved: number,
       exact: Uses,
       ingredients: Iterable<string>,
+      made = false,
     ) => {
+      const units = counted(item)
       for (const id of [...new Set(ingredients)].sort()) {
         const used = line.used.get(id) ?? 0
         const now = exact.get(id)
         const target = now ? forUnits(now, units) : 0
         line.used.set(id, target)
-        if (target > used) record('consumption', item, units, line, id, used - target)
-        else if (target < used) record('return', item, units, line, id, used - target)
+        if (target > used) record('consumption', item, moved, line, id, used - target)
+        else if (target < used) giveBack(item, moved, line, id, used - target, made)
       }
     }
     /** Takes a line for the first time: once, whether it is sent or charged first. */
@@ -332,20 +383,18 @@ export function orderMovements(
       const exact = recipes.dish(dishOf(item))
       const line: Line = { taken, warehouseId, recipes, exact, used: new Map() }
       lines.set(item.id, line)
-      settle(item, line, live(item), exact, exact.keys())
+      settle(item, line, counted(item), exact, exact.keys())
     }
-    /** Units that will not be sold: back to the shelf, or wasted if they were made. */
+    /** Units that will not be sold: first the ones that count. */
     const drop = (item: OrderItem, units: number, made: boolean) => {
+      const own = counted(item)
+      const mine = Math.min(units, own)
+      const e = earlier.get(item.id)
+      if (e) splitEarlier(e, units - mine)
       const line = lines.get(item.id)
-      if (!line || units === 0) return
-      for (const [id, quantity] of takeOut(line, units, live(item))) {
-        if (made) {
-          // It already went out when it was sent: it only stops being a sale. The two together,
-          // so the stock ends as it was and each type adds up to what really happened.
-          record('consumption', item, units, line, id, quantity)
-          record('waste', item, units, line, id, -quantity)
-        } else record('return', item, units, line, id, quantity)
-      }
+      if (!line || mine === 0) return
+      for (const [id, quantity] of takeOut(line, mine, own))
+        giveBack(item, mine, line, id, quantity, made)
     }
 
     switch (event.type) {
@@ -356,30 +405,67 @@ export function orderMovements(
         for (const ticket of event.data.tickets)
           for (const itemId of ticket.item_ids) {
             const item = before.items[itemId]
-            if (item?.status === 'pending' && !lines.has(itemId) && !sent.has(item))
+            if (item?.status !== 'pending' || sent.has(item)) continue
+            if (!lines.has(itemId) || earlier.get(itemId)?.untaken)
               sent.set(item, ticket.station_id)
           }
         if (sent.size === 0) return
-        if (Date.parse(at) < enabledAt) context.onEarlier?.(entry)
-        else for (const [item, stationId] of sent) take(item, stationId)
+        if (Date.parse(at) < enabledAt) {
+          // Nothing is missing if they had been taken when they were charged.
+          const missed = [...sent.keys()].some(
+            (item) =>
+              !context.takenEarlier?.(event.id, item.id) &&
+              (counted(item) > 0 || earlier.get(item.id)?.untaken),
+          )
+          if (missed) context.onEarlier?.(entry)
+          return
+        }
+        for (const [item, stationId] of sent) {
+          const before = counted(item)
+          const e = earlier.get(item.id)
+          // Charged before it was on and never taken: they are made now.
+          if (e) e.untaken = 0
+          const line = lines.get(item.id)
+          if (line) settle(item, line, counted(item) - before, line.exact, line.exact.keys())
+          else if (counted(item) > 0) take(item, stationId)
+        }
         return
       }
       case 'OrderClosed': {
         const unsent = Object.values(before.items).filter(
-          (i) => isUnsent(i.status) && !lines.has(i.id) && !chargedEarlier.has(i.id),
+          (i) => isUnsent(i.status) && !lines.has(i.id) && counted(i) > 0,
         )
-        if (unsent.length === 0) return
-        if (Date.parse(at) < enabledAt) {
-          for (const item of unsent) chargedEarlier.add(item.id)
-          context.onEarlier?.(entry)
-        } else for (const item of unsent) take(item, null)
+        if (Date.parse(at) >= enabledAt) {
+          for (const item of unsent) take(item, null)
+          return
+        }
+        let missed = false
+        for (const item of unsent) {
+          const e = earlier.get(item.id) ?? { taken: 0, untaken: 0 }
+          const units = counted(item)
+          earlier.set(item.id, e)
+          if (context.takenEarlier?.(event.id, item.id)) e.taken += units
+          else {
+            e.untaken += units
+            missed = true
+          }
+        }
+        if (missed) context.onEarlier?.(entry)
         return
       }
       case 'ItemChanged': {
-        const item = after.items[event.data.item_id]
-        const line = lines.get(event.data.item_id)
-        if (item && line && event.data.quantity !== undefined)
-          settle(item, line, live(item), line.exact, line.exact.keys())
+        const [was, item] = [before, after].map((o) => o.items[event.data.item_id])
+        if (!was || !item || event.data.quantity === undefined) return
+        const units = counted(was)
+        const e = earlier.get(item.id)
+        if (e) {
+          if (counted(item) < 0) splitEarlier(e, -counted(item))
+          else if (Date.parse(at) < enabledAt && context.takenEarlier?.(event.id, item.id))
+            e.taken += live(item) - live(was)
+        }
+        const line = lines.get(item.id)
+        if (line && counted(item) !== units)
+          settle(item, line, Math.abs(counted(item) - units), line.exact, line.exact.keys())
         return
       }
       case 'ItemRemoved': {
@@ -396,7 +482,7 @@ export function orderMovements(
           (id) => !sameFraction(exact.get(id), line.exact.get(id)),
         )
         line.exact = exact
-        settle(item, line, live(item), exact, changed)
+        settle(item, line, counted(item), exact, changed, wasMade(item.status))
         return
       }
       case 'ItemVoided': {
@@ -411,9 +497,16 @@ export function orderMovements(
         const { item_id, new_item_id, quantity } = event.data
         const item = before.items[item_id]
         const line = lines.get(item_id)
-        if (chargedEarlier.has(item_id)) chargedEarlier.add(new_item_id)
-        if (item && line)
-          lines.set(new_item_id, { ...line, used: takeOut(line, quantity, live(item)) })
+        if (!item) return
+        const own = counted(item)
+        const mine = Math.min(quantity, own)
+        const e = earlier.get(item_id)
+        if (e) earlier.set(new_item_id, splitEarlier(e, quantity - mine))
+        if (line)
+          lines.set(new_item_id, {
+            ...line,
+            used: mine > 0 ? takeOut(line, mine, own) : new Map(),
+          })
         return
       }
     }

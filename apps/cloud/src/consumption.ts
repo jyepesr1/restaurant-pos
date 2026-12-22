@@ -54,6 +54,12 @@ interface Note {
 
 const ordersOf = (notes: readonly Note[]) => new Set(notes.map((n) => n.order_id)).size
 
+function byOrder(notes: readonly Note[]): Map<string, Note[]> {
+  const out = new Map<string, Note[]>()
+  for (const n of notes) out.set(n.order_id, [...(out.get(n.order_id) ?? []), n])
+  return out
+}
+
 /** What went wrong, for the note: never a value of a row. */
 function codeOf(e: unknown): string {
   if (e instanceof NoWarehouseError) return 'no_warehouse'
@@ -113,9 +119,7 @@ export async function settleStock(
       if (notes.length === 0) throw e
     }
     // One of them cannot be: each one on its own, so it does not hold the others back.
-    const byOrder = new Map<string, Note[]>()
-    for (const n of notes) byOrder.set(n.order_id, [...(byOrder.get(n.order_id) ?? []), n])
-    for (const own of byOrder.values()) {
+    for (const own of byOrder(notes).values()) {
       if (Date.now() - start >= budget.ms) return out
       try {
         await inRestaurant(sql, place.restaurantId, async (tx) => {
@@ -187,7 +191,10 @@ async function settleNotes(tx: Sql, place: Place, notes: readonly Note[], now: D
     ...new Set(notes.map((n) => n.order_id)),
   ])
   if (movements.length > 0) await saveMovements(tx, { ...place, userId: null }, movements, at)
-  const kept = new Map(notes.filter((n) => earlier.has(n.order_id)).map((n) => [n.order_id, n.id]))
+  // The first one of each order: the days it is shown count from then, whatever happens to it later.
+  const kept = new Map<string, string>()
+  for (const n of notes)
+    if (earlier.has(n.order_id) && !kept.has(n.order_id)) kept.set(n.order_id, n.id)
   const keep = [...kept.values()]
   if (keep.length > 0)
     await tx.query(
@@ -200,6 +207,56 @@ async function settleNotes(tx: Sql, place: Place, notes: readonly Note[], now: D
     place.restaurantId,
     notes.map((n) => n.id).filter((id) => !keep.includes(id)),
   ])
+}
+
+/** How long counting waits for the sales that are still to be taken. */
+const COUNT_WAIT_MS = 5_000
+
+/**
+ * Takes every noted order of a location in the caller's transaction, which has the restaurant's
+ * lock: whoever counts has to see what the sales the cloud already has left. The ones that cannot
+ * be taken do not hold the others back. Returns how many orders are left, or `missed` if there are
+ * some whose note is still to be written (`noteMissed`).
+ */
+export async function settleAllNoted(tx: Sql, place: Place, now: Date): Promise<number | 'missed'> {
+  const notes = await tx.query<{ id: string; order_id: string; missed: boolean }>(
+    `SELECT id::text, order_id, false AS missed FROM stock_queue
+     WHERE restaurant_id = $1 AND location_id = $2 AND order_id IN (
+       SELECT order_id FROM stock_queue WHERE restaurant_id = $1 AND location_id = $2
+         AND error IS DISTINCT FROM $3)
+     UNION ALL
+     SELECT '0', '', true WHERE EXISTS (
+       SELECT 1 FROM hubs WHERE restaurant_id = $1 AND location_id = $2
+         AND stock_missed_from IS NOT NULL)`,
+    [place.restaurantId, place.locationId, EARLIER],
+  )
+  if (notes.some((n) => n.missed)) return 'missed'
+  notes.sort((a, b) => Number(a.id) - Number(b.id))
+  const orders = [...byOrder(notes).values()]
+  const start = Date.now()
+  let left = orders.length
+  const settled = async (own: readonly Note[]) => {
+    await tx.query('SAVEPOINT noted')
+    try {
+      await settleNotes(tx, place, own, now)
+      return true
+    } catch {
+      // Its note stays as it was: `settleStock` tries it again and says why it fails.
+      await tx.query('ROLLBACK TO SAVEPOINT noted')
+      return false
+    }
+  }
+  for (let i = 0; i < orders.length; i += SETTLE_BUDGET.orders) {
+    const some = orders.slice(i, i + SETTLE_BUDGET.orders)
+    if (await settled(some.flat())) left -= some.length
+    else
+      for (const own of some) {
+        if (Date.now() - start >= COUNT_WAIT_MS) return left
+        if (await settled(own)) left--
+      }
+    if (Date.now() - start >= COUNT_WAIT_MS) return left
+  }
+  return left
 }
 
 // ── What is missing ────────────────────────────────────────────────────────────────────────────
@@ -239,6 +296,15 @@ async function missingMovements(
     .map((e) => stockTime(e.event, e.savedAt))
     .filter((t) => Date.parse(t) >= Date.parse(enabledAt))
     .sort()[0]
+  /** What an earlier time with the inventory on took: it is not taken again. */
+  const before = new Set(
+    recorded
+      .filter(
+        (r) =>
+          r.type === 'consumption' && r.quantity !== 0 && Date.parse(r.at) < Date.parse(enabledAt),
+      )
+      .map((r) => lineOf(r.eventId, r.itemId)),
+  )
   const attempt = async (entities: readonly RecordEntity[]) => {
     const extra = entities === CONTEXT ? [] : await readRecords(tx, place.restaurantId, null, MENU)
     const past = new PastRecords(
@@ -248,13 +314,20 @@ async function missingMovements(
     const earlier = new Set<string>()
     const wanted = orderMovements(events, {
       ...contextOf(past, enabledAt, recorded),
+      takenEarlier: (eventId, itemId) => before.has(lineOf(eventId, itemId)),
       // Sent before it was turned on, by the register PC's clock, but it arrived after: it was
       // offline, or its clock is behind. Nothing tells them apart, so the panel says it.
       onEarlier: ({ event, savedAt }) => {
         if (Date.parse(savedAt) >= Date.parse(enabledAt)) earlier.add(event.aggregate_id)
       },
     })
-    return { past, missing: { movements: difference(wanted, recorded, enabledAt, past), earlier } }
+    const takings = new Set(
+      events
+        .filter((e) => e.event.type === 'ItemsSent' || e.event.type === 'OrderClosed')
+        .map((e) => e.event.id),
+    )
+    const movements = difference(wanted, recorded, enabledAt, past, takings)
+    return { past, missing: { movements, earlier } }
   }
   const { past, missing } = await attempt(CONTEXT)
   // Almost never: the menu is only read if some dish has no station of its own.
@@ -369,6 +442,7 @@ async function recordedMovements(
   return [...out.values()]
 }
 
+const lineOf = (eventId: string, itemId: string) => `${eventId}:${itemId}`
 const keyOf = (m: Pick<Recorded, 'eventId' | 'itemId' | 'type' | 'ingredientId'>) =>
   [m.eventId, m.itemId, m.type, m.ingredientId].join(':')
 
@@ -382,64 +456,92 @@ const keyOf = (m: Pick<Recorded, 'eventId' | 'itemId' | 'type' | 'ingredientId'>
  * that it had been sent came late): what had come back or been wasted meanwhile goes there too.
  *
  * An archived warehouse does not move: what should come back to it goes to the one its station
- * takes from today. What it had recorded stays there.
+ * takes from today, and what it had recorded stays there. So what is left to do is worked out by
+ * where it would go: looking again, with nothing new, finds nothing, wherever that is by then.
  */
 function difference(
   wanted: readonly OrderMovement[],
   recorded: readonly Recorded[],
   enabledAt: string,
   past: PastRecords,
+  /** The events that take a line for the first time. */
+  takings: ReadonlySet<string>,
 ): NewMovement[] {
   const lines = new Map(wanted.map((m) => [m.itemId, m.taken]))
-  const left = new Map(recorded.map((r) => [keyOf(r), r]))
-  const out: NewMovement[] = []
-  /** Lines whose taking is already recorded: only then is their warehouse the one it was. */
-  const settled = new Set(
-    recorded
-      .filter((r) => r.type === 'consumption' && r.quantity !== 0)
-      .map((r) => `${r.eventId}:${r.itemId}`),
+  const left = new Map(
+    recorded.filter((r) => Date.parse(r.at) >= Date.parse(enabledAt)).map((r) => [keyOf(r), r]),
   )
+  const keys = new Set(wanted.map(keyOf))
+  // What took them is still recorded and is not any more what does.
+  const retaken = new Set(
+    [...left.values()]
+      .filter(
+        (r) =>
+          r.type === 'consumption' &&
+          r.quantity !== 0 &&
+          takings.has(r.eventId) &&
+          r.eventId !== lines.get(r.itemId)?.eventId &&
+          !keys.has(keyOf(r)),
+      )
+      .map((r) => r.itemId),
+  )
+  const out: NewMovement[] = []
+  /** Records those changes, each where it goes now; two that go to the same place are one. */
   const add = (
-    m: Omit<OrderMovement, 'reason' | 'taken'>,
-    quantity: number,
-    part: number,
+    m: Omit<OrderMovement, 'reason' | 'taken' | 'warehouseId'>,
+    changes: readonly (readonly [warehouseId: string, quantity: number])[],
+    parts: number,
     reason: string | null,
   ) => {
-    if (quantity === 0) return
-    out.push({
-      type: m.type,
-      warehouseId: past.inUse(m.warehouseId, lines.get(m.itemId)),
-      ingredientId: m.ingredientId,
-      source: ORDER_SOURCE,
-      sourceId: m.eventId,
-      reason: reason?.trim().slice(0, 500) || null,
-      cost: null,
-      at: m.at,
-      change: (before) => moveStock(before, quantity),
-      order: { ...m, part },
-    })
+    const byPlace = new Map<string, number>()
+    for (const [warehouseId, quantity] of changes) {
+      if (quantity === 0) continue
+      const place = past.inUse(warehouseId, lines.get(m.itemId))
+      byPlace.set(place, (byPlace.get(place) ?? 0) + quantity)
+    }
+    let part = parts
+    for (const [warehouseId, quantity] of byPlace) {
+      if (quantity === 0) continue
+      out.push({
+        type: m.type,
+        warehouseId,
+        ingredientId: m.ingredientId,
+        source: ORDER_SOURCE,
+        sourceId: m.eventId,
+        reason: reason?.trim().slice(0, 500) || null,
+        cost: null,
+        at: m.at,
+        change: (before) => moveStock(before, quantity),
+        order: { ...m, part: part++ },
+      })
+    }
   }
   for (const m of wanted) {
     const before = left.get(keyOf(m))
     left.delete(keyOf(m))
-    let kept = before?.quantity ?? 0
-    let part = before?.parts ?? 0
-    if (before && !settled.has(`${m.taken.eventId}:${m.taken.itemId}`)) {
-      const right = [m.warehouseId, past.inUse(m.warehouseId, m.taken)]
-      for (const [warehouseId, quantity] of before.byWarehouse) {
-        if (right.includes(warehouseId)) continue
-        add({ ...m, warehouseId }, -quantity, part++, null)
-        kept -= quantity
-      }
-    }
-    add(m, m.quantity - kept, part, m.reason)
+    const elsewhere =
+      before && retaken.has(m.taken.itemId)
+        ? [...before.byWarehouse].filter(([id]) => id !== m.warehouseId)
+        : []
+    const kept = (before?.quantity ?? 0) - elsewhere.reduce((n, [, quantity]) => n + quantity, 0)
+    add(
+      m,
+      [
+        ...elsewhere.map(([id, quantity]) => [id, -quantity] as const),
+        [m.warehouseId, m.quantity - kept],
+      ],
+      before?.parts ?? 0,
+      m.reason,
+    )
   }
-  for (const r of left.values()) {
-    if (Date.parse(r.at) < Date.parse(enabledAt)) continue
-    let part = r.parts
-    for (const [warehouseId, quantity] of r.byWarehouse)
-      add({ ...r, warehouseId }, -quantity, part++, null)
-  }
+  for (const r of left.values())
+    if (r.quantity !== 0)
+      add(
+        r,
+        [...r.byWarehouse].map(([id, quantity]) => [id, -quantity] as const),
+        r.parts,
+        null,
+      )
   return out
 }
 
@@ -480,6 +582,16 @@ async function changesSince(
 }
 
 type Rows = Readonly<RecordRow>[]
+
+/** The order of a text in SQLite, which is the register PC's: byte by byte, not by the language. */
+function compareBytes(a: string, b: string): number {
+  const [x, y] = [a, b].map((text) => new TextEncoder().encode(text)) as [Uint8Array, Uint8Array]
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const difference = (x[i] as number) - (y[i] as number)
+    if (difference !== 0) return difference
+  }
+  return x.length - y.length
+}
 
 /** The recipes and warehouses at any moment: how they are now, minus every change since. */
 class PastRecords {
@@ -560,7 +672,7 @@ class PastRecords {
       .sort(
         (a, b) =>
           Number(a.position ?? 0) - Number(b.position ?? 0) ||
-          String(a.name).localeCompare(String(b.name)),
+          compareBytes(String(a.name), String(b.name)),
       )
     return first ? String(first.id) : null
   }
@@ -598,16 +710,15 @@ function contextOf(
 ): ConsumptionContext {
   // A line already recorded stays in its warehouse: what comes back goes where it was taken from.
   // Unless it was taken by another event: charged, it seemed, and that it had been sent came late.
-  const line = (eventId: string, itemId: string) => `${eventId}:${itemId}`
   const known = new Map<string, string>()
   for (const r of recorded) {
-    const key = line(r.eventId, r.itemId)
+    const key = lineOf(r.eventId, r.itemId)
     if (r.type === 'consumption' && !known.has(key)) known.set(key, r.warehouseId)
   }
   return {
     enabledAt,
     recipesAt: (at) => past.recipes(at),
     warehouseFor: (taken) =>
-      known.get(line(taken.eventId, taken.itemId)) ?? past.warehouseThen(taken),
+      known.get(lineOf(taken.eventId, taken.itemId)) ?? past.warehouseThen(taken),
   }
 }

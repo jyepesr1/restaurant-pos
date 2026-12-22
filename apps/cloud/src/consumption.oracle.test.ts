@@ -16,10 +16,11 @@ import { inventoryWorld } from './testing/inventory'
 import { later, ledgerMatches, Register } from './testing/kitchen'
 import { createWorld, SEED, type World } from './testing/world'
 
-// An independent count of what a service takes from the stock (docs/DINERO.md, C1 to C25), written
+// An independent count of what a service takes from the stock (docs/DINERO.md, C1 to C28), written
 // without `orderMovements`: the test keeps its own lines, recipes and stock while it makes the
 // register PC's events, and the cloud has to end with the same, per warehouse, ingredient and type.
-// The recipes and the station's warehouse change in the middle of the service.
+// The recipes and the station's warehouse change in the middle of the service, and the inventory is
+// turned off and on again.
 
 let m: World
 beforeAll(async () => {
@@ -80,6 +81,13 @@ interface Line {
   status: 'pending' | 'sent' | 'ready' | 'served' | 'voided'
   mods: string[]
   taken?: { menu: Menu; warehouse: string; used: Map<string, number>; exact: Uses }
+  /** Units charged without sending them and not changed since: by an order's closing. */
+  charged: number
+  /** Of what was charged before the inventory was turned off: taken then, or never. */
+  spent: number
+  unspent: number
+  /** Sent before it was on again: it does not move the stock any more. */
+  dead?: boolean
 }
 interface Order {
   id: string
@@ -91,14 +99,14 @@ type Op = [number, number, number, number]
 const opArb: fc.Arbitrary<Op> = fc.tuple(
   fc.constantFrom(
     ...[0, 1, 1, 1, 1, 2, 2, 2, 3, 3, 4, 4, 5, 6, 6, 7, 8, 8, 9, 10, 11, 11, 12, 12, 13, 14, 15],
-    ...[16, 16, 17],
+    ...[16, 16, 17, 18],
   ),
   fc.nat(999),
   fc.nat(999),
   fc.nat(999),
 )
 
-async function service(ops: readonly Op[]) {
+async function service(ops: readonly Op[], deliver: Deliver) {
   const w = await inventoryWorld(m)
   const { restaurantId } = w.hub
   const register = new Register(m, w.hub)
@@ -188,16 +196,33 @@ async function service(ops: readonly Op[]) {
 
   const stock = new Map<string, number>()
   const totals = new Map<string, number>()
+  let on = true
   const count = (warehouse: string, ingredient: string, type: string, quantity: number) => {
+    if (!on) throw new Error('Nothing moves with the inventory off')
     const s = `${warehouse}:${ingredient}`
     stock.set(s, (stock.get(s) ?? 0) + quantity)
     const t = `${type}:${ingredient}`
     totals.set(t, (totals.get(t) ?? 0) + quantity)
   }
 
+  let delivered = 0
   const orders: Order[] = []
   let linked: string | null = null
   const live = (l: Line) => l.qty - l.voided
+  /** The units of a line that move the stock. */
+  const own = (l: Line) => live(l) - l.spent - l.unspent
+  /** Units that leave a line: the ones that move the stock first. Returns how many of those. */
+  const leave = (l: Line, k: number) => {
+    const of = own(l)
+    const mine = Math.min(k, of)
+    const unspent = Math.min(k - mine, l.unspent)
+    const spent = k - mine - unspent
+    l.unspent -= unspent
+    l.spent -= spent
+    // The last units are the first to leave: the ones charged stay.
+    l.charged = Math.min(l.charged, of - mine)
+    return { mine, unspent, spent }
+  }
   const pick = <T>(list: readonly T[], n: number): T | undefined => list[n % (list.length || 1)]
   const open = () => orders.filter((o) => o.status === 'open')
   const sentLines = () =>
@@ -216,28 +241,56 @@ async function service(ops: readonly Op[]) {
     }
     return out
   }
+  const giveBack = (warehouse: string, id: string, q: number, made: boolean) => {
+    if (made) {
+      count(warehouse, id, 'consumption', q)
+      count(warehouse, id, 'waste', -q)
+    } else count(warehouse, id, 'return', q)
+  }
+  /** Before its units are taken out of `voided` or `qty`. */
   const drop = (l: Line, k: number, made: boolean) => {
-    const t = l.taken
-    if (!t) return
-    for (const [id, q] of takeOut(l, k, live(l))) {
-      if (made) {
-        count(t.warehouse, id, 'consumption', q)
-        count(t.warehouse, id, 'waste', -q)
-      } else count(t.warehouse, id, 'return', q)
-    }
+    const of = own(l)
+    const { mine } = leave(l, k)
+    if (l.taken && mine > 0)
+      for (const [id, q] of takeOut(l, mine, of)) giveBack(l.taken.warehouse, id, q, made)
   }
   /** Takes a line for the first time, sent or charged: with the recipe of this moment. */
   const take = (l: Line, warehouse: string) => {
-    if (l.taken) return
+    if (l.taken || l.dead || own(l) === 0) return
     const exact = perUnit(menu, l.product, l.mods)
     const used = new Map<string, number>()
     for (const [id, f] of exact) {
-      used.set(id, round(f, live(l)))
+      used.set(id, round(f, own(l)))
       count(warehouse, id, 'consumption', -(used.get(id) ?? 0))
     }
     l.taken = { menu, warehouse, used, exact }
     if (l.status === 'pending') charged++
   }
+  /** Leaves a line with what its units take now. */
+  const level = (l: Line, ids: Iterable<string>, exact: Uses, made: boolean) => {
+    const t = l.taken
+    if (!t) return
+    for (const id of ids) {
+      const used = t.used.get(id) ?? 0
+      const next = exact.has(id) ? round(exact.get(id) as Frac, own(l)) : 0
+      t.used.set(id, next)
+      if (next > used) count(t.warehouse, id, 'consumption', used - next)
+      else if (next < used) giveBack(t.warehouse, id, used - next, made)
+    }
+  }
+  /** From here on, what there was is of before: what was sent, what was taken and what was not. */
+  const freeze = () => {
+    for (const l of orders.flatMap((x) => x.lines)) {
+      if (l.status !== 'pending') l.dead = true
+      else if (l.taken && [...l.taken.used.values()].some((q) => q !== 0)) {
+        l.spent += own(l)
+        frozen++
+      } else l.unspent += Math.min(l.charged, own(l))
+      l.taken = undefined
+      l.charged = 0
+    }
+  }
+  let frozen = 0
   let charged = 0
   const copy = (l: Line, itemEvent: Extract<OrderEvent, { type: 'ItemAdded' }>['data']) => {
     const { catalog_version: _v, price_channel_id: _p, ...rest } = itemEvent
@@ -270,7 +323,10 @@ async function service(ops: readonly Op[]) {
         modifiers: mods.map((x) => ({ modifier_id: x, name: 'Opción', extra_price: 0 })),
       })
       added.set(id, (register.events.at(-1) as Extract<OrderEvent, { type: 'ItemAdded' }>).data)
-      o.lines.push({ id, product, qty, voided: 0, status: 'pending', mods })
+      o.lines.push({
+        ...{ id, product, qty, voided: 0, status: 'pending', mods },
+        ...{ charged: 0, spent: 0, unspent: 0 },
+      })
     } else if (kind === 2 && o) {
       const pending = o.lines.filter((l) => l.status === 'pending')
       if (pending.length === 0) continue
@@ -283,7 +339,14 @@ async function service(ops: readonly Op[]) {
       const warehouse = linkedStation && linked ? linked : main
       for (const l of pending) {
         l.status = 'sent'
-        take(l, warehouse)
+        if (!on) {
+          l.dead = true
+          continue
+        }
+        const more = l.unspent > 0
+        l.unspent = 0
+        if (l.taken && more) level(l, l.taken.exact.keys(), l.taken.exact, false)
+        else take(l, warehouse)
       }
     } else if (kind === 3) {
       const found = pick(sentLines(), a)
@@ -306,14 +369,11 @@ async function service(ops: readonly Op[]) {
       const t = l.taken
       if (!t) continue
       const exact = perUnit(t.menu, l.product, mods)
-      for (const id of new Set([...t.exact.keys(), ...exact.keys()])) {
-        if (same(exact.get(id), t.exact.get(id))) continue
-        const used = t.used.get(id) ?? 0
-        const next = exact.has(id) ? round(exact.get(id) as Frac, live(l)) : 0
-        t.used.set(id, next)
-        if (next > used) count(t.warehouse, id, 'consumption', used - next)
-        else if (next < used) count(t.warehouse, id, 'return', used - next)
-      }
+      const changed = [...new Set([...t.exact.keys(), ...exact.keys()])].filter(
+        (id) => !same(exact.get(id), t.exact.get(id)),
+      )
+      // The kitchen had it ready: what it does not have any more was used all the same.
+      level(l, changed, exact, l.status === 'ready' || l.status === 'served')
       t.exact = exact
     } else if (kind === 5 && o && c % 2 === 0) {
       register.add(o.id, 'OrderCanceled', {}, { reason: 'Se fueron' })
@@ -352,10 +412,23 @@ async function service(ops: readonly Op[]) {
       const k = 1 + (c % (live(l) - 1))
       const id = newId()
       register.add(o.id, 'ItemSplit', { item_id: l.id, new_item_id: id, quantity: k })
-      const taken = l.taken && { ...l.taken, used: takeOut(l, k, live(l)) }
+      const [of, had] = [own(l), l.charged]
+      const { mine, unspent, spent } = leave(l, k)
+      const used = l.taken && mine > 0 ? takeOut(l, mine, of) : new Map<string, number>()
+      const taken = l.taken && { ...l.taken, used }
       l.qty -= k
       added.set(id, { ...(added.get(l.id) as never as object), item_id: id } as never)
-      o.lines.push({ ...l, id, qty: k, voided: 0, mods: [...l.mods], taken })
+      o.lines.push({
+        ...l,
+        id,
+        qty: k,
+        voided: 0,
+        mods: [...l.mods],
+        taken,
+        unspent,
+        spent,
+        charged: had - l.charged,
+      })
     } else if (kind === 9 || kind === 10 || kind === 15) {
       const [from, to, type] =
         kind === 9
@@ -374,7 +447,12 @@ async function service(ops: readonly Op[]) {
       register.add(o.id, 'OrderClosed', {})
       o.status = 'closed'
       // What nobody sent is sold too: from the warehouse of the only station there is.
-      for (const l of o.lines) if (l.status === 'pending') take(l, linked ?? main)
+      for (const l of o.lines)
+        if (l.status === 'pending') {
+          if (on) take(l, linked ?? main)
+          l.charged = own(l)
+          if (!on) l.unspent += own(l)
+        }
     } else if (kind === 12) {
       const closed = pick(
         orders.filter((x) => x.status === 'closed'),
@@ -407,16 +485,23 @@ async function service(ops: readonly Op[]) {
         o.lines = o.lines.filter((x) => x !== l)
         continue
       }
-      l.qty = 1 + (c % 5)
-      register.add(o.id, 'ItemChanged', { item_id: l.id, quantity: l.qty })
-      const t = l.taken
-      for (const [id, f] of t?.exact ?? []) {
-        const used = t?.used.get(id) ?? 0
-        const next = round(f, l.qty)
-        t?.used.set(id, next)
-        count(t?.warehouse ?? '', id, next > used ? 'consumption' : 'return', used - next)
+      const qty = 1 + (c % 5)
+      register.add(o.id, 'ItemChanged', { item_id: l.id, quantity: qty })
+      // Fewer units: what is left is rounded again, and not what leaves.
+      const before = own(l)
+      if (qty < l.qty) leave(l, l.qty - qty)
+      l.qty = qty
+      if (l.taken && own(l) !== before) level(l, l.taken.exact.keys(), l.taken.exact, false)
+    } else if (kind === 18) {
+      if (on) {
+        await deliver(w, register.events.slice(delivered))
+        delivered = register.events.length
+        freeze()
       }
-    } else if (kind === 14) {
+      on = !on
+      await w.edit('inventory.activation', { enabled: on })
+      if (on) freeze()
+    } else if (kind === 14 && on) {
       linked = linked ? null : bar
       await w.edit('inventory.station_warehouse', {
         station_id: w.ids.station,
@@ -424,7 +509,14 @@ async function service(ops: readonly Op[]) {
       })
     }
   }
-  return { w, register, stock, totals, restaurantId, charged }
+  if (!on) {
+    later(m)
+    await w.edit('inventory.activation', { enabled: true })
+  }
+  allApply(register.events)
+  later(m)
+  await deliver(w, register.events.slice(delivered))
+  return { stock, totals, restaurantId, charged, frozen }
 }
 
 /** Every event of the service is one the reducer applies: the count above is of a real service. */
@@ -438,22 +530,53 @@ function allApply(events: readonly OrderEvent[]) {
     }
 }
 
-type Delivery = 'live' | 'late' | 'shuffled'
+/** How every service ends: what was charged is open again and changes, and nothing comes after. */
+const LAST: readonly Op[] = [0, 1, 2, 3].flatMap((n): Op[] => [
+  [0, n, n, n],
+  [1, n, 1 + n, n],
+  [11, n, 0, 0],
+  [12, n, 0, 0],
+  [n % 2 === 0 ? 16 : 17, n, n, 4 - n],
+])
+
+type Delivery = 'live' | 'late' | 'shuffled' | 'withheld'
+type Deliver = (
+  w: Awaited<ReturnType<typeof inventoryWorld>>,
+  events: readonly OrderEvent[],
+) => Promise<void>
+
+/** Everything of one type arrives after all the rest: the reopening after what it let happen. */
+function withhold(events: readonly OrderEvent[], seed: number): OrderEvent[] {
+  const types = [
+    ...['OrderReopened', 'OrderClosed', 'ItemsSent', 'ItemAdded', 'ItemSplit', 'ItemsMoved'],
+    ...['ItemRemoved', 'ItemChanged', 'ItemVoided', 'ItemReady', 'OrderOpened', 'ChangesSent'],
+  ]
+  // Half of the times, the one that lets a charged dish change.
+  const last = seed % 2 === 0 ? types[0] : types[(seed >> 1) % types.length]
+  return [...events.filter((e) => e.type !== last), ...events.filter((e) => e.type === last)]
+}
 
 async function check(delivery: Delivery, ops: readonly Op[], seed: number, piece: number) {
-  // In `live`, the events go up as the service goes, a few operations at a time.
-  const { w, register, stock, totals, restaurantId, charged } = await service(ops)
-  allApply(register.events)
-  later(m)
-  const events = delivery === 'shuffled' ? shuffle(register.events, seed) : register.events
-  for (let i = 0; i < events.length; i += piece) {
-    await m.cloud.receiveEvents(w.hub.hub, [
-      ...events.slice(i, i + piece),
-      ...events.slice(0, i % 5),
-    ])
-    if (delivery !== 'late') await settleStock(m.sql, w.hub.hub, () => m.clock.now)
-  }
-  await settleStock(m.sql, w.hub.hub, () => m.clock.now)
+  // In `live`, the events go up in their order, a few at a time.
+  const { stock, totals, restaurantId, charged, frozen } = await service(
+    [...ops, ...LAST],
+    async (w, made) => {
+      const events =
+        delivery === 'shuffled'
+          ? shuffle([...made], seed)
+          : delivery === 'withheld'
+            ? withhold(made, seed)
+            : made
+      for (let i = 0; i < events.length; i += piece) {
+        await m.cloud.receiveEvents(w.hub.hub, [
+          ...events.slice(i, i + piece),
+          ...events.slice(0, i % 5),
+        ])
+        if (delivery !== 'late') await settleStock(m.sql, w.hub.hub, () => m.clock.now)
+      }
+      await settleStock(m.sql, w.hub.hub, () => m.clock.now)
+    },
+  )
   const balances = await m.db.query<{ w: string; i: string; q: string }>(
     `SELECT warehouse_id AS w, ingredient_id AS i, quantity::text AS q FROM stock_balances
      WHERE restaurant_id = $1`,
@@ -473,18 +596,21 @@ async function check(delivery: Delivery, ops: readonly Op[], seed: number, piece
   )
   expect(got).toEqual(wanted)
   expect(gotTypes).toEqual(Object.fromEntries([...totals].filter(([, q]) => q !== 0)))
-  const left = await m.db.query('SELECT error FROM stock_queue WHERE restaurant_id = $1', [
-    restaurantId,
-  ])
+  const left = await m.db.query(
+    `SELECT error FROM stock_queue
+     WHERE restaurant_id = $1 AND error IS DISTINCT FROM 'before_activation'`,
+    [restaurantId],
+  )
   expect(left.rows).toEqual([])
-  return { stocks: stock.size, charged }
+  return { stocks: stock.size, charged, frozen }
 }
 
 describe('an independent count of a whole service', () => {
-  for (const delivery of ['live', 'late', 'shuffled'] as const)
+  for (const delivery of ['live', 'late', 'shuffled', 'withheld'] as const)
     it(`ends the same, per warehouse and type, uploaded ${delivery}`, async () => {
       let stocks = 0
       let charged = 0
+      let frozen = 0
       await fc.assert(
         fc.asyncProperty(
           fc.array(opArb, { minLength: 30, maxLength: 70, size: 'max' }),
@@ -494,12 +620,14 @@ describe('an independent count of a whole service', () => {
             const done = await check(delivery, ops, seed, piece)
             stocks += done.stocks
             charged += done.charged
+            frozen += done.frozen
           },
         ),
         { seed: SEED, numRuns: Number(process.env.ORACLE_RUNS ?? 40) },
       )
       expect(stocks).toBeGreaterThan(100)
       expect(charged).toBeGreaterThan(20)
+      expect(frozen).toBeGreaterThan(0)
       expect(await ledgerMatches(m)).toBe(true)
     }, 600_000)
 })

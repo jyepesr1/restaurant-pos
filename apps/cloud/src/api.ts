@@ -1537,7 +1537,7 @@ async function inventoryRoute(
     if (!view) return notAllowed()
     const answer = json(200, view)
     // Whoever opens it with something pending gets it done, also with the register PC off.
-    if (view.pending.orders > 0) await settleLater(environment, scope)
+    if (view.pending.orders > 0 || view.pending.missed) await settleLater(environment, scope)
     return answer
   }
   if (route === 'GET /v1/panel/inventory/movements') {
@@ -1572,7 +1572,9 @@ async function inventoryRoute(
   if (!r.ok) {
     // What there is now goes with the refusal: the person reads it before saving again.
     const { status, code, message, balance } = r
-    return json(status, { error: code, message, ...(balance ? { balance } : {}) })
+    const answer = json(status, { error: code, message, ...(balance ? { balance } : {}) })
+    if (code === 'stock_pending') await settleLater(environment, scope)
+    return answer
   }
   return json(200, { balance: r.balance, repeated: r.repeated })
 }

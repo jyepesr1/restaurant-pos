@@ -19,7 +19,7 @@ import {
 import type { Recipe, RecipeItem, RecipeTarget } from './costs'
 import { EMPTY_STOCK, enterStock, initialStock, moveStock, type Stock, unitCost } from './stock'
 
-// The cases of docs/DINERO.md#consumo-devolución-y-merma-de-un-pedido (C1 to C25).
+// The cases of docs/DINERO.md#consumo-devolución-y-merma-de-un-pedido (C1 to C28).
 
 const KG = 1_000_000
 const item = (id: string, units: number, waste = 0): RecipeItem => ({
@@ -301,6 +301,28 @@ describe('changes after sending', () => {
     ).toEqual(['consumption cheese -100000'])
   })
 
+  it('C26: what is taken out of a dish that was already made is waste; what is added is taken', () => {
+    const o = sentLine({ quantity: 2 })
+    const ready = event(o.id, 'ItemReady', { item_ids: [o.item] })
+    const less = changed(o.id, o.item, NO_CHEESE)
+    const mine = (events: OrderEvent[], id: string) =>
+      short(movementsOf(events).filter((m) => m.eventId === id))
+    const wasted = ['consumption cheese 266667', 'waste cheese -266667']
+    expect(mine([...o.events, ready, less], less.id)).toEqual(wasted)
+    const served = event(o.id, 'ItemServed', { item_ids: [o.item] })
+    expect(mine([...o.events, ready, served, less], less.id)).toEqual(wasted)
+    // The kitchen took it back: it is being made again.
+    const again = event(o.id, 'ItemReturnedToQueue', { item_ids: [o.item] })
+    expect(mine([...o.events, ready, again, less], less.id)).toEqual(['return cheese 266667'])
+    const preparing = event(o.id, 'ItemInPreparation', { item_ids: [o.item] })
+    expect(mine([...o.events, preparing, less], less.id)).toEqual(['return cheese 266667'])
+    const extra = changed(o.id, o.item, EXTRA_CHEESE)
+    expect(mine([...o.events, ready, extra], extra.id)).toEqual(['consumption cheese -100000'])
+    // What was wasted does not come back when the dish is voided afterwards.
+    const all = movementsOf([...o.events, ready, less, voided(o.id, o.item, 2)])
+    expect(totals(all).cheese).toBe(-266_667)
+  })
+
   it('a note, or the same options again, moves nothing', () => {
     const o = sentLine()
     const note = event(o.id, 'ItemModifiedAfterSend', {
@@ -394,8 +416,11 @@ describe('what is charged without being sent', () => {
     const quantity = (n: number) => event(o.id, 'ItemChanged', { item_id: o.item, quantity: n })
     const more = movementsOf([...o.events, reopened(o.id), quantity(3)])
     expect(short(more.slice(4))).toEqual(consumed(C1))
+    // Of how many units each movement is: the ones it moved, not all of the line's.
+    expect(new Set(more.slice(4).map((m) => m.units))).toEqual(new Set([1]))
     const less = movementsOf([...o.events, reopened(o.id), quantity(3), quantity(1)])
     expect(new Set(less.slice(8).map((m) => m.type))).toEqual(new Set(['return']))
+    expect(new Set(less.slice(8).map((m) => m.units))).toEqual(new Set([2]))
     expect(totals(less)).toEqual({
       cheese: -133_333,
       flour: -250_000,
@@ -456,6 +481,118 @@ describe('what is charged without being sent', () => {
     expect(totals(run([...o.events, reopen, sent(o.id, [o.item], KITCHEN, after)]).all)).toEqual(
       TWO,
     )
+  })
+})
+
+describe('charged before the inventory was turned on (again)', () => {
+  const at = (time: string) => ({ hub_estimated_time: time, received_at: time })
+  const before = at('2026-07-18T12:00:00.000Z')
+  const enabledAt = '2026-07-18T13:00:00.000Z'
+  const after = at('2026-07-18T14:00:00.000Z')
+  const own = <T extends OrderEvent>(e: T, extras: object) => ({ ...e, ...extras }) as T
+  const reopen = (id: string, extras: object) =>
+    own(event(id, 'OrderReopened', {}, { reason: 'Faltaba algo' }), extras)
+  const close = (id: string, extras: object) => own(event(id, 'OrderClosed', {}), extras)
+  const units = (id: string, item: string, quantity: number, extras: object) =>
+    own(event(id, 'ItemChanged', { item_id: item, quantity }), extras)
+  /** Two pizzas charged without sending them, before. */
+  const start = () => {
+    const o = sentLine({ quantity: 2, unit_price: 0 })
+    const charge = close(o.id, before)
+    return { ...o, charge, events: [...o.events.slice(0, 2), charge] as OrderEvent[] }
+  }
+  /** `recorded`: what an earlier time with it on did take, by event. */
+  const flourOf = (events: OrderEvent[], recorded: string[] = []) => {
+    const all = orderMovements(stored(events, '2026-07-18T23:00:00.000Z'), {
+      ...EVERYTHING,
+      enabledAt,
+      takenEarlier: (eventId) => recorded.includes(eventId),
+    }).filter((m) => m.ingredientId === 'flour')
+    return all.map((m) => [m.type, m.quantity, m.units])
+  }
+
+  it('C27: what an earlier time took is not taken again, sent, closed or changed', () => {
+    const o = start()
+    const again = [...o.events, reopen(o.id, after)]
+    const did = [o.charge.id]
+    expect(flourOf([...again, sent(o.id, [o.item], KITCHEN, after)], did)).toEqual([])
+    expect(flourOf([...again, close(o.id, after)], did)).toEqual([])
+    expect(
+      flourOf([...again, own(event(o.id, 'ItemRemoved', { item_id: o.item }), after)], did),
+    ).toEqual([])
+    // Each half of a divided line is as taken as the whole.
+    const half = newId()
+    const split = own(
+      event(o.id, 'ItemSplit', { item_id: o.item, new_item_id: half, quantity: 1 }),
+      after,
+    )
+    expect(flourOf([...again, split, sent(o.id, [o.item, half], KITCHEN, after)], did)).toEqual([])
+    // Never taken (C25), sending it does take it.
+    expect(flourOf([...again, sent(o.id, [o.item], KITCHEN, after)])).toEqual([
+      ['consumption', -500_000, 2],
+    ])
+  })
+
+  it('C28: from 2 to 5 units, only the 3 new ones are taken', () => {
+    const o = start()
+    const five = [...o.events, reopen(o.id, after), units(o.id, o.item, 5, after)]
+    const three = ['consumption', -750_000, 3]
+    for (const did of [[], [o.charge.id]]) {
+      expect(flourOf(five, did)).toEqual([])
+      expect(flourOf([...five, close(o.id, after)], did)).toEqual([three])
+      // Closed again and again, once.
+      const twice = [...five, close(o.id, after), reopen(o.id, after), close(o.id, after)]
+      expect(flourOf(twice, did)).toEqual([three])
+    }
+    const sending = sent(o.id, [o.item], KITCHEN, after)
+    expect(flourOf([...five, sending], [o.charge.id])).toEqual([three])
+    expect(flourOf([...five, sending])).toEqual([['consumption', -1_250_000, 5]])
+    // Charged and then sent: the 2 that nobody ever took are taken then.
+    const closing = [...five, close(o.id, after), reopen(o.id, after)]
+    expect(flourOf([...closing, sending])).toEqual([three, ['consumption', -500_000, 2]])
+    expect(flourOf([...closing, sending], [o.charge.id])).toEqual([three])
+  })
+
+  it('C28: with fewer units, the new ones are the first to go', () => {
+    const o = start()
+    const did = [o.charge.id]
+    const five = [
+      ...o.events,
+      reopen(o.id, after),
+      units(o.id, o.item, 5, after),
+      close(o.id, after),
+      reopen(o.id, after),
+    ]
+    expect(flourOf([...five, units(o.id, o.item, 1, after)], did)).toEqual([
+      ['consumption', -750_000, 3],
+      ['return', 750_000, 3],
+    ])
+    const kitchen = [...five, sent(o.id, [o.item], KITCHEN, after)]
+    expect(flourOf([...kitchen, own(voided(o.id, o.item, 4), after)], did)).toEqual([
+      ['consumption', -750_000, 3],
+      ['return', 750_000, 3],
+    ])
+    const half = newId()
+    const split = own(
+      event(o.id, 'ItemSplit', { item_id: o.item, new_item_id: half, quantity: 4 }),
+      after,
+    )
+    const parts = [...kitchen, split]
+    const [one, four] = [voided(o.id, o.item, 1), voided(o.id, half, 4)].map((e) => own(e, after))
+    expect(flourOf([...parts, one as OrderEvent], did)).toHaveLength(1)
+    expect(flourOf([...parts, four as OrderEvent], did)).toEqual([
+      ['consumption', -750_000, 3],
+      ['return', 750_000, 3],
+    ])
+    expect(
+      flourOf(
+        [...kitchen, own(event(o.id, 'OrderCanceled', {}, { reason: 'Se fueron' }), after)],
+        did,
+      ),
+    ).toEqual([
+      ['consumption', -750_000, 3],
+      ['return', 750_000, 3],
+    ])
   })
 })
 

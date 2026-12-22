@@ -20,7 +20,13 @@ const minusLine = (n: number) => ({
   cheese: 5 * KG - Math.round((n * 400_000) / 3),
 })
 
-const NOTHING_PENDING = { orders: 0, failing: 0, retry_at: null, before_activation: 0 }
+const NOTHING_PENDING = {
+  orders: 0,
+  failing: 0,
+  retry_at: null,
+  before_activation: 0,
+  missed: false,
+}
 
 describe('sending to the kitchen', () => {
   it('takes the recipe from the station’s warehouse, and the history says what dish it was', async () => {
@@ -517,6 +523,7 @@ describe('when the calculation fails', () => {
       failing: 2,
       retry_at: new Date(m.clock.now.getTime() + 60_000).toISOString(),
       before_activation: 0,
+      missed: false,
     })
     const { rows } = await m.db.query('SELECT attempts, error, retry_at FROM stock_queue')
     expect(rows).toHaveLength(2)

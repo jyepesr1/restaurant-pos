@@ -35,8 +35,9 @@ const ALWAYS: readonly OrderEventType[] = [
 /**
  * Notes the orders whose stock the events just stored can change: the ones that send, charge,
  * change, void or cancel, the ones that divide or move dishes, and any other that arrives after
- * one of those although it happened before (it may be what was missing). One statement, only
- * adding rows: it waits for nobody. Returns whether it noted any.
+ * one of those although it happened before (it may be what was missing: also the reopening that
+ * lets a dish be removed, which came first). One statement, only adding rows: it waits for nobody.
+ * Returns whether it noted any.
  *
  * With `shared` (two register PCs in use at the location) it notes every one: what the other PC is
  * storing at this very moment cannot be seen, so nothing says that this event is not the one
@@ -73,9 +74,13 @@ export async function noteOrders(
        JOIN events e ON e.restaurant_id = a.restaurant_id AND e.id = a.event_id
        WHERE a.restaurant_id = $1 AND a.aggregate_id = x.order_id
          AND ((a.hub_sequence >= x.sequence AND e.type = ANY($5::text[]))
-           OR (x.edits AND e.type = ANY($6::text[]))))
+           OR (e.type = ANY($6::text[]) AND (x.edits OR EXISTS (
+             SELECT 1 FROM event_aggregates b
+             JOIN events l ON l.restaurant_id = b.restaurant_id AND l.id = b.event_id
+             WHERE b.restaurant_id = $1 AND b.aggregate_id = x.order_id
+               AND b.hub_sequence >= x.sequence AND l.type = ANY($7::text[]))))))
      RETURNING id`,
-    [place.restaurantId, place.locationId, JSON.stringify(orders), now, ALWAYS, CHARGED],
+    [place.restaurantId, place.locationId, JSON.stringify(orders), now, ALWAYS, CHARGED, EDITS],
   )
   return rows.length > 0
 }

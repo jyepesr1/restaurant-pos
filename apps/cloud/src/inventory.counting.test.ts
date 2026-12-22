@@ -98,7 +98,8 @@ describe('the history of an ingredient, by parts', () => {
       'initial',
     ])
     expect(await types('by_hand')).toEqual(['count', 'initial'])
-    expect(await types('sales')).toEqual(['consumption', 'consumption'])
+    // The one made and voided stops being a sale: the sales add up to what was sold.
+    expect(await types('sales')).toEqual(['consumption', 'consumption', 'consumption'])
     expect(await types('returns')).toEqual(['waste', 'return'])
     expect(
       (await w.send('GET', `/v1/panel/inventory/movements?ingredient=${w.flour}&kind=x`)).status,
