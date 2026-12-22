@@ -1206,7 +1206,9 @@ Lo que cambió del diseño:
 
 - **Faro contrata un solo proveedor** para todos los restaurantes, cada uno con su NIT.
 - **La Spritzzería sigue facturando con Vendty** hasta que Faro emita documentos aceptados.
-- **La Spritzzería lleva su contabilidad en Siigo.** El dueño preguntó si también sirve para facturar: en investigación. Aparte de quién emita, las ventas de Faro deben poder llegar a Siigo.
+- **La Spritzzería lleva su contabilidad en Siigo.** El dueño preguntó si también sirve para facturar.
+  - **Para facturar, no:** Siigo declara que no desarrolla el documento equivalente POS, y cada empresa paga y usa su propia cuenta ([investigación](integraciones/siigo.md)).
+  - **Para la contabilidad, sí:** Faro enviaría un comprobante con el resumen de cada día o cierre, sin importar quién emita. Falta que lo aprueben el contador y Siigo.
 
 ### Propuesta
 

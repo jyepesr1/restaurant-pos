@@ -53,3 +53,20 @@ El mismo mensaje sirve para los dos. Con dos cotizaciones se puede comparar.
 > 4. Si se cae el internet, ¿cómo debemos numerar y marcar el documento de contingencia, y qué prueba de la falla se guarda?
 > 5. ¿Cómo se muestra y se registra la propina?
 > 6. ¿Está bien valorar el inventario con costo promedio ponderado? ¿Cómo se tratan las cortesías y el consumo del personal?
+> 7. Llevamos la contabilidad en Siigo. ¿Sirve que el POS mande un comprobante contable con el resumen de cada día o de cada cierre de caja? ¿Con qué comprobante, cuentas y terceros?
+> 8. ¿Cómo llegan hoy a Siigo las ventas de Vendty y las compras a proveedores?
+> 9. ¿Cómo se registran las comisiones y retenciones de los datáfonos?
+
+## 4. Siigo
+
+Sirve para la contabilidad, no para emitir el tiquete POS ([investigación](siigo.md)). Antes de escribirles, mira en Siigo qué plan tienen y si aparece **«Credenciales de integración»**. No copies ni envíes esas credenciales.
+
+> **Asunto:** Enviar ventas desde un software POS a Siigo Nube por API
+>
+> Hola. Mi restaurante lleva la contabilidad en Siigo Nube y desarrollo el software POS que usamos. Quiero enviar por API un comprobante contable con el resumen diario de ventas. Las facturas las emitiría otro proveedor.
+>
+> 1. ¿Mi plan incluye la API? ¿Tiene algún costo adicional?
+> 2. Sus condiciones limitan usar la API para replicar funciones de Siigo. ¿Me confirman por escrito que este uso está permitido, y que puedo ofrecerlo a otros restaurantes que también usen Siigo?
+> 3. ¿Cómo se registra una venta ya facturada con otro proveedor, sin volver a enviarla a la DIAN?
+>
+> Gracias.

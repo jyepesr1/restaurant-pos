@@ -6,7 +6,8 @@
 - **Para qué sirve:** elegir el proveedor tecnológico de la Fase 2. La norma (qué lleva cada documento) está en [dian-documentos-venta.md](dian-documentos-venta.md) y no se repite aquí.
 - **Cómo leerlo:** «No documentado» significa que no lo encontré en la fuente oficial que pude leer, no que el proveedor no lo tenga. Todo lo tributario va marcado **VALIDAR con contador**.
 - **Límite de la lectura:** las páginas se leyeron con una herramienta que las resume. Algunas estaban truncadas o necesitan JavaScript. Antes de programar, hay que releer la especificación del proveedor elegido.
-- Las versiones de las API que vi: Alegra Proveedor Electrónico `col/v1`; Factus `v2`. En las demás, no documentado.
+- Las versiones de las API que vi: Alegra Proveedor Electrónico `col/v1`; Factus `v2`; Siigo `v1`. En las demás, no documentado.
+- **Siigo** tiene su propio documento, con lo que sirve para facturar y para llevar la contabilidad: [siigo.md](siigo.md).
 
 ## 2. Recomendación
 
@@ -25,28 +26,29 @@ En contra de Alegra: el precio de la API no es público; los webhooks no documen
 
 The Factory HKA como plan B: está en la lista de la DIAN de 2020, documenta DEE POS, INC y contingencia, ofrece alianza para casas de software y recibe el consecutivo del integrador ([H-CASA], [H-TABLAS], [H-METODOS]). En contra: credenciales por empresa, documentación en una wiki dispersa, sin webhooks ni idempotencia que yo haya encontrado y precio a cotizar.
 
+**Siigo no sirve como proveedor único de Faro:** no desarrolla el documento equivalente POS, cada empresa usa sus propias credenciales y su plan, y la factura electrónica por API no admite fecha anterior a hoy. Sí sirve para la contabilidad. Detalle en [siigo.md](siigo.md).
+
 ## 3. Tabla comparativa
 
 | Criterio | Alegra | The Factory HKA | Factus | Plemsi | Dataico | Siigo |
 |---|---|---|---|---|---|---|
 | **Lista vigente, corte 30-nov-2026** ([D-ZIP]) | **Sí** (NIT 900559088) | **Sí** (900390126) | No aparece | No aparece | Sí (901223648) | Sí (830048145) |
 | Lista DIAN del 9-sep-2020 ([D-2020]) | Sí (NIT 900559088) | Sí (900390126) | No aparece | No aparece (tampoco ECA) | Sí (901223648) | Sí (830048145) |
-| Lista vigente (30-nov-2026, [D-ZIP]) | **Sin verificar** | **Sin verificar** | **Sin verificar** | **Sin verificar** | **Sin verificar** | **Sin verificar** |
-| Lo que dice de sí mismo | Se elige como proveedor en el portal DIAN ([A-HAB]) | Proveedor tecnológico ([H-CASA]) | «Tu proveedor tecnológico» ([F-WEB]) | «Proveedores tecnológicos autorizados» ([P-WEB]) | «Proveedor Tecnológico Autorizado» ([T-API]) | No verificado en lo leído |
-| DEE POS por API | Sí ([A-POS]) | Sí, código 20 ([H-TABLAS]) | **No documentado**; ofrece factura para POS ([F-FAQ]) | Sí ([P-API]) | Lo anuncia; documentación no legible ([T-API]) | No lo encontré ([S-API]) |
-| Nota de ajuste del DEE | Sí ([A-AJUSTE]) | Sí, códigos 93 y 94 ([H-TABLAS]) | No documentado ([F-DOC]) | Nota crédito a documento equivalente ([P-API]) | No documentado | No encontrado |
-| Factura y nota crédito | Sí ([A-INDICE]) | Sí ([H-METODOS]) | Sí ([F-DOC]) | Sí ([P-API]) | Sí ([T-API]) | Sí ([S-API]) |
-| INC e IVA | `01` IVA, `04` INC, `ZA` ([A-POS]) | `04` INC ([H-TABLAS]) | Impuestos por línea con código y tarifa; código INC no leído ([F-CAMPOS]) | No leído | No documentado | No documentado |
-| Propina | Sin campo propio; hay cargos a nivel de documento ([A-POS]) | No documentado | Cargos (`allowance_charges`); hay un ejemplo «con propina» que no pude abrir ([F-CAMPOS], [F-DOC]) | No documentado | No documentado | No documentado |
-| Muchos NIT con una integración | Sí ([A-COMPANIA]) | Alianza por cliente habilitado; tokens por empresa ([H-CASA], [H-TOKEN]) | Una cuenta por cliente; bolsa de documentos compartible ([F-FAQ]) | Un token por empresa pedido a soporte; bolsa a cotizar ([P-API], [P-WEB]) | No documentado | No documentado |
-| Autenticación | Token Bearer ([A-AUTH]) | Token de empresa y contraseña ([H-GEN]) | OAuth2 con contraseña, 1 hora ([F-AUTH]) | Token Bearer ([P-API]) | No documentado | No leído; exige `Partner-Id` ([S-PARTNER]) |
-| Pruebas | Sandbox contra habilitación DIAN ([A-ENTORNOS]) | Demo que no transmite a la DIAN ([H-URLS], [H-FAQ]) | Sandbox público compartido gratis; privado al pagar ([F-FAQ]) | `pruebas.plemsi.com` ([P-API]) | Sandbox gratis anunciado ([T-API]) | Empresa de pruebas ([S-APIARY]) |
-| Idempotencia | `Idempotency-Key`, 7 días ([A-POS]) | No documentado | `reference_code` repetido devuelve el existente ([F-CREAR]) | No encontrada ([P-API]) | No documentado | `Idempotency-Key`, sin DEE POS ([S-IDEM]) |
-| Webhooks | Sí ([A-WH]) | No documentado | **No tiene** ([F-FAQ]) | No encontrados ([P-API]) | No documentado | Sí, suscripción ([S-WH]) |
-| Quién pone el número | El integrador ([A-POS]) | El integrador ([H-METODOS]) | **El sistema** ([F-CAMPOS]) | El integrador ([P-API]) | No documentado | No documentado |
-| Límite de uso | No documentado | No documentado | 80 por minuto por usuario ([F-LIM]) | No documentado | No documentado | 100 por minuto por empresa; 10 en pruebas ([S-APIARY]) |
-| Precio público de la API | No | No ([H-CASA]) | Parcial: certificado $130.000 al año ([F-FAQ]) | Sí, paquetes por NIT ([P-PRECIOS]) | No para la API ([T-PRECIOS]) | No revisado |
-| Calidad de la documentación | Buena (OpenAPI), con contradicciones | Regular (wiki) | Buena y clara, pero sin DEE | Regular (colección Postman) | No pude leerla | Buena, pero sin DEE |
+| Lo que dice de sí mismo | Se elige como proveedor en el portal DIAN ([A-HAB]) | Proveedor tecnológico ([H-CASA]) | «Tu proveedor tecnológico» ([F-WEB]) | «Proveedores tecnológicos autorizados» ([P-WEB]) | «Proveedor Tecnológico Autorizado» ([T-API]) | Proveedor tecnológico en sus condiciones de uso ([S-TYC]) |
+| DEE POS por API | Sí ([A-POS]) | Sí, código 20 ([H-TABLAS]) | **No documentado**; ofrece factura para POS ([F-FAQ]) | Sí ([P-API]) | Lo anuncia; documentación no legible ([T-API]) | **No**: decidió no desarrollar el DEE POS ([S-POS]) |
+| Nota de ajuste del DEE | Sí ([A-AJUSTE]) | Sí, códigos 93 y 94 ([H-TABLAS]) | No documentado ([F-DOC]) | Nota crédito a documento equivalente ([P-API]) | No documentado | No (no emite DEE POS, [S-POS]) |
+| Factura y nota crédito | Sí ([A-INDICE]) | Sí ([H-METODOS]) | Sí ([F-DOC]) | Sí ([P-API]) | Sí ([T-API]) | Sí ([S-FV], [S-NC]) |
+| INC e IVA | `01` IVA, `04` INC, `ZA` ([A-POS]) | `04` INC ([H-TABLAS]) | Impuestos por línea con código y tarifa; código INC no leído ([F-CAMPOS]) | No leído | No documentado | Impuesto por línea, por `id` creado en Siigo ([S-FV]) |
+| Propina | Sin campo propio; hay cargos a nivel de documento ([A-POS]) | No documentado | Cargos (`allowance_charges`); hay un ejemplo «con propina» que no pude abrir ([F-CAMPOS], [F-DOC]) | No documentado | No documentado | Sin campo propio; hay `global_charges` sin documentar ([S-FV]) |
+| Muchos NIT con una integración | Sí ([A-COMPANIA]) | Alianza por cliente habilitado; tokens por empresa ([H-CASA], [H-TOKEN]) | Una cuenta por cliente; bolsa de documentos compartible ([F-FAQ]) | Un token por empresa pedido a soporte; bolsa a cotizar ([P-API], [P-WEB]) | No documentado | Mismo `Partner-Id`, credenciales y plan de cada empresa ([S-PARTNER], [S-CRED], [S-TYC]) |
+| Autenticación | Token Bearer ([A-AUTH]) | Token de empresa y contraseña ([H-GEN]) | OAuth2 con contraseña, 1 hora ([F-AUTH]) | Token Bearer ([P-API]) | No documentado | Usuario y access key; token Bearer de 24 horas ([S-AUTH]) |
+| Pruebas | Sandbox contra habilitación DIAN ([A-ENTORNOS]) | Demo que no transmite a la DIAN ([H-URLS], [H-FAQ]) | Sandbox público compartido gratis; privado al pagar ([F-FAQ]) | `pruebas.plemsi.com` ([P-API]) | Sandbox gratis anunciado ([T-API]) | Empresa de pruebas pedida a soporte ([S-AUTH]) |
+| Idempotencia | `Idempotency-Key`, 7 días ([A-POS]) | No documentado | `reference_code` repetido devuelve el existente ([F-CREAR]) | No encontrada ([P-API]) | No documentado | `Idempotency-Key` en facturas, notas crédito, comprobantes y recibos de caja ([S-IDEM]) |
+| Webhooks | Sí ([A-WH]) | No documentado | **No tiene** ([F-FAQ]) | No encontrados ([P-API]) | No documentado | Sí, suscripción; lista de eventos, firma y reintentos no documentados ([S-WH]) |
+| Quién pone el número | El integrador ([A-POS]) | El integrador ([H-METODOS]) | **El sistema** ([F-CAMPOS]) | El integrador ([P-API]) | No documentado | `number` opcional; depende del tipo de comprobante, por confirmar ([S-FV], [S-TIPOS]) |
+| Límite de uso | No documentado | No documentado | 80 por minuto por usuario ([F-LIM]) | No documentado | No documentado | 100 por minuto por empresa; 10 en pruebas ([S-ERR]) |
+| Precio público de la API | No | No ([H-CASA]) | Parcial: certificado $130.000 al año ([F-FAQ]) | Sí, paquetes por NIT ([P-PRECIOS]) | No para la API ([T-PRECIOS]) | No; puede cobrar por documento ([S-TYC]) |
+| Calidad de la documentación | Buena (OpenAPI), con contradicciones | Regular (wiki) | Buena y clara, pero sin DEE | Regular (colección Postman) | No pude leerla | Buena para contabilidad, incompleta (catálogos, PDF, webhooks), sin DEE |
 
 Descartado: **Facture**. Su página de documentos equivalentes redirige hoy a `estela.com` ([FA]) y no encontré documentación pública de API ni confirmé el cambio de nombre.
 
@@ -219,7 +221,7 @@ Diseño que se desprende (propuesta, no norma):
 
 **Dataico:** [T-API], [T-PRECIOS]
 
-**Siigo:** [S-API], [S-APIARY] (vistos como extracto de búsqueda; la página devolvió 403), [S-IDEM], [S-PARTNER], [S-WH]
+**Siigo:** [S-AUTH], [S-PARTNER], [S-CRED], [S-IDEM], [S-ERR], [S-FV], [S-NC], [S-TIPOS], [S-WH], [S-POS], [S-TYC] (el resto está en [siigo.md](siigo.md))
 
 **Facture:** [FA]
 
@@ -269,10 +271,16 @@ Diseño que se desprende (propuesta, no norma):
 [T-API]: https://api-facturacion-electronica.dataico.com/
 [T-PRECIOS]: https://www.dataico.com/planes-y-precios
 
-[S-API]: https://developers.siigo.com/docs/siigoapi/
-[S-APIARY]: https://siigoapi.docs.apiary.io/
+[S-AUTH]: https://developers.siigo.com/docs/siigoapi/autenticacion/autenticacion
+[S-PARTNER]: https://developers.siigo.com/docs/siigoapi/partner-id/
+[S-CRED]: https://siigonube.portaldeclientes.siigo.com/generar-credenciales-api/
 [S-IDEM]: https://developers.siigo.com/docs/siigoapi/idempotencia/
-[S-PARTNER]: https://siigonube.portaldeclientes.siigo.com/campo-oblibatorio-para-siigo-api-partner-id/
+[S-ERR]: https://developers.siigo.com/docs/siigoapi/manejo-de-errores/
+[S-FV]: https://developers.siigo.com/docs/siigoapi/invoice/1-create-invoice/
+[S-NC]: https://developers.siigo.com/docs/siigoapi/credit-note/1-create-credit-note
+[S-TIPOS]: https://developers.siigo.com/docs/siigoapi/catalog/6-ge-types-of-receipt/
 [S-WH]: https://developers.siigo.com/docs/siigoapi/webhooks/1-create-webhook
+[S-POS]: https://www.siigo.com/sistema-pos/
+[S-TYC]: https://asset-latam-co-pd-acdqdgdseze4arh4.a03.azurefd.net/wordpress/2024/06/Condiciones-de-uso-de-Siigo-Nube-V.7-02-2024.pdf
 
 [FA]: https://www.facture.co/documentos-equivalentes

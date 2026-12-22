@@ -97,6 +97,7 @@ Orden aprobado por el dueño el 22-dic-2026: facturación electrónica primero, 
 | 2.10 | Contingencia sin internet y comprobante de informe diario | ⏳ |
 | 2.11 | Proveedor real en su ambiente de pruebas | ⏳ (necesita el contrato) |
 | 2.12 | Reportes fiscales para el contador | ⏳ |
+| 2.12b | Enviar las ventas a Siigo como comprobante contable ([investigación](integraciones/siigo.md)) | ⏳ (necesita al contador y la confirmación de Siigo) |
 | 2.13 | Cobro con el datáfono Bold Smart Pro ([investigación](integraciones/bold.md)) | ⏳ (necesita respuestas de Bold y un datáfono) |
 | 2.14 | Importar reportes de Bold y Redeban | ⏳ (necesita un archivo real de cada uno) |
 | 2.15 | Cargar la carta desde una foto con IA | ⏳ |
