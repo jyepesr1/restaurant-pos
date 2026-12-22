@@ -15,14 +15,9 @@ const blocks = [...withoutComments.matchAll(/([^{};]+)\{([^{}]*)\}/g)].map((m) =
   ),
 }))
 
-/** The colors that apply with that brand and that mode, applying the cascade in sheet order. */
-function variables(brand: string | null, dark: boolean): Record<string, string> {
-  const applying = [
-    ':root',
-    ...(dark ? [':root.dark'] : []),
-    ...(brand ? [`:root[data-brand="${brand}"]`] : []),
-    ...(brand && dark ? [`:root[data-brand="${brand}"].dark`] : []),
-  ]
+/** The colors that apply in that mode, applying the cascade in sheet order. */
+function variables(dark: boolean): Record<string, string> {
+  const applying = [':root', ...(dark ? [':root.dark'] : [])]
   const v: Record<string, string> = {}
   for (const b of blocks)
     if (b.selectors.some((x) => applying.includes(x))) Object.assign(v, b.variables)
@@ -45,12 +40,10 @@ function contrast(a: string, b: string): number {
 const TONES = ['action', 'free', 'progress', 'alert', 'neutral']
 
 describe.each([
-  ['Faro light', null, false],
-  ['Faro dark', null, true],
-  ['La Spritzzería by day', 'la-spritzzeria', false],
-  ['La Spritzzería by night', 'la-spritzzeria', true],
-] as const)('AA contrast: %s', (_name, brand, dark) => {
-  const v = variables(brand, dark)
+  ['light', false],
+  ['dark', true],
+] as const)('AA contrast: %s', (_name, dark) => {
+  const v = variables(dark)
 
   it('defines all the colors', () => {
     for (const name of [
@@ -90,8 +83,18 @@ describe.each([
       expect(contrast(v.focus as string, v[background] as string)).toBeGreaterThanOrEqual(3)
   })
 
-  it('the brand color is enough for large titles (3:1)', () => {
-    expect(contrast(v.brand as string, v.background as string)).toBeGreaterThanOrEqual(3)
+  it('the action color is enough to mark what is chosen (3:1)', () => {
+    // The underline of a tab and the border of a chosen option.
+    for (const background of ['background', 'surface'])
+      expect(
+        contrast(v['action-text'] as string, v[background] as string),
+        `action-text over ${background}`,
+      ).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it('text and soft text are readable on the sidebar', () => {
+    for (const text of ['foreground', 'muted'])
+      expect(contrast(v[text] as string, v.sidebar as string), text).toBeGreaterThanOrEqual(4.5)
   })
 
   it('the notice (surface text on a neutral background) is readable', () => {
@@ -106,24 +109,8 @@ describe.each([
   })
 })
 
-describe('status colors do not change with the brand (ADR-014)', () => {
-  const STATUS = ['free', 'progress', 'alert'].flatMap((t) =>
-    ['strong', 'soft', 'text'].map((n) => `${t}-${n}`),
-  )
-  it.each([false, true])('La Spritzzería has the Faro ones (dark: %s)', (dark) => {
-    const faro = variables(null, dark)
-    const brand = variables('la-spritzzeria', dark)
-    for (const name of STATUS) expect(brand[name], name).toBe(faro[name])
-  })
-
-  it.each([
-    [null, false],
-    [null, true],
-    ['la-spritzzeria', false],
-    ['la-spritzzeria', true],
-  ] as const)('text and soft text are readable on the sidebar (%s, dark: %s)', (m, dark) => {
-    const v = variables(m, dark)
-    expect(contrast(v.foreground as string, v.sidebar as string)).toBeGreaterThanOrEqual(4.5)
-    expect(contrast(v.muted as string, v.sidebar as string)).toBeGreaterThanOrEqual(4.5)
+describe('one look for every restaurant (ADR-024)', () => {
+  it('no rule of the sheet depends on a brand', () => {
+    expect(css).not.toMatch(/data-brand|--brand/)
   })
 })

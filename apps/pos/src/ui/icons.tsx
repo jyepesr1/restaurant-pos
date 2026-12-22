@@ -38,6 +38,8 @@ const strokes = {
   // Half light, half dark: «según el equipo».
   contrast: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 3v18M12 7h4M12 11h5M12 15h4',
   card: 'M3 6h18v12H3zM3 10h18M7 15h4',
+  phone: 'M7 3h10v18H7zM11 18h2',
+  transfer: 'M4 8h14l-3-3M20 16H6l3 3',
   bill: 'M3 7h18v10H3zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 10v.5M18 13.5v.5',
   back: 'M15 5l-7 7 7 7',
   forward: 'M9 5l7 7-7 7',
@@ -63,8 +65,6 @@ const strokes = {
   burger: 'M4 11a8 6 0 0 1 16 0zM4 15h16M5 18h14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z',
   pizza: 'M12 21 3 6a14 14 0 0 1 18 0zM9 9h.5M13 12h.5',
   bottle: 'M10 3h4v4l2 3v11H8V10l2-3z',
-  brand:
-    'M12 3a9 9 0 1 0 0 18c1.5 0 2-1 2-2s-1-1.5-1-2.5 1-1.5 2-1.5h2a4 4 0 0 0 4-4c0-4.4-4-8-9-8zM7.5 12h.01M10 7.5h.01M15 7.5h.01',
   seat: 'M7 3v9h10V3M7 12v9m10-9v9M7 16h10',
   chart: 'M4 20h16M7 16v-4M12 16V6M17 16V9',
   arrowUp: 'M12 19V5M5 12l7-7 7 7',

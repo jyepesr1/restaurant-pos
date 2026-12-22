@@ -332,7 +332,7 @@ export function Register() {
     })
 
   const noNetwork = !online && (
-    <p className="rounded-xl bg-alert-soft p-3 text-alert-text">{NO_NETWORK}</p>
+    <p className="rounded-lg bg-alert-soft p-3 text-alert-text">{NO_NETWORK}</p>
   )
 
   const failures = seesFailures && status && status.sign_in_failures.length > 0 && (
@@ -343,7 +343,7 @@ export function Register() {
     <FloorFrame title="Caja">
       <div className="mx-auto flex max-w-xl flex-col gap-4 p-3 md:p-5">
         {!isRegister ? (
-          <p className="rounded-2xl bg-progress-soft p-4 text-progress-text">
+          <p className="rounded-xl bg-progress-soft p-4 text-progress-text">
             Este equipo no es de caja. Para cobrar, entra con el usuario y la contraseña de caja en
             el computador de la caja.
           </p>
@@ -410,7 +410,7 @@ export function Register() {
           />
         ) : shift && reconciliation ? (
           <>
-            <section className="rounded-2xl border border-divider bg-surface p-4 shadow-float">
+            <section className="rounded-xl border border-divider bg-surface p-4">
               <p className="text-lg font-semibold">
                 {`Caja abierta desde ${when(shift.openedAt)}`}
                 {shift.pendingConfirmation && (
@@ -420,7 +420,7 @@ export function Register() {
               <p className="figures text-muted">{`Base: ${pesos(shift.base)}`}</p>
             </section>
             {fromOtherDay && (
-              <p className="rounded-xl bg-alert-soft p-3 text-alert-text">
+              <p className="rounded-lg bg-alert-soft p-3 text-alert-text">
                 Esta caja sigue abierta de un día anterior. Ciérrala para cuadrar ese día y ábrela
                 de nuevo con la base de hoy.
               </p>
@@ -540,7 +540,7 @@ export function Register() {
               view.otherShifts.map((other) => (
                 <section
                   key={other.id}
-                  className="flex flex-col gap-3 rounded-2xl border border-divider bg-surface p-4 shadow-float"
+                  className="flex flex-col gap-3 rounded-xl border border-divider bg-surface p-4"
                 >
                   <h2 className="text-lg font-semibold">{`Hay un turno abierto desde ${when(other.openedAt)}`}</h2>
                   <p className="figures text-muted">{`Base: ${pesos(other.base)}`}</p>
@@ -561,11 +561,11 @@ export function Register() {
                 </section>
               ))}
             {!canOpen ? (
-              <p className="rounded-2xl bg-progress-soft p-4 text-progress-text">
+              <p className="rounded-xl bg-progress-soft p-4 text-progress-text">
                 La caja está cerrada. Pídele a quien tenga el permiso que la abra.
               </p>
             ) : (
-              <section className="flex flex-col gap-3 rounded-2xl border border-divider bg-surface p-4 shadow-float">
+              <section className="flex flex-col gap-3 rounded-xl border border-divider bg-surface p-4">
                 <h2 className="text-lg font-semibold">Abrir la caja</h2>
                 <label>
                   <span className="font-semibold">Base en efectivo</span>
@@ -598,7 +598,7 @@ export function SignInFailures({ list }: { list: readonly SignInFailure[] }) {
   const time = (iso: string) =>
     new Intl.DateTimeFormat('es-CO', { hour: 'numeric', minute: '2-digit' }).format(new Date(iso))
   return (
-    <details className="rounded-xl bg-alert-soft p-3 text-alert-text">
+    <details className="rounded-lg bg-alert-soft p-3 text-alert-text">
       <summary className="flex min-h-12 cursor-pointer items-center font-semibold">
         {`Intentos fallidos de entrar hoy: ${list.length}`}
       </summary>
@@ -632,7 +632,7 @@ export function ClosedChecks({
   if (list.length === 0) return null
   return (
     <section
-      className="rounded-2xl border border-divider bg-surface p-4"
+      className="rounded-xl border border-divider bg-surface p-4"
       aria-label="Cuentas cerradas de este turno"
     >
       <h2 className="mb-1 font-semibold">Cuentas cerradas de este turno</h2>
@@ -648,7 +648,7 @@ export function ClosedChecks({
                 e.preventDefault()
                 navigate(`/check?order=${c.orderId}`)
               }}
-              className="figures flex min-h-12 items-center justify-between gap-3 rounded-xl border border-divider px-3 hover:border-border focus-visible:outline-3 focus-visible:outline-focus"
+              className="figures flex min-h-12 items-center justify-between gap-3 rounded-lg border border-divider px-3 hover:border-border focus-visible:outline-3 focus-visible:outline-focus"
             >
               <span>
                 {orderLabel(catalog, c.tableId, c.mergedTables)}
@@ -688,7 +688,7 @@ function Charged({
   if (!withAmounts)
     return (
       <section
-        className="rounded-2xl border border-divider bg-surface p-4"
+        className="rounded-xl border border-divider bg-surface p-4"
         aria-label="Cobrado en este turno"
       >
         <h2 className="mb-2 font-semibold">Cobrado en este turno</h2>
@@ -712,7 +712,7 @@ function Charged({
     )
   return (
     <section
-      className="rounded-2xl border border-divider bg-surface p-4"
+      className="rounded-xl border border-divider bg-surface p-4"
       aria-label="Cobrado en este turno"
     >
       <h2 className="mb-2 font-semibold">Cobrado en este turno</h2>
@@ -763,7 +763,7 @@ export function Movements({
   if (reconciliation.movements.length === 0 && openings.length === 0) return null
   return (
     <section
-      className="rounded-2xl border border-divider bg-surface p-4"
+      className="rounded-xl border border-divider bg-surface p-4"
       aria-label="Movimientos de efectivo"
     >
       <h2 className="mb-2 font-semibold">Movimientos de efectivo</h2>
@@ -981,7 +981,7 @@ export function MovementPanel({
         </label>
         {/* Without the expected figure: the cash count is blind. */}
         {isCashOut && amount > reconciliation.cash.expected && (
-          <p className="rounded-xl bg-alert-soft p-3 text-alert-text">
+          <p className="rounded-lg bg-alert-soft p-3 text-alert-text">
             Es más de lo que debería haber en el cajón. Revisa el valor.
           </p>
         )}
@@ -991,7 +991,7 @@ export function MovementPanel({
               <p className="font-semibold">{`En el fondo de propinas hay ${pesos(tipPool)} (acumulado de todos los días).`}</p>
             )}
             {tipPool !== null && tipPool < 0 && (
-              <p role="alert" className="rounded-xl bg-alert-soft p-3 text-alert-text">
+              <p role="alert" className="rounded-lg bg-alert-soft p-3 text-alert-text">
                 {`El fondo de propinas está en ${pesos(tipPool)}: no se puede pagar propina hasta que entren más.`}
               </p>
             )}
@@ -1028,12 +1028,12 @@ export function MovementPanel({
               <p className="text-muted">No hay propinas pendientes de pagar.</p>
             )}
             {overPool && (
-              <p role="alert" className="rounded-xl bg-alert-soft p-3 text-alert-text">
+              <p role="alert" className="rounded-lg bg-alert-soft p-3 text-alert-text">
                 Es más de lo que hay en el fondo de propinas: no se puede pagar.
               </p>
             )}
             {overDays && (
-              <p role="alert" className="rounded-xl bg-alert-soft p-3 text-alert-text">
+              <p role="alert" className="rounded-lg bg-alert-soft p-3 text-alert-text">
                 {chosenDays.length === 0
                   ? 'Elige de qué días son las propinas.'
                   : `Es más de lo que falta pagar de los días elegidos (${pesos(ofChosen)}): elige más días.`}
@@ -1461,13 +1461,13 @@ export function Closeout({
   return (
     <>
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-xl font-bold tracking-tight">Cerrar la caja</h2>
+        <h2 className="text-lg font-semibold">Cerrar la caja</h2>
         <Button variant="ghost" onClick={onBack}>
           Cancelar el cierre
         </Button>
       </div>
       {openTables.length > 0 && (
-        <div className="rounded-xl bg-progress-soft p-3 text-progress-text">
+        <div className="rounded-lg bg-progress-soft p-3 text-progress-text">
           <p>
             {`${openTables.length === 1 ? 'Queda 1 mesa abierta' : `Quedan ${openTables.length} mesas abiertas`} con ${pesos(outstanding)} por cobrar. Lo que se cobre después de cerrar cae en el próximo turno.`}
           </p>
@@ -1486,7 +1486,7 @@ export function Closeout({
       <OrphanVoids list={orphans} />
       {cashCountId === null ? (
         <section
-          className="flex flex-col gap-3 rounded-2xl border border-divider bg-surface p-4"
+          className="flex flex-col gap-3 rounded-xl border border-divider bg-surface p-4"
           aria-label="Conteo del efectivo"
         >
           <p>Cuenta el efectivo del cajón: cuántos billetes y monedas hay de cada uno.</p>
@@ -1554,7 +1554,7 @@ export function Closeout({
           </ul>
           <p className="figures flex items-baseline justify-between border-t border-divider pt-3">
             <span className="font-semibold">Contado</span>
-            <span className="font-heading text-3xl font-bold">{pesos(counted)}</span>
+            <span className="text-3xl font-bold">{pesos(counted)}</span>
           </p>
           {methods.length > 0 && (
             <div className="flex flex-col gap-2 border-t border-divider pt-3">
@@ -1636,7 +1636,7 @@ export function Closeout({
           {online && statusFailed && (
             <div
               role="alert"
-              className="flex flex-col gap-2 rounded-xl bg-alert-soft p-3 text-alert-text"
+              className="flex flex-col gap-2 rounded-lg bg-alert-soft p-3 text-alert-text"
             >
               <p>
                 No se pudo leer el estado de la caja (pagos en revisión y cierres anteriores de
@@ -1680,7 +1680,7 @@ export function Closeout({
             title="Así queda la caja"
           />
           {changedAfter && (
-            <p className="rounded-xl bg-alert-soft p-3 text-alert-text">
+            <p className="rounded-lg bg-alert-soft p-3 text-alert-text">
               Entró un pago o un movimiento después del conteo: vuelve a contar.
             </p>
           )}
@@ -1737,7 +1737,7 @@ export function Closeout({
           {online && pendingMoney > 0 && <WaitingForHub pending={pendingMoney} />}
           {confirming ? (
             <div
-              className="rounded-2xl border-2 border-action-strong bg-action-soft p-3 text-action-text"
+              className="rounded-xl border border-action-strong bg-action-soft p-3 text-action-text"
               role="alertdialog"
               aria-labelledby="confirm-close"
               aria-describedby={cloudPending ? 'confirm-close-cloud' : undefined}
@@ -1820,7 +1820,7 @@ export function Result({
     )
   return (
     <section
-      className="flex flex-col gap-3 rounded-2xl border border-divider bg-surface p-4 shadow-float"
+      className="flex flex-col gap-3 rounded-xl border border-divider bg-surface p-4"
       aria-label="Cuadre de la caja"
     >
       <h2 className="text-lg font-semibold">
@@ -1914,7 +1914,7 @@ function Unapplied({
 }) {
   if (list.length === 0) return null
   return (
-    <div className="rounded-xl bg-alert-soft p-3 text-alert-text">
+    <div className="rounded-lg bg-alert-soft p-3 text-alert-text">
       <h3 className="font-semibold">Movimientos no aplicados</h3>
       <p className="text-sm">
         Se registraron, pero no cambiaron la caja: la cuenta ya estaba cerrada. No van en «Debería
@@ -1984,7 +1984,7 @@ export function HeldPayments({
     }
   }
   return (
-    <div className="rounded-xl bg-alert-soft p-3 text-alert-text">
+    <div className="rounded-lg bg-alert-soft p-3 text-alert-text">
       <h3 className="font-semibold">Pagos retenidos por el PC de caja</h3>
       <p className="text-sm">
         {onResolve
@@ -2011,7 +2011,7 @@ export function HeldPayments({
                 </div>
               )}
               {onResolve && here && (
-                <div className="flex flex-col gap-2 rounded-xl bg-surface p-3 text-foreground">
+                <div className="flex flex-col gap-2 rounded-lg bg-surface p-3 text-foreground">
                   <label>
                     <span className="font-semibold">
                       {here.action === 'record'
@@ -2065,7 +2065,7 @@ export function HeldPayments({
 export function OrphanVoids({ list }: { list: ShiftReconciliation['orphanVoids'] }) {
   if (list.length === 0) return null
   return (
-    <p role="alert" className="rounded-xl bg-alert-soft p-3 text-alert-text">
+    <p role="alert" className="rounded-lg bg-alert-soft p-3 text-alert-text">
       {list.length === 1
         ? 'Hay una anulación de pago que no tiene su pago en este turno: no se restó. Explícalo en la justificación y avisa al dueño.'
         : `Hay ${list.length} anulaciones de pago que no tienen su pago en este turno: no se restaron. Explícalo en la justificación y avisa al dueño.`}
@@ -2113,7 +2113,7 @@ export function WaitingForHub({
     return () => clearTimeout(timer)
   }, [slowAfterMs])
   return (
-    <p role="status" className="rounded-xl bg-progress-soft p-3 text-progress-text">
+    <p role="status" className="rounded-lg bg-progress-soft p-3 text-progress-text">
       {`Esperando a que el PC de caja confirme ${pending === 1 ? '1 movimiento' : `${pending} movimientos`}. Cuando los confirme, sigue el cierre.`}
       {slow && (
         <span className="mt-1 block font-semibold">

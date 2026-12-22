@@ -35,8 +35,6 @@ export interface Me {
     slug: string
     /** The restaurant's time zone (the cloud says America/Bogota while it does not know it). */
     time_zone: string
-    /** The restaurant's brand (`catalog.restaurant.brand`); null is Faro's. */
-    brand: string | null
     /** The checkout rules of the menu: they name the restaurant's own payment methods. */
     payment_methods: CheckoutRules | null
   }

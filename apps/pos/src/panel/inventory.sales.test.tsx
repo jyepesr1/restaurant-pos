@@ -308,9 +308,9 @@ describe('what needs a look', () => {
     const s = list(withStock({ [ID.tomato]: { quantity: -300_000 } }))
     expect(s.notice()).toMatchObject({ negative: 1, low: 1 })
     expect(s.rows()).toEqual([
-      { title: 'Harina', trailing: '4.000 g', mark: 'Bajo el mínimo' },
+      { title: 'Harina', trailing: '4.000\u00a0g', mark: 'Bajo el mínimo' },
       { title: 'Sal', trailing: 'Sin contar', mark: '' },
-      { title: 'Tomate', trailing: '−300 g', mark: 'En negativo' },
+      { title: 'Tomate', trailing: '−300\u00a0g', mark: 'En negativo' },
     ])
     const see = s.notice()?.onSee as (filter: string) => void
     // Its explanation is the same in the notice, the list and the sheet.

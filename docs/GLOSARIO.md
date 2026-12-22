@@ -67,7 +67,7 @@ Reglas generales:
 | Impuesto | `Tax` | |
 | Tarifa | rate | |
 | Foto | photo | |
-| Marca (del restaurante) | brand | |
+| Marca (del restaurante) | brand | Ya no se usa (ADR-024): solo queda guardada, y la nube la acepta de los PC de caja con la 0.15 |
 
 ## Inventario
 

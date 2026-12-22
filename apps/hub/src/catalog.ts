@@ -1,4 +1,4 @@
-import { BRANDS, CATALOG_OPERATIONS, fullConfig, SETTINGS_OPERATIONS } from '@pos/core'
+import { CATALOG_OPERATIONS, fullConfig } from '@pos/core'
 import type { Row, SqliteDatabase } from '@pos/db'
 import type { Catalog } from '@pos/sync'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
@@ -76,7 +76,6 @@ export function readCatalog(db: SqliteDatabase, restaurantId: string): Catalog {
     restaurant: {
       name: text(restaurant?.name ?? ''),
       sessionIdleMin: config.session_idle_min,
-      brand: config.brand,
       kitchenYellowMin: config.kitchen_yellow_min,
       kitchenRedMin: config.kitchen_red_min,
       coursesEnabled: config.courses_enabled,
@@ -336,38 +335,12 @@ export async function catalogRoutes(
   const invalidData = (reply: FastifyReply, message = 'Datos con formato inesperado') =>
     reply.code(400).send({ error: 'invalid_data', message })
 
-  // The brand the POS shows on every device (task 1.3c).
   // The device is checked before reading the body: without a token nothing is read or validated.
   const withDevice = {
     onRequest: async (req: FastifyRequest, reply: FastifyReply) => {
       if (!device(req, reply)) return reply
     },
   }
-
-  app.post('/api/restaurant/brand', withDevice, async (req, reply) => {
-    const body = EditSession.extend({
-      brand: z.enum(BRANDS),
-      base_version: z.int().min(0).optional(),
-    }).safeParse(req.body)
-    if (!body.success) return invalidData(reply, 'Esa marca no existe')
-    const author = withPermission(req, reply, body.data, 'manage_users')
-    if (!author) return reply
-    try {
-      const { result, version } = await editRecords<{ changed: boolean }>(
-        { db, restaurantId, clock, secrets: NO_SECRETS, cloud: records },
-        'settings.brand',
-        SETTINGS_OPERATIONS['settings.brand'] as (typeof SETTINGS_OPERATIONS)[string],
-        { brand: body.data.brand },
-        author,
-        body.data.base_version === undefined ? {} : { baseVersion: body.data.base_version },
-      )
-      if (result.changed) onChange?.(version)
-    } catch (error) {
-      const failure = editFailure(error)
-      return reply.code(failure.status).send(failure.body)
-    }
-    return reply.send({ brand: body.data.brand })
-  })
 
   if (!photosDir) return
 

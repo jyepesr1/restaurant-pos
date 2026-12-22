@@ -15,7 +15,7 @@ import {
 } from '../floor/TablesView'
 import { minutes, pesos } from '../ui/format'
 import { Icon } from '../ui/icons'
-import { Label, SOFT_TONES } from '../ui/Label'
+import { EDGE_TONES, Label, SOFT_TONES } from '../ui/Label'
 import { useNow } from '../ui/now'
 import { Group, Option } from '../ui/Options'
 import { SidePanel } from '../ui/SidePanel'
@@ -225,7 +225,7 @@ function Floor({
           </Group>
         )}
         <span className="flex-1" />
-        <Group label="Ver el salón como" className="flex rounded-xl bg-surface-2 p-1">
+        <Group label="Ver el salón como" className="flex rounded-lg bg-surface-2 p-1">
           {(['floorPlan', 'list'] as const).map((v) => (
             <button
               key={v}
@@ -233,7 +233,7 @@ function Floor({
               aria-pressed={view === v}
               onClick={() => onView(v)}
               className={`flex min-h-12 items-center gap-2 rounded-lg px-3 font-semibold transition-colors focus-visible:outline-3 focus-visible:outline-focus ${
-                view === v ? 'bg-surface text-foreground shadow-float' : 'text-muted'
+                view === v ? 'bg-surface text-foreground ring-1 ring-line' : 'text-muted'
               }`}
             >
               <Icon name={v === 'floorPlan' ? 'floorPlan' : 'list'} className="size-4" />
@@ -289,7 +289,7 @@ function Floor({
       <FrozenTimes time={time} />
 
       {zones.length === 0 && (
-        <div className="rounded-2xl border border-dashed border-border bg-surface p-8 text-center">
+        <div className="rounded-xl border border-dashed border-line bg-surface p-8 text-center">
           <p className="text-lg font-semibold">Todavía no hay mesas</p>
           <p className="mt-1 text-muted">
             El plano del salón llega cuando el PC de caja lo envía a la nube.
@@ -357,7 +357,7 @@ function JumpTo({ id, text }: { id: string; text: string }) {
       type="button"
       aria-controls={id}
       onClick={() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' })}
-      className="inline-flex min-h-12 items-center gap-2 rounded-full border border-border bg-surface px-4 font-semibold focus-visible:outline-3 focus-visible:outline-focus"
+      className="inline-flex min-h-12 items-center gap-2 rounded-lg border border-line bg-surface px-4 font-semibold focus-visible:outline-3 focus-visible:outline-focus"
     >
       {text}
       <Icon name="arrowDown" className="size-4 shrink-0" />
@@ -396,10 +396,10 @@ function OrderCards({
               <button
                 type="button"
                 onClick={() => onSelect(p.status.id)}
-                className={`flex w-full flex-col gap-2 rounded-2xl p-4 text-left transition active:scale-[0.98] focus-visible:outline-3 focus-visible:outline-focus ${SOFT_TONES[v.tone]}`}
+                className={`flex w-full flex-col gap-2 rounded-xl border p-3.5 text-left transition active:scale-[0.98] focus-visible:outline-3 focus-visible:outline-focus ${SOFT_TONES[v.tone]} ${EDGE_TONES[v.tone]}`}
               >
                 <span className="flex items-baseline justify-between gap-2">
-                  <span className="text-lg font-bold">{orderName(place, p)}</span>
+                  <span className="font-semibold">{orderName(place, p)}</span>
                   <span className="figures font-semibold">{pesos(p.total)}</span>
                 </span>
                 <span className="text-sm">
@@ -411,9 +411,11 @@ function OrderCards({
                     .filter(Boolean)
                     .join(' · ')}
                 </span>
-                <Label tone={v.tone} icon={v.icon} main>
-                  {v.text}
-                </Label>
+                <span className="self-start">
+                  <Label tone={v.tone} icon={v.icon} main>
+                    {v.text}
+                  </Label>
+                </span>
               </button>
             </li>
           )
@@ -548,7 +550,7 @@ export function OrderDetail({
       </dl>
 
       {s.notes && (
-        <p className="flex items-start gap-2 rounded-lg border-2 border-border bg-surface px-3 py-2">
+        <p className="flex items-start gap-2 rounded-lg border border-border bg-surface px-3 py-2">
           <Icon name="pencil" className="mt-0.5 size-4 shrink-0" />
           <span>
             <span className="block text-sm font-semibold uppercase">Nota del pedido</span>

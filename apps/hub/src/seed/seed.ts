@@ -120,8 +120,7 @@ export function seed(
     // What the restaurant already configured is respected; whatever is missing takes the pilot's
     // value. It is compared as an object: the same content with keys in another order is no change.
     const current = String(restaurant?.config ?? '{}')
-    // The pilot shows its brand, unless the restaurant chose another one (task 1.3c).
-    const config = canonicalJson(fullConfig({ brand: 'la-spritzzeria', ...JSON.parse(current) }))
+    const config = canonicalJson(fullConfig(JSON.parse(current)))
     save('restaurants', restaurantId, {
       name: RESTAURANT_NAME,
       config: canonicalJson(JSON.parse(current)) === config ? current : config,

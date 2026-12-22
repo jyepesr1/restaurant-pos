@@ -103,14 +103,6 @@ describe('the panel’s source', () => {
     expect(api.uploadPhoto).toHaveBeenCalledTimes(1)
     expect(api.edit).toHaveBeenLastCalledWith('catalog.photo', { product_id: ID('B'), photo: null })
   })
-
-  it('the brand is saved and the panel is told', async () => {
-    const api = fakeApi()
-    const onBrand = vi.fn()
-    await panelSource(api, { restaurantId: ID('R'), onBrand }).changeBrand('spritz')
-    expect(api.edit).toHaveBeenCalledWith('settings.brand', { brand: 'spritz' })
-    expect(onBrand).toHaveBeenCalledWith('spritz')
-  })
 })
 
 describe('what each role can edit from the panel', () => {
@@ -118,9 +110,9 @@ describe('what each role can edit from the panel', () => {
     expect(editTabsFor(['edit_prices']).map((t) => t.tab)).toEqual(['menu'])
     expect(
       editTabsFor(['edit_catalog', 'manage_users', 'manage_devices']).map((t) => t.tab),
-    ).toEqual(['menu', 'floor_plan', 'kitchen', 'register', 'staff', 'brand'])
+    ).toEqual(['menu', 'floor_plan', 'kitchen', 'register', 'staff'])
     expect(editTabsFor(['manage_devices']).map((t) => t.tab)).toEqual(['kitchen', 'register'])
-    expect(editTabsFor(['manage_users']).map((t) => t.tab)).toEqual(['staff', 'brand'])
+    expect(editTabsFor(['manage_users']).map((t) => t.tab)).toEqual(['staff'])
     expect(editTabsFor(['view_reports'])).toEqual([])
   })
 })

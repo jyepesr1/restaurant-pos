@@ -128,7 +128,7 @@ export function Menu() {
           idBase={idTabs}
           selected={tab}
           onSelect={setTab}
-          className="mb-4 flex flex-wrap gap-2"
+          className="mb-4"
           tabs={[
             { key: 'products', name: 'Productos' },
             { key: 'options', name: 'Grupos de opciones' },
@@ -137,7 +137,7 @@ export function Menu() {
         />
         <LockNotice lock={lock} />
         {!canDoAll && (
-          <p className="mb-3 rounded-xl bg-neutral-soft p-3 text-neutral-text">
+          <p className="mb-3 rounded-lg bg-neutral-soft p-3 text-neutral-text">
             Tu rol solo puede cambiar precios.
           </p>
         )}
@@ -272,7 +272,7 @@ function ProductList({
           </Group>
         </ScrollRow>
       )}
-      <ul className="rounded-2xl border border-border bg-surface">
+      <ul className="rounded-xl border border-divider bg-surface">
         {list.length === 0 && (
           <li className="p-6 text-center text-muted">No hay productos aquí.</li>
         )}
@@ -333,7 +333,7 @@ function GroupList({
           Nuevo grupo de opciones
         </Button>
       )}
-      <ul className="rounded-2xl border border-border bg-surface">
+      <ul className="rounded-xl border border-divider bg-surface">
         {groups.length === 0 && (
           <li className="p-6 text-center text-muted">Todavía no hay grupos de opciones.</li>
         )}
@@ -449,12 +449,12 @@ function ProductPanel({
       }
     >
       {!canDoAll && (
-        <p className="mb-4 rounded-xl bg-neutral-soft p-3 text-neutral-text">
+        <p className="mb-4 rounded-lg bg-neutral-soft p-3 text-neutral-text">
           Tu rol solo puede cambiar precios.
         </p>
       )}
       {!b.active && (
-        <p className="mb-4 rounded-xl bg-neutral-soft p-3 text-neutral-text">
+        <p className="mb-4 rounded-lg bg-neutral-soft p-3 text-neutral-text">
           Archivado: no aparece en la carta de los equipos.
         </p>
       )}
@@ -737,7 +737,7 @@ function GroupPanel({
       }
     >
       {usage > 0 && (
-        <p className="mb-4 rounded-xl bg-progress-soft p-3 text-progress-text">
+        <p className="mb-4 rounded-lg bg-progress-soft p-3 text-progress-text">
           {`Lo usan ${usage === 1 ? '1 producto' : `${usage} productos`}: un cambio aquí cambia en todos.`}
         </p>
       )}
@@ -863,7 +863,7 @@ function EditableRow({
     if (!r && fresh) setN('')
   }
   return (
-    <li className="flex flex-wrap items-center gap-2 border-b border-border p-2">
+    <li className="flex flex-wrap items-center gap-2 border-b border-divider p-2">
       <input
         aria-label={fresh ? 'Nombre' : `Nombre de ${name}`}
         className={`${fieldClass} min-w-40 flex-1`}
@@ -934,7 +934,7 @@ function Categories({
         <p className="mb-2 text-muted">
           La estación dice a dónde va la comanda de sus productos (cocina o barra).
         </p>
-        <ul className="rounded-2xl border border-border bg-surface">
+        <ul className="rounded-xl border border-divider bg-surface">
           {c.categories.map((x) => (
             <EditableRow
               key={`${x.id}-${x.version}`}
@@ -991,7 +991,7 @@ function Categories({
         <h2 id="title-stations" className="mb-2 text-lg font-semibold">
           Estaciones
         </h2>
-        <ul className="rounded-2xl border border-border bg-surface">
+        <ul className="rounded-xl border border-divider bg-surface">
           {c.stations.map((x) => (
             <EditableRow
               key={`${x.id}-${x.version}`}
@@ -1076,7 +1076,7 @@ function ProductPhoto({
     <div className="mb-4 flex flex-col gap-2">
       <p className="font-semibold">Foto (opcional)</p>
       <div className="flex items-center gap-3">
-        <span className="flex size-24 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-divider bg-surface-2">
+        <span className="flex size-24 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-divider bg-surface-2">
           {current ? (
             <img src={current} alt={`Foto de ${name}`} className="size-full object-cover" />
           ) : (
@@ -1095,7 +1095,7 @@ function ProductPhoto({
         </span>
       </div>
       {current && confirmingRemoval && (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl bg-alert-soft p-3 text-alert-text">
+        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-alert-soft p-3 text-alert-text">
           <span className="w-full font-semibold" role="alert">
             {`¿Quitar la foto de ${name}? En la carta se verá su ícono.`}
           </span>

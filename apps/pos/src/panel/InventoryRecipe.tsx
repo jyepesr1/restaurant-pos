@@ -190,7 +190,7 @@ export function RecipeSheet({
       }
     >
       {taken && (
-        <div className="mb-4 rounded-xl bg-progress-soft p-3 text-progress-text">
+        <div className="mb-4 rounded-lg bg-progress-soft p-3 text-progress-text">
           <p role="status" className="mb-2">
             Otra persona quitó esta receta mientras la tenías abierta. Lo que ves incluye lo que
             escribiste.
@@ -207,7 +207,7 @@ export function RecipeSheet({
       )}
       <ChangedNotice shown={changed && !error && !taken && !archived} />
       {!d.active && (
-        <p role="status" className="mb-4 rounded-xl bg-neutral-soft p-3 text-neutral-text">
+        <p role="status" className="mb-4 rounded-lg bg-neutral-soft p-3 text-neutral-text">
           {archived
             ? noChanges
               ? 'Archivada: no sale al armar recetas. Para cambiarla, toca «Volver a usarla».'
@@ -377,7 +377,7 @@ export function Line({
   const showsWaste = waste || line.waste.trim() !== ''
   const help = useId()
   return (
-    <li className="border-b border-border py-3">
+    <li className="border-b border-divider py-3">
       <div className="flex items-center gap-2">
         <span className="min-w-0 flex-1 font-semibold">
           {name}
@@ -521,11 +521,11 @@ export function AddLine({
       {text.trim() !== '' && (
         <>
           {(asks ?? problem) && (
-            <p role="status" className="mt-1 rounded-xl bg-progress-soft p-3 text-progress-text">
+            <p role="status" className="mt-1 rounded-lg bg-progress-soft p-3 text-progress-text">
               {asks ? `${asks} Toca la que es.` : problem}
             </p>
           )}
-          <ul className="mt-1 rounded-xl border border-border empty:hidden">
+          <ul className="mt-1 rounded-lg border border-divider empty:hidden">
             {found.length === 0 && !problem && (
               <li className="p-3 text-muted">
                 No hay insumos con ese nombre. Créalo en la pestaña Insumos.
@@ -572,7 +572,7 @@ export function Cost({
 }) {
   if (!costed) return null
   const { cost, waiting, wrongWaste } = costed
-  const box = 'rounded-2xl border border-border bg-surface-2 p-4'
+  const box = 'rounded-xl border border-divider bg-surface-2 p-4'
   const names = (ids: readonly string[]) => listed.format(ids.map(nameOf))
   // Never a total with something missing: it would look like the dish costs less.
   const why = !cost

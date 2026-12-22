@@ -224,13 +224,13 @@ function Card({
   return (
     <section
       aria-labelledby="panel-sign-in-title"
-      className="flex w-full max-w-md flex-col gap-4 rounded-3xl border border-divider bg-surface p-5 shadow-float sm:p-8"
+      className="flex w-full max-w-md flex-col gap-4 rounded-xl border border-divider bg-surface p-5 sm:p-8"
     >
       <h1
         id="panel-sign-in-title"
         ref={titleRef}
         tabIndex={-1}
-        className="font-heading text-2xl font-bold tracking-tight outline-none"
+        className="text-xl font-semibold outline-none"
       >
         {title}
       </h1>
@@ -357,7 +357,7 @@ function Notice({ notice }: { notice: string | null }) {
   return (
     <p
       role="status"
-      className="flex items-center gap-2 rounded-xl bg-progress-soft p-3 text-progress-text"
+      className="flex items-center gap-2 rounded-lg bg-progress-soft p-3 text-progress-text"
     >
       <Icon name="clock" className="shrink-0" />
       {notice}
@@ -681,10 +681,10 @@ export function RestaurantChoice({
                 }
                 setTaken(null)
               }}
-              className={`flex min-h-14 w-full items-center justify-between gap-3 rounded-xl border px-4 py-2 text-left font-semibold transition-colors focus-visible:outline-3 focus-visible:outline-focus disabled:opacity-60 ${
+              className={`flex min-h-14 w-full items-center justify-between gap-3 rounded-lg border px-4 py-2 text-left font-semibold transition-colors focus-visible:outline-3 focus-visible:outline-focus disabled:opacity-60 ${
                 r.id === current
                   ? 'border-action-strong bg-action-soft text-action-text'
-                  : 'border-border bg-surface hover:bg-surface-2'
+                  : 'border-line bg-surface hover:bg-surface-2'
               }`}
             >
               <span className="min-w-0 truncate">{r.name}</span>

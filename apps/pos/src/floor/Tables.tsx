@@ -1,20 +1,20 @@
 import type { Catalog } from '@pos/sync'
 import { useMemo, useState } from 'react'
-import { minutes, pesos } from '../ui/format'
+import { pesos } from '../ui/format'
 import { Icon } from '../ui/icons'
-import { Label, SOFT_TONES } from '../ui/Label'
+import { SOFT_TONES } from '../ui/Label'
 import { useNow } from '../ui/now'
 import { Group, Option } from '../ui/Options'
 import { navigate } from '../ui/route'
 import { floor, useFloor, useLocalView } from './context'
 import { FloorFrame } from './FloorFrame'
 import { ticketTarget } from './KitchenCard'
+import { OrderCard, openOrdersOf } from './OrderCard'
 import { CHANNELS } from './order'
-import { currentItems, tableStatus, type VisibleOrder } from './projection'
+import type { VisibleOrder } from './projection'
 import {
   CHANNEL_ICON,
   DOT,
-  orderName,
   type ShownStatus,
   STATUSES,
   TableInList,
@@ -134,7 +134,7 @@ export function Tables() {
               </Group>
             )}
             <span className="flex-1" />
-            <Group label="Ver el salón como" className="flex rounded-xl bg-surface-2 p-1">
+            <Group label="Ver el salón como" className="flex rounded-lg bg-surface-2 p-1">
               {(['floorPlan', 'list'] as const).map((v) => (
                 <button
                   key={v}
@@ -142,7 +142,7 @@ export function Tables() {
                   aria-pressed={view === v}
                   onClick={() => selectView(v)}
                   className={`flex min-h-12 items-center gap-2 rounded-lg px-3 font-semibold transition-colors focus-visible:outline-3 focus-visible:outline-focus ${
-                    view === v ? 'bg-surface text-foreground shadow-float' : 'text-muted'
+                    view === v ? 'bg-surface text-foreground ring-1 ring-line' : 'text-muted'
                   }`}
                 >
                   <Icon name={v === 'floorPlan' ? 'floorPlan' : 'list'} className="size-4" />
@@ -188,7 +188,7 @@ export function Tables() {
           <OrdersOffFloorPlan catalog={catalog} orders={orders ?? []} />
 
           {zones.length === 0 && (
-            <div className="rounded-2xl border border-dashed border-border bg-surface p-8 text-center">
+            <div className="rounded-xl border border-dashed border-line bg-surface p-8 text-center">
               <p className="text-lg font-semibold">Todavía no hay mesas</p>
               <p className="mt-1 text-muted">
                 Quien administra el restaurante las dibuja en «Plano del salón».
@@ -225,7 +225,7 @@ export function Tables() {
                   onTap={tap}
                 />
               ) : (
-                <div className="rounded-2xl border border-dashed border-border bg-surface p-8 text-center">
+                <div className="rounded-xl border border-dashed border-line bg-surface p-8 text-center">
                   <p className="text-lg font-semibold">{`${zone.name} no tiene mesas`}</p>
                   <p className="mt-1 text-muted">
                     Quien administra el restaurante las dibuja en «Plano del salón».
@@ -247,10 +247,10 @@ function TablesSkeleton() {
         aria-busy="true"
         aria-label="Cargando el salón"
       >
-        <div className="h-12 w-64 animate-pulse rounded-xl bg-surface-2" />
+        <div className="h-12 w-64 animate-pulse rounded-lg bg-surface-2" />
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((k) => (
-            <div key={k} className="h-24 animate-pulse rounded-2xl bg-surface-2" />
+            <div key={k} className="h-24 animate-pulse rounded-xl bg-surface-2" />
           ))}
         </div>
         <p className="text-muted">Cargando el salón…</p>
@@ -285,7 +285,7 @@ function ReadyToTake({
       onClick={() =>
         navigate(p.tableId ? `/order?table=${p.tableId}&order=${p.id}` : `/order?order=${p.id}`)
       }
-      className={`flex min-h-12 items-center gap-3 rounded-2xl border-2 border-free-strong px-4 py-2 text-left font-semibold transition active:scale-[0.98] focus-visible:outline-3 focus-visible:outline-focus ${SOFT_TONES.free}`}
+      className={`flex min-h-12 items-center gap-3 rounded-xl border border-free-strong px-4 py-2 text-left font-semibold transition active:scale-[0.98] focus-visible:outline-3 focus-visible:outline-focus ${SOFT_TONES.free}`}
     >
       <Icon name="serve" className="size-5 shrink-0" />
       <span className="flex-1">
@@ -312,9 +312,7 @@ function OpenOrders({
   orders: VisibleOrder[]
   now: number
 }) {
-  const openOrders = orders
-    .filter((p) => currentItems(p.status).length > 0 || p.status.tableId === null)
-    .sort((a, b) => Date.parse(b.status.openedAt) - Date.parse(a.status.openedAt))
+  const openOrders = openOrdersOf(orders)
   return (
     <section
       aria-labelledby="title-orders"
@@ -332,7 +330,7 @@ function OpenOrders({
             key={c}
             type="button"
             onClick={() => navigate(`/order?channel=${c}`)}
-            className="flex min-h-16 flex-col items-center justify-center gap-1 rounded-xl border border-divider bg-surface px-2 text-sm font-semibold transition-colors hover:border-action-strong hover:text-action-text focus-visible:outline-3 focus-visible:outline-focus"
+            className="flex min-h-16 flex-col items-center justify-center gap-1 rounded-lg border border-line bg-surface px-2 text-sm font-semibold transition-colors hover:border-action-strong hover:text-action-text focus-visible:outline-3 focus-visible:outline-focus"
           >
             <Icon name={CHANNEL_ICON[c]} className="size-5" />
             <span className="leading-tight">{CHANNELS[c]}</span>
@@ -340,55 +338,16 @@ function OpenOrders({
         ))}
       </div>
       {openOrders.length === 0 ? (
-        <p className="rounded-2xl border border-dashed border-border p-5 text-center text-sm text-muted">
+        <p className="rounded-xl border border-dashed border-line p-5 text-center text-sm text-muted">
           Sin pedidos por ahora. Toca una mesa para empezar uno.
         </p>
       ) : (
         <ul className="-mx-3 flex gap-3 overflow-x-auto px-3 pb-1 lg:mx-0 lg:max-h-[calc(100dvh-18rem)] lg:flex-col lg:overflow-y-auto lg:px-0">
-          {openOrders.map((p) => {
-            const status = tableStatus([p])
-            const v = STATUSES[status]
-            const items = currentItems(p.status).reduce(
-              (s, i) => s + i.quantity - i.voidedQuantity,
-              0,
-            )
-            const waiter = catalog.staff.find((u) => u.id === p.status.assignedWaiterId)
-            const from = Math.max(0, (now - Date.parse(p.status.openedAt)) / 60_000)
-            return (
-              <li key={p.status.id} className="w-64 shrink-0 lg:w-auto">
-                <button
-                  type="button"
-                  onClick={() =>
-                    navigate(
-                      p.status.tableId
-                        ? `/order?table=${p.status.tableId}&order=${p.status.id}`
-                        : `/order?order=${p.status.id}`,
-                    )
-                  }
-                  className={`flex w-full flex-col gap-2 rounded-2xl p-4 text-left transition active:scale-[0.98] focus-visible:outline-3 focus-visible:outline-focus ${SOFT_TONES[v.tone]}`}
-                >
-                  <span className="flex items-baseline justify-between gap-2">
-                    <span className="text-lg font-bold">{orderName(catalog, p)}</span>
-                    <span className="figures font-semibold">{pesos(p.total)}</span>
-                  </span>
-                  <span className="text-sm">
-                    {[
-                      `${items} ${items === 1 ? 'producto' : 'productos'}`,
-                      waiter?.name,
-                      minutes(from),
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </span>
-                  <span className="flex items-center gap-2">
-                    <Label tone={v.tone} icon={p.pendingConfirmation ? 'clock' : v.icon} main>
-                      {p.pendingConfirmation ? `${v.text} · sin confirmar` : v.text}
-                    </Label>
-                  </span>
-                </button>
-              </li>
-            )
-          })}
+          {openOrders.map((p) => (
+            <li key={p.status.id} className="w-64 shrink-0 lg:w-auto">
+              <OrderCard catalog={catalog} order={p} now={now} />
+            </li>
+          ))}
         </ul>
       )}
     </section>
@@ -406,7 +365,7 @@ function OrdersOffFloorPlan({ catalog, orders }: { catalog: Catalog; orders: Vis
   return (
     <section
       aria-label="Pedidos en mesas que ya no están en el plano"
-      className="mb-3 rounded-2xl border-2 border-alert-strong bg-alert-soft p-3 text-alert-text"
+      className="mb-3 rounded-xl border border-alert-strong bg-alert-soft p-3 text-alert-text"
     >
       <p className="font-semibold">
         {outside.length === 1

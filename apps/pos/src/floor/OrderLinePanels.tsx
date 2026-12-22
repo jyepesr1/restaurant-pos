@@ -1,12 +1,20 @@
-import { DEFAULT_QUICK_NOTES, type OrderItem } from '@pos/core'
+import { DEFAULT_QUICK_NOTES, type OrderItem, pricePerUnit } from '@pos/core'
 import { type ReactNode, useState } from 'react'
 import { Button } from '../ui/Button'
 import { pesos } from '../ui/format'
+import { Icon } from '../ui/icons'
 import { Group, Option } from '../ui/Options'
 import { SidePanel } from '../ui/SidePanel'
 import { useNotify } from '../ui/toasts'
 import { useFloor } from './context'
-import { type CatalogProduct, COURSES, type Course, missingSelection, selectedPrice } from './order'
+import {
+  type CatalogProduct,
+  COURSES,
+  type Course,
+  courseName,
+  missingSelection,
+  selectedPrice,
+} from './order'
 import {
   guestLabel,
   guestName,
@@ -143,7 +151,7 @@ export function ProductPanel({
       onClose={close}
       footer={
         leaving ? (
-          <div className="flex flex-col gap-2 rounded-xl bg-progress-soft p-3" role="alertdialog">
+          <div className="flex flex-col gap-2 rounded-lg bg-progress-soft p-3" role="alertdialog">
             <p className="text-progress-text">
               Escribiste una nota y el producto no se agregó. ¿Salir sin agregarlo?
             </p>
@@ -185,7 +193,7 @@ export function ProductPanel({
             soldOutVariant(v.id) ? (
               <p
                 key={v.id}
-                className="flex min-h-14 items-center rounded-xl border-2 border-dashed border-alert-strong px-3 text-alert-text"
+                className="flex min-h-14 items-center rounded-lg border border-dashed border-alert-strong px-3 text-alert-text"
               >
                 {`${v.name} · agotado`}
               </p>
@@ -357,7 +365,7 @@ export function PanelItem({
     >
       {!unsent && item.status === 'served' && (
         <div className="flex flex-col gap-3">
-          <p className="rounded-xl bg-neutral-soft p-3 text-neutral-text">
+          <p className="rounded-lg bg-neutral-soft p-3 text-neutral-text">
             Ya se entregó en la mesa. Si se marcó por error, vuelve a cocina; si hay que anularlo,
             toca «Anular».
           </p>
@@ -370,7 +378,7 @@ export function PanelItem({
       )}
       {!unsent && item.status !== 'served' && (
         <div className="flex flex-col gap-4">
-          <p className="rounded-xl bg-neutral-soft p-3 text-neutral-text">
+          <p className="rounded-lg bg-neutral-soft p-3 text-neutral-text">
             Ya salió a cocina. Al guardar un cambio en la nota, queda pendiente y sale como «CAMBIO»
             cuando toques «Enviar».
           </p>
@@ -525,6 +533,56 @@ export function OrderNotePanel({
         Sale en cada comanda que envíes. Si ya hay platos en cocina, la nota nueva queda pendiente y
         sale en papel, a cada estación que tenga algo pendiente, cuando toques «Enviar».
       </p>
+    </SidePanel>
+  )
+}
+
+/** «−» on a product with several unsent lines (sizes, options, people): which one loses a unit. */
+export function TakeOnePanel({
+  product,
+  lines,
+  onClose,
+  onTake,
+}: {
+  product: CatalogProduct | null
+  lines: readonly OrderItem[]
+  onClose: () => void
+  onTake: (itemId: string) => void
+}) {
+  if (!product) return null
+  return (
+    <SidePanel opened title={`¿Cuál quitas de ${product.name}?`} onClose={onClose}>
+      <p role="status" className="mb-4 text-muted">
+        {lines.length > 0
+          ? 'Toca uno para quitar una unidad.'
+          : 'Ya se enviaron o ya no están en el pedido: no queda nada por quitar aquí.'}
+      </p>
+      <ul className="flex flex-col gap-2">
+        {lines.map((i) => (
+          <li key={i.id}>
+            <button
+              type="button"
+              onClick={() => onTake(i.id)}
+              className="flex min-h-14 w-full items-center gap-3 rounded-lg border border-line bg-surface px-3 py-2 text-left hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus"
+            >
+              <Icon name="minus" className="size-5 shrink-0 text-muted" />
+              <span className="min-w-0 flex-1 break-words">
+                <span className="font-medium">{`${i.quantity}x ${i.name}`}</span>
+                <span className="block text-sm text-muted">
+                  {[
+                    i.guest === null ? 'Mesa' : guestName(i.guest),
+                    ...i.modifiers.map((m) => m.name),
+                    ...(i.course ? [courseName(i.course)] : []),
+                    ...(i.status === 'held' ? ['en espera'] : []),
+                    ...(i.notes ? [`«${i.notes}»`] : []),
+                  ].join(' · ')}
+                </span>
+              </span>
+              <span className="figures font-semibold">{pesos(pricePerUnit(i))}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
     </SidePanel>
   )
 }

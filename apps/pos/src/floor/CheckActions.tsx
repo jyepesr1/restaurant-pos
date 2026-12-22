@@ -261,7 +261,7 @@ export function DiscountPanel({
           </Group>
         </div>
         {gone && (
-          <p role="alert" className="-mt-3 rounded-xl bg-alert-soft p-3 text-alert-text">
+          <p role="alert" className="-mt-3 rounded-lg bg-alert-soft p-3 text-alert-text">
             Ese producto ya no está en la cuenta: elige otra vez a qué.
           </p>
         )}
@@ -299,7 +299,7 @@ export function DiscountPanel({
           </p>
         )}
         {effectiveKind === 'comp' && line ? (
-          <div className="flex items-center gap-3 rounded-2xl border border-divider bg-surface p-3">
+          <div className="flex items-center gap-3 rounded-xl border border-divider bg-surface p-3">
             <span className="flex-1 font-semibold">¿Cuántas unidades?</span>
             <Button
               icon="minus"
@@ -351,8 +351,8 @@ export function DiscountPanel({
             role="status"
             className={
               preview.ok
-                ? 'rounded-xl bg-free-soft p-3 text-free-text'
-                : 'rounded-xl bg-alert-soft p-3 text-alert-text'
+                ? 'rounded-lg bg-free-soft p-3 text-free-text'
+                : 'rounded-lg bg-alert-soft p-3 text-alert-text'
             }
           >
             {preview.ok
@@ -453,7 +453,7 @@ export function DiscountList({
                 </span>
               </span>
               {outside.length > 0 && d.rule !== 'comp' && (
-                <div className="rounded-xl bg-progress-soft p-3 text-progress-text">
+                <div className="rounded-lg bg-progress-soft p-3 text-progress-text">
                   <p>
                     {`No cubre ${outside.length === 1 ? '1 producto que llegó' : `${outside.length} productos que llegaron`} después: ${outside.map((i) => i.name).join(', ')}.`}
                   </p>
@@ -742,23 +742,23 @@ export function RefundPanel({
           </label>
         )}
         {tooMuch && (
-          <p className="rounded-xl bg-alert-soft p-3 text-alert-text">
+          <p className="rounded-lg bg-alert-soft p-3 text-alert-text">
             Es más de lo que queda de ese pago.
           </p>
         )}
         {/* Allowed (the customer gets it back), but the pool goes below zero: say so first. */}
         {tip > 0 && !tooMuch && tipPool !== null && tip > tipPool && (
-          <p role="alert" className="rounded-xl bg-alert-soft p-3 text-alert-text">
+          <p role="alert" className="rounded-lg bg-alert-soft p-3 text-alert-text">
             {`Esa propina ya se repartió: el fondo de propinas quedará en ${pesos(tipPool - tip)}. No se podrá pagar propina hasta que entren más.`}
           </p>
         )}
         {useVoid && (
-          <p className="rounded-xl bg-alert-soft p-3 text-alert-text">
+          <p className="rounded-lg bg-alert-soft p-3 text-alert-text">
             Para devolver toda la venta de este pago, anúlalo: así también se devuelve el redondeo.
           </p>
         )}
         {sale > 0 && !tooMuch && !useVoid && (
-          <p className="rounded-xl bg-progress-soft p-3 text-progress-text">
+          <p className="rounded-lg bg-progress-soft p-3 text-progress-text">
             {`Lo devuelto de la venta (${pesos(sale)}) vuelve a quedar por cobrar. Después, cóbralo o descuéntalo para cerrar la cuenta.`}
           </p>
         )}

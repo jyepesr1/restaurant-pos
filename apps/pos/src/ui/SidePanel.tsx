@@ -114,10 +114,10 @@ export function SidePanel({
         aria-labelledby={id}
         aria-describedby={descriptionId}
         tabIndex={-1}
-        className="absolute inset-x-0 bottom-0 flex max-h-[88dvh] flex-col rounded-t-3xl bg-surface shadow-2xl outline-none md:inset-y-0 md:right-0 md:left-auto md:max-h-none md:w-[26rem] md:rounded-none md:rounded-l-3xl"
+        className="absolute inset-x-0 bottom-0 flex max-h-[88dvh] flex-col rounded-t-2xl bg-surface shadow-2xl outline-none md:inset-y-0 md:right-0 md:left-auto md:max-h-none md:w-[26rem] md:rounded-none"
       >
-        <div className="flex items-center justify-between gap-3 border-b border-border p-3 pl-5">
-          <h2 id={id} className="text-xl font-semibold">
+        <div className="flex items-center justify-between gap-3 border-b border-divider p-3 pl-5">
+          <h2 id={id} className="text-lg font-semibold">
             {title}
           </h2>
           {!onlyWithButton && (
@@ -134,11 +134,11 @@ export function SidePanel({
             {children}
           </fieldset>
         </div>
-        {locked && <div className="border-t border-border px-4 pt-3 [&>p]:mb-0">{locked}</div>}
+        {locked && <div className="border-t border-divider px-4 pt-3 [&>p]:mb-0">{locked}</div>}
         {footer && (
           <fieldset
             disabled={Boolean(locked) && lockFooter}
-            className={`m-0 min-w-0 border-border p-4 ${locked ? '' : 'border-t'}`}
+            className={`m-0 min-w-0 border-divider p-4 ${locked ? '' : 'border-t'}`}
           >
             {footer}
           </fieldset>

@@ -302,7 +302,7 @@ export function Activation({
   }, [focused])
   const before = model.ingredients.length > 0
   return (
-    <section className="flex flex-col gap-4 rounded-2xl border border-divider bg-surface p-5">
+    <section className="flex flex-col gap-4 rounded-xl border border-divider bg-surface p-5">
       <h2 ref={title} tabIndex={-1} className="text-lg font-semibold outline-none">
         El inventario está apagado
       </h2>
@@ -377,7 +377,7 @@ function InventoryTabs({
         idBase={idTabs}
         selected={tab}
         onSelect={setTab}
-        className="mb-4 flex flex-wrap gap-2"
+        className="mb-4"
         tabs={[
           { key: 'ingredients', name: 'Insumos' },
           { key: 'recipes', name: 'Recetas' },
@@ -416,7 +416,7 @@ export function Announce({ text }: { text: string }) {
 export function ChangedNotice({ shown }: { shown: boolean }) {
   if (!shown) return null
   return (
-    <p role="status" className="mb-4 rounded-xl bg-progress-soft p-3 text-progress-text">
+    <p role="status" className="mb-4 rounded-lg bg-progress-soft p-3 text-progress-text">
       Otra persona guardó antes. Ya se ve lo que cambió; lo que escribiste sigue aquí. Revísalo y
       toca Guardar.
     </p>
@@ -481,7 +481,7 @@ function Filters<T extends string>({
   )
 }
 
-const listClass = 'rounded-2xl border border-border bg-surface'
+const listClass = 'rounded-xl border border-divider bg-surface'
 
 function Empty({ children, onFirst }: { children: ReactNode; onFirst?: () => void }) {
   return (
@@ -518,7 +518,7 @@ export function StockNotice({
   return (
     <>
       {negative > 0 && (
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-alert-soft p-3 text-alert-text">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-alert-soft p-3 text-alert-text">
           <p>
             <strong>{ingredientsText(negative)} en negativo.</strong> {NEGATIVE_TEXT}
           </p>
@@ -526,7 +526,7 @@ export function StockNotice({
         </div>
       )}
       {uncounted > 0 && (
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-progress-soft p-3 text-progress-text">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-progress-soft p-3 text-progress-text">
           <p>
             <strong>
               {uncounted === 1
@@ -539,7 +539,7 @@ export function StockNotice({
         </div>
       )}
       {low > 0 && (
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-progress-soft p-3 text-progress-text">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-progress-soft p-3 text-progress-text">
           <p>
             <strong>{ingredientsText(low)} bajo el mínimo.</strong>
           </p>
@@ -558,7 +558,7 @@ export function PendingNotice({
   if (orders === 0) return null
   const text = (n: number) => (n === 1 ? '1 pedido' : `${n} pedidos`)
   return (
-    <p role="status" className="mb-3 rounded-xl bg-progress-soft p-3 text-progress-text">
+    <p role="status" className="mb-3 rounded-lg bg-progress-soft p-3 text-progress-text">
       {failing > 0
         ? `No se han podido descontar los insumos de ${text(failing)}. Las ventas están completas; Faro lo intenta otra vez solo. Si sigue así mañana, avisa a Faro.`
         : `Descontando los insumos de ${text(orders)}…`}
@@ -579,7 +579,7 @@ export function RegisterNotice({
   const time = timeOf(seen, timeZone)
   const since = day(seen) === day(now) ? `las ${time}` : `el ${day(seen)}, ${time}`
   return (
-    <p role="status" className="mb-3 rounded-xl bg-progress-soft p-3 text-progress-text">
+    <p role="status" className="mb-3 rounded-lg bg-progress-soft p-3 text-progress-text">
       Sin noticias de la caja desde {since}
       {since.endsWith('.') ? '' : '.'} Puede estar apagada o sin internet.{' '}
       {enabled
@@ -593,7 +593,7 @@ export function RegisterNotice({
 export function EarlierNotice({ orders }: { orders: number }) {
   if (orders === 0) return null
   return (
-    <p role="status" className="mb-3 rounded-xl bg-progress-soft p-3 text-progress-text">
+    <p role="status" className="mb-3 rounded-lg bg-progress-soft p-3 text-progress-text">
       <strong>
         {orders === 1 ? '1 pedido no se descontó' : `${orders} pedidos no se descontaron`}.
       </strong>{' '}
@@ -685,7 +685,7 @@ export function Ingredients({
         />
       )}
       {filter === 'negative' && !text.trim() && negative.length > 0 && (
-        <p className="mb-3 rounded-xl bg-alert-soft p-3 text-alert-text">{NEGATIVE_TEXT}</p>
+        <p className="mb-3 rounded-lg bg-alert-soft p-3 text-alert-text">{NEGATIVE_TEXT}</p>
       )}
       <ul className={listClass}>
         {shown.length === 0 &&
@@ -705,7 +705,7 @@ export function Ingredients({
             detail={ingredientDetail(i)}
             trailing={
               i.counted
-                ? quantityText(i.quantity, i.unit)
+                ? quantityText(i.quantity, i.unit).replace(' ', '\u00a0')
                 : i.soldUncounted > 0
                   ? undefined
                   : 'Sin contar'
@@ -870,7 +870,7 @@ function Recipes({ model, actions }: { model: InventoryModel; actions: Inventory
             starts && (
               <li
                 key={`${d.id}-section`}
-                className="border-b border-border bg-surface-2 px-3 py-2 text-sm font-semibold first:rounded-t-2xl"
+                className="border-b border-divider bg-surface-2 px-3 py-2 text-sm font-semibold first:rounded-t-xl"
               >
                 {d.section}
               </li>
@@ -1001,7 +1001,7 @@ function Warehouses({ model, actions }: { model: InventoryModel; actions: Invent
 
       <section
         aria-labelledby="off-title"
-        className="flex flex-col items-start gap-3 rounded-2xl border border-divider bg-surface p-4"
+        className="flex flex-col items-start gap-3 rounded-xl border border-divider bg-surface p-4"
       >
         <h2 id="off-title" className="text-lg font-semibold">
           Apagar el inventario

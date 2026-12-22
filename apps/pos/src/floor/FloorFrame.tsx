@@ -31,6 +31,20 @@ const STATUS: Record<ConnectionState, VisibleStatus> = {
 }
 
 /**
+ * How tall the top bar is now: it grows with a notice or a printer that fails, and what sticks below
+ * it (the order at the register) starts where it ends.
+ */
+const trackHeight = (header: HTMLElement | null) => {
+  if (!header || typeof ResizeObserver === 'undefined') return
+  const root = document.documentElement
+  const watch = new ResizeObserver(() =>
+    root.style.setProperty('--header-height', `${header.offsetHeight}px`),
+  )
+  watch.observe(header)
+  return () => watch.disconnect()
+}
+
+/**
  * «Simular corte» is for testing and for the demo, not for staff: it shows in development or if the
  * app was opened once with `?demo=1` on this device (`?demo=0` removes it).
  */
@@ -111,12 +125,6 @@ const SECTIONS: readonly { group: string; sections: readonly Section[] }[] = [
         icon: 'card',
         permissions: ['manage_devices'],
       },
-      {
-        route: '/brand',
-        name: 'Marca del restaurante',
-        icon: 'brand',
-        permissions: ['manage_users'],
-      },
       { route: '/cloud', name: 'Copia en la nube', icon: 'cloud', permissions: ['manage_devices'] },
     ],
   },
@@ -148,6 +156,7 @@ export function FloorFrame({
   back,
   guardExit,
   actions,
+  search,
   children,
 }: {
   title: string
@@ -159,6 +168,8 @@ export function FloorFrame({
   guardExit?: (action: () => void) => void
   /** The screen's own buttons, at the top right. */
   actions?: ReactNode
+  /** At the register, the screen's search takes the title's place at the top (the panel says it). */
+  search?: ReactNode
   children: ReactNode
 }) {
   const {
@@ -259,7 +270,7 @@ export function FloorFrame({
                 type="button"
                 aria-current={current ? 'page' : undefined}
                 onClick={() => go(s.route)}
-                className={`flex min-h-12 items-center gap-3 rounded-xl px-3 text-left font-medium transition-colors focus-visible:outline-3 focus-visible:outline-focus ${
+                className={`flex min-h-12 items-center gap-3 rounded-lg px-3 text-left font-medium transition-colors focus-visible:outline-3 focus-visible:outline-focus ${
                   current ? 'bg-action-soft text-action-text' : 'text-foreground hover:bg-surface-2'
                 } ${isCompact ? 'flex-col justify-center gap-1 px-1 py-2 text-sm lg:flex-row lg:justify-start lg:gap-3 lg:px-3 lg:py-0 lg:text-base' : ''}`}
               >
@@ -285,7 +296,7 @@ export function FloorFrame({
         {initials(session.user.name)}
       </span>
       <span className="flex min-w-0 flex-col leading-tight">
-        <span className="truncate font-semibold">{session.user.name}</span>
+        <span className="truncate text-sm font-semibold">{session.user.name}</span>
         <span className="truncate text-sm text-muted">{roleName(session.user.role)}</span>
       </span>
     </div>
@@ -295,7 +306,7 @@ export function FloorFrame({
     <Button
       variant="ghost"
       icon="exit"
-      className="w-full justify-start"
+      className="w-full justify-start px-3 font-medium"
       onClick={() => exitWith(() => void floor.exit())}
     >
       Salir
@@ -308,7 +319,7 @@ export function FloorFrame({
       <button
         type="button"
         onClick={() => document.getElementById('content')?.focus()}
-        className="sr-only z-50 rounded-xl bg-action-strong px-4 py-3 font-semibold text-white focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
+        className="sr-only z-50 rounded-lg bg-action-strong px-4 py-3 font-semibold text-white focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
       >
         Saltar al contenido
       </button>
@@ -318,15 +329,17 @@ export function FloorFrame({
           <aside className="sticky top-0 hidden h-dvh w-24 shrink-0 flex-col gap-6 border-r border-divider bg-sidebar px-2 py-4 md:flex lg:w-64 lg:px-4">
             <div className="flex justify-center lg:justify-start lg:px-1">
               <span className="hidden lg:block">
-                <Logo name={restaurant} brand={catalog?.restaurant.brand} />
+                <Logo name={restaurant} />
               </span>
               <span className="lg:hidden" title={restaurant ?? 'Faro'}>
-                <Logo brand={catalog?.restaurant.brand} brandOnly />
+                <Logo markOnly />
               </span>
             </div>
-            <div className="hidden rounded-2xl bg-surface-2 p-3 lg:block">{who}</div>
             <div className="-mx-1 flex-1 overflow-y-auto px-1 py-1">{navigation(true)}</div>
-            <div className="hidden lg:block">{exit}</div>
+            <div className="hidden flex-col lg:flex">
+              <ThemeButton withText />
+              {exit}
+            </div>
             <Button
               variant="ghost"
               icon="exit"
@@ -338,7 +351,10 @@ export function FloorFrame({
         )}
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-30 border-b border-divider bg-sidebar">
+          <header
+            ref={trackHeight}
+            className="sticky top-0 z-30 border-b border-divider bg-sidebar"
+          >
             <div className="flex min-h-16 flex-wrap items-center gap-2 px-3 py-2 md:px-5">
               {withNavigation && (
                 <Button
@@ -359,14 +375,19 @@ export function FloorFrame({
                   onClick={() => exitWith(() => navigate(back))}
                 />
               )}
-              {!withNavigation && <Logo name={restaurant} brand={catalog?.restaurant.brand} />}
+              {!withNavigation && (
+                <span className="mr-auto">
+                  <Logo name={restaurant} />
+                </span>
+              )}
               <h1
                 ref={heading}
                 tabIndex={-1}
-                className={`font-heading mr-auto truncate text-xl font-bold tracking-tight outline-none md:text-2xl ${withNavigation ? '' : 'sr-only'}`}
+                className={`mr-auto min-w-0 flex-1 basis-24 truncate text-lg font-semibold outline-none md:text-xl ${withNavigation ? '' : 'sr-only'} ${search ? 'lg:sr-only' : ''}`}
               >
                 {title}
               </h1>
+              {search && <div className="mr-auto hidden max-w-md flex-1 lg:block">{search}</div>}
               <ConnectionIndicator
                 status={inLine ? 'online' : STATUS[connection]}
                 pendingList={pendingList}
@@ -388,17 +409,24 @@ export function FloorFrame({
                       <span className="max-sm:sr-only">{cloudStatus.text}</span>
                     </>
                   )
-                  const look = `inline-flex items-center gap-1.5 rounded-full px-3 text-sm font-semibold whitespace-nowrap ${SOFT_TONES[cloudStatus.tone]}`
+                  const pill = (
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-sm font-medium whitespace-nowrap ${SOFT_TONES[cloudStatus.tone]}`}
+                    >
+                      {content}
+                    </span>
+                  )
+                  // The pill looks like the others; what is tapped is 48 px tall.
                   return cloudLink ? (
                     <button
                       type="button"
                       onClick={() => go('/cloud')}
-                      className={`${look} min-h-12 focus-visible:outline-3 focus-visible:outline-focus`}
+                      className="inline-flex min-h-12 min-w-12 items-center justify-center rounded-lg hover:brightness-97 focus-visible:outline-3 focus-visible:outline-focus"
                     >
-                      {content}
+                      {pill}
                     </button>
                   ) : (
-                    <span className={`${look} py-1`}>{content}</span>
+                    pill
                   )
                 })()}
               <span aria-live="polite" className="contents">
@@ -429,10 +457,17 @@ export function FloorFrame({
                     Simular corte
                   </button>
                 )}
-                <ThemeButton />
+                {/* On the phone it is in the menu («Modo de pantalla»): the header keeps one row. */}
+                <span className={withNavigation ? 'hidden md:inline lg:hidden' : ''}>
+                  <ThemeButton />
+                </span>
               </div>
+              {withNavigation && (
+                <div className="ml-1 hidden max-w-52 border-l border-divider pl-4 max-lg:[&>div>span:last-child]:sr-only md:block">
+                  {who}
+                </div>
+              )}
             </div>
-            <div className="brand-signature" aria-hidden="true" />
             {session && (
               <UnappliedNotices
                 notices={unappliedNotices}
@@ -466,7 +501,7 @@ export function FloorFrame({
             className="absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col gap-6 bg-sidebar p-4 shadow-float"
           >
             <div className="flex items-center justify-between">
-              <Logo name={restaurant} brand={catalog?.restaurant.brand} />
+              <Logo name={restaurant} />
               <Button
                 ref={closeMenuButton}
                 variant="ghost"
@@ -475,7 +510,7 @@ export function FloorFrame({
                 onClick={() => setMenuOpen(false)}
               />
             </div>
-            <div className="rounded-2xl bg-surface-2 p-3">{who}</div>
+            <div className="rounded-lg bg-surface-2 p-3">{who}</div>
             <div className="-mx-1 flex-1 overflow-y-auto px-1 py-1">{navigation(false)}</div>
             <ThemeChoice />
             {exit}

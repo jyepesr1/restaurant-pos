@@ -151,7 +151,6 @@ export function Staff() {
           idBase={idTabs}
           selected={tab}
           onSelect={setTab}
-          className="flex flex-wrap gap-2"
           tabs={[
             { key: 'people', name: 'Personas' },
             { key: 'roles', name: 'Roles' },
@@ -165,7 +164,7 @@ export function Staff() {
           {missingEmail.length > 0 && (
             <section
               aria-labelledby="title-missing-email"
-              className="flex flex-col gap-1 rounded-xl bg-progress-soft p-3 text-progress-text"
+              className="flex flex-col gap-1 rounded-lg bg-progress-soft p-3 text-progress-text"
             >
               <h2 id="title-missing-email" className="font-semibold">
                 {missingEmail.length === 1
@@ -340,7 +339,7 @@ export function Staff() {
         {newPin && (
           <div className="flex flex-col items-center gap-4 text-center">
             <p id={idPin} className="flex flex-col items-center gap-4">
-              <span className="font-heading rounded-2xl bg-surface-2 px-6 py-4 text-5xl tracking-[0.3em]">
+              <span className="rounded-xl bg-surface-2 px-6 py-4 text-5xl tracking-[0.3em]">
                 {newPin.pin}
               </span>
               <span>
@@ -373,7 +372,7 @@ interface Temporary {
 /** Reading the staff failed: the reason and a way to try again (review 1.15, UX 5). */
 export function ReadError({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
-    <div className="flex flex-col items-start gap-2 rounded-xl bg-alert-soft p-3">
+    <div className="flex flex-col items-start gap-2 rounded-lg bg-alert-soft p-3">
       <p className="text-alert-text" role="alert">
         {message}
       </p>
@@ -389,7 +388,7 @@ export function ReadError({ message, onRetry }: { message: string; onRetry: () =
  */
 export function OnlyOneManages() {
   return (
-    <div className="flex flex-col gap-1 rounded-xl bg-progress-soft p-3 text-progress-text">
+    <div className="flex flex-col gap-1 rounded-lg bg-progress-soft p-3 text-progress-text">
       <p>
         Solo una persona puede administrar el personal. Si quieres que alguien más pueda hacerlo,
         dale a una persona de confianza un rol con «Personal y roles».
@@ -423,7 +422,7 @@ export function TemporaryDetails({ email, password }: { email: string; password:
     }
   }
   return (
-    <dl className="flex flex-col gap-3 rounded-2xl bg-surface-2 p-4">
+    <dl className="flex flex-col gap-3 rounded-xl bg-surface-2 p-4">
       <div className="flex flex-col">
         <dt className="text-sm text-muted">Correo</dt>
         <dd className="break-all font-semibold">{email}</dd>
@@ -567,7 +566,7 @@ function Row({
     <button
       type="button"
       onClick={onTap}
-      className={`flex min-h-14 w-full items-center justify-between gap-3 rounded-xl border border-border px-4 py-2 text-left hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus ${off ? 'border-dashed bg-surface-2' : 'bg-surface'}`}
+      className={`flex min-h-14 w-full items-center justify-between gap-3 rounded-lg border border-divider px-4 py-2 text-left hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus ${off ? 'border-dashed bg-surface-2' : 'bg-surface'}`}
     >
       <span className="flex flex-col">{children}</span>
       <span className="text-muted" aria-hidden="true">
@@ -645,7 +644,7 @@ export function Confirm({
   taken: boolean
 }) {
   return (
-    <div className="flex flex-col gap-2 rounded-xl bg-alert-soft p-3" role="alertdialog">
+    <div className="flex flex-col gap-2 rounded-lg bg-alert-soft p-3" role="alertdialog">
       <p className="text-alert-text">{question}</p>
       <div className="flex gap-2">
         <Button variant="danger" className="flex-1" disabled={taken} onClick={onConfirm}>
@@ -697,7 +696,7 @@ export function PhoneAddressCard({ addresses }: { addresses: string[] }) {
   return (
     <section
       aria-labelledby="title-phone-address"
-      className="flex flex-col gap-1 rounded-xl border border-border bg-surface px-4 py-3"
+      className="flex flex-col gap-1 rounded-lg border border-divider bg-surface px-4 py-3"
     >
       <h3 id="title-phone-address" className="font-semibold">
         Para conectar un celular
@@ -753,7 +752,7 @@ function Devices({
         {devices.map((e) => (
           <li
             key={e.id}
-            className={`flex flex-col gap-2 rounded-xl border border-border px-4 py-3 ${e.revokedAt ? 'border-dashed bg-surface-2' : 'bg-surface'}`}
+            className={`flex flex-col gap-2 rounded-lg border border-divider px-4 py-3 ${e.revokedAt ? 'border-dashed bg-surface-2' : 'bg-surface'}`}
           >
             <span className="font-semibold">
               {e.name}
@@ -929,7 +928,7 @@ function StaffMemberPanel({
               onCancel={() => setConfirming(null)}
             />
           ) : confirming === 'block' && person ? (
-            <div className="flex flex-col gap-2 rounded-xl bg-alert-soft p-3" role="alertdialog">
+            <div className="flex flex-col gap-2 rounded-lg bg-alert-soft p-3" role="alertdialog">
               <label className="flex flex-col gap-1">
                 <span className="font-semibold text-alert-text">Motivo del bloqueo</span>
                 <input
@@ -1059,7 +1058,7 @@ function StaffMemberPanel({
               </p>
             )}
             {person?.email && b.signInMethod === 'pin' && (
-              <p className="rounded-xl bg-alert-soft p-3 text-alert-text">
+              <p className="rounded-lg bg-alert-soft p-3 text-alert-text">
                 Al guardar se quita su correo de esta caja: desde entonces entra solo con su PIN.
               </p>
             )}
@@ -1109,7 +1108,7 @@ function StaffMemberPanel({
             </>
           )}
           {b.signInMethod === 'username' && account && (
-            <p className="rounded-xl bg-progress-soft p-3 text-progress-text">{account.detail}</p>
+            <p className="rounded-lg bg-progress-soft p-3 text-progress-text">{account.detail}</p>
           )}
           {changesSignInMethod && (
             <p className="text-sm text-muted">
@@ -1120,7 +1119,7 @@ function StaffMemberPanel({
           )}
         </Editable>
         {person?.active && person.blocked && (
-          <div className="flex flex-col items-start gap-2 rounded-xl bg-alert-soft p-3 text-alert-text">
+          <div className="flex flex-col items-start gap-2 rounded-lg bg-alert-soft p-3 text-alert-text">
             <p className="font-semibold">{`Bloqueada: «${person.blocked.reason}»`}</p>
             <p className="text-sm">
               {`La bloqueó ${person.blocked.byName ?? 'alguien'} el ${new Date(person.blocked.at).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short' })}. No puede entrar hasta que la desbloquees.`}

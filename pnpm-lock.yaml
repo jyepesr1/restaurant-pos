@@ -270,15 +270,9 @@ importers:
 
   apps/pos:
     dependencies:
-      '@fontsource-variable/figtree':
-        specifier: 5.3.0
-        version: 5.3.0
-      '@fontsource/alegreya-sans':
-        specifier: 5.3.0
-        version: 5.3.0
-      '@fontsource/league-gothic':
-        specifier: 5.3.0
-        version: 5.3.0
+      '@fontsource-variable/inter':
+        specifier: 5.3.2
+        version: 5.3.2
       '@pos/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -678,14 +672,8 @@ packages:
   '@fastify/websocket@11.3.4':
     resolution: {integrity: sha512-firnJtEOv6pfdoXIzFDMbd+omgWwFNfLtdM8JejNFr/9lT/9DHkEhjTShuRFeE4phqrevD2B3JRW0v6uyzWhHQ==}
 
-  '@fontsource-variable/figtree@5.3.0':
-    resolution: {integrity: sha512-VRVodD7OiG7apQwE8/2fMjaqpY/a0qRJqL5HtYj8CKIVps+9amaFcdfKmDIf7iqYQx6iPLlArVXAfKeIZmVcNQ==}
-
-  '@fontsource/alegreya-sans@5.3.0':
-    resolution: {integrity: sha512-Uf0RbuwzhSS3NQrBFcRzEUm7TxDQW3qdAbQ6JIOhsIW6V+YN2dqlR99lhfEE38R3GHgMCMJBzqSp7aJxhNXSOw==}
-
-  '@fontsource/league-gothic@5.3.0':
-    resolution: {integrity: sha512-gqedetX+UlaiJgLiPnOzWGB1sY3OtNhS8YMjTy2D73AcsagIqpdIizssr1MStcUYf3D/zzanECuXawIgMGZxDg==}
+  '@fontsource-variable/inter@5.3.2':
+    resolution: {integrity: sha512-uCZvVMkXSHx/ZIfx4ahVFFH1iyI+Lm2utPI5X12NXXfoAjWBm50tC6N9clm5vBrAl0Fm0sa5Vrnr1qYGcEs67A==}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -2063,11 +2051,7 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@fontsource-variable/figtree@5.3.0': {}
-
-  '@fontsource/alegreya-sans@5.3.0': {}
-
-  '@fontsource/league-gothic@5.3.0': {}
+  '@fontsource-variable/inter@5.3.2': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:

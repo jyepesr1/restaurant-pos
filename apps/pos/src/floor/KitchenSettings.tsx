@@ -123,7 +123,7 @@ export function KitchenSettings() {
           </div>
         )}
         <section aria-labelledby="title-stations" className="flex flex-col gap-3">
-          <h2 id="title-stations" className="text-xl font-bold tracking-tight">
+          <h2 id="title-stations" className="text-lg font-semibold">
             Cómo recibe cada estación
           </h2>
           <ul className="grid gap-3 sm:grid-cols-2">
@@ -136,7 +136,7 @@ export function KitchenSettings() {
               return (
                 <li
                   key={e.id}
-                  className="flex flex-col gap-2 rounded-2xl border border-divider bg-surface p-4"
+                  className="flex flex-col gap-2 rounded-xl border border-divider bg-surface p-4"
                 >
                   <span className="text-lg font-semibold">{e.name}</span>
                   {stationPrinters.map((i) => (
@@ -174,11 +174,11 @@ export function KitchenSettings() {
         </section>
 
         <section aria-labelledby="title-printers" className="flex flex-col gap-3">
-          <h2 id="title-printers" className="text-xl font-bold tracking-tight">
+          <h2 id="title-printers" className="text-lg font-semibold">
             Impresoras de comandas
           </h2>
           {config.printers.length === 0 && (
-            <div className="rounded-2xl border border-dashed border-border p-6 text-center">
+            <div className="rounded-xl border border-dashed border-line p-6 text-center">
               <p className="text-muted">
                 Todavía no hay impresoras. Agrega la de cocina y la de barra (por cable de red) y la
                 de la caja (por cable de red o USB).
@@ -201,7 +201,7 @@ export function KitchenSettings() {
                 <li
                   key={i.id}
                   // Archived without fading the text (it would fall under AA contrast): a dashed border.
-                  className={`flex flex-wrap items-center gap-3 rounded-2xl border p-4 ${i.active ? 'border-divider bg-surface' : 'border-dashed border-border bg-surface-2'}`}
+                  className={`flex flex-wrap items-center gap-3 rounded-xl border p-4 ${i.active ? 'border-divider bg-surface' : 'border-dashed border-line bg-surface-2'}`}
                 >
                   <Icon name="printer" className="size-6" />
                   <div className="flex min-w-48 flex-1 flex-col items-start gap-1">
@@ -725,7 +725,7 @@ function Screens({ config, onChange }: { config: KitchenConfig; onChange: () => 
 
   return (
     <section aria-labelledby="title-screens" className="flex flex-col gap-3">
-      <h2 id="title-screens" className="text-xl font-bold tracking-tight">
+      <h2 id="title-screens" className="text-lg font-semibold">
         Pantallas de cocina
       </h2>
       <p className="text-muted">
@@ -737,7 +737,7 @@ function Screens({ config, onChange }: { config: KitchenConfig; onChange: () => 
           {config.screens.map((p) => (
             <li
               key={p.device_id}
-              className="flex flex-col gap-2 rounded-2xl border border-divider bg-surface p-4"
+              className="flex flex-col gap-2 rounded-xl border border-divider bg-surface p-4"
             >
               <span className="flex flex-wrap items-baseline justify-between gap-2">
                 <span className="text-lg font-semibold">{p.name}</span>
@@ -758,7 +758,7 @@ function Screens({ config, onChange }: { config: KitchenConfig; onChange: () => 
         </ul>
       )}
 
-      <div className="flex flex-col gap-3 rounded-2xl border border-divider bg-surface-2/60 p-4">
+      <div className="flex flex-col gap-3 rounded-xl border border-divider bg-surface-2/60 p-4">
         <span className="text-lg font-semibold">Usar este equipo como pantalla de cocina</span>
         <p className="text-sm text-muted">
           Hazlo desde la tablet de la cocina: entra con tu usuario en ella, ven aquí y conviértela.
@@ -832,7 +832,7 @@ function Timers({ config, onChange }: { config: KitchenConfig; onChange: () => v
   }
   return (
     <section aria-labelledby="title-times" className="flex flex-col gap-3">
-      <h2 id="title-times" className="text-xl font-bold tracking-tight">
+      <h2 id="title-times" className="text-lg font-semibold">
         Cuándo se ve demorado
       </h2>
       <div className="flex flex-wrap items-end gap-3">
@@ -892,7 +892,7 @@ function Courses({ config, onChange }: { config: KitchenConfig; onChange: () => 
   }
   return (
     <section aria-labelledby="title-courses" className="flex flex-col gap-3">
-      <h2 id="title-courses" className="text-xl font-bold tracking-tight">
+      <h2 id="title-courses" className="text-lg font-semibold">
         Cursos
       </h2>
       <p className="text-muted">
@@ -904,7 +904,7 @@ function Courses({ config, onChange }: { config: KitchenConfig; onChange: () => 
         role="switch"
         aria-checked={active}
         onClick={patch}
-        className="inline-flex min-h-12 w-max items-center gap-3 rounded-xl border border-border bg-surface px-4 font-semibold focus-visible:outline-3 focus-visible:outline-focus"
+        className="inline-flex min-h-12 w-max items-center gap-3 rounded-lg border border-line bg-surface px-4 font-semibold focus-visible:outline-3 focus-visible:outline-focus"
       >
         <span
           aria-hidden="true"
@@ -939,7 +939,7 @@ function Switch({
       aria-checked={on}
       disabled={disabled}
       onClick={onToggle}
-      className="inline-flex min-h-12 w-max items-center gap-3 rounded-xl border border-border bg-surface px-4 font-semibold focus-visible:outline-3 focus-visible:outline-focus disabled:opacity-50"
+      className="inline-flex min-h-12 w-max items-center gap-3 rounded-lg border border-line bg-surface px-4 font-semibold focus-visible:outline-3 focus-visible:outline-focus disabled:opacity-50"
     >
       <span
         aria-hidden="true"
@@ -987,7 +987,7 @@ function QuickNotes({ notes, onChange }: { notes: string[]; onChange: () => void
   }
   return (
     <section aria-labelledby="title-quick-notes" className="flex flex-col gap-3">
-      <h2 id="title-quick-notes" className="text-xl font-bold tracking-tight">
+      <h2 id="title-quick-notes" className="text-lg font-semibold">
         Notas rápidas
       </h2>
       <p className="text-muted">
@@ -1060,7 +1060,7 @@ function TableLock({ active, onChange }: { active: boolean; onChange: () => void
   }
   return (
     <section aria-labelledby="title-table-lock" className="flex flex-col gap-3">
-      <h2 id="title-table-lock" className="text-xl font-bold tracking-tight">
+      <h2 id="title-table-lock" className="text-lg font-semibold">
         Mesas por mesero
       </h2>
       <p className="text-muted">

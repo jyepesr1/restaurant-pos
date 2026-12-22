@@ -24,9 +24,9 @@ export const DELAYS: Record<
   on_time: {
     icon: 'clock',
     text: 'A tiempo',
-    card: 'border-border bg-surface text-foreground',
-    clock: 'border-2 border-border bg-surface text-foreground',
-    label: 'border-2 border-border bg-surface text-foreground',
+    card: 'border-line bg-surface text-foreground',
+    clock: 'border border-border bg-surface text-foreground',
+    label: 'border border-border bg-surface text-foreground',
   },
   late: {
     icon: 'clock',
@@ -76,7 +76,7 @@ export function KitchenCard({
   return (
     <article
       aria-label={`${ticketTarget(catalog, c)}, ${d.text}, ${minutes(from)}`}
-      className={`flex h-full flex-col gap-3 rounded-2xl border-2 p-4 ${d.card}`}
+      className={`flex h-full flex-col gap-3 rounded-xl border p-4 ${d.card}`}
     >
       <header className="flex items-baseline justify-between gap-2">
         <span className={`font-bold ${large ? 'text-3xl' : 'text-xl'}`}>
@@ -97,14 +97,14 @@ export function KitchenCard({
       </div>
       {c.order.status.notes && (
         <p
-          className={`flex items-start gap-2 rounded-lg border-2 border-border bg-surface px-2 py-1 text-foreground ${large ? 'text-xl' : ''}`}
+          className={`flex items-start gap-2 rounded-lg border border-border bg-surface px-2 py-1 text-foreground ${large ? 'text-xl' : ''}`}
         >
           <Icon
             name="pencil"
             className={large ? 'mt-0.5 size-6 shrink-0' : 'mt-0.5 size-4 shrink-0'}
           />
           <span>
-            <span className="block text-sm font-semibold uppercase">Para todo el pedido</span>
+            <span className="block text-sm font-semibold">Para todo el pedido</span>
             <span className="font-bold">{c.order.status.notes}</span>
           </span>
         </p>

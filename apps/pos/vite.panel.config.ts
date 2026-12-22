@@ -8,9 +8,9 @@ import { defineConfig, type Plugin } from 'vite'
 // The owner's panel (task 1.11c-1, docs/PANEL.md): a second entry of the app, `panel.html`, built
 // to `dist-panel` for Workers Static Assets. The Worker serves `index.html` for any address that
 // is not `/v1/*` (`not_found_handling: "single-page-application"`), so the page is renamed.
-// `public/` (the brand logos) is shared with the register; `public-panel/` holds what only the panel
+// `public/` (the icon) is shared with the register; `public-panel/` holds what only the panel
 // serves: `_headers` (CSP and cache of the static files, which the Worker code does not answer)
-// and `boot.js` (brand and dark mode before painting, outside the HTML so the CSP allows no inline
+// and `boot.js` (dark mode before painting, outside the HTML so the CSP allows no inline
 // script).
 
 const OUT_DIR = 'dist-panel'

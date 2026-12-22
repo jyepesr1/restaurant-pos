@@ -22,7 +22,6 @@ const editing = {
   source: { catalogForEditing, editCatalog },
   permissions: [],
   lock: null,
-  brand: 'faro',
   Frame: ({ children }: { children: unknown }) => children,
 }
 vi.mock('./editing', () => ({ useEditing: () => editing }))

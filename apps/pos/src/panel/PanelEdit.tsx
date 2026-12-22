@@ -1,5 +1,4 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Brand } from '../floor/Brand'
 import { type Editing, EditingProvider, type FrameProps } from '../floor/editing'
 import { FloorPlanEditor } from '../floor/FloorPlanEditor'
 import { KitchenSettings } from '../floor/KitchenSettings'
@@ -9,15 +8,15 @@ import { Staff } from '../floor/Staff'
 import { guardBack, guardLeave, leaveThen } from '../ui/route'
 import { TabPanel, Tabs } from '../ui/Tabs'
 import type { Me, PanelApi } from './api'
-import { configOf, panelSources } from './editing'
+import { panelSources } from './editing'
 
 // «Editar» in the owner's panel (task 1.11b, ADR-021): everything the cloud keeps (owner decision:
 // the panel edits everything): the menu and its prices, the floor plan of the location, the kitchen
-// and its printers, the register and payments with the card terminals, the staff and roles, and the
-// brand. Saved in the cloud, which sends them to every register PC of the restaurant. They are the
+// and its printers, the register and payments with the card terminals and the staff and
+// roles. Saved in the cloud, which sends them to every register PC of the restaurant. They are the
 // register's own editors, with the same rules (`packages/core/src/records`).
 
-export type EditTab = 'menu' | 'floor_plan' | 'kitchen' | 'register' | 'staff' | 'brand'
+export type EditTab = 'menu' | 'floor_plan' | 'kitchen' | 'register' | 'staff'
 
 const TABS: { tab: EditTab; name: string; needs: readonly string[] }[] = [
   { tab: 'menu', name: 'Carta y precios', needs: ['edit_catalog', 'edit_prices'] },
@@ -25,7 +24,6 @@ const TABS: { tab: EditTab; name: string; needs: readonly string[] }[] = [
   { tab: 'kitchen', name: 'Cocina e impresoras', needs: ['manage_devices'] },
   { tab: 'register', name: 'Caja y pagos', needs: ['manage_devices'] },
   { tab: 'staff', name: 'Personal y roles', needs: ['manage_users'] },
-  { tab: 'brand', name: 'Marca', needs: ['manage_users'] },
 ]
 
 const LAST_TAB = 'faro.panel.edit-tab'
@@ -84,12 +82,9 @@ function EditorFrame({ guardExit, actions, children }: FrameProps) {
 export function PanelEdit({
   api,
   me,
-  onBrandChanged,
 }: {
   api: Pick<PanelApi, 'records' | 'edit' | 'uploadPhoto'>
   me: Me
-  /** The brand changed: the panel reads who it is again (and paints the new one). */
-  onBrandChanged?: () => void
 }) {
   const permissions = me.user.permissions
   const tabs = editTabsFor(permissions)
@@ -102,31 +97,9 @@ export function PanelEdit({
     if (tab) rememberTab(tab)
   }, [tab])
   const idTabs = useId()
-  // The brand saved, not the one of the session: the cloud's record is what the PCs take.
-  const [brand, setBrand] = useState(me.restaurant.brand ?? 'faro')
-  useEffect(() => {
-    let live = true
-    api
-      .records()
-      .then((r) => {
-        const saved = configOf(r.records).brand
-        if (live && typeof saved === 'string') setBrand(saved)
-      })
-      .catch(() => undefined)
-    return () => {
-      live = false
-    }
-  }, [api])
   const sources = useMemo(
-    () =>
-      panelSources(api, {
-        restaurantId: me.restaurant.id,
-        onBrand: (b) => {
-          setBrand(b)
-          onBrandChanged?.()
-        },
-      }),
-    [api, me.restaurant.id, onBrandChanged],
+    () => panelSources(api, { restaurantId: me.restaurant.id }),
+    [api, me.restaurant.id],
   )
   const editing = useMemo<Editing>(
     () => ({
@@ -135,10 +108,9 @@ export function PanelEdit({
       permissions,
       userId: me.user.id,
       lock: null,
-      brand,
       Frame: EditorFrame,
     }),
-    [sources, me.user.id, brand, permissions],
+    [sources, me.user.id, permissions],
   )
   if (tabs.length === 0 || !tab)
     return <p className="p-6 text-muted">Tu rol no puede editar los datos del restaurante.</p>
@@ -155,12 +127,11 @@ export function PanelEdit({
             idBase={idTabs}
             selected={tab}
             onSelect={choose}
-            className="flex flex-wrap gap-2 px-3 pt-3"
             tabs={tabs.map((t) => ({ key: t.tab, name: t.name }))}
           />
         )}
         {/* Below the tabs and short: on a phone the editor stays in view (UX review). */}
-        <p className="px-3 pt-3 text-sm text-muted">
+        <p className="pt-3 text-sm text-muted">
           Llega a los PC de caja en segundos (al que está sin internet, al volver). El plano, las
           impresoras y los datáfonos son de esta sede.
         </p>
@@ -188,10 +159,8 @@ function EditorOf({ tab }: { tab: EditTab }) {
         <KitchenSettings />
       ) : tab === 'register' ? (
         <RegisterSettings />
-      ) : tab === 'staff' ? (
-        <Staff />
       ) : (
-        <Brand />
+        <Staff />
       )}
     </>
   )

@@ -51,7 +51,7 @@ type Drag = {
 }
 
 const field =
-  'min-h-12 w-full rounded-xl border border-border bg-surface px-3 text-lg focus-visible:outline-3 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-60'
+  'min-h-12 w-full rounded-lg border border-border bg-surface px-3 text-lg focus-visible:outline-3 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-60'
 
 /**
  * The draft of the zone being edited, kept on this device while it has changes (closing of phase
@@ -338,7 +338,7 @@ export function FloorPlanEditor() {
         </Group>
         <LockNotice lock={lock} />
         {archivedZones.length > 0 && (
-          <details className="rounded-2xl border border-divider bg-surface px-3">
+          <details className="rounded-xl border border-divider bg-surface px-3">
             <summary className="flex min-h-12 cursor-pointer items-center font-semibold">
               {`Zonas archivadas (${archivedZones.length})`}
             </summary>
@@ -362,7 +362,7 @@ export function FloorPlanEditor() {
         {recoverable && (
           <div
             role="status"
-            className="flex flex-wrap items-center gap-3 rounded-2xl border-2 border-progress-strong bg-progress-soft p-3 text-progress-text"
+            className="flex flex-wrap items-center gap-3 rounded-xl border border-progress-strong bg-progress-soft p-3 text-progress-text"
           >
             <Icon name="pencil" className="size-5 shrink-0" />
             <span className="flex-1 font-semibold">
@@ -401,7 +401,7 @@ export function FloorPlanEditor() {
             </Button>
           </div>
           {several && (
-            <fieldset className="flex flex-wrap items-end gap-3 rounded-2xl border border-border bg-surface p-3">
+            <fieldset className="flex flex-wrap items-end gap-3 rounded-xl border border-divider bg-surface p-3">
               <legend className="px-1 font-semibold">Varias mesas iguales, en filas</legend>
               <Group label="Forma" className="flex flex-wrap gap-2">
                 {(Object.keys(SHAPES) as TableShape[]).map((f) => (
@@ -461,7 +461,7 @@ export function FloorPlanEditor() {
                 {GRID} cm (con Mayúsculas, 50), la R gira 15° y Ctrl+Z deshace.
               </p>
             </div>
-            <aside className="w-full shrink-0 rounded-2xl border border-border bg-surface p-4 md:w-80">
+            <aside className="w-full shrink-0 rounded-xl border border-divider bg-surface p-4 md:w-80">
               {selection ? (
                 <Properties
                   b={b}
@@ -484,7 +484,7 @@ export function FloorPlanEditor() {
             </aside>
           </div>
 
-          <div className="sticky bottom-0 flex flex-wrap items-center gap-3 border-t border-border bg-background py-3">
+          <div className="sticky bottom-0 flex flex-wrap items-center gap-3 border-t border-divider bg-background py-3">
             <p
               className="flex-1 text-alert-text"
               role={error ? 'alert' : undefined}
@@ -723,7 +723,7 @@ function EditableCanvas({
           'table',
           m,
           <span
-            className={`flex h-full w-full items-center justify-center border-2 border-free-strong bg-surface font-heading text-xl font-bold text-free-text ${m.shape === 'round' ? 'rounded-full' : 'rounded-lg'}`}
+            className={`flex h-full w-full items-center justify-center border-2 border-free-strong bg-surface text-xl font-bold text-free-text ${m.shape === 'round' ? 'rounded-full' : 'rounded-lg'}`}
           >
             <span style={m.rotation ? { transform: `rotate(${-m.rotation}deg)` } : undefined}>
               {m.name}
@@ -1040,7 +1040,7 @@ export function ZoneProperties({
         )
       )}
       {!b.active && (
-        <p className="rounded-xl bg-neutral-soft p-3 text-neutral-text">
+        <p className="rounded-lg bg-neutral-soft p-3 text-neutral-text">
           Al guardar, la zona y sus mesas dejan de verse en el salón. Una mesa con un pedido abierto
           no se puede archivar.
         </p>

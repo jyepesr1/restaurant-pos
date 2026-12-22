@@ -28,7 +28,7 @@ export function Row({
       <button
         type="button"
         onClick={onTap}
-        className="flex min-h-14 w-full items-center gap-3 border-b border-border px-3 py-2 text-left hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus"
+        className="flex min-h-14 w-full items-center gap-3 border-b border-divider px-3 py-2 text-left hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus"
       >
         <span className="flex-1">
           <span className="font-semibold">{title}</span>

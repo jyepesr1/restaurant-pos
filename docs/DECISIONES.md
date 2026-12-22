@@ -463,7 +463,7 @@ Riesgo conocido: comprobar una contraseña (scrypt, unos 50 ms) detiene al hub m
 
 ## ADR-014 · Faro: nombre, identidad y estilo del producto
 
-**Fecha:** 25-oct-2026 · **Estado:** aceptada · **Tarea:** 1.3c
+**Fecha:** 25-oct-2026 · **Estado:** aceptada; la marca por restaurante, la letra y el estilo los cambió el [ADR-024](#adr-024--un-solo-look--feel-se-quita-la-marca-por-restaurante) · **Tarea:** 1.3c
 
 ### Decisión
 
@@ -1308,3 +1308,36 @@ Alegra también vende un POS: es un riesgo comercial, y por eso el proveedor deb
 - **Proveedor:** precio, propina en el documento POS, tiempo de respuesta, fecha de la venta en una transmisión tardía y numeración de contingencia. Mensajes listos en [solicitudes-proveedores.md](integraciones/solicitudes-proveedores.md).
 - **Contador:** contingencia (el plazo leído en la norma es de 48 horas después de superada la falla), propina, resoluciones y el paso desde Vendty.
 - **Qué imprime la caja si el proveedor tarda** pero sí hay internet. Depende de su tiempo de respuesta.
+
+---
+
+## ADR-024 · Un solo look & feel: se quita la marca por restaurante
+
+**Fecha:** 22-dic-2026 · **Estado:** aceptada (decisión del dueño) · **Tarea:** 2.17 · **Reemplaza:** la marca opcional y la letra del [ADR-014](#adr-014--faro-nombre-identidad-y-estilo-del-producto), y la edición de la marca en el panel del [ADR-021](#adr-021--la-nube-es-la-dueña-de-la-carta-la-configuración-el-personal-y-el-plano)
+
+### Decisión
+
+- **Todos los restaurantes ven Faro igual.** Ninguna pantalla de la caja ni del panel deja cambiar colores, letra o logo. Lo que identifica al restaurante es su nombre.
+- **El estilo sale de una imagen de referencia del dueño** (un POS claro y sobrio), con los colores de Faro:
+  - superficies blancas sobre un gris muy tenue, líneas finas y casi sin sombras;
+  - una sola letra, **Inter**, empaquetada para funcionar sin internet;
+  - pestañas de texto subrayadas, con cuántos hay en cada una;
+  - pedidos en tarjetas de color pastel con su estado en una etiqueta sólida;
+  - productos con foto redonda, y medios de pago como botones con ícono.
+- **Aprobado por el dueño sobre capturas:** la fila de «Pedidos abiertos» arriba de la carta, solo en el computador de la caja, y los productos en filas en el celular.
+- **No cambia:** el verde azulado `#0f766e`, el significado de los colores de estado, el modo claro u oscuro según cada equipo, los permisos, los flujos, ni lo que sale impreso.
+
+### Datos que ya existen
+
+- **No se borra nada ni hay migración.** Lo que un restaurante había elegido (`brand` en su configuración) queda guardado, y ya nadie lo lee.
+- **La nube sigue aceptando `settings.brand`** y la llave `brand`, porque un PC de caja con la versión 0.15 todavía las manda. Se pueden quitar cuando no quede ninguno con esa versión.
+- **Un PC de caja con la 0.15 sigue viéndose como antes**, con su marca y su pantalla para cambiarla, hasta que se actualice.
+- **El hub nuevo** no manda `brand` con la carta y ya no tiene `POST /api/restaurant/brand`. El `Me` del panel tampoco la trae.
+
+### Alternativas descartadas
+
+| Alternativa | Por qué no |
+|---|---|
+| Dejar la marca escondida, por si acaso | Cada pantalla nueva habría que diseñarla y probarla en cada marca, en claro y en oscuro, sin que nadie la use. |
+| Copiar también los colores de la referencia | El dueño pidió conservar los de Faro. |
+| Borrar `brand` de los datos con una migración | No molesta guardado, y borrarlo rompería a los PC de caja con la 0.15. |

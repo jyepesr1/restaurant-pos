@@ -13,8 +13,8 @@ test('the test hub leaves its database migrated and locks it exclusively', async
 
   const health = await request.get('/api/health')
   expect(health.ok()).toBe(true)
-  // Latest migration: 0002 (supervisor approval bound to the event, task 0.7).
-  expect(await health.json()).toMatchObject({ db_version: 1 })
+  // Latest migration: 0011 (closing of phase 1).
+  expect(await health.json()).toMatchObject({ db_version: 11 })
 
   const route = join(DATA_DIR_E2E, 'pos.sqlite')
   expect(existsSync(route), `missing ${route}`).toBe(true)

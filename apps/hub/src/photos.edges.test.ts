@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { canonicalJson, fullConfig, newId } from '@pos/core'
+import { newId } from '@pos/core'
 import { afterEach, describe, expect, it } from 'vitest'
 import { insertVersioned, SYSTEM } from './access/records'
 import { readCatalog } from './catalog'
@@ -10,7 +10,7 @@ import { MAX_PHOTO_SIZE, PHOTO_NAME, photoUrl, readPhoto, savePhoto } from './ph
 import { seed } from './seed/seed'
 import { createAppServer } from './server'
 
-// Product photos and restaurant brand: edge cases (task 1.3c). The basics are in photos.test.ts;
+// Product photos: edge cases (task 1.3c). The basics are in photos.test.ts;
 // here, odd names, limits, deduplication, several restaurants in the same database, hub restarts,
 // cache headers and invalid sessions.
 
@@ -80,6 +80,17 @@ async function setup(
 }
 
 /** A second restaurant in the same database, with a product of its own. */
+/** The brand a restaurant chose before ADR-024: no screen shows it, but it is kept as saved. */
+function storeBrand(m: ReturnType<typeof setupMenu>, brand: string) {
+  m.db
+    .prepare(`UPDATE restaurants SET config = json_set(config, '$.brand', ?) WHERE id = ?`)
+    .run(brand, m.restaurantId)
+}
+const storedBrand = (m: ReturnType<typeof setupMenu>) =>
+  m.db
+    .prepare(`SELECT config ->> '$.brand' AS brand FROM restaurants WHERE id = ?`)
+    .get(m.restaurantId)?.brand
+
 function addAnotherRestaurant(m: ReturnType<typeof setupMenu>, config = '{}') {
   const id = newId()
   const now = m.clock()
@@ -709,13 +720,6 @@ describe('without a photos folder (photosDir undefined)', () => {
     expect(menu.json().categories.length).toBeGreaterThan(0)
   })
 
-  it('the brand route exists even without a photos folder', async () => {
-    const m = await setup({ photosDir: null })
-    const r = await m.post('/api/restaurant/brand', { ...m.session('admin'), brand: 'faro' })
-    expect(r.statusCode).toBe(200)
-    expect(readCatalog(m.db, m.restaurantId).restaurant.brand).toBe('faro')
-  })
-
   it('photos already in the database show up in the menu as a path, even if they are not served', async () => {
     const m = await setup({ photosDir: null })
     const name = `${'c'.repeat(24)}.webp`
@@ -802,11 +806,11 @@ describe('hub restart with photos already saved', () => {
     expect((await before.get(photo)).statusCode).toBe(200)
   })
 
-  it('photos and brand survive running the seed again', async () => {
+  it('photos survive running the seed again, and so does a brand stored before ADR-024', async () => {
     const m = await setup()
     const burrata = m.product('Burrata Spritz')
     const photo = (await m.upload('admin', burrata.id, asData('png', PNG))).json().photo
-    await m.post('/api/restaurant/brand', { ...m.session('admin'), brand: 'faro' })
+    storeBrand(m, 'la-spritzzeria')
     seed(
       m.db,
       m.access,
@@ -814,7 +818,8 @@ describe('hub restart with photos already saved', () => {
       m.clock(),
     )
     expect(m.product('Burrata Spritz').photo).toBe(photo)
-    expect(m.catalog().restaurant.brand).toBe('faro')
+    expect(storedBrand(m)).toBe('la-spritzzeria')
+    expect(m.catalog().restaurant).not.toHaveProperty('brand')
   })
 })
 
@@ -988,238 +993,8 @@ describe('session, device and permissions when uploading photos', () => {
   })
 })
 
-describe('restaurant brand', () => {
-  const seeded = (m: ReturnType<typeof setupMenu>) =>
-    seed(
-      m.db,
-      m.access,
-      { restaurantId: m.restaurantId, roles: m.roles, menu: MENU, withoutStaff: true },
-      m.clock(),
-    )
-  const rawConfig = (m: ReturnType<typeof setupMenu>, id = m.restaurantId) =>
-    JSON.parse(String(m.db.prepare('SELECT config FROM restaurants WHERE id = ?').get(id)?.config))
-
-  it('an old hub, with an empty config or without the brand key, returns Faro and keeps the rest', () => {
-    const m = setupMenu()
-    for (const config of ['{}', '{"session_idle_min":10}', '{"suggested_tip":1000}']) {
-      m.db.prepare('UPDATE restaurants SET config = ? WHERE id = ?').run(config, m.restaurantId)
-      const menu = readCatalog(m.db, m.restaurantId)
-      expect(menu.restaurant.brand, config).toBe('faro')
-    }
-    m.db
-      .prepare('UPDATE restaurants SET config = ? WHERE id = ?')
-      .run('{"session_idle_min":10}', m.restaurantId)
-    expect(readCatalog(m.db, m.restaurantId).restaurant.sessionIdleMin).toBe(10)
-  })
-
-  it('a freshly created hub (no seed) looks like Faro', () => {
-    const m = setupMenu()
-    const only = addAnotherRestaurant(m)
-    expect(readCatalog(m.db, only.id).restaurant.brand).toBe('faro')
-  })
-
-  it('the seed sets the La Spritzzería brand on an old hub and does not repeat it on every run', () => {
-    const m = setupMenu()
-    expect(rawConfig(m).brand).toBe('la-spritzzeria')
-    const before = versionOf(m, m.restaurantId)
-    seeded(m)
-    seeded(m)
-    expect(versionOf(m, m.restaurantId)).toBe(before)
-    expect(m.catalog().restaurant.brand).toBe('la-spritzzeria')
-  })
-
-  it('the seed keeps what is already configured and only adds the brand', () => {
-    const m = setupMenu()
-    m.db
-      .prepare('UPDATE restaurants SET config = ?, user_id = NULL WHERE id = ?')
-      .run('{"session_idle_min":7}', m.restaurantId)
-    seeded(m)
-    expect(rawConfig(m)).toMatchObject({ brand: 'la-spritzzeria', session_idle_min: 7 })
-  })
-
-  it('the seed respects the brand the restaurant chose, even if it is Faro (the default)', () => {
-    const m = setupMenu()
-    // Chosen by hand in the database, bypassing the API (user_id not set).
-    m.db
-      .prepare('UPDATE restaurants SET config = ?, user_id = NULL WHERE id = ?')
-      .run(canonicalJson(fullConfig({ brand: 'faro' })), m.restaurantId)
-    seeded(m)
-    expect(m.catalog().restaurant.brand).toBe('faro')
-    expect(rawConfig(m).brand).toBe('faro')
-  })
-
-  it('the seed respects a brand the restaurant chose through the API; and if it saved only {"brand":"faro"}, too', async () => {
-    const m = await setup()
-    const r = await m.post('/api/restaurant/brand', { ...m.session('admin'), brand: 'faro' })
-    expect(r.statusCode).toBe(200)
-    seeded(m)
-    seeded(m)
-    expect(m.catalog().restaurant.brand).toBe('faro')
-
-    const other = setupMenu()
-    other.db
-      .prepare('UPDATE restaurants SET config = ?, user_id = NULL WHERE id = ?')
-      .run('{"brand":"faro"}', other.restaurantId)
-    seeded(other)
-    expect(other.catalog().restaurant.brand).toBe('faro')
-  })
-
-  it('a brand chosen and then switched back to La Spritzzería stays that way after the seed', async () => {
-    const m = await setup()
-    await m.post('/api/restaurant/brand', { ...m.session('admin'), brand: 'faro' })
-    await m.post('/api/restaurant/brand', { ...m.session('admin'), brand: 'la-spritzzeria' })
-    seeded(m)
-    expect(m.catalog().restaurant.brand).toBe('la-spritzzeria')
-    expect(m.notified).toHaveLength(2)
-  })
-
-  it('two restaurants in the same database each have their own brand', () => {
-    const m = setupMenu()
-    const other = addAnotherRestaurant(m, canonicalJson(fullConfig({ brand: 'faro' })))
-    expect(readCatalog(m.db, m.restaurantId).restaurant.brand).toBe('la-spritzzeria')
-    expect(readCatalog(m.db, other.id).restaurant.brand).toBe('faro')
-    // This restaurant's seed does not touch the other's config.
-    seeded(m)
-    expect(rawConfig(m, other.id).brand).toBe('faro')
-  })
-
-  it("changing one restaurant's brand does not touch the other's or its version", async () => {
-    const m = await setup()
-    const other = addAnotherRestaurant(m, canonicalJson(fullConfig({ brand: 'la-spritzzeria' })))
-    const otherVersion = versionOf(m, other.id)
-    const r = await m.post('/api/restaurant/brand', { ...m.session('admin'), brand: 'faro' })
-    expect(r.statusCode).toBe(200)
-    expect(readCatalog(m.db, other.id).restaurant.brand).toBe('la-spritzzeria')
-    expect(versionOf(m, other.id)).toBe(otherVersion)
-  })
-
-  it('two different hubs (two restaurants) keep different brands', async () => {
-    const a = await setup()
-    const b = await setup()
-    await a.post('/api/restaurant/brand', { ...a.session('admin'), brand: 'faro' })
-    expect(a.catalog().restaurant.brand).toBe('faro')
-    expect(b.catalog().restaurant.brand).toBe('la-spritzzeria')
-  })
-
-  it('changing the brand bumps the menu version and alerts once; repeating it does nothing', async () => {
-    const m = await setup()
-    const before = m.catalog().version
-    await m.post('/api/restaurant/brand', { ...m.session('admin'), brand: 'faro' })
-    expect(m.catalog().version).toBeGreaterThan(before)
-    expect(m.notified).toEqual([m.catalog().version])
-    const after = m.catalog().version
-    const another = await m.post('/api/restaurant/brand', { ...m.session('admin'), brand: 'faro' })
-    expect(another.json()).toEqual({ brand: 'faro' })
-    expect(m.catalog().version).toBe(after)
-    expect(m.notified).toHaveLength(1)
-  })
-
-  it('choosing Faro on an old hub (no brand in the config) does get written', async () => {
-    const m = await setup()
-    m.db.prepare('UPDATE restaurants SET config = ? WHERE id = ?').run('{}', m.restaurantId)
-    const r = await m.post('/api/restaurant/brand', { ...m.session('admin'), brand: 'faro' })
-    expect(r.statusCode).toBe(200)
-    expect(rawConfig(m).brand).toBe('faro')
-    expect(m.notified).toHaveLength(1)
-  })
-
-  it('changing the brand keeps the rest of the configuration and records who changed it', async () => {
-    const m = await setup()
-    m.db
-      .prepare('UPDATE restaurants SET config = ? WHERE id = ?')
-      .run('{"session_idle_min":9,"brand":"la-spritzzeria"}', m.restaurantId)
-    await m.post('/api/restaurant/brand', { ...m.session('admin'), brand: 'faro' })
-    expect(rawConfig(m)).toMatchObject({ session_idle_min: 9, brand: 'faro' })
-    const row = m.db
-      .prepare('SELECT user_id, device_id FROM restaurants WHERE id = ?')
-      .get(m.restaurantId)
-    expect(row).toEqual({
-      user_id: m.people.admin.userId,
-      device_id: m.register.connection.deviceId,
-    })
-  })
-
-  it('brand values that do not exist are rejected with 400 and change nothing', async () => {
-    const m = await setup()
-    const before = m.catalog().version
-    const s = m.session('admin')
-    for (const brand of [
-      '',
-      'FARO',
-      'Faro',
-      ' faro',
-      'faro ',
-      'la_spritzzeria',
-      'bagno',
-      'taller',
-      'noche',
-      'neutra',
-      null,
-      0,
-      true,
-      {},
-      ['faro'],
-      undefined,
-    ]) {
-      const r = await m.post('/api/restaurant/brand', { ...s, brand })
-      expect(r.statusCode, JSON.stringify(brand)).toBe(400)
-    }
-    const extra = await m.post('/api/restaurant/brand', { ...s, brand: 'faro', color: '#fff' })
-    expect(extra.statusCode).toBe(400)
-    expect(m.catalog().version).toBe(before)
-    expect(m.notified).toEqual([])
-    expect(m.catalog().restaurant.brand).toBe('la-spritzzeria')
-  })
-
-  it('without a token, with an invalid or closed session, one from another device or without permission: nothing changes', async () => {
-    const m = await setup()
-    const s = m.session('admin')
-    const dev = (body: object, token: string | null = m.register.token) =>
-      m.post('/api/restaurant/brand', { brand: 'faro', ...body }, token)
-
-    expect((await dev(s, null)).statusCode).toBe(401)
-    expect((await dev(s, 'token-inventado')).statusCode).toBe(401)
-    const badCase = await dev({ ...s, secret: 'incorrecto' })
-    expect(badCase.statusCode).toBe(401)
-    expect(badCase.json().error).toBe('invalid_session')
-    expect((await dev({ ...s, session_id: newId() })).statusCode).toBe(401)
-    expect((await dev({ ...s, session_id: 'corto' })).statusCode).toBe(400)
-    expect((await dev({ secret: s.secret })).statusCode).toBe(400)
-    expect((await dev({})).statusCode).toBe(400)
-
-    const closedSession = m.session('admin')
-    m.access.closeSession(m.register.connection, {
-      sessionId: closedSession.session_id,
-      secret: closedSession.secret,
-    })
-    expect((await dev(closedSession)).statusCode).toBe(401)
-
-    const otherDevice = m.pair('waiter')
-    const fromOther = m.session('admin', otherDevice.connection)
-    expect((await dev(fromOther)).statusCode).toBe(401)
-
-    // With a valid session but without manage_users.
-    for (const who of ['waiter', 'cashier', 'manager'] as const) {
-      const r = await dev(m.session(who))
-      expect(r.statusCode, who).toBe(403)
-      expect(r.json().error).toBe('no_permission')
-    }
-    expect(m.catalog().restaurant.brand).toBe('la-spritzzeria')
-    expect(m.notified).toEqual([])
-  })
-
-  it('a deactivated person can no longer change the brand', async () => {
-    const m = await setup()
-    const s = m.session('admin')
-    m.db.prepare('UPDATE users SET active = 0 WHERE id = ?').run(m.people.admin.userId)
-    expect((await m.post('/api/restaurant/brand', { ...s, brand: 'faro' })).statusCode).toBe(401)
-    m.db.prepare('UPDATE users SET active = 1 WHERE id = ?').run(m.people.admin.userId)
-    expect((await m.post('/api/restaurant/brand', { ...s, brand: 'faro' })).statusCode).toBe(200)
-  })
-})
-
-describe('brand in the menu the devices receive', () => {
-  it('GET /api/catalog includes restaurant.brand and the photo as a path', async () => {
+describe('photos in the menu the devices receive', () => {
+  it('GET /api/catalog includes the photo as a path, and no brand (ADR-024)', async () => {
     const m = await setup()
     const burrata = m.product('Burrata Spritz')
     const photo = (await m.upload('admin', burrata.id, asData('png', PNG))).json().photo
@@ -1229,7 +1004,7 @@ describe('brand in the menu the devices receive', () => {
       headers: { authorization: `Bearer ${m.register.token}` },
     })
     const menu = r.json()
-    expect(menu.restaurant.brand).toBe('la-spritzzeria')
+    expect(menu.restaurant).not.toHaveProperty('brand')
     const product = menu.categories
       .flatMap((c: { products: { id: string; photo: string | null }[] }) => c.products)
       .find((p: { id: string }) => p.id === burrata.id)

@@ -213,7 +213,7 @@ export function RegisterSettings() {
         )}
         <Editable lock={lock} className="flex flex-col gap-8">
           <section aria-labelledby="title-methods" className="flex flex-col gap-3">
-            <h2 id="title-methods" className="text-xl font-bold tracking-tight">
+            <h2 id="title-methods" className="text-lg font-semibold">
               Medios de pago
             </h2>
             <p className="text-muted">Los que salen al cobrar. El efectivo siempre está.</p>
@@ -248,7 +248,7 @@ export function RegisterSettings() {
                   <button
                     type="button"
                     onClick={() => setEditingMethod(m)}
-                    className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-divider bg-surface px-4 text-left hover:border-border focus-visible:outline-3 focus-visible:outline-focus"
+                    className="flex min-h-14 w-full items-center gap-3 rounded-lg border border-divider bg-surface px-4 text-left hover:border-border focus-visible:outline-3 focus-visible:outline-focus"
                   >
                     <span className="flex-1 font-semibold">{m.name}</span>
                     {!m.active && <Label tone="neutral">Archivado</Label>}
@@ -265,7 +265,7 @@ export function RegisterSettings() {
           />
 
           <section aria-labelledby="title-tip" className="flex flex-col gap-3">
-            <h2 id="title-tip" className="text-xl font-bold tracking-tight">
+            <h2 id="title-tip" className="text-lg font-semibold">
               Propina sugerida
             </h2>
             <p className="text-muted">
@@ -286,7 +286,7 @@ export function RegisterSettings() {
           </section>
 
           <section aria-labelledby="title-threshold" className="flex flex-col gap-3">
-            <h2 id="title-threshold" className="text-xl font-bold tracking-tight">
+            <h2 id="title-threshold" className="text-lg font-semibold">
               Cierre de caja
             </h2>
             <p className="text-muted">
@@ -308,7 +308,7 @@ export function RegisterSettings() {
           </section>
 
           <section aria-labelledby="title-pre-bill" className="flex flex-col gap-3">
-            <h2 id="title-pre-bill" className="text-xl font-bold tracking-tight">
+            <h2 id="title-pre-bill" className="text-lg font-semibold">
               Impresora de precuentas
             </h2>
             <p className="text-muted">
@@ -349,7 +349,7 @@ export function RegisterSettings() {
           </section>
 
           <section aria-labelledby="title-drawer" className="flex flex-col gap-3">
-            <h2 id="title-drawer" className="text-xl font-bold tracking-tight">
+            <h2 id="title-drawer" className="text-lg font-semibold">
               Cajón monedero
             </h2>
             <p className="text-muted">
@@ -391,7 +391,7 @@ export function RegisterSettings() {
 
           <section aria-labelledby="title-card-terminals" className="flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2">
-              <h2 id="title-card-terminals" className="text-xl font-bold tracking-tight">
+              <h2 id="title-card-terminals" className="text-lg font-semibold">
                 Datáfonos
               </h2>
               <Button
@@ -412,7 +412,7 @@ export function RegisterSettings() {
                   <button
                     type="button"
                     onClick={() => setEditing(d)}
-                    className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-divider bg-surface px-4 text-left hover:border-border focus-visible:outline-3 focus-visible:outline-focus"
+                    className="flex min-h-14 w-full items-center gap-3 rounded-lg border border-divider bg-surface px-4 text-left hover:border-border focus-visible:outline-3 focus-visible:outline-focus"
                   >
                     <span className="flex-1 font-semibold">{d.name}</span>
                     <span className="text-muted">
@@ -561,7 +561,7 @@ function PreBillHeader({
         </figure>
       )}
       {share !== null && (share > 0.55 || share < 0.01) && (
-        <p className="flex items-start gap-2 rounded-xl bg-progress-soft p-3 text-progress-text">
+        <p className="flex items-start gap-2 rounded-lg bg-progress-soft p-3 text-progress-text">
           <Icon name="warning" className="mt-0.5 size-5 shrink-0" />
           {share > 0.55
             ? 'Quedó casi todo negro. Si el logo tiene fondo oscuro, usa una versión con fondo claro.'
@@ -731,7 +731,7 @@ export function CheckoutOrder({
   const keys = methods.map((m) => m.key)
   return (
     <section aria-labelledby="title-order" className="flex flex-col gap-3">
-      <h2 id="title-order" className="text-xl font-bold tracking-tight">
+      <h2 id="title-order" className="text-lg font-semibold">
         Orden al cobrar
       </h2>
       <p className="text-muted">Así aparecen al cobrar. Pon primero los que más se usan.</p>
@@ -739,7 +739,7 @@ export function CheckoutOrder({
         {methods.map((m, i) => (
           <li
             key={m.key}
-            className="flex min-h-14 items-center gap-2 rounded-xl border border-divider bg-surface px-3"
+            className="flex min-h-14 items-center gap-2 rounded-lg border border-divider bg-surface px-3"
           >
             <span className="figures w-6 text-muted">{i + 1}</span>
             <span className="flex-1 font-semibold">{m.name}</span>

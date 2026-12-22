@@ -6,7 +6,7 @@ Pasos para dejar Faro funcionando en el local, en orden, con lo que se debe ver 
 
 **Lo que no cubre todavía:**
 - **Otro restaurante:** se instala igual, con su cuenta (paso 1.2), y empieza vacío: su carta y su plano se arman a mano en la caja; cargarlos de un archivo necesita una tarea propia.
-- **Desde el panel no se hace** lo siguiente, que sigue en la caja: bloquear personas desde el editor, dar contraseñas temporales y administrar los equipos y las pantallas de cocina. La carta, los precios, el plano, las impresoras, los datáfonos, el personal, los roles, la marca, la propina y el cierre de caja sí se editan desde el panel (paso 8).
+- **Desde el panel no se hace** lo siguiente, que sigue en la caja: bloquear personas desde el editor, dar contraseñas temporales y administrar los equipos y las pantallas de cocina. La carta, los precios, el plano, las impresoras, los datáfonos, el personal, los roles, la propina y el cierre de caja sí se editan desde el panel (paso 8).
 
 ## Qué se necesita
 
@@ -180,7 +180,6 @@ El administrador, «Caja» y «Reportes» del piloto entraban con usuario. Sigue
    - **Impresora de precuentas:** elige la de la caja (paso 9). Ahí también sale el cierre de caja;
    - **Cajón monedero:** elige **«Conectado a Caja»** y toca **Probar el cajón**: debe abrirse. Desde ahí se abre solo al cobrar o devolver en efectivo y al registrar una entrada o salida de caja; con tarjeta, no;
    - **Datáfonos:** agrega cada uno (por ejemplo Bold), para cuadrarlo al cerrar la caja.
-11. **Marca del restaurante** (opcional): elige **La Spritzzería** para ver su marca en todos los equipos, o deja la de Faro. Los colores de estado (verde libre, ámbar en proceso, rojo demora) no cambian.
 
 ## 6. Conectar los celulares
 
@@ -212,7 +211,7 @@ https://faro-api.johanyepes.workers.dev/r/la-spritzzeria
 El panel se actualiza solo, en segundos, cuando algo cambia en el local (Salón, Cocina, Caja y Alertas). Si el local lleva más de 2 minutos sin enviar datos, dice «Sin noticias del restaurante desde las…».
 
 **Editar desde el panel** (tarea 1.11b):
-1. En el panel, toca **Más → Editar**. Debes ver las pestañas **Carta y precios**, **Plano**, **Caja** y **Marca** (según los permisos de tu rol).
+1. En el panel, toca **Más → Editar**. Debes ver las pestañas **Carta y precios**, **Plano**, **Cocina e impresoras**, **Caja y pagos** y **Personal y roles** (según los permisos de tu rol).
 2. En **Carta y precios**, abre un producto, cambia el precio y toca **Guardar**. Debes ver «Guardaste …».
 3. En unos segundos el precio nuevo sale en la caja y en los celulares. Si el PC de caja está sin internet, lo recibe al volver.
 

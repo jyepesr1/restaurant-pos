@@ -66,7 +66,7 @@ export function PanelPasswordForm({
   if (done)
     return (
       <div className="flex flex-col gap-3">
-        <p role="status" className="rounded-xl bg-free-soft p-3 text-free-text">
+        <p role="status" className="rounded-lg bg-free-soft p-3 text-free-text">
           {PASSWORD_CHANGED}
         </p>
         <Button onClick={() => setDone(false)}>Cambiarla otra vez</Button>

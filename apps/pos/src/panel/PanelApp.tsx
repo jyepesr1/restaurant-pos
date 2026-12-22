@@ -1,6 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
-import { applyBrand, isBrand } from '../ui/brand'
 import { navigate, useRoute } from '../ui/route'
 import {
   type Me,
@@ -249,10 +248,8 @@ const signedOut = (notice: string | null): Session => ({ state: 'signed-out', no
 export function Offline({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
     <main className="flex min-h-dvh items-start justify-center px-4 py-10 sm:items-center">
-      <div className="flex w-full max-w-md flex-col gap-4 rounded-3xl border border-divider bg-surface p-5 shadow-float sm:p-8">
-        <h1 className="font-heading text-2xl font-bold tracking-tight">
-          No se pudo abrir el panel
-        </h1>
+      <div className="flex w-full max-w-md flex-col gap-4 rounded-xl border border-divider bg-surface p-5 sm:p-8">
+        <h1 className="text-xl font-semibold">No se pudo abrir el panel</h1>
         <p role="status">{message}</p>
         <Button variant="main" large onClick={onRetry}>
           Reintentar
@@ -286,12 +283,6 @@ function SignedIn({
   onChangePassword: (current: string, password: string) => Promise<void>
 }) {
   const { route } = useRoute()
-  // The restaurant's brand, as the register shows it: an unknown one is Faro's. It is remembered
-  // on the device (panel.html paints it before loading next time).
-  const brand = me.restaurant.brand
-  useEffect(() => {
-    applyBrand(isBrand(brand) ? brand : 'faro')
-  }, [brand])
   const section = sectionOf(route, me)
   // Whoever only sees the floor lands there; the address says so (Back does not return to `/`).
   useEffect(() => {
@@ -343,7 +334,7 @@ function SignedIn({
           ),
         )
       case '/edit':
-        return frame('Editar', <PanelEdit api={api} me={me} onBrandChanged={onRefreshMe} />)
+        return frame('Editar', <PanelEdit api={api} me={me} />)
       case '/alerts':
         return frame(
           'Alertas',
@@ -424,7 +415,7 @@ function ReportsSection({
 /** Hoy, Alertas, Caja and Reportes ask for «Ver todos los reportes». */
 export function NoPermission() {
   return (
-    <div className="flex flex-col gap-3 rounded-2xl border border-divider bg-surface p-5">
+    <div className="flex flex-col gap-3 rounded-xl border border-divider bg-surface p-5">
       <h2 className="text-lg font-semibold">Tu rol no puede ver esta sección</h2>
       <p className="text-muted">
         Para verla, pide al administrador que le dé a tu rol el permiso «Ver todos los reportes».

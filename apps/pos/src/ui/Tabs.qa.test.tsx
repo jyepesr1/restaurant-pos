@@ -20,7 +20,9 @@ function press(
   const onSelect = vi.fn()
   const preventDefault = vi.fn()
   const focus = vi.fn()
-  const list = Tabs({ label: 'x', tabs, selected, onSelect, idBase: 'i' } as never)
+  // The `tablist` goes inside the row that scrolls.
+  const list = Tabs({ label: 'x', tabs, selected, onSelect, idBase: 'i' } as never).props.children
+    .props.children
   list.props.onKeyDown({
     preventDefault,
     currentTarget: { querySelectorAll: () => tabs.map(() => ({ focus })) },

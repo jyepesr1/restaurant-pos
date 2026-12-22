@@ -15,8 +15,6 @@ export interface Catalog {
     name: string
     /** Idle minutes after which the device asks for the PIN again. */
     sessionIdleMin: number
-    /** The brand the POS shows (task 1.3c); without it, Faro. */
-    brand?: string | null
     /** Minutes since sending after which kitchen items turn amber and red (ADR-015). */
     kitchenYellowMin?: number
     kitchenRedMin?: number

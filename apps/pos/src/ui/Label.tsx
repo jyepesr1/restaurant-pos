@@ -13,6 +13,15 @@ export const SOFT_TONES: Record<Tone, string> = {
   neutral: 'bg-neutral-soft text-neutral-text',
 }
 
+/** The thin line around a card with a soft tone. */
+export const EDGE_TONES: Record<Tone, string> = {
+  free: 'border-free-strong/25',
+  progress: 'border-progress-strong/25',
+  warning: 'border-alert-strong/25',
+  action: 'border-action-strong/25',
+  neutral: 'border-neutral-strong/25',
+}
+
 export const STRONG_TONES: Record<Tone, string> = {
   free: 'bg-free-strong text-white',
   progress: 'bg-progress-strong text-white',
@@ -34,7 +43,7 @@ export function Label({
 }) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-semibold ${(main ? STRONG_TONES : SOFT_TONES)[tone]}`}
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-sm font-medium ${(main ? STRONG_TONES : SOFT_TONES)[tone]}`}
     >
       {icon && <Icon name={icon} />}
       {children}

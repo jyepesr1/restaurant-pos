@@ -197,7 +197,7 @@ Agotado (86) no es un campo editable: son los eventos `ProductSoldOut` / `Produc
 | `session_idle_min` | `30` | Minutos sin uso para cerrar la sesión en un dispositivo compartido. |
 | `courses_enabled` | `false` | Si se toman pedidos por curso (entrada, fuerte, postre; retener y marchar). Apagado: no se ve «Curso» al tomar el pedido (ADR-011). |
 | `kitchen_yellow_min` / `kitchen_red_min` | `10` / `20` | Minutos desde el envío tras los que lo de cocina pasa a ámbar y a rojo en «Pedidos en cocina» y en la pantalla de cocina (ADR-015). Se cambian en «Cocina e impresoras». |
-| `brand` | `"faro"` | Con qué marca se ve el POS en todos los equipos (ADR-014): `faro` o una marca preparada (`la-spritzzeria`). La cambia el administrador en «Marca del restaurante». |
+| `brand` | `"faro"` | **Sin uso** desde el [ADR-024](DECISIONES.md#adr-024--un-solo-look--feel-se-quita-la-marca-por-restaurante): todos ven Faro igual. Se conserva lo guardado y se acepta porque un PC de caja con la 0.15 todavía la lee y la manda. |
 | `payment_methods` | efectivo, tarjeta, Nequi, Daviplata, Bre-B, transferencia | Los que salen al cobrar, en ese orden (tarea 1.6). El efectivo siempre está. Se cambian en «Caja y pagos». |
 | `pre_bill_printer_id` | `null` | Dónde sale la precuenta; sin impresora, solo se ve en pantalla (tarea 1.6). |
 | `pre_bill_header` | `'name'` | Qué sale arriba de la precuenta impresa: el nombre del restaurante o su logo (`'logo'`) (2-nov-2026). |

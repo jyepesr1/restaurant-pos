@@ -108,7 +108,7 @@ export function KitchenView({
       <FrozenTimes time={time} />
 
       {inProgress.length === 0 ? (
-        <p className="rounded-2xl border border-dashed border-border p-8 text-center text-lg text-muted">
+        <p className="rounded-xl border border-dashed border-line p-8 text-center text-lg text-muted">
           Nada en cocina por ahora.
         </p>
       ) : (
@@ -136,7 +136,7 @@ export function KitchenView({
             {ready.map((c) => (
               <li
                 key={c.key}
-                className={`flex min-h-14 items-center gap-3 rounded-2xl px-4 py-2 ${SOFT_TONES.free}`}
+                className={`flex min-h-14 items-center gap-3 rounded-xl px-4 py-2 ${SOFT_TONES.free}`}
               >
                 <Icon name="serve" />
                 <span className="font-semibold">{ticketTarget(place, c)}</span>

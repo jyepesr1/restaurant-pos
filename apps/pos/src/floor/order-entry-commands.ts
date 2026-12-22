@@ -22,6 +22,7 @@ import {
   courseTickets,
   itemData,
   joinChecks,
+  linesToTakeFrom,
   matchingLine,
   movedFrom,
   ticketsByStation,
@@ -86,6 +87,8 @@ export interface OrderCommandsContext {
   setViewOrder: (open: boolean) => void
   setSoldOutTarget: (p: CatalogProduct | null) => void
   setSelectedProduct: (p: CatalogProduct | null) => void
+  /** Asks which line «−» takes one from. */
+  setTakingFrom: (from: { product: CatalogProduct; orderId: string } | null) => void
 }
 
 export function orderCommands(ctx: OrderCommandsContext) {
@@ -120,6 +123,7 @@ export function orderCommands(ctx: OrderCommandsContext) {
     setViewOrder,
     setSoldOutTarget,
     setSelectedProduct,
+    setTakingFrom,
   } = ctx
 
   const inOrder = (job: () => Promise<void>, takesOrder = true) => {
@@ -210,23 +214,38 @@ export function orderCommands(ctx: OrderCommandsContext) {
    * count as two). No notice: the number changes in view and «−» corrects it (owner's
    * decision: the notice got in the way of taking orders). At 0, it is removed with Deshacer.
    */
-  const increment = (itemId: string, delta: number) =>
+  const increment = (itemId: string, delta: number) => inOrder(() => incrementNow(itemId, delta))
+
+  /** The same, already in the queue. */
+  const incrementNow = async (itemId: string, delta: number) => {
+    const line = await savedLine(itemId)
+    if (!line) {
+      notify('Esa línea ya se envió o ya no está')
+      return
+    }
+    const quantity = line.item.quantity + delta
+    if (quantity <= 0) {
+      await removeNow(line.status, line.item)
+      return
+    }
+    if (quantity > MAX_PER_LINE) {
+      notify(`Una línea lleva hasta ${MAX_PER_LINE}`)
+      return
+    }
+    await floor.record('ItemChanged', line.status.id, { item_id: itemId, quantity })
+  }
+
+  /**
+   * «−» on the menu: one fewer of that product. The line is looked up in the queue, over what the
+   * tap before it saved; if it can be more than one, the person chooses which.
+   */
+  const takeOne = (p: CatalogProduct) =>
     inOrder(async () => {
-      const line = await savedLine(itemId)
-      if (!line) {
-        notify('Esa línea ya se envió o ya no está')
-        return
-      }
-      const quantity = line.item.quantity + delta
-      if (quantity <= 0) {
-        await removeNow(line.status, line.item)
-        return
-      }
-      if (quantity > MAX_PER_LINE) {
-        notify(`Una línea lleva hasta ${MAX_PER_LINE}`)
-        return
-      }
-      await floor.record('ItemChanged', line.status.id, { item_id: itemId, quantity })
+      const status = await savedOrder()
+      const lines = linesToTakeFrom(status, p.id, guest)
+      const [only] = lines
+      if (status && lines.length > 1) setTakingFrom({ product: p, orderId: status.id })
+      else if (only) await incrementNow(only.id, -1)
     })
 
   const add = (
@@ -816,6 +835,7 @@ export function orderCommands(ctx: OrderCommandsContext) {
 
   return {
     increment,
+    takeOne,
     add,
     remove,
     changeItem,

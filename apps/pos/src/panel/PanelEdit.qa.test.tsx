@@ -40,7 +40,7 @@ vi.stubGlobal('location', {
   search: '',
 })
 
-const { PanelEdit } = await import('./PanelEdit')
+const { editTabsFor, PanelEdit } = await import('./PanelEdit')
 const { leaveThen } = await import('../ui/route')
 
 let storage: Map<string, string>
@@ -172,11 +172,12 @@ describe('the tabs follow the permissions', () => {
     expect(tabKeys(m)).not.toContain('floor_plan')
   })
 
-  it('manage_users opens staff and brand, not the kitchen', () => {
+  it('manage_users opens staff alone, and one tab needs no row of tabs', () => {
+    expect(editTabsFor(['remote_access', 'manage_users']).map((t) => t.tab)).toEqual(['staff'])
     const m = mount(() =>
       PanelEdit({ api: api as never, me: me(['remote_access', 'manage_users']) }),
     )
-    expect(tabKeys(m)).toEqual(['staff', 'brand'])
+    expect(tabKeys(m)).toEqual([])
   })
 
   it('a storage that throws (private mode) does not break opening or choosing', () => {

@@ -98,7 +98,7 @@ function ToastCard({ alert, onFinish }: { alert: Toast; onFinish: () => void }) 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: it only pauses the timer; not a control
     <div
-      className="pointer-events-auto relative flex w-full max-w-md items-center gap-3 overflow-hidden rounded-2xl bg-neutral-text py-2 pr-2 pl-4 text-surface shadow-xl"
+      className="pointer-events-auto relative flex w-full max-w-md items-center gap-3 overflow-hidden rounded-xl bg-neutral-text py-2 pr-2 pl-4 text-surface shadow-xl"
       onPointerEnter={() => setPaused(true)}
       onPointerLeave={() => setPaused(false)}
       onFocus={() => setPaused(true)}
@@ -109,7 +109,7 @@ function ToastCard({ alert, onFinish }: { alert: Toast; onFinish: () => void }) 
       {alert.action && (
         <button
           type="button"
-          className="inline-flex min-h-12 items-center gap-2 rounded-xl px-3 font-bold hover:bg-white/10 focus-visible:outline-3 focus-visible:outline-focus"
+          className="inline-flex min-h-12 items-center gap-2 rounded-lg px-3 font-semibold hover:bg-white/10 focus-visible:outline-3 focus-visible:outline-surface"
           onClick={() => {
             alert.action?.run()
             onFinish()
@@ -122,7 +122,7 @@ function ToastCard({ alert, onFinish }: { alert: Toast; onFinish: () => void }) 
       {alert.undo && (
         <button
           type="button"
-          className="inline-flex min-h-12 items-center gap-2 rounded-xl px-3 font-bold hover:bg-white/10 focus-visible:outline-3 focus-visible:outline-focus"
+          className="inline-flex min-h-12 items-center gap-2 rounded-lg px-3 font-semibold hover:bg-white/10 focus-visible:outline-3 focus-visible:outline-surface"
           onClick={() => {
             alert.undo?.()
             onFinish()
@@ -130,18 +130,6 @@ function ToastCard({ alert, onFinish }: { alert: Toast; onFinish: () => void }) 
         >
           <Icon name="undo" />
           Deshacer
-        </button>
-      )}
-      {alert.action && (
-        <button
-          type="button"
-          className="inline-flex min-h-12 shrink-0 items-center rounded-xl px-3 font-bold underline hover:bg-white/10 focus-visible:outline-3 focus-visible:outline-focus"
-          onClick={() => {
-            alert.action?.run()
-            onFinish()
-          }}
-        >
-          {alert.action.label}
         </button>
       )}
       <span

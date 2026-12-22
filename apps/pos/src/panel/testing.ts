@@ -86,7 +86,6 @@ export const me = (
     name: 'La Spritzzería',
     slug: 'la-spritzzeria',
     time_zone: 'America/Bogota',
-    brand: null,
     payment_methods: rules,
     ...restaurant,
   },

@@ -165,7 +165,7 @@ export function RemoteView({
   if (phase.kind === 'waiting') {
     const left = phase.r.expiresAtMs - now
     return (
-      <div className="flex flex-col gap-3 rounded-2xl border border-divider bg-surface-2/60 p-3">
+      <div className="flex flex-col gap-3 rounded-xl border border-divider bg-surface-2/60 p-3">
         {/* Only the state is read aloud: the countdown changes every second. */}
         <p role="status" className="font-semibold">
           Esperando la autorización desde el panel…
@@ -183,19 +183,19 @@ export function RemoteView({
   }
   if (phase.kind === 'approved')
     return (
-      <p role="status" className="rounded-xl bg-free-soft p-3 text-free-text">
+      <p role="status" className="rounded-lg bg-free-soft p-3 text-free-text">
         {`Autorizado por ${phase.r.decidedBy ?? 'el panel'}. Guardando…`}
       </p>
     )
   return (
     <div className="flex flex-col gap-2">
       {phase.kind === 'ended' && (
-        <p role="alert" className="rounded-xl bg-alert-soft p-3 text-alert-text">
+        <p role="alert" className="rounded-lg bg-alert-soft p-3 text-alert-text">
           {ended(phase.r)}
         </p>
       )}
       {error && (
-        <p role="alert" className="rounded-xl bg-alert-soft p-3 text-alert-text">
+        <p role="alert" className="rounded-lg bg-alert-soft p-3 text-alert-text">
           {error}
         </p>
       )}

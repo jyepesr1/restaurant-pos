@@ -119,7 +119,7 @@ function Today({
 
       <section
         aria-label="Ventas de hoy"
-        className="flex flex-col gap-2 rounded-2xl border border-action-strong bg-action-soft p-4 md:p-5"
+        className="flex flex-col gap-2 rounded-xl border border-action-strong bg-action-soft p-4 md:p-5"
       >
         <h2 className="text-sm text-action-text">{`Ventas ${until}`}</h2>
         <p className="figures text-3xl font-bold tracking-tight break-words min-[400px]:text-4xl">
@@ -152,7 +152,7 @@ function Today({
       {summary.alerts !== undefined && <TodayAlerts count={summary.alerts} />}
 
       {noSales && (
-        <p className="rounded-2xl border border-divider bg-surface p-4 text-muted">
+        <p className="rounded-xl border border-divider bg-surface p-4 text-muted">
           Todavía no hay cuentas cerradas hoy.
         </p>
       )}
@@ -190,7 +190,7 @@ function Today({
 
       <section
         aria-label="Por medio de pago"
-        className="flex flex-col rounded-2xl border border-divider bg-surface p-4"
+        className="flex flex-col rounded-xl border border-divider bg-surface p-4"
       >
         <h2 className="mb-3 text-lg font-semibold">Por medio de pago</h2>
         {summary.report.byMethod.length === 0 ? (
@@ -236,7 +236,7 @@ function Figure({
   weekday: string
 }) {
   return (
-    <div className="flex min-w-0 flex-col gap-1 rounded-2xl border border-divider bg-surface p-4">
+    <div className="flex min-w-0 flex-col gap-1 rounded-xl border border-divider bg-surface p-4">
       <dt className="text-sm text-muted">{name}</dt>
       {/* Millions fit in half of a 360 px phone. */}
       <dd className="figures text-xl font-bold tracking-tight break-words min-[400px]:text-2xl sm:text-3xl">
@@ -281,7 +281,7 @@ export function OpenTables({
     <button
       type="button"
       onClick={() => navigate('/floor')}
-      className="flex min-h-18 items-center gap-3 rounded-2xl border border-divider bg-surface p-4 text-left transition-colors hover:border-action-strong focus-visible:outline-3 focus-visible:outline-focus"
+      className="flex min-h-18 items-center gap-3 rounded-xl border border-divider bg-surface p-4 text-left transition-colors hover:border-action-strong focus-visible:outline-3 focus-visible:outline-focus"
     >
       <Icon name="floorPlan" className="size-6 shrink-0 text-action-text" />
       {/* On the phone the total goes under the text; from 640 px, at the right. */}
@@ -341,7 +341,7 @@ export function OpenRegisters({
     <button
       type="button"
       onClick={() => navigate('/register')}
-      className="flex min-h-18 items-center gap-3 rounded-2xl border border-divider bg-surface p-4 text-left transition-colors hover:border-action-strong focus-visible:outline-3 focus-visible:outline-focus"
+      className="flex min-h-18 items-center gap-3 rounded-xl border border-divider bg-surface p-4 text-left transition-colors hover:border-action-strong focus-visible:outline-3 focus-visible:outline-focus"
     >
       <Icon name="bill" className="size-6 shrink-0 text-action-text" />
       <span className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
@@ -370,7 +370,7 @@ function TodayAlerts({ count }: { count: number }) {
     <button
       type="button"
       onClick={() => navigate('/alerts')}
-      className="flex min-h-18 items-center gap-3 rounded-2xl border border-divider bg-surface p-4 text-left transition-colors hover:border-action-strong focus-visible:outline-3 focus-visible:outline-focus"
+      className="flex min-h-18 items-center gap-3 rounded-xl border border-divider bg-surface p-4 text-left transition-colors hover:border-action-strong focus-visible:outline-3 focus-visible:outline-focus"
     >
       <Icon
         name={count > 0 ? 'warning' : 'check'}

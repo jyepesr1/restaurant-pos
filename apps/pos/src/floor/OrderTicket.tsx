@@ -48,17 +48,17 @@ export function Ticket({
   const noteWaiting = order?.status.unsentNote ?? false
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* The order's own controls, on a sunken band with bordered controls: they must not read as
+      {/* The order's own controls, in a band of their own with bordered controls: they must not read as
           one more product of the list below (owner, 10-nov-2026). */}
       <fieldset
         aria-label="Datos del pedido"
-        className="flex min-w-0 flex-col gap-2 border-b border-divider bg-surface-2 p-3"
+        className="flex min-w-0 flex-col gap-2 border-b border-divider p-4"
       >
         {/* Outside dine-in, people are not counted. */}
         {dineIn && (
-          <div className="flex min-h-12 items-center gap-2 rounded-xl border border-border bg-surface pl-3">
+          <div className="flex min-h-12 items-center gap-2 rounded-lg border border-line bg-surface pl-3">
             <Icon name="people" className="size-5 shrink-0" />
-            <span className="flex-1 font-semibold">
+            <span className="flex-1 font-medium">
               {guests === 0
                 ? 'Sin contar personas'
                 : `${guests} ${guests === 1 ? 'persona' : 'personas'}`}
@@ -106,7 +106,7 @@ export function Ticket({
           <button
             type="button"
             onClick={onEditNote}
-            className="flex flex-col rounded-xl border border-dashed border-border bg-surface px-3 py-2 text-left hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus"
+            className="flex flex-col rounded-lg border border-dashed border-line bg-surface px-3 py-2 text-left hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus"
           >
             <span className="text-sm text-muted">Nota del pedido</span>
             <span className="font-semibold">{notes}</span>
@@ -114,7 +114,7 @@ export function Ticket({
           </button>
         )}
       </fieldset>
-      <p className="px-4 pt-3 pb-1 text-sm font-semibold text-muted">Productos</p>
+      <p className="px-4 pt-4 pb-1 font-semibold">Productos</p>
       <div className="flex-1 overflow-y-auto">
         {items.length === 0 && (
           <p className="p-6 text-center text-muted">Toca un producto para agregarlo.</p>
@@ -191,7 +191,7 @@ export function Ticket({
           </span>
         </div>
         <div className="figures flex items-baseline justify-between">
-          <span className="text-lg font-semibold">Total</span>
+          <span className="font-semibold">Total</span>
           <span className="text-2xl font-bold">{pesos(order?.total ?? 0)}</span>
         </div>
       </div>
@@ -219,15 +219,15 @@ function TicketLine({
   const pendingConfirmation = order.itemsToConfirm.has(i.id)
   return (
     // With «Entregar», the line wraps it below instead of squeezing the name into a narrow column.
-    <li className="flex min-h-14 flex-wrap items-center gap-1 border-b border-divider pr-2">
+    <li className="flex min-h-14 flex-wrap items-center gap-1 pr-2">
       <button
         type="button"
         onClick={onTap}
-        className="flex min-h-14 min-w-0 flex-1 basis-56 items-start gap-3 px-3 py-2 text-left hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus"
+        className="flex min-h-14 min-w-0 flex-1 basis-56 items-start gap-2 px-4 py-2 text-left hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus"
       >
-        <span className="figures w-6 font-semibold">{i.quantity - i.voidedQuantity}</span>
+        <span className="figures w-7 shrink-0 text-muted">{`${i.quantity - i.voidedQuantity}x`}</span>
         <span className="min-w-0 flex-1 break-words">
-          <span className="font-semibold">{i.name}</span>
+          <span className="font-medium">{i.name}</span>
           {i.modifiers.length > 0 && (
             <span className="block text-sm font-semibold text-progress-text">
               {i.modifiers.map((m) => m.name).join(' · ')}
@@ -235,13 +235,7 @@ function TicketLine({
           )}
           {i.notes && <span className="block text-sm font-semibold">«{i.notes}»</span>}
           {changeWaiting && <UnsentChange />}
-          {unsent && !i.notes && (
-            <span className="flex items-center gap-1 whitespace-nowrap text-sm text-action-text">
-              <Icon name="pencil" className="size-4" />
-              Toca para nota
-            </span>
-          )}
-          <span className="flex flex-wrap items-center gap-1 text-sm text-muted">
+          <span className="flex flex-wrap items-center gap-x-2 text-sm text-muted">
             {[
               ...(i.guest === null ? [] : [guestName(i.guest)]),
               STATUS_TEXT[i.status] ?? i.status,
@@ -253,21 +247,29 @@ function TicketLine({
                 sin confirmar
               </>
             )}
+            {unsent && !i.notes && (
+              <span className="flex items-center gap-1 whitespace-nowrap text-action-text">
+                <Icon name="pencil" className="size-4" />
+                Nota
+              </span>
+            )}
           </span>
         </span>
-        <span className="figures">{pesos(itemTotals(order.status, i).net)}</span>
+        <span className="figures font-semibold">{pesos(itemTotals(order.status, i).net)}</span>
       </button>
       {unsent && (
         <>
           <Button
             variant="ghost"
             icon="minus"
+            className="px-0"
             aria-label={i.quantity === 1 ? `Quitar ${i.name}` : `Uno menos de ${i.name}`}
             onClick={() => onIncrement(-1)}
           />
           <Button
             variant="ghost"
             icon="more"
+            className="px-0"
             aria-label={`Uno más de ${i.name}`}
             disabled={i.quantity >= MAX_PER_LINE}
             onClick={() => onIncrement(1)}
@@ -291,7 +293,7 @@ function TicketLine({
 
 /** Bordered control of the order's band: it reads as a button, not as a product row. */
 const CONTROL =
-  'flex min-h-12 w-full rounded-xl border border-border bg-surface px-3 py-2 text-left hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus'
+  'flex min-h-12 w-full rounded-lg border border-line bg-surface px-3 py-2 text-left hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus'
 
 /** A change made after the send that waits for «Enviar» (amber: still being ordered). */
 function UnsentChange() {

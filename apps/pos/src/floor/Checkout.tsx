@@ -3,6 +3,7 @@ import type { Catalog } from '@pos/sync'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
 import { digitsOnly, pesos, withDots } from '../ui/format'
+import type { IconName } from '../ui/icons'
 import { Label } from '../ui/Label'
 import { Group, Option } from '../ui/Options'
 import { SidePanel } from '../ui/SidePanel'
@@ -84,6 +85,18 @@ type Choice =
   | { type: 'suggested' }
   | { type: 'percent'; points: number }
   | { type: 'value'; pesos: number }
+
+/** The icon of each way to pay; a method of the restaurant's own (bonos, propias) gets the receipt. */
+const METHOD_ICON: Record<PaymentMethod, IconName> = {
+  cash: 'bill',
+  card: 'card',
+  nequi: 'phone',
+  daviplata: 'phone',
+  breb: 'transfer',
+  transfer: 'transfer',
+  voucher: 'receipt',
+  other: 'receipt',
+}
 
 const percent = (points: number) => `${`${points / 100}`.replace('.', ',')} %`
 
@@ -298,7 +311,7 @@ function CheckoutForm({
 
   const footer = confirming ? (
     <div
-      className="rounded-2xl border-2 border-action-strong bg-action-soft p-3 text-action-text"
+      className="rounded-xl border border-action-strong bg-action-soft p-3 text-action-text"
       role="alertdialog"
       aria-labelledby="confirm-payment"
     >
@@ -311,7 +324,7 @@ function CheckoutForm({
           ref={confirm}
           type="button"
           disabled={taken}
-          className="inline-flex min-h-12 flex-1 items-center justify-center rounded-xl bg-action-strong px-4 font-semibold text-white focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-60"
+          className="inline-flex min-h-12 flex-1 items-center justify-center rounded-lg bg-action-strong px-4 font-semibold text-white focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-60"
           onClick={record}
         >
           {taken ? 'Registrando…' : `Sí, registrar ${pesos(toCharge)}`}
@@ -334,11 +347,11 @@ function CheckoutForm({
     <SidePanel opened title={`Cobrar · ${charging.name}`} onClose={onClose} footer={footer}>
       <div className="flex flex-col gap-4">
         <section
-          className="rounded-2xl border border-divider bg-surface-2/60 p-4"
+          className="rounded-xl border border-divider bg-surface-2/60 p-4"
           aria-label="Saldo"
         >
           <p className="text-muted">Por cobrar</p>
-          <p className="figures font-heading text-4xl font-bold">{pesos(available)}</p>
+          <p className="figures text-4xl font-bold">{pesos(available)}</p>
           <label className="mt-3 block">
             <span className="font-semibold">Valor de este pago</span>
             <input
@@ -359,11 +372,12 @@ function CheckoutForm({
           )}
         </section>
 
-        <Group label="Medio de pago" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <Group label="Medio de pago" className="grid grid-cols-3 gap-2">
           {options.map((o) => (
             <Option
               key={o.key}
-              shape="card"
+              shape="tile"
+              icon={METHOD_ICON[o.method]}
               selected={key === o.key}
               onChoose={() => selectOption(o)}
               detail={(() => {
@@ -376,10 +390,10 @@ function CheckoutForm({
           ))}
         </Group>
 
-        <section className="rounded-2xl border border-divider bg-surface p-4" aria-label="Propina">
+        <section className="rounded-xl border border-divider bg-surface p-4" aria-label="Propina">
           <div className="flex items-baseline justify-between gap-2">
             <span className="font-semibold">Propina (voluntaria)</span>
-            <span className="figures font-heading text-2xl font-bold">{pesos(tip)}</span>
+            <span className="figures text-2xl font-bold">{pesos(tip)}</span>
           </div>
           <Group label="Propina" className="mt-3 flex flex-wrap gap-2">
             {quickTips.map((p) => {
@@ -450,7 +464,7 @@ function CheckoutForm({
 
         {isCash && calculation && (
           <section
-            className="rounded-2xl border border-divider bg-surface p-4"
+            className="rounded-xl border border-divider bg-surface p-4"
             aria-label="Efectivo"
           >
             <p className="text-muted">
@@ -458,9 +472,7 @@ function CheckoutForm({
                 ? `A cobrar (venta redondeada a ${pesos(rules.cashRounding)} + propina)`
                 : 'A cobrar (venta + propina)'}
             </p>
-            <p className="figures font-heading text-3xl font-bold">
-              {pesos(calculation.amountDue)}
-            </p>
+            <p className="figures text-3xl font-bold">{pesos(calculation.amountDue)}</p>
             <label className="mt-3 block">
               <span className="font-semibold">El cliente entrega</span>
               <input
@@ -493,7 +505,7 @@ function CheckoutForm({
 
         {!isCash && (
           <section
-            className="rounded-2xl border border-divider bg-surface p-4"
+            className="rounded-xl border border-divider bg-surface p-4"
             aria-label="A cobrar"
           >
             <p className="text-muted">
@@ -501,10 +513,10 @@ function CheckoutForm({
                 ? 'Total en el datáfono (venta + propina)'
                 : `A cobrar por ${option.name} (venta + propina)`}
             </p>
-            <p className="figures font-heading text-3xl font-bold">{pesos(toCharge)}</p>
+            <p className="figures text-3xl font-bold">{pesos(toCharge)}</p>
             {option.method === 'card' &&
               (cardTerminals.length === 0 ? (
-                <p className="mt-2 rounded-xl bg-progress-soft p-3 text-progress-text">
+                <p className="mt-2 rounded-lg bg-progress-soft p-3 text-progress-text">
                   No hay datáfonos: agrégalos en «Caja y pagos» para cobrar con tarjeta.
                 </p>
               ) : (

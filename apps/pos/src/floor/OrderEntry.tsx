@@ -1,10 +1,13 @@
 import type { OrderItem } from '@pos/core'
-import { useEffect, useRef, useState } from 'react'
+import { type RefObject, useEffect, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
+import { fieldClass } from '../ui/field'
 import { pesos } from '../ui/format'
 import { Icon } from '../ui/icons'
-import { Group, Option } from '../ui/Options'
+import { useNow } from '../ui/now'
+import { Group, Option, TabOption } from '../ui/Options'
 import { navigate, useRoute } from '../ui/route'
+import { ScrollRow } from '../ui/ScrollRow'
 import { SidePanel } from '../ui/SidePanel'
 import { search } from '../ui/search'
 import { useNotify } from '../ui/toasts'
@@ -21,7 +24,14 @@ import {
   VoidPanel,
   WaiterPanel,
 } from './OrderActions'
-import { OrderNotePanel, PanelItem, ProductPanel, SoldOutPanel } from './OrderLinePanels'
+import { OrderCard, openOrdersOf } from './OrderCard'
+import {
+  OrderNotePanel,
+  PanelItem,
+  ProductPanel,
+  SoldOutPanel,
+  TakeOnePanel,
+} from './OrderLinePanels'
 import { ProductGrid, SelectFor } from './OrderMenu'
 import { Ticket } from './OrderTicket'
 import {
@@ -30,6 +40,7 @@ import {
   COURSES,
   type Course,
   courseName,
+  linesToTakeFrom,
   showsCheck,
   unitsToSend,
 } from './order'
@@ -85,8 +96,20 @@ export function OrderEntry() {
   const [course, setCourse] = useState<Course | null>(null)
   const [initialGuests, setInitialGuests] = useState(0)
   const [markingSoldOut, setMarkingSoldOut] = useState(false)
+  // «−» on a product with several unsent lines: which one it takes from.
+  const [takingFrom, setTakingFrom] = useState<{
+    product: CatalogProduct
+    orderId: string
+  } | null>(null)
+  // The question is about one order: going to another (also with «atrás») closes it.
+  const orderInAddress = params.get('order')
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it runs when the order changes
+  useEffect(() => setTakingFrom(null), [orderInAddress])
   const [soldOutTarget, setSoldOutTarget] = useState<CatalogProduct | null>(null)
-  const searchField = useRef<HTMLInputElement>(null)
+  const now = useNow()
+  // The search is at the top at the register and above the menu elsewhere: one is on screen.
+  const topSearch = useRef<HTMLInputElement>(null)
+  const menuSearch = useRef<HTMLInputElement>(null)
   // The order opened here: consecutive taps go to the same one even if it has not been reread yet.
   const opened = useRef<string | null>(null)
   // Taps are saved one after another, in the order they were made.
@@ -126,7 +149,8 @@ export function OrderEntry() {
     const onKeystroke = (e: KeyboardEvent) => {
       if (e.key !== '/' || (e.target as HTMLElement).closest('input, textarea')) return
       e.preventDefault()
-      searchField.current?.focus()
+      const top = topSearch.current
+      ;(top && top.offsetParent !== null ? top : menuSearch.current)?.focus()
     }
     window.addEventListener('keydown', onKeystroke)
     return () => window.removeEventListener('keydown', onKeystroke)
@@ -192,6 +216,7 @@ export function OrderEntry() {
 
   const {
     increment,
+    takeOne,
     add,
     remove,
     changeItem,
@@ -248,6 +273,7 @@ export function OrderEntry() {
     setViewOrder,
     setSoldOutTarget,
     setSelectedProduct,
+    setTakingFrom,
   })
 
   // ── Table and order (task 1.5) ────────────────────────────────────────
@@ -358,147 +384,189 @@ export function OrderEntry() {
     />
   )
 
+  const searchBox = (field: RefObject<HTMLInputElement | null>) => (
+    <label className="relative block">
+      <span className="sr-only">Buscar en la carta</span>
+      <Icon name="search" className="absolute top-1/2 left-3 -translate-y-1/2 text-muted" />
+      <input
+        ref={field}
+        type="search"
+        value={searchQuery}
+        onChange={(e) => setSearchQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') setSearchQuery('')
+          // With a single match, Enter adds it (register shortcut).
+          if (e.key === 'Enter' && list.length === 1 && list[0]) {
+            tapProduct(list[0])
+            setSearchQuery('')
+          }
+        }}
+        placeholder="Buscar en la carta"
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="off"
+        spellCheck={false}
+        className={`${fieldClass} pl-10 placeholder:text-muted`}
+      />
+    </label>
+  )
+  const openOrders = openOrdersOf(orders ?? [])
+
   return (
-    <FloorFrame title={title} back="/">
-      <div className="mx-auto flex max-w-[96rem] gap-5 p-3 pb-28 md:p-5 md:pb-5">
-        <section className="min-w-0 flex-1" aria-label="Carta">
-          {table && !order && (
-            <TableMarkBar
-              tableId={table.id}
-              mark={view?.tableMarks.get(table.id) ?? null}
-              onMark={(type, note) =>
-                markTable(table, view?.tableMarks.get(table.id) ?? null, type, note)
-              }
-            />
+    <FloorFrame title={title} back="/" search={searchBox(topSearch)}>
+      <div className="flex pb-24 md:pb-0">
+        <div className="min-w-0 flex-1 p-3 md:p-5">
+          {/* Register: the other open orders, one tap away. */}
+          {openOrders.length > 0 && (
+            <section aria-labelledby="title-open" className="mb-6 hidden lg:block">
+              <div className="mb-3 flex items-baseline gap-2">
+                <h2 id="title-open" className="text-lg font-semibold">
+                  Pedidos abiertos
+                </h2>
+                <span className="figures text-sm text-muted">{openOrders.length}</span>
+              </div>
+              <ScrollRow className="-mx-3">
+                <ul className="flex gap-3">
+                  {openOrders.map((p) => (
+                    <li key={p.status.id} className="w-64 shrink-0">
+                      <OrderCard
+                        catalog={catalog}
+                        order={p}
+                        now={now}
+                        current={p.status.id === selectedId}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </ScrollRow>
+            </section>
           )}
-          {lockedBy && (
-            <p
-              role="status"
-              className="mb-3 flex items-start gap-2 rounded-xl border-2 border-alert-strong bg-alert-soft p-3 font-semibold text-alert-text"
-            >
-              <Icon name="key" className="mt-0.5 size-5 shrink-0" />
-              {lockText}
-            </p>
-          )}
-          {tableId && candidates.length > 1 && (
-            <Group label="Pedidos de la mesa" className="mb-3 flex flex-wrap gap-2">
-              {candidates.map((p, i) => (
-                <Option
-                  key={p.status.id}
-                  selected={p.status.id === selectedId}
-                  onChoose={() => navigate(`/order?table=${tableId}&order=${p.status.id}`)}
-                >
-                  {`Pedido ${i + 1}`}
-                </Option>
-              ))}
-            </Group>
-          )}
-
-          <div className="flex gap-2">
-            <label className="relative min-w-0 flex-1">
-              <span className="sr-only">Buscar en la carta</span>
-              <Icon name="search" className="absolute top-1/2 left-3 -translate-y-1/2 text-muted" />
-              <input
-                ref={searchField}
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') setSearchQuery('')
-                  // With a single match, Enter adds it (register shortcut).
-                  if (e.key === 'Enter' && list.length === 1 && list[0]) {
-                    tapProduct(list[0])
-                    setSearchQuery('')
-                  }
-                }}
-                placeholder="Buscar: «hamburgesa», «aperol»…"
-                autoComplete="off"
-                autoCorrect="off"
-                autoCapitalize="off"
-                spellCheck={false}
-                className="min-h-12 w-full rounded-xl border border-divider bg-surface pr-3 pl-11 text-lg shadow-float placeholder:text-muted focus-visible:outline-3 focus-visible:outline-focus"
+          <section aria-labelledby="title-menu">
+            {table && !order && (
+              <TableMarkBar
+                tableId={table.id}
+                mark={view?.tableMarks.get(table.id) ?? null}
+                onMark={(type, note) =>
+                  markTable(table, view?.tableMarks.get(table.id) ?? null, type, note)
+                }
               />
-            </label>
-            {canMarkSoldOut && (
-              <Button
-                variant={markingSoldOut ? 'main' : 'secondary'}
-                aria-pressed={markingSoldOut}
-                onClick={() => setMarkingSoldOut(!markingSoldOut)}
-              >
-                {markingSoldOut ? 'Listo' : 'Marcar agotados'}
-              </Button>
             )}
-          </div>
-          {markingSoldOut && (
-            <p className="mt-2 rounded-xl bg-alert-soft p-3 text-alert-text" role="status">
-              Toca un producto para marcarlo agotado o disponible. Se ve al instante en todos los
-              equipos. Toca «Listo» al terminar.
-            </p>
-          )}
+            {lockedBy && (
+              <p
+                role="status"
+                className="mb-3 flex items-start gap-2 rounded-lg border border-alert-strong bg-alert-soft p-3 font-semibold text-alert-text"
+              >
+                <Icon name="key" className="mt-0.5 size-5 shrink-0" />
+                {lockText}
+              </p>
+            )}
+            {tableId && candidates.length > 1 && (
+              <Group label="Pedidos de la mesa" className="mb-3 flex flex-wrap gap-2">
+                {candidates.map((p, i) => (
+                  <Option
+                    key={p.status.id}
+                    selected={p.status.id === selectedId}
+                    onChoose={() => navigate(`/order?table=${tableId}&order=${p.status.id}`)}
+                  >
+                    {`Pedido ${i + 1}`}
+                  </Option>
+                ))}
+              </Group>
+            )}
 
-          {!searchQuery.trim() && (
-            <Group label="Categorías" className="-mx-3 mt-3 flex gap-2 overflow-x-auto px-3 pb-1">
-              {favorites.length > 0 && (
-                <Option
-                  selected={currentCategory === FAVORITES}
-                  onChoose={() => setCategory(FAVORITES)}
+            <div className="flex items-center gap-2">
+              <h2 id="title-menu" className="mr-auto hidden text-lg font-semibold lg:block">
+                Carta
+              </h2>
+              <div className="min-w-0 flex-1 lg:hidden">{searchBox(menuSearch)}</div>
+              {canMarkSoldOut && (
+                <Button
+                  variant={markingSoldOut ? 'main' : 'secondary'}
+                  aria-pressed={markingSoldOut}
+                  onClick={() => setMarkingSoldOut(!markingSoldOut)}
                 >
-                  Favoritos
-                </Option>
+                  {markingSoldOut ? 'Listo' : 'Marcar agotados'}
+                </Button>
               )}
-              {moreOrders.length > 0 && (
-                <Option
-                  selected={currentCategory === MORE_ORDERS}
-                  onChoose={() => setCategory(MORE_ORDERS)}
-                >
-                  Lo más pedido
-                </Option>
-              )}
-              {catalog.categories.map((c) => (
-                <Option
-                  key={c.id}
-                  selected={c.id === currentCategory}
-                  onChoose={() => setCategory(c.id)}
-                >
-                  {c.name}
-                </Option>
-              ))}
-            </Group>
-          )}
+            </div>
+            {markingSoldOut && (
+              <p className="mt-2 rounded-lg bg-alert-soft p-3 text-alert-text" role="status">
+                Toca un producto para marcarlo agotado o disponible. Se ve al instante en todos los
+                equipos. Toca «Listo» al terminar.
+              </p>
+            )}
 
-          <SelectFor
-            guests={channel === 'dine_in' ? guests : 0}
-            askGuestCount={channel === 'dine_in' && guests === 0}
-            guest={guest}
-            course={course}
-            coursesEnabled={coursesEnabled}
-            onChooseGuest={setGuest}
-            onChooseCourse={setCourse}
-            onGuestCount={(n) => changeGuests(n - guests)}
-          />
+            {!searchQuery.trim() && (
+              <ScrollRow className="-mx-3 mt-2">
+                <Group label="Categorías" className="flex w-max min-w-full border-b border-divider">
+                  {favorites.length > 0 && (
+                    <TabOption
+                      selected={currentCategory === FAVORITES}
+                      onChoose={() => setCategory(FAVORITES)}
+                      count={favorites.length}
+                    >
+                      Favoritos
+                    </TabOption>
+                  )}
+                  {moreOrders.length > 0 && (
+                    <TabOption
+                      selected={currentCategory === MORE_ORDERS}
+                      onChoose={() => setCategory(MORE_ORDERS)}
+                      count={moreOrders.length}
+                    >
+                      Lo más pedido
+                    </TabOption>
+                  )}
+                  {catalog.categories.map((c) => (
+                    <TabOption
+                      key={c.id}
+                      selected={c.id === currentCategory}
+                      onChoose={() => setCategory(c.id)}
+                      count={c.products.length}
+                    >
+                      {c.name}
+                    </TabOption>
+                  ))}
+                </Group>
+              </ScrollRow>
+            )}
 
-          {orders === null && (
-            <p className="mt-3 text-muted" role="status">
-              Leyendo los pedidos de este equipo…
-            </p>
-          )}
-          {/* The columns come from the menu's width, not the screen's: on a tablet the order
+            <SelectFor
+              guests={channel === 'dine_in' ? guests : 0}
+              askGuestCount={channel === 'dine_in' && guests === 0}
+              guest={guest}
+              course={course}
+              coursesEnabled={coursesEnabled}
+              onChooseGuest={setGuest}
+              onChooseCourse={setCourse}
+              onGuestCount={(n) => changeGuests(n - guests)}
+            />
+
+            {orders === null && (
+              <p className="mt-3 text-muted" role="status">
+                Leyendo los pedidos de este equipo…
+              </p>
+            )}
+            {/* The columns come from the menu's width, not the screen's: on a tablet the order
               panel takes space from it. */}
-          <ProductGrid
-            list={list}
-            searchQuery={searchQuery}
-            disabled={orders === null}
-            quantityInOrder={quantityInOrder}
-            soldOut={soldOut}
-            iconOfProduct={iconOfProduct}
-            tapProduct={tapProduct}
-          />
-        </section>
+            <ProductGrid
+              list={list}
+              searchQuery={searchQuery}
+              disabled={orders === null}
+              marking={markingSoldOut}
+              quantityInOrder={quantityInOrder}
+              soldOut={soldOut}
+              iconOfProduct={iconOfProduct}
+              tapProduct={tapProduct}
+              takeOne={takeOne}
+            />
+          </section>
+        </div>
 
         {/* Tablet and register: the order always in view. */}
-        <aside className="sticky top-21 hidden h-[calc(100dvh-6.5rem)] w-80 shrink-0 lg:w-96 flex-col overflow-hidden rounded-2xl border border-divider bg-surface shadow-float md:flex">
-          <div className="flex items-center justify-between gap-2 border-b border-divider px-4 py-3">
-            <h2 className="text-lg font-bold">{title}</h2>
+        <aside className="sticky top-(--header-height) hidden h-[calc(100dvh-var(--header-height))] w-80 shrink-0 flex-col overflow-hidden border-l border-divider bg-surface md:flex lg:w-96">
+          <div className="flex flex-col px-4 pt-4">
+            <h2 className="text-lg font-semibold">{title}</h2>
             {order?.status.dayNumber && (
               <span className="figures text-sm text-muted">{`Pedido #${order.status.dayNumber}`}</span>
             )}
@@ -517,7 +585,7 @@ export function OrderEntry() {
           className="flex-1 flex-col gap-0! text-base! leading-tight"
         >
           <span>{`Pedido (${order ? currentItems(order.status).reduce((n, i) => n + i.quantity - i.voidedQuantity, 0) : 0})`}</span>
-          <span className="figures font-heading text-lg">{pesos(order?.total ?? 0)}</span>
+          <span className="figures font-bold">{pesos(order?.total ?? 0)}</span>
         </Button>
         {/* With everything sent, the thumb delivers what is in the kitchen at once (ADR-015). */}
         <div className="flex-1">
@@ -563,7 +631,8 @@ export function OrderEntry() {
         onClose={() => setViewOrder(false)}
         footer={ticketFooter}
       >
-        {ticket}
+        {/* The order brings its own padding. */}
+        <div className="-m-5">{ticket}</div>
       </SidePanel>
 
       <ProductPanel
@@ -573,6 +642,18 @@ export function OrderEntry() {
         onAdd={(variantId, selectedIds, extras) => {
           if (selectedProduct) add(selectedProduct, variantId, selectedIds, extras)
           setSelectedProduct(null)
+        }}
+      />
+
+      <TakeOnePanel
+        product={order && takingFrom?.orderId === order.status.id ? takingFrom.product : null}
+        lines={
+          order && takingFrom ? linesToTakeFrom(order.status, takingFrom.product.id, guest) : []
+        }
+        onClose={() => setTakingFrom(null)}
+        onTake={(id) => {
+          increment(id, -1)
+          setTakingFrom(null)
         }}
       />
 

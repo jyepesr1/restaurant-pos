@@ -62,7 +62,7 @@ export function Reports() {
           )}
           {before && earlier !== 'cloud' && (
             <div
-              className={`flex flex-wrap items-center gap-3 rounded-2xl border p-4 ${
+              className={`flex flex-wrap items-center gap-3 rounded-xl border p-4 ${
                 earlier === 'preparing'
                   ? 'border-progress-strong bg-progress-soft'
                   : 'border-alert-strong bg-surface-2/60'

@@ -1,5 +1,5 @@
 import { Button } from './Button'
-import type { IconName } from './icons'
+import { Icon, type IconName } from './icons'
 import { Group, Option } from './Options'
 import { type Theme, useTheme } from './theme'
 
@@ -46,11 +46,11 @@ export function ThemeButton({ withText = false }: { withText?: boolean }) {
   return (
     <Button
       variant="ghost"
-      icon={current?.icon}
       title={label}
       onClick={() => select(next(theme))}
-      className={withText ? 'justify-start' : ''}
+      className={withText ? 'justify-start px-3 font-medium whitespace-nowrap' : ''}
     >
+      <Icon name={current?.icon ?? 'contrast'} className="size-5 shrink-0" />
       <span className={withText ? '' : 'max-lg:sr-only'}>
         {`Modo: ${current?.text.toLowerCase()}`}
       </span>

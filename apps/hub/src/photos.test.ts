@@ -2,12 +2,11 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { readCatalog } from './catalog'
 import { setupMenu } from './catalog-fixtures'
 import { PhotoError, photoUrl, readPhoto, savePhoto } from './photos'
 import { createAppServer } from './server'
 
-// Product photos and the restaurant brand (task 1.3c).
+// Product photos (task 1.3c).
 
 const folders: string[] = []
 afterEach(() => {
@@ -64,7 +63,7 @@ describe('save photos', () => {
   })
 })
 
-describe('photos and brand API', () => {
+describe('photos API', () => {
   async function setup() {
     const m = setupMenu()
     const photosDir = folder()
@@ -144,21 +143,5 @@ describe('photos and brand API', () => {
     })
     expect(fake.statusCode).toBe(400)
     expect(readdirSync(m.photosDir)).toEqual([])
-  })
-
-  it('the admin changes the restaurant brand and devices receive it with the menu', async () => {
-    const m = await setup()
-    expect(readCatalog(m.db, m.restaurantId).restaurant.brand).toBe('la-spritzzeria')
-    const r = await m.post('/api/restaurant/brand', { ...m.session('admin'), brand: 'faro' })
-    expect(r.statusCode).toBe(200)
-    expect(readCatalog(m.db, m.restaurantId).restaurant.brand).toBe('faro')
-    expect(m.alerts).toHaveLength(1)
-    const another = await m.post('/api/restaurant/brand', {
-      ...m.session('admin'),
-      brand: 'inventada',
-    })
-    expect(another.statusCode).toBe(400)
-    const waiter = await m.post('/api/restaurant/brand', { ...m.session('waiter'), brand: 'faro' })
-    expect(waiter.statusCode).toBe(403)
   })
 })

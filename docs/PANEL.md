@@ -169,7 +169,7 @@ Las migraciones 6, 7 y 8 vienen con tareas que se hacen al mismo tiempo; el núm
 
 Qué permiso pide cada ruta está en una tabla de `apps/cloud/src/api.ts` (`PANEL_ROUTES`); una ruta que no está ahí es 404.
 
-- **`Me`:** `{ user: { id, name, permissions: string[] }, restaurant: { id, name, slug, time_zone, brand, payment_methods }, account: { email, restaurants: [{ id, name, slug }] } | null }` (`account` es null si se entró con un usuario de antes).
+- **`Me`:** `{ user: { id, name, permissions: string[] }, restaurant: { id, name, slug, time_zone, payment_methods }, account: { email, restaurants: [{ id, name, slug }] } | null }` (`account` es null si se entró con un usuario de antes).
 - **Sesión de cuenta:** queda en la sede donde se abrió (`panel_sessions.location_id`) y muere si cambia la contraseña de la cuenta, si su membresía se revoca, si su persona pierde `remote_access` allí o cambia de correo, o si se revoca el último PC de caja de esa sede.
 - **Varias pestañas:** al cambiar de restaurante, cambiar la contraseña, entrar o salir en una pestaña, las demás se enteran (`BroadcastChannel` y el evento `storage`) y vuelven a pedir `GET /v1/panel/me`: nunca muestran datos de un restaurante con el nombre de otro.
 - **Tablero:**
@@ -397,7 +397,7 @@ Desde la 1.11c-3, revocar el último PC de la sede cierra **al instante** los so
 | `catalog.changes` `{ changes }` | `edit_prices` si solo cambian precios; si no, `edit_catalog` |
 | `catalog.photo` `{ product_id, photo }` | `edit_catalog` |
 | `settings.tip`, `settings.threshold`, `settings.payment_methods`, `settings.custom_method`, `settings.card_terminal`, `settings.printer`, `settings.timers`, `settings.courses`, `settings.quick_notes`, `settings.table_lock`, `settings.printer_beep`, `settings.pre_bill_printer`, `settings.pre_bill_header`, `settings.cash_drawer_printer` | `manage_devices` |
-| `settings.brand` | `manage_users` |
+| `settings.brand` | `manage_users`. El panel ya no la ofrece (ADR-024); se acepta por los PC de caja con la 0.15 |
 | `staff.role`, `staff.person` | `manage_users` |
 
 Al guardar, la nube manda `records_changed` a cada sede del restaurante por `HubChannel`, y cada hub baja lo que le falta.
@@ -432,7 +432,7 @@ Una sesión o un hub solo escriben registros de su sede y los del restaurante. S
 ## Panel (apps/pos)
 
 - **Entrada:** una segunda entrada de la app, `panel.html` con `src/panel/`, que se compila a `dist-panel`. El Worker la sirve con Workers Static Assets: `run_worker_first: ["/v1/*"]` y `not_found_handling: "single-page-application"`.
-- **Reutiliza** el design system (`src/ui`), la marca del restaurante y las pantallas de Reportes (el contenido, sin reimprimir el cierre Z).
+- **Reutiliza** el design system (`src/ui`) y las pantallas de Reportes (el contenido, sin reimprimir el cierre Z).
 - **Diseño:** primero para el celular.
 - **En la 1.11c-1:**
   - consulta el tablero cada 15 s mientras está a la vista;
@@ -456,8 +456,7 @@ Una sesión o un hub solo escriben registros de su sede y los del restaurante. S
   - **Carta y precios** y **Plano** (`edit_catalog`; precios también con `edit_prices`): los mismos editores de la caja (`floor/Menu.tsx`, `floor/FloorPlanEditor.tsx`), que leen y guardan por la fuente del panel (`src/panel/editing.ts`). El panel arma el catálogo de edición con los registros como lo hace el hub;
   - **Cocina e impresoras** (`manage_devices`): el editor de la caja (`floor/KitchenSettings.tsx`): impresoras con sus estaciones y su respaldo, timbre por impresora, tiempos de demora, cursos, notas rápidas y «Mesas por mesero». Sin lo que solo sabe el PC de caja: el estado de las impresoras, «Imprimir prueba», las impresoras instaladas en Windows (el nombre se escribe) y las pantallas de cocina;
   - **Caja y pagos** (`manage_devices`): el editor de la caja (`floor/RegisterSettings.tsx`): medios de pago, orden del cobro, datáfonos, propina sugerida, diferencia que se justifica, impresora y encabezado de la precuenta, impresora del cajón. Sin «Probar el cajón»;
-  - **Personal y roles** (`manage_users`): el editor de la caja (`floor/Staff.tsx`): personas (con PIN nuevo, correo o usuario) y roles con sus permisos. Sin bloquear, sin contraseña temporal nueva y sin equipos: bloquear está en **Personal** (1.11d) y lo demás es del PC de caja;
-  - **Marca** (`manage_users`): el editor de la caja.
+  - **Personal y roles** (`manage_users`): el editor de la caja (`floor/Staff.tsx`): personas (con PIN nuevo, correo o usuario) y roles con sus permisos. Sin bloquear, sin contraseña temporal nueva y sin equipos: bloquear está en **Personal** (1.11d) y lo demás es del PC de caja.
 
   El panel lee la configuración de la sede uniendo la del restaurante y la de la sede (`printer_beep_ids`, impresoras de precuenta y del cajón), con los valores de fábrica para lo que falte. Cada guardado usa la operación de `packages/core/src/records`; el primero después de leer lleva su `after`. Un conflicto dice «Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.» y recarga lo nuevo. Salir del **Plano** con cambios sin guardar (otra sección, otra pestaña de Editar o «atrás» del navegador) pregunta primero.
 - **Acciones a distancia (1.11d, `src/panel/PanelActions.tsx`):**

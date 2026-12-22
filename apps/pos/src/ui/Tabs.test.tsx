@@ -16,6 +16,9 @@ type Key = (typeof TABS)[number]['key']
 const tabs = (selected: Key, onSelect = vi.fn()) =>
   Tabs<Key>({ label: 'Qué editar', tabs: TABS, selected, onSelect, idBase: 'm' })
 
+/** The `tablist` inside the row that scrolls. */
+const tablistOf = (el: ReturnType<typeof tabs>) => el.props.children.props.children
+
 describe('Tabs', () => {
   it('a tablist of tabs, the chosen one selected and pointing to its panel', () => {
     const html = renderToStaticMarkup(
@@ -39,7 +42,7 @@ describe('Tabs', () => {
     const onSelect = vi.fn()
     const focused: number[] = []
     const press = (selected: Key, key: string) => {
-      const list = tabs(selected, onSelect)
+      const list = tablistOf(tabs(selected, onSelect))
       const preventDefault = vi.fn()
       list.props.onKeyDown({
         key,

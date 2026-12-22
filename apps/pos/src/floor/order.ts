@@ -190,6 +190,24 @@ export const COURSES: { course: Course | null; name: string }[] = [
 ]
 
 /**
+ * The unsent lines that «−» on the menu can mean: those of whoever is being ordered for (as «+»
+ * adds to theirs) or, if they have none, everyone's. With more than one, the person chooses: a
+ * small one and a large one do not cost the same.
+ */
+export function linesToTakeFrom(
+  status: OrderState | null,
+  productId: string,
+  guest: number | null,
+): OrderItem[] {
+  if (!status) return []
+  const unsent = currentItems(status).filter(
+    (i) => i.productId === productId && (i.status === 'pending' || i.status === 'held'),
+  )
+  const own = unsent.filter((i) => i.guest === guest)
+  return own.length > 0 ? own : unsent
+}
+
+/**
  * An unsent line identical to what is about to be added: the same product again adds to that line
  * instead of opening another. Identical means same product, size, person, course, no note and with
  * **the same copied price** (price, tax and each option with its extra price): if the menu
