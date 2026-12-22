@@ -1144,7 +1144,7 @@ Lo que cambió del diseño:
 
 ## ADR-022 · Inventario: vive en la nube y se descuenta de los eventos del pedido
 
-**Fecha:** 22-dic-2026 · **Estado:** aceptada (construidas la 2.1 y la 2.2; faltan la 2.3 a la 2.6) · **Tareas:** 2.1 a 2.6 · **Usa:** los registros de la nube del [ADR-021](#adr-021--la-nube-es-la-dueña-de-la-carta-la-configuración-el-personal-y-el-plano)
+**Fecha:** 22-dic-2026 · **Estado:** aceptada (construidas la 2.1, la 2.2 y la 2.3; faltan la 2.4 a la 2.6) · **Tareas:** 2.1 a 2.6 · **Usa:** los registros de la nube del [ADR-021](#adr-021--la-nube-es-la-dueña-de-la-carta-la-configuración-el-personal-y-el-plano)
 
 ### Decisiones del dueño (22-dic-2026)
 
@@ -1216,6 +1216,38 @@ Lo que cambió del diseño:
 - **Un registro es de su sede para siempre:** otra sede no puede escribirlo aunque conozca su `id`. Es una regla de todos los registros de la nube (ADR-021), no solo del inventario.
 - **«Registrar mermas y conteos»**, el segundo permiso propuesto, se crea con la 2.4: hoy no hay nada que hacer con él.
 - **Un permiso nuevo llega a hubs que no lo conocen.** El 0.15 lo guarda y lo ignora. Desde esta versión, la caja dice qué permisos conoce al guardar un rol, para que la nube conserve los demás; por eso **la nube se publica antes que el PC de caja**.
+
+### Lo que se precisó al construir la 2.3
+
+**Se calcula después de recibir los eventos, con una nota durable.** Recibir un lote solo agrega en `stock_queue` qué pedidos hay que mirar, en la misma transacción que guarda los eventos. Después de responderle al PC de caja, la nube lee esas notas, registra los movimientos y borra las notas en otra transacción (`apps/cloud/src/consumption.ts`).
+- **Por qué no en la misma transacción:** un error del cálculo rechazaría los eventos. Además, un PC que vuelve de estar sin internet sube hasta 500 por lote y espera 15 s; el cálculo toma el turno del restaurante y lo haría esperar.
+- **Por qué no solo «después», sin nota:** Cloudflare puede cortar lo que sigue a la respuesta (da hasta 30 s). La nota queda en la base hasta que el movimiento se guarda.
+- **Cuándo se intenta:** al terminar cada subida, cuando el PC de caja pregunta si está al día (como mucho cada 5 minutos) y al abrir **Inventario** en el panel. Va de a 100 pedidos por transacción y deja de empezar otras a los 20 s.
+- **Si un pedido falla,** los demás siguen. Ese espera 1, 2, 4… minutos, hasta 6 horas, y no se abandona. El panel dice cuántos faltan. En la nota queda solo el código del error.
+
+**No se suma «lo que hace este evento»: se calcula todo el pedido y se registra la diferencia.** Con todos los eventos del pedido y el mismo reductor de siempre salen los movimientos que debería tener; se comparan con los que ya tiene. Por eso repetir, reintentar o recibir los eventos en desorden no duplica ni pierde nada. Si algo de antes llega tarde, se agrega un movimiento que corrige; nunca se cambia uno guardado.
+
+**La receta es la de la hora del envío.** Se reconstruye deshaciendo, desde `record_changes`, los cambios posteriores a esa hora. Lo mismo con la bodega de la estación. Qué hora manda está en [DINERO.md](DINERO.md#consumo-devolución-y-merma-de-un-pedido): la del equipo corregida por la caja, si es creíble; si no, la de la caja; y nunca una posterior a cuando la nube guardó el evento.
+- **Límite:** si el que está atrasado es el reloj del PC de caja, la nube no puede saberlo y usa la receta de esa hora.
+
+**La bodega de una línea queda fija** desde su primer movimiento: lo que vuelve, vuelve a donde salió. Si la bodega de entonces está archivada, se usa la que la estación tiene ahora.
+
+**Lo anulado ya preparado** se registra como merma y, a la vez, sale de consumo: las existencias no cambian, porque se habían descontado al enviar. El historial muestra solo la merma y lo explica.
+
+**Un pedido cancelado no dice si se preparó.** Decide el estado de cada plato en cocina: listo o servido es merma; lo demás vuelve. **(validar con el dueño)**
+
+**Cambiar opciones después de enviar** mueve la diferencia cuando el mesero hace el cambio, no cuando lo envía a cocina. Lo que se quita vuelve a existencias, aunque la cocina ya lo hubiera puesto. **(validar con el dueño)**
+
+**Cortesías, descuentos, devoluciones de dinero y reabrir** no mueven inventario: el plato salió igual. La tabla completa está en [MODELO_DATOS.md](MODELO_DATOS.md#qué-hace-cada-evento-con-las-existencias).
+
+**Apagar y volver a activar.** Lo que estaba por descontar al apagar se olvida. Al activar de nuevo, los platos enviados antes no descuentan ni devuelven, y lo registrado en el período anterior queda como estaba.
+
+**La existencia inicial se puede escribir después de vender.** Un plato puede gastar un insumo que nadie ha contado: queda en negativo y el panel lo muestra «Sin registrar». Al escribir cuánto hay, ese número es lo que hay **ahora**; las ventas de antes no se restan otra vez.
+- **Límite:** si al contar había ventas sin subir, se restan cuando lleguen. El conteo con hora es de la 2.4.
+
+**Vender no da conflicto al ajustar a mano.** «Otra persona registró un movimiento» solo sale si lo hizo alguien.
+
+**Publicación:** la migración 14 va antes que el Worker, porque recibir eventos escribe en `stock_queue`. El PC de caja 0.15 sirve sin cambios.
 
 ## ADR-023 · Facturación electrónica: la emite la nube con un proveedor intercambiable
 

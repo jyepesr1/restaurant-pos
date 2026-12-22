@@ -84,7 +84,11 @@ Reglas generales:
 | Movimiento de inventario | stock movement | tabla `stock_movements` |
 | Ajuste (de existencias) | adjustment | movimiento `adjustment` |
 | Corrección del costo | cost adjustment | movimiento `cost_adjustment` |
-| Consumo / devolución / merma / compra / traslado / consumo interno / conteo | consumption / return / waste / purchase / transfer / internal use / count | tipos de movimiento de las tareas 2.3 y 2.4 |
+| Consumo / devolución / merma (de un pedido) | consumption / return / waste | tipos de movimiento que salen de los eventos (`orderMovements`, 2.3) |
+| Compra / traslado / consumo interno / conteo | purchase / transfer / internal use / count | tipos de movimiento de la 2.4 |
+| Pedidos por descontar | stock queue | tabla `stock_queue`; anotar → `noteOrders`, descontar → `settleStock` |
+| Corrección (de un movimiento, por algo que llegó tarde) | correction | `part` mayor que 0 |
+| En negativo | negative | |
 | Costo promedio (ponderado) | average cost | `average` (fracción exacta) |
 | Receta | `Recipe` | registro `recipes`; línea → `RecipeItem` |
 | Sub-receta | sub-recipe | `target: 'sub_recipe'` |
