@@ -56,6 +56,7 @@ El mismo mensaje sirve para los dos. Con dos cotizaciones se puede comparar.
 > 7. Llevamos la contabilidad en Siigo. ¿Sirve que el POS mande un comprobante contable con el resumen de cada día o de cada cierre de caja? ¿Con qué comprobante, cuentas y terceros?
 > 8. ¿Cómo llegan hoy a Siigo las ventas de Vendty y las compras a proveedores?
 > 9. ¿Cómo se registran las comisiones y retenciones de los datáfonos?
+> 10. ¿Podemos emitir el tiquete POS electrónico en modalidad de «software propio», con la API de una empresa que no está en la lista de proveedores tecnológicos de la DIAN y que guarda nuestro certificado de firma?
 
 ## 4. Siigo
 

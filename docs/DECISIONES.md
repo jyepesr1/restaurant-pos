@@ -1212,7 +1212,11 @@ Lo que cambió del diseño:
 
 ### Propuesta
 
-**Proveedor recomendado: Alegra Proveedor Electrónico (la API); alternativa: The Factory HKA.** Los dos están habilitados por la DIAN (corte 30-nov-2026), emiten el documento equivalente POS y dejan que Faro lleve el consecutivo. La elección espera las dos cotizaciones. Alegra también vende un POS: es un riesgo comercial, y por eso el proveedor debe poder cambiarse.
+**Proveedor recomendado: Alegra Proveedor Electrónico (la API); alternativa: The Factory HKA.** Los dos están habilitados por la DIAN (corte 30-nov-2026), emiten el documento equivalente POS y dejan que Faro lleve el consecutivo. La elección espera las dos cotizaciones.
+
+**Para no esperar, se propone construir y probar con la cuenta gratuita de MATIAS API**, que se abre en línea y publica sus precios. No está en la lista de proveedores de la DIAN: usa la modalidad de «software propio», que hay que validar antes de producción ([detalle](integraciones/dian-registro-en-linea.md)).
+
+Alegra también vende un POS: es un riesgo comercial, y por eso el proveedor debe poder cambiarse.
 
 **`packages/dian` separa a Faro del proveedor.** Faro arma su propio documento y un adaptador lo traduce. Hay un proveedor simulado (acepta, rechaza, tarda o no responde) para construir y probar sin contrato. Las llaves del proveedor viven solo en la nube.
 
