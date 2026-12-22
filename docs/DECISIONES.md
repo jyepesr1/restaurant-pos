@@ -1206,6 +1206,7 @@ Lo que cambió del diseño:
 
 - **Faro contrata un solo proveedor** para todos los restaurantes, cada uno con su NIT.
 - **La Spritzzería sigue facturando con Vendty** hasta que Faro emita documentos aceptados.
+- **La Spritzzería lleva su contabilidad en Siigo.** El dueño preguntó si también sirve para facturar: en investigación. Aparte de quién emita, las ventas de Faro deben poder llegar a Siigo.
 
 ### Propuesta
 
