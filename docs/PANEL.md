@@ -415,17 +415,18 @@ Diseño en el [ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-d
 | `inventory.ingredient` | El insumo completo |
 | `inventory.warehouse` | `{ id, name, active }` |
 | `inventory.station_warehouse` | `{ station_id, warehouse_id }` (`null`: la primera bodega) |
-| `inventory.recipe` | La receta completa, con sus líneas |
+| `inventory.recipe` | La receta completa, con sus líneas. Cada línea lleva `unit`, la unidad del insumo o la sub-receta que vio la pantalla: si cambió, 409 |
+| `inventory.changes` | `{ changes: [{ operation, data }] }`, de 1 a 200 de las cuatro anteriores. Se guardan todas o ninguna, comparadas con el mismo `after`. La usa «Deshacer» cuando el cambio tocó varias cosas |
 
   Todas piden `manage_inventory`. No avisan a los hubs: no tienen nada que bajar. Con el inventario apagado, solo se acepta activarlo.
-- **Movimientos** (`movement.type`): `initial` (cuánto hay y, si se sabe, el costo), `adjustment` (más o menos, con motivo) y `cost_adjustment` (el costo correcto, con motivo). Todos llevan `unit`, la unidad del insumo que vio la pantalla. El `id` lo crea la pantalla: enviado dos veces igual, cuenta una.
+- **Movimientos** (`movement.type`): `initial` (cuánto hay y, si se sabe, el costo), `adjustment` (más o menos, con motivo) y `cost_adjustment` (el costo correcto, con motivo). Todos llevan `unit`, la unidad del insumo que vio la pantalla. El `id` lo crea la pantalla: enviado dos veces igual (también la unidad), cuenta una. El historial de un insumo devuelve ese `id`, para que la pantalla reconozca el suyo si se perdió la respuesta; es `null` en los que no se hicieron en el panel.
 - **`after`** es la `sequence` que mostraba la pantalla para ese insumo en esa bodega (`null` si no tenía). Da **409** si alguien registró otro movimiento a mano después, si el insumo cambió de unidad o si el `id` ya se usó para algo distinto. La `sequence` es la cuenta de ese restaurante. El consumo automático de la 2.3 no dará conflicto.
 
 - **Bodegas por sede:** activar crea «Bodega principal» en todas las sedes; una sede nueva recibe la suya cuando llega su primera copia o al volver a activar.
 
 ### Registros de otra sede
 
-Una sesión o un hub solo escriben registros de su sede y los del restaurante. Si el `id` ya existe **con otra sede**, la edición se rechaza («Eso es de otra sede: cierra y vuelve a abrir esta pantalla») y no se guarda nada; el SQL lo comprueba también (`ON CONFLICT … WHERE location_id IS NOT DISTINCT FROM …`). Vale para todas las entidades y para la copia de un hub, que salta esas filas y las cuenta en `skipped`.
+Una sesión o un hub solo escriben registros de su sede y los del restaurante. Si el `id` ya existe **con otra sede**, la edición se rechaza («Eso es de otra sede: cierra y vuelve a abrir esta pantalla») y no se guarda nada; el SQL lo comprueba también (`ON CONFLICT … WHERE location_id IS NOT DISTINCT FROM …`). Vale para todas las entidades y para la copia de un hub, que salta esas filas y las cuenta en `skipped`. La copia se compara con la sede **del hub que la envía**, no con la que dice la copia: una sede ajena o inventada no se importa ni recibe bodega.
 
 ## Panel (apps/pos)
 
@@ -466,12 +467,13 @@ Una sesión o un hub solo escriben registros de su sede y los del restaurante. S
   - cada acción dice si se aplicó, se rechazó (con el motivo del hub) o venció. Los datos se leen cada 15 s, y al instante con el aviso `actions`.
 
 - **Inventario (2.1 y 2.2, `src/panel/PanelInventory.tsx`):** en `/inventory`, solo con «Administrar inventario»; en el celular está en **Más**. Apagado, explica los tres pasos y ofrece «Activar el inventario». Lee al abrir y después de cada guardado; no se refresca sola. Arriba dice de cuándo son los datos («Actualizado 9:41 p. m.»).
-  - **Insumos:** búsqueda tolerante, filtros «Bajo el mínimo», «Sin costo» y «Archivados»; cada fila dice cuánto hay y cuánto cuesta por unidad de compra. Al abrir uno (`InventoryIngredient.tsx`): **Existencias** (por bodega, con existencia inicial, ajuste con «Conteo» ya puesto y corrección del costo, y cómo queda antes de guardar; «1.250» en kilos se pregunta), **Datos** y **Movimientos**;
-  - **Recetas:** los platos y bebidas de la carta con lo que cuestan, lo que dejan y su porcentaje de costo; filtros «Sin receta», «Sub-recetas», «Opciones» y «Archivados» (lo que salió de la carta con su receta puesta, para poder quitarla). La receta (`InventoryRecipe.tsx`) recalcula el costo mientras se escribe. Se arma sin soltar el teclado: «harina 250» y Enter agrega el insumo con su cantidad y deja el buscador listo; si no se escribió la cantidad, el foco va a ella y Enter vuelve al buscador. La merma está detrás de «+ merma»;
+  - **Insumos:** búsqueda tolerante, filtros «Bajo el mínimo», «Sin costo» y «Archivados (n)»; cada fila dice cuánto hay y cuánto cuesta por unidad de compra. Al abrir uno (`InventoryIngredient.tsx`): **Cuánto hay** (por bodega, con existencia inicial, ajuste con su motivo a un toque, sin ninguno ya puesto, y corrección del costo, y cómo queda antes de guardar: «Queda en 250 kilos (250.000 gramos)»; «1.250» en kilos se pregunta), **Datos** y **Movimientos**;
+  - **Recetas:** los platos y bebidas de la carta con lo que cuestan, lo que dejan y su porcentaje de costo; filtros «Sin receta», «Sub-recetas», «Opciones» y «Archivados (n)» (lo que salió de la carta con su receta puesta, para poder quitarla). La receta (`InventoryRecipe.tsx`) recalcula el costo mientras se escribe. Se arma sin soltar el teclado: «harina 250» y Enter agrega el insumo con su cantidad y deja el buscador listo; si no se escribió la cantidad, el foco va a ella y Enter vuelve al buscador. Acepta la unidad escrita («harina 0,5 kg»); si se puede leer de dos maneras, pregunta, y si no se puede agregar, dice por qué ([DINERO.md](DINERO.md#cómo-se-lee-lo-que-se-escribe)). La lectura está en `quick-line.ts`. La merma está detrás de «+ merma»;
   - **Bodegas:** las de la sede con su valor, qué bodega usa cada estación (con dos o más) y «Apagar el inventario»;
-  - un conflicto dice «Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.», trae lo que guardó la otra persona y conserva lo que se estaba escribiendo. Una línea que la otra persona quitó se va, salvo que aquí se haya cambiado: entonces queda marcada. Si quitó la receta entera, no se guarda hasta tocar «Volver a poner la receta»;
-  - **Deshacer** en el aviso al archivar o volver a usar, al quitar una receta o una línea y al cambiar la bodega de una estación. Va con la versión de ese cambio: si alguien guardó después, no se deshace y lo dice;
-  - **sin internet** no deja guardar, dice que lo escrito sigue ahí y vuelve a leer cada 15 s.
+  - un conflicto dice «Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.», trae lo que guardó la otra persona y conserva lo que se estaba escribiendo. Una línea que la otra persona quitó se va, salvo que aquí se haya cambiado: entonces queda marcada. Si quitó la receta entera, no se guarda hasta tocar «Volver a poner la receta». Una sub-receta archivada es de solo lectura hasta tocar «Volver a usarla», también si otra persona la archivó mientras se editaba;
+  - si se perdió la respuesta de un movimiento, al leer de nuevo busca su `id` en el historial: si quedó guardado, lo dice y cierra el formulario para que nadie lo repita. Solo dice «Otra persona…» si lo comprobó;
+  - **Deshacer** en el aviso al archivar o volver a usar, al quitar una receta o una línea y al cambiar la bodega de una estación. Va con la versión de ese cambio: si alguien guardó después, no se deshace nada y lo dice. Quitar una línea avisa «(falta Guardar)», y ese aviso se va al cerrar la receta;
+  - **sin internet** no deja guardar, dice que lo escrito sigue ahí y vuelve a leer cada 15 s; junto a los botones apagados dice «Disponible cuando vuelva el internet.».
 
 ## Soporte de Faro (cierre de la Fase 1)
 

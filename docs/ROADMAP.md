@@ -88,7 +88,7 @@ Orden aprobado por el dueño el 22-dic-2026: facturación electrónica primero, 
 | 2.1 | Inventario: insumos con unidades de compra y de uso, bodegas y existencias ([ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-descuenta-de-los-eventos-del-pedido)) | 🚧 (construida y revisada; falta publicarla) |
 | 2.2 | Recetas y sub-recetas; costo y margen por plato | 🚧 (construida y revisada; falta publicarla) |
 | 2.3 | Descuento automático al enviar a cocina, con anulaciones y cambios | ⏳ |
-| 2.4 | Compras, mermas, traslados y conteo físico; alertas de existencias mínimas | ⏳ |
+| 2.4 | Compras, mermas, traslados y conteo físico; alertas de existencias mínimas ([lo que dejó anotado la 2.1](#21-y-22--inventario-insumos-bodegas-existencias-recetas-y-margen-)) | ⏳ |
 | 2.5 | Entradas desde la factura XML del proveedor | ⏳ |
 | 2.6 | Reportes de inventario y costos | ⏳ |
 | 2.7 | Facturación: diseño ([ADR-023](DECISIONES.md#adr-023--facturación-electrónica-la-emite-la-nube-con-un-proveedor-intercambiable)) y elección del [proveedor tecnológico](integraciones/dian-proveedores.md) | 🚧 (diseño propuesto; faltan las cotizaciones: [mensajes](integraciones/solicitudes-proveedores.md); [opción con registro en línea](integraciones/dian-registro-en-linea.md)) |
@@ -150,6 +150,11 @@ Construidas y revisadas (código, pruebas, dinero y pantallas); falta publicarla
 
 **Qué no trae todavía:** las ventas no descuentan insumos (2.3). Compras, mermas, traslados y conteo son de la 2.4.
 
+**Para la 2.4:**
+- decidir si un traslado cuenta como «último costo» (`WITH_COST` y `cost_sequence`, [ADR-022](DECISIONES.md#lo-que-se-precisó-al-construir-la-21-y-la-22));
+- la ficha del insumo dice «Costo que escribiste», porque hoy siempre lo es: con compras debe decir cuándo es el promedio;
+- la corrección del costo dice «Faro todavía no registra compras»: cambiar esa nota por el paso para registrar la compra.
+
 **Un PC de caja con la versión 0.15 no se rompe:** se probó su código contra esta nube. Baja el rol con el permiso nuevo, ignora el inventario y sigue bajando los cambios de la carta. Entre `migrate` y `deploy`, el Worker de hoy también sigue funcionando.
 
 **Para publicarlo, en este orden:**
@@ -164,8 +169,8 @@ Construidas y revisadas (código, pruebas, dinero y pantallas); falta publicarla
 2. Toca **Activar el inventario**. Debes ver las pestañas Insumos, Recetas y Bodegas, y en Bodegas una «Bodega principal».
 3. En **Insumos → Nuevo insumo**, escribe «Harina de prueba», deja **Gramos** y **Kilo**, pon 5000 en «Avisar cuando queden menos de» y guarda. Debes verla en la lista con «Sin registrar».
 4. Ábrela, toca **Escribir cuánto hay**, pon 4 kilos a $4.000 y guarda. En la lista debes ver «4.000 g», «Cuesta $4.000 por kilo» y el aviso «Bajo el mínimo».
-5. Ábrela otra vez, toca **Ajustar cantidad**, pon 1 kilo menos; el motivo «Conteo» ya está puesto. Antes de guardar debes ver en cuánto queda. Guarda: debe quedar en 3.000 g y el costo no cambia. En **Movimientos** deben estar los dos, con tu nombre. Haz otro ajuste y escribe «1.250» en kilos: debe preguntar «¿1.250 kilos o 1,25 kilos?» y no dejar guardar hasta que escojas.
-6. En **Recetas**, abre un plato que diga «Sin receta», escribe «harina 250», toca Enter y guarda. La porción debe costar $1.000. «Te deja» es el precio sin impuesto menos $1.000: a un plato de $21.600 con impuesto del 8 % le quedan $19.000 y se va en insumos el 5 %.
+5. Ábrela otra vez, toca **Ajustar cantidad**, pon 1 kilo menos y toca un motivo, por ejemplo **Conteo**: sin motivo no deja guardar. Antes debes ver «Queda en 3 kilos (3.000 gramos)». Guarda: debe quedar en 3.000 g y el costo no cambia. En **Movimientos** deben estar los dos, con tu nombre. Haz otro ajuste y escribe «1.250» en kilos: debe preguntar «¿1.250 kilos o 1,25 kilos?» y no dejar guardar hasta que escojas.
+6. En **Recetas**, abre un plato que diga «Sin receta», escribe «harina de prueba 250»: la lista debe decir «250 gramos». Toca Siguiente en el teclado (Enter) y guarda. Prueba también «harina de prueba 0,25 kg», que es lo mismo, y «harina de prueba 1 litro», que debe decir que se mide en gramos. La porción debe costar $1.000. «Te deja» es el precio sin impuesto menos $1.000: a un plato de $21.600 con impuesto del 8 % le quedan $19.000 y se va en insumos el 5 %.
 7. Crea una sub-receta «Masa» con 1.000 g de harina que rinda 1.600 g, y agrégala a otro plato. Luego intenta agregar «Masa» a su propia receta: no debe salir en la búsqueda.
 8. Abre el mismo plato en dos pestañas del navegador. Cambia la cantidad y guarda en la primera; cambia otra cosa y guarda en la segunda. Debes ver «Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.», con lo de la primera ya puesto y lo tuyo sin perderse.
 9. En la caja, cambia un precio y envía un pedido. Todo debe funcionar como siempre y las existencias no cambian.
@@ -173,6 +178,8 @@ Construidas y revisadas (código, pruebas, dinero y pantallas); falta publicarla
 11. En **Recetas**, abre un plato con receta, toca **Quitar esta receta** y guarda. En el aviso toca **Deshacer**: la receta debe volver.
 12. Archiva ese plato en **Editar → Carta y precios**. En **Inventario → Recetas → Archivados** debe salir, y desde ahí se puede quitar su receta.
 13. Con la receta abierta, apaga el Wi-Fi del celular. Debe decir que sin internet no se puede guardar y que lo que escribiste sigue ahí. Al volver la conexión, debe dejar guardar.
+14. En un insumo toca **Ajustar cantidad** y escribe 2 kilos. Sin guardar, pasa a **Datos**, cambia cómo se compra a otra presentación y guarda. Al volver a **Cuánto hay**, la cantidad debe estar vacía, con un aviso que dice qué cambió y qué habías escrito.
+15. En **Recetas → Sub-recetas**, abre «Masa», sácala antes de los platos que la usan y archívala. Ábrela en **Archivados**: no debe dejar cambiar nada hasta tocar **Volver a usarla**.
 
 **Falla que ya estaba publicada, corregida aquí:** con dos sedes, una sesión o un PC de caja de una sede podía sobrescribir una **zona, una mesa o un elemento del plano** de la otra si enviaba su `id`. Las impresoras y los datáfonos no la tenían. Llega a producción al publicar esta rama. También se corrigió que **Editar** se saliera de la pantalla en el celular.
 

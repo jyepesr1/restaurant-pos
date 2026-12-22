@@ -277,6 +277,22 @@ Una sola regla, la misma de los pesos: **el punto separa miles y la coma separa 
 
 Se pregunta solo en unidades de compra porque ahí casi siempre se quiere decir 1,25 y el error sería de mil veces.
 
+**En una receta, el insumo y su cantidad se escriben juntos** («harina 250»). La cantidad queda en la unidad del insumo:
+
+| Se escribe | Se lee |
+|---|---|
+| `harina 250`, `harina 250 g`, `harina 0,25 kg` | 250 gramos. Unidades: g, gr, gramos · kg, kilos · ml, mililitros · l, lt, litros · u, unidades |
+| `harina 1000`, si existen «Harina» y «Harina 000» | 1.000 gramos de **Harina**: el nombre exacto gana |
+| `vino 750`, si existen «Vino» y «Vino 750 ml» | **se pregunta** cuál de los dos |
+| `harina 1.250`, si se compra por libra | **se pregunta**: «¿1.250 gramos o 1,25 libras?» (1,25 libras son 625 gramos) |
+| `harina 1.250`, si se compra por kilo | 1.250 gramos, sin preguntar: 1,25 kilos es la misma cantidad. La lista muestra las dos |
+| `harina 1.250 kg` | **se pregunta**: «¿1,25 kilos o 1.250 kilos?» |
+| `harina 1 litro` | no se agrega: «Harina se mide en gramos: escribe «harina 250».» |
+
+Mientras hay una pregunta, Enter no agrega nada: hay que tocar una de las opciones.
+
+**Una cantidad vale para la unidad con que se escribió.** Si mientras tanto cambia la unidad del insumo o cómo se compra, 2 kilos no pasan a ser 2 bultos: el campo queda vacío, se dice qué cambió y hay que escribirlo de nuevo. En una receta, la nube también lo comprueba línea por línea.
+
 ### Existencia, valor y promedio
 
 Cada insumo en cada bodega tiene `(q, v, p)`: existencia, valor y promedio. `p` puede ser **desconocido** mientras nadie haya dicho el costo. Siempre se cumple:

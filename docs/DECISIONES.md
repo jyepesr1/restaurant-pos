@@ -1204,12 +1204,13 @@ Lo que cambió del diseño:
 - **Existencias en negativo y llega una compra:** lo que faltaba se revalora al costo nuevo, así que el valor del movimiento puede ser distinto de lo que costó. El libro guarda los dos.
 - **La merma de una receta es sobre lo comprado:** con 20 %, 100 g limpios gastan 125 g.
 - **La existencia mínima es del insumo**, no de cada bodega: se compara con lo que hay en toda la sede. Con 0 no avisa nunca.
-- **Una estación sin bodega asignada** usa la primera que se creó.
+- **Una estación sin bodega asignada** usa la primera que se creó, según la hora de la nube.
 - **La receta de una opción se suma a la del plato**, y no se valida contra cada plato que la ofrece. Si «Sin queso» quita más queso del que lleva el plato, la 2.3 debe dejar ese insumo en cero, nunca devolver existencias.
 - **Apagar y volver a activar** pone una fecha nueva en `enabled_at`: las ventas de mientras estuvo apagado no se descuentan.
 - **La libra es de 500 g**, la comercial de Colombia. Por confirmar con el dueño.
 - **Sin existencias, el costo es el último que alguien registró**, no el de la última bodega que se movió.
-- **Un precio nuevo del proveedor entra con la siguiente compra.** La corrección del costo es solo para uno mal escrito: cambia el valor de lo que ya hay.
+- **Un precio nuevo del proveedor entra con la siguiente compra.** La corrección del costo es solo para uno mal escrito: cambia el valor de lo que ya hay. Hasta que existan las compras (2.4), la pantalla no las promete: pide dejar el costo como está.
+- **Por decidir en la 2.4: si un traslado cuenta como «último costo».** Hoy lo fijan la existencia inicial, la corrección del costo y la compra (`WITH_COST` en `apps/cloud/src/inventory.ts`, que mueve `cost_sequence`). Un traslado lleva a la otra bodega un costo que ya se conocía; si contara, un traslado de hoy taparía un costo escrito ayer en otra bodega.
 - **Cada sede tiene su bodega** desde que se activa el inventario, también las que se creen después.
 - **El movimiento lleva la unidad que vio la pantalla**, y la cuenta de movimientos es por restaurante, para no revelar cuánto mueven los demás.
 - **Un registro es de su sede para siempre:** otra sede no puede escribirlo aunque conozca su `id`. Es una regla de todos los registros de la nube (ADR-021), no solo del inventario.

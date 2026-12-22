@@ -362,8 +362,8 @@ Se editan y se versionan como la carta, pero **ningún hub los baja**: la nube l
 | `inventory_settings` | Restaurante | `enabled` (sin este registro, apagado), `enabled_at` (desde cuándo contarán las ventas, 2.3) |
 | `ingredients` | Restaurante | `name`, `unit` (`g`, `ml`, `unit`; no cambia si ya tiene movimientos o recetas), `purchase_unit`, `purchase_factor` (milésimas de la unidad base; libra = `500000`, por confirmar con el dueño), `minimum_stock` (milésimas; 0 no avisa nunca), `active` |
 | `warehouses` | Sede | `name`, `active`. Al activar el inventario se crea «Bodega principal» en **cada** sede, y en las que se creen después |
-| `station_warehouses` | Sede | `station_id`, `warehouse_id`. Una estación sin fila usa la primera bodega que se creó |
-| `recipes` | Restaurante | `target` (`product`, `variant`, `modifier`, `sub_recipe`), `target_id`, `name` y `unit` (solo sub-recetas), `yield` (milésimas de porción o de su unidad), `items` (hasta 100 líneas: `type`, `id`, `quantity` en milésimas, `waste` en puntos básicos), `active` |
+| `station_warehouses` | Sede | `station_id`, `warehouse_id`. Una estación sin fila usa la primera bodega activa: la que la nube creó antes (`created_at`; si empatan, el `id` menor) |
+| `recipes` | Restaurante | `target` (`product`, `variant`, `modifier`, `sub_recipe`), `target_id`, `name` y `unit` (solo sub-recetas), `yield` (milésimas de porción o de su unidad), `items` (hasta 100 líneas: `type`, `id`, `quantity` en milésimas de la unidad de lo que lleva, `waste` en puntos básicos), `active`. Al guardar, cada línea trae además `unit`, la que vio la pantalla: se comprueba y no se guarda |
 
 - Nada se borra: se archiva. No se archiva lo que se usa en una receta (el mensaje dice en cuál), ni un insumo o una bodega con existencias, ni la única bodega de la sede.
 - Cada producto, variante u opción tiene **una sola** receta. Las cantidades negativas solo valen en una opción («Sin queso»).
@@ -378,7 +378,7 @@ Se editan y se versionan como la carta, pero **ningún hub los baja**: la nube l
 | `stock_balances` | Lo que hay ahora de cada insumo en cada bodega: el resultado del último movimiento (`sequence`) y cuál fue el último que dijo el costo (`cost_sequence`), escrito en la misma transacción. Leer las existencias no recorre el libro |
 
 - **Tipos:** hoy se escriben `initial`, `adjustment` y `cost_adjustment`. La tabla ya acepta `consumption`, `return`, `waste`, `purchase`, `transfer`, `internal_use` y `count`, para las tareas 2.3 y 2.4.
-- **No se repite:** `(restaurant_id, source, source_id, type, warehouse_id, ingredient_id)` es único. La existencia inicial, además, es una sola por insumo y bodega. Repetir un `id` con otra cantidad, bodega, sede o motivo es un conflicto (409).
+- **No se repite:** `(restaurant_id, source, source_id, type, warehouse_id, ingredient_id)` es único. La existencia inicial, además, es una sola por insumo y bodega. Repetir un `id` con otra cantidad, unidad, bodega, sede o motivo es un conflicto (409).
 - **La unidad viaja en el movimiento:** si el insumo ya no se mide en la que vio la pantalla, da 409 y no se guarda.
 - **Dos personas a la vez:** los movimientos de un restaurante se guardan de a uno (toman su contador con `FOR UPDATE`). Uno hecho a mano con la pantalla vieja da 409.
 - Las dos tienen seguridad por fila por restaurante.
