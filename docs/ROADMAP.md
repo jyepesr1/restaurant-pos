@@ -152,6 +152,13 @@ Todos los restaurantes ven Faro igual ([ADR-024](DECISIONES.md#adr-024--un-solo-
 
 **Un PC de caja con la 0.15** sigue viéndose como antes, con su marca, hasta que se actualice. La nube sigue aceptando lo que manda.
 
+**Revisado por** Codex (dos veces), `qa-pruebas`, `auditor-dinero` y `revisor-ux`. Lo encontrado se corrigió, y entró una prueba por cada error.
+
+**Queda pendiente** (venía de antes y no es del estilo; lo señaló `revisor-ux`):
+- un aviso de error sale con el mismo ✓ que uno de éxito (`apps/pos/src/ui/toasts.tsx`);
+- cobrar pide tocar «Cobrar» dos veces antes de «Sí, registrar»;
+- en el celular, con platos en cocina, «Cuenta» no está en la barra de abajo: hay que abrir el pedido.
+
 **Cómo probarlo**
 
 Prepara la caja y un celular como en [Antes de probar cualquier tarea](#antes-de-probar-cualquier-tarea).

@@ -237,6 +237,17 @@ describe('«¿Cuál quitas?», the lines «−» can mean', () => {
     expect(textOf(found[0])).not.toBe(textOf(found[1]))
   })
 
+  it('says so when another device sent or removed them all meanwhile', () => {
+    const panel = TakeOnePanel({
+      product: { id: product, name: 'Limonada' } as never,
+      lines: [],
+      onClose: () => {},
+      onTake: vi.fn(),
+    })
+    expect(textOf(panel)).toContain('Ya se enviaron o ya no están')
+    expect(textOf(panel)).not.toContain('Toca uno')
+  })
+
   it('a held line does not read the same as one about to be sent', () => {
     const found = rows([line({}), line({ status: 'held' })])
     expect(textOf(found[0])).not.toBe(textOf(found[1]))

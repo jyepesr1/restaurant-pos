@@ -88,7 +88,7 @@ export interface OrderCommandsContext {
   setSoldOutTarget: (p: CatalogProduct | null) => void
   setSelectedProduct: (p: CatalogProduct | null) => void
   /** Asks which line «−» takes one from. */
-  setTakingFrom: (p: CatalogProduct | null) => void
+  setTakingFrom: (from: { product: CatalogProduct; orderId: string } | null) => void
 }
 
 export function orderCommands(ctx: OrderCommandsContext) {
@@ -241,9 +241,10 @@ export function orderCommands(ctx: OrderCommandsContext) {
    */
   const takeOne = (p: CatalogProduct) =>
     inOrder(async () => {
-      const lines = linesToTakeFrom(await savedOrder(), p.id, guest)
+      const status = await savedOrder()
+      const lines = linesToTakeFrom(status, p.id, guest)
       const [only] = lines
-      if (lines.length > 1) setTakingFrom(p)
+      if (status && lines.length > 1) setTakingFrom({ product: p, orderId: status.id })
       else if (only) await incrementNow(only.id, -1)
     })
 

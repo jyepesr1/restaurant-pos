@@ -97,7 +97,14 @@ export function OrderEntry() {
   const [initialGuests, setInitialGuests] = useState(0)
   const [markingSoldOut, setMarkingSoldOut] = useState(false)
   // «−» on a product with several unsent lines: which one it takes from.
-  const [takingFrom, setTakingFrom] = useState<CatalogProduct | null>(null)
+  const [takingFrom, setTakingFrom] = useState<{
+    product: CatalogProduct
+    orderId: string
+  } | null>(null)
+  // The question is about one order: going to another (also with «atrás») closes it.
+  const orderInAddress = params.get('order')
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it runs when the order changes
+  useEffect(() => setTakingFrom(null), [orderInAddress])
   const [soldOutTarget, setSoldOutTarget] = useState<CatalogProduct | null>(null)
   const now = useNow()
   // The search is at the top at the register and above the menu elsewhere: one is on screen.
@@ -639,8 +646,10 @@ export function OrderEntry() {
       />
 
       <TakeOnePanel
-        product={takingFrom}
-        lines={takingFrom ? linesToTakeFrom(order?.status ?? null, takingFrom.id, guest) : []}
+        product={order && takingFrom?.orderId === order.status.id ? takingFrom.product : null}
+        lines={
+          order && takingFrom ? linesToTakeFrom(order.status, takingFrom.product.id, guest) : []
+        }
         onClose={() => setTakingFrom(null)}
         onTake={(id) => {
           increment(id, -1)

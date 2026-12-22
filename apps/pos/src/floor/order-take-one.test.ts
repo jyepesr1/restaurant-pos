@@ -87,6 +87,6 @@ describe('takeOne', () => {
       [small, null, 2],
       [large, null, 1],
     ])
-    expect(setTakingFrom).toHaveBeenCalledWith(product)
+    expect(setTakingFrom).toHaveBeenCalledWith({ product, orderId: saved.order })
   })
 })

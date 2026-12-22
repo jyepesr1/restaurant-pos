@@ -552,7 +552,11 @@ export function TakeOnePanel({
   if (!product) return null
   return (
     <SidePanel opened title={`¿Cuál quitas de ${product.name}?`} onClose={onClose}>
-      <p className="mb-4 text-muted">Toca uno para quitar una unidad.</p>
+      <p role="status" className="mb-4 text-muted">
+        {lines.length > 0
+          ? 'Toca uno para quitar una unidad.'
+          : 'Ya se enviaron o ya no están en el pedido: no queda nada por quitar aquí.'}
+      </p>
       <ul className="flex flex-col gap-2">
         {lines.map((i) => (
           <li key={i.id}>

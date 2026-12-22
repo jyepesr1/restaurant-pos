@@ -523,7 +523,9 @@ function Ingredients({
             key={i.id}
             title={i.name}
             detail={i.cost ? `Cuesta ${averageText(i.cost, i)}` : averageText(null, i)}
-            trailing={i.moved ? quantityText(i.quantity, i.unit) : 'Sin registrar'}
+            trailing={
+              i.moved ? quantityText(i.quantity, i.unit).replace(' ', '\u00a0') : 'Sin registrar'
+            }
             mark={
               i.low && (
                 <Label tone="warning" icon="warning">
