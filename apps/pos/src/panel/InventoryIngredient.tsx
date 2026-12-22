@@ -9,10 +9,11 @@ import { Label } from '../ui/Label'
 import { Group, Option } from '../ui/Options'
 import { SidePanel } from '../ui/SidePanel'
 import { TabPanel, Tabs } from '../ui/Tabs'
-import type { StockMovement } from './api'
+import type { HistoryKind, StockMovement } from './api'
 import {
   averageText,
   bothUnits,
+  countText,
   expire,
   type IngredientView,
   type InventoryModel,
@@ -23,6 +24,7 @@ import {
   type MovementDraft,
   movedQuantity,
   movementData,
+  movementDays,
   movementName,
   movementNote,
   newIngredient,
@@ -41,9 +43,11 @@ import {
   ChangedNotice,
   type InventoryActions,
   type InventoryApi,
+  NEGATIVE_TEXT,
   type Undo,
   usedNotice,
 } from './PanelInventory'
+import { timeOf } from './summary'
 import { useDraft } from './useDraft'
 
 // An ingredient's sheet (task 2.1): what there is of it, with its first stock, its adjustments and
@@ -76,6 +80,8 @@ export function IngredientSheet({
   onClose: () => void
 }) {
   const [tab, setTab] = useState<Tab>(ingredient ? 'stock' : 'data')
+  /** What of the history to open with: from «En negativo», its sales. */
+  const [historyKind, setHistoryKind] = useState<HistoryKind>('all')
   const idTabs = useId()
   const saved = useMemo(() => ingredient && ingredientDraft(ingredient), [ingredient])
   const [initial] = useState(() => saved ?? newIngredient())
@@ -147,8 +153,9 @@ export function IngredientSheet({
       onDiscard={onClose}
     />
   )
-  const choose = (next: Tab) => {
+  const choose = (next: Tab, kind: HistoryKind = 'all') => {
     setError(null)
+    setHistoryKind(kind)
     setTab(next)
   }
   return (
@@ -168,7 +175,7 @@ export function IngredientSheet({
           label="Qué ver del insumo"
           idBase={idTabs}
           selected={tab}
-          onSelect={choose}
+          onSelect={(next) => choose(next)}
           className="mb-4 flex flex-wrap gap-2"
           tabs={[
             { key: 'stock', name: 'Cuánto hay' },
@@ -184,7 +191,13 @@ export function IngredientSheet({
           {tab === 'data' ? (
             <DataFields draft={draft} patch={patch} fixedUnit={ingredient.moved} fresh={false} />
           ) : tab === 'history' ? (
-            <History api={api} ingredient={ingredient} model={model} timeZone={timeZone} />
+            <History
+              api={api}
+              ingredient={ingredient}
+              model={model}
+              timeZone={timeZone}
+              first={historyKind}
+            />
           ) : movement ? (
             <MovementForm
               ingredient={ingredient}
@@ -215,7 +228,10 @@ export function IngredientSheet({
                   setError(null)
                   setRecorded(null)
                   setMovement(newMovement(type, ingredient, warehouseId))
+                  // There may have been sales since it was read: the form says so if there were.
+                  actions.refresh()
                 }}
+                onSales={() => choose('history', 'sales')}
               />
             </>
           )}
@@ -467,17 +483,20 @@ export function Stock({
   ingredient: i,
   model,
   onMove,
+  onSales,
 }: {
   ingredient: IngredientView
   model: InventoryModel
   onMove: (type: MovementDraft['type'], warehouseId: string) => void
+  /** Its movements, only what was sold. */
+  onSales: () => void
 }) {
   const nameOf = (id: string) => model.warehouses.find((w) => w.id === id)?.name ?? 'Bodega'
   return (
     <>
       {i.low && !i.negative && (
         <p className="mb-3">
-          <Label tone="warning" icon="warning">
+          <Label tone="progress" icon="warning">
             Bajo el mínimo de {quantityText(i.minimum, i.unit)}
           </Label>
         </p>
@@ -489,11 +508,19 @@ export function Stock({
             <h3 className="font-semibold">{nameOf(s.warehouseId)}</h3>
             {s.byHand === null ? (
               <>
-                <p className="mb-3 text-muted">
-                  Todavía no has dicho cuánto hay.
-                  {s.quantity < 0 &&
-                    ` Lo que se ha enviado a cocina ya gastó ${bothUnits(-s.quantity, i)}: escribe lo que hay ahora, sin sumarlo.`}
-                </p>
+                {s.quantity < 0 ? (
+                  <div className="mb-3 rounded-xl bg-progress-soft p-3 text-progress-text">
+                    <p>
+                      Ya se vendieron {bothUnits(-s.quantity, i)}. Escribe lo que hay ahora; no le
+                      sumes lo vendido.
+                    </p>
+                    <Button className="mt-2" onClick={onSales}>
+                      Ver qué se vendió
+                    </Button>
+                  </div>
+                ) : (
+                  <p className="mb-3 text-muted">Todavía no has dicho cuánto hay.</p>
+                )}
                 <Button
                   variant="main"
                   disabled={!i.active}
@@ -521,13 +548,25 @@ export function Stock({
                   </dd>
                 </dl>
                 {s.quantity < 0 && (
-                  <p className="mb-3 text-alert-text">
-                    Está en negativo: salió más de lo registrado. Cuenta lo que hay y ajústalo.
-                  </p>
+                  <div className="mb-3 rounded-xl bg-alert-soft p-3 text-alert-text">
+                    <p>
+                      <strong>En negativo.</strong> {NEGATIVE_TEXT}
+                    </p>
+                    <Button className="mt-2" onClick={onSales}>
+                      Ver qué se vendió
+                    </Button>
+                  </div>
                 )}
                 <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="main"
+                    disabled={!i.active}
+                    onClick={() => onMove('count', s.warehouseId)}
+                  >
+                    Contar lo que hay ahora
+                  </Button>
                   <Button disabled={!i.active} onClick={() => onMove('adjustment', s.warehouseId)}>
-                    Ajustar cantidad
+                    Hay menos o hay más
                   </Button>
                   <Button
                     disabled={!i.active}
@@ -546,7 +585,7 @@ export function Stock({
 }
 
 const REASONS: Record<'adjustment' | 'cost_adjustment', readonly string[]> = {
-  adjustment: ['Conteo', 'Error al registrar', 'Se dañó', 'Consumo interno'],
+  adjustment: ['Se dañó', 'Consumo interno', 'Error al registrar'],
   cost_adjustment: ['Error al registrar'],
 }
 
@@ -571,12 +610,20 @@ export function MovementForm({
   const lost = lostNotice(d, i)
   const quantity = movedQuantity(d, i.factor)
   const before = stock?.quantity ?? 0
-  const after =
-    d.type === 'initial'
-      ? quantity
-      : quantity === null
-        ? null
-        : before + (d.takes ? -quantity : quantity)
+  const counting = d.type === 'initial' || d.type === 'count'
+  const after = counting
+    ? quantity
+    : quantity === null
+      ? null
+      : before + (d.takes ? -quantity : quantity)
+  /** The sales moved it since the form opened (someone's movement is `news`). */
+  const sold = before !== d.seenQuantity
+  const preview =
+    after === null
+      ? null
+      : d.type === 'count'
+        ? countText(after, d, i)
+        : `${d.type === 'initial' ? 'Son' : 'Queda en'} ${previewText(after, i)}`
   const doubt = d.type === 'cost_adjustment' ? null : quantityDoubt(d, i)
   const buys = purchaseWord(i.purchaseUnit)
   // On a phone the question would come out under the footer: it scrolls into sight.
@@ -595,6 +642,12 @@ export function MovementForm({
         {warehouse}
         {d.type !== 'initial' && ` · hay ${bothUnits(before, i)}`}
       </p>
+      {!news && d.type !== 'cost_adjustment' && d.type !== 'initial' && sold && (
+        <p role="status" className="mb-4 rounded-xl bg-progress-soft p-3 text-progress-text">
+          Las ventas cambiaron lo que hay: antes {bothUnits(d.seenQuantity, i)}, ahora{' '}
+          {bothUnits(before, i)}. Revisa antes de guardar.
+        </p>
+      )}
       {news && (
         <p role="status" className="mb-4 rounded-xl bg-progress-soft p-3 text-progress-text">
           {news === 'checking'
@@ -613,6 +666,17 @@ export function MovementForm({
           proveedor subió el precio, déjalo como está: lo que tienes lo compraste al precio de
           antes. Faro todavía no registra compras.
         </Note>
+      )}
+      {d.type === 'adjustment' && (
+        <p className="mb-4 text-muted">
+          Para daños, consumo interno o corregir un error. Si contaste, usa «Contar lo que hay
+          ahora».
+        </p>
+      )}
+      {d.type === 'initial' && before < 0 && (
+        <p className="mb-4 rounded-xl bg-progress-soft p-3 text-progress-text">
+          Ya se vendieron {bothUnits(-before, i)}. Escribe lo que hay ahora; no le sumes lo vendido.
+        </p>
       )}
       {d.type === 'adjustment' && (
         <Group label="Qué pasó" single className="mb-4 grid grid-cols-2 gap-2">
@@ -637,7 +701,15 @@ export function MovementForm({
             </Group>
           )}
           <Field
-            label={d.type === 'initial' ? 'Cuánto hay' : d.takes ? 'Cuánto menos' : 'Cuánto más'}
+            label={
+              d.type === 'count'
+                ? 'Cuánto contaste'
+                : counting
+                  ? 'Cuánto hay'
+                  : d.takes
+                    ? 'Cuánto menos'
+                    : 'Cuánto más'
+            }
           >
             <QuantityInput
               value={d.quantity}
@@ -663,22 +735,20 @@ export function MovementForm({
               </div>
             </div>
           )}
-          {!doubt && quantity !== null && after !== null && d.quantity.trim() !== '' && (
+          {!doubt && preview !== null && d.quantity.trim() !== '' && (
             <>
-              <p className="-mt-2 text-muted">
-                {d.type === 'initial' ? 'Son ' : 'Queda en '}
-                <span className="figures font-semibold text-foreground">
-                  {previewText(after, i)}
-                </span>
-              </p>
-              <Announce
-                text={`${d.type === 'initial' ? 'Son' : 'Queda en'} ${previewText(after, i)}`}
-              />
+              <p className="figures -mt-2 font-semibold">{preview}</p>
+              <Announce text={preview} />
             </>
+          )}
+          {counting && (
+            <p className="mt-2 text-sm text-muted">
+              Las ventas que la caja todavía no ha subido se restan cuando lleguen.
+            </p>
           )}
         </div>
       )}
-      {d.type !== 'adjustment' && (
+      {(d.type === 'initial' || d.type === 'cost_adjustment') && (
         <Field label={`Cuánto cuesta cada ${buys}${d.type === 'initial' ? ' (si lo sabes)' : ''}`}>
           <input
             inputMode="numeric"
@@ -691,7 +761,7 @@ export function MovementForm({
           />
         </Field>
       )}
-      {d.type !== 'initial' && (
+      {(d.type === 'adjustment' || d.type === 'cost_adjustment') && (
         <div>
           <Field label="Motivo">
             <input
@@ -711,8 +781,8 @@ export function MovementForm({
         </div>
       )}
       <p className="text-sm text-muted">
-        {d.type === 'initial'
-          ? 'Esto queda registrado con tu nombre y la hora. Para corregirlo, haz un ajuste.'
+        {counting
+          ? 'Esto queda registrado con tu nombre y la hora. Para corregirlo, cuenta otra vez.'
           : d.type === 'cost_adjustment'
             ? 'Esto queda registrado con tu nombre y la hora. Para corregirlo, corrige el costo otra vez.'
             : 'Esto queda registrado. Para corregirlo, haz otro ajuste.'}
@@ -723,84 +793,112 @@ export function MovementForm({
 
 // ── History ────────────────────────────────────────────────────────────────────────────────────
 
+const KINDS: readonly { kind: HistoryKind; name: string }[] = [
+  { kind: 'all', name: 'Todos' },
+  { kind: 'by_hand', name: 'Ajustes y conteos' },
+  { kind: 'sales', name: 'Ventas' },
+  { kind: 'returns', name: 'Devoluciones y mermas' },
+]
+
 export function History({
   api,
   ingredient: i,
   model,
   timeZone,
+  first = 'all',
 }: {
   api: Pick<InventoryApi, 'stockMovements'>
   ingredient: IngredientView
   model: InventoryModel
   timeZone: string
+  /** What part of it to open with. */
+  first?: HistoryKind
 }) {
+  const [kind, setKind] = useState(first)
   const [movements, setMovements] = useState<StockMovement[]>([])
   const [more, setMore] = useState(true)
-  const [reading, setReading] = useState(false)
+  const [reading, setReading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  /** The last read asked for: an older answer, or another filter's, is ignored. */
+  const latest = useRef(0)
   const id = i.id
   const read = useCallback(
     async (before?: number) => {
+      const mine = ++latest.current
       setReading(true)
+      setError(null)
+      if (before === undefined) setMovements([])
       try {
-        const page = await api.stockMovements(id, before)
+        const page = await api.stockMovements(id, before, undefined, kind)
+        if (mine !== latest.current) return
         setMovements((m) => (before === undefined ? page.movements : [...m, ...page.movements]))
         setMore(page.more)
-        setError(null)
       } catch (e) {
+        if (mine !== latest.current) return
         setError(e instanceof Error ? e.message : 'No se pudieron leer los movimientos.')
       }
       setReading(false)
     },
-    [api, id],
+    [api, id, kind],
   )
   useEffect(() => {
     void read()
   }, [read])
   const several = model.warehouses.length > 1
-  const when = (at: string) =>
-    new Intl.DateTimeFormat('es-CO', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit',
-      timeZone,
-    }).format(new Date(at))
   return (
     <>
-      <ul className="flex flex-col">
-        {movements.map((m) => (
-          <li key={m.sequence} className="border-b border-border py-3">
-            <div className="flex items-baseline justify-between gap-3">
-              <span className="font-semibold">{movementName(m.type)}</span>
-              <span className="figures">{movedText(m, i)}</span>
-            </div>
-            {m.order && <p>{orderText(m.order)}</p>}
-            {m.reason && <p>{m.order ? `Motivo: ${m.reason}` : m.reason}</p>}
-            {movementNote(m) && <p className="text-sm text-muted">{movementNote(m)}</p>}
-            <p className="text-sm text-muted">
-              {[
-                when(m.at),
-                m.user ?? 'Sistema',
-                several ? model.warehouses.find((w) => w.id === m.warehouse_id)?.name : '',
-                `quedaron ${quantityText(m.quantity_after, i.unit)}`,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </p>
-          </li>
+      <Group label="Qué movimientos ver" className="mb-3 flex flex-wrap gap-2">
+        {KINDS.map((k) => (
+          <Option key={k.kind} selected={k.kind === kind} onChoose={() => setKind(k.kind)}>
+            {k.name}
+          </Option>
         ))}
-      </ul>
+      </Group>
+      {movementDays(movements, timeZone).map((day) => (
+        <section key={day.movements[0]?.sequence} aria-label={day.name}>
+          <h3 className="mt-4 border-b border-divider pb-1 text-sm font-semibold text-muted first-letter:uppercase">
+            {day.name}
+          </h3>
+          <ul className="flex flex-col">
+            {day.movements.map((m) => (
+              <li key={m.sequence} className="border-b border-border py-3">
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="font-semibold">{movementName(m.type)}</span>
+                  <span className="figures shrink-0">{movedText(m, i)}</span>
+                </div>
+                {m.order && <p>{orderText(m.order)}</p>}
+                {m.reason && <p>{m.order ? `Motivo: ${m.reason}` : m.reason}</p>}
+                {movementNote(m) && <p className="text-sm text-muted">{movementNote(m)}</p>}
+                <p className="text-sm text-muted">
+                  {[
+                    timeOf(m.at, timeZone),
+                    m.user ?? 'Sistema',
+                    `quedaron ${quantityText(m.quantity_after, i.unit)}`,
+                    several ? model.warehouses.find((w) => w.id === m.warehouse_id)?.name : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
       {error ? (
         <div className="flex flex-col items-start gap-2 pt-3" role="alert">
           <span className="text-alert-text">{error}</span>
           <Button onClick={() => void read(movements.at(-1)?.sequence)}>Intentar de nuevo</Button>
         </div>
       ) : reading ? (
-        <p className="pt-3 text-muted">Leyendo los movimientos…</p>
+        <p role="status" className="pt-3 text-muted">
+          Leyendo los movimientos…
+        </p>
       ) : movements.length === 0 ? (
-        <p className="text-muted">Todavía no tiene movimientos.</p>
+        <p role="status" className="text-muted">
+          {kind === 'all'
+            ? 'Todavía no tiene movimientos.'
+            : 'No tiene movimientos de estos. Escoge «Todos» para ver los demás.'}
+        </p>
       ) : (
         more && (
           <Button className="mt-3" onClick={() => void read(movements.at(-1)?.sequence)}>

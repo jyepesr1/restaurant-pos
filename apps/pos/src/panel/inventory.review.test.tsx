@@ -44,6 +44,7 @@ const changed = (id: string, content: object): InventoryAnswer => {
 const actionsOf = () => ({
   edit: vi.fn(async (..._: unknown[]) => null as string | null),
   move: vi.fn(async (..._: unknown[]) => null as string | null),
+  refresh: vi.fn(),
   lock: null as string | null,
 })
 

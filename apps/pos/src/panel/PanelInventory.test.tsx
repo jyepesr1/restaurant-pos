@@ -380,7 +380,7 @@ describe('a warehouse open while someone else changes it', () => {
   it('takes what they saved and says so over what was typed', async () => {
     let now = { id: ID.warehouse, name: 'Bodega', active: true }
     const edit = vi.fn(async () => null)
-    const actions: Actions = { edit, move: vi.fn(), lock: null }
+    const actions: Actions = { edit, move: vi.fn(), refresh: vi.fn(), lock: null }
     const m = mount(() =>
       WarehouseSheet({
         warehouse: now,

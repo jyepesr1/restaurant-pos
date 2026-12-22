@@ -19,6 +19,8 @@ import { RecipeSheet, type RecipeTargetView } from './InventoryRecipe'
 import {
   averageText,
   type DishView,
+  dayName,
+  type IngredientView,
   type InventoryModel,
   inventoryOf,
   percentText,
@@ -26,7 +28,7 @@ import {
   type WarehouseView,
   warehouseValue,
 } from './inventory'
-import { type DataState, timeOf } from './summary'
+import { type DataState, NO_NEWS_MS, timeOf } from './summary'
 import { useDraft } from './useDraft'
 
 // «Inventario» in the owner's panel (tasks 2.1 and 2.2, ADR-022): what the restaurant buys and
@@ -48,6 +50,8 @@ export interface InventoryActions {
   /** With `undo`, the notice has «Deshacer». */
   edit: (operation: string, data: object, done: string, undo?: Undo) => Promise<string | null>
   move: (movement: StockMovementData, after: number | null, done: string) => Promise<string | null>
+  /** Reads the inventory again: a form is opening over what there is. */
+  refresh: () => void
   /** Why nothing can be saved now (no internet), or null. */
   lock: string | null
 }
@@ -170,6 +174,14 @@ export function PanelInventory({
     }, SETTLING_MS)
     return () => clearInterval(again)
   }, [settling, load])
+  // What could not be taken is tried again at its time: then the notice goes away by itself.
+  const [retryAt, answeredAt] = [answer?.pending.retry_at ?? null, answer?.server_now ?? '']
+  useEffect(() => {
+    if (offline || settling || retryAt === null) return
+    const wait = Math.max(0, Date.parse(retryAt) - Date.parse(answeredAt)) + SETTLING_MS
+    const again = setTimeout(() => void load(), wait)
+    return () => clearTimeout(again)
+  }, [offline, settling, retryAt, answeredAt, load])
   useEffect(() => {
     if (typeof window === 'undefined') return
     const down = () => setFailure({ message: 'Sin conexión a internet.', offline: true })
@@ -215,6 +227,7 @@ export function PanelInventory({
   }
   const actions: InventoryActions = {
     lock: offline ? OFFLINE_INVENTORY : null,
+    refresh: () => void load(),
     edit: async (operation, data, done, undo) => {
       let version = 0
       const why = await run(async () => {
@@ -252,7 +265,9 @@ export function PanelInventory({
         shown
         onRetry={() => void load()}
       />
+      {answer && <RegisterNotice {...answer} timeZone={timeZone} />}
       {model.enabled && answer && <PendingNotice {...answer.pending} />}
+      {model.enabled && answer && <EarlierNotice orders={answer.pending.before_activation} />}
       {model.enabled ? (
         <InventoryTabs
           model={model}
@@ -302,8 +317,9 @@ export function Activation({
       </ol>
       <p className="text-muted">
         {before
-          ? 'Lo que ya habías registrado sigue guardado. Lo que vendas con el inventario apagado no se descuenta: al activarlo, cuenta lo que hay y ajústalo.'
-          : 'Desde que lo actives, cada plato que se envía a cocina descuenta los insumos de su receta. Lo enviado antes no se descuenta.'}
+          ? 'Lo que ya habías registrado sigue guardado. Lo que vendas con el inventario apagado no se descuenta: al activarlo, cuenta lo que hay.'
+          : 'Desde que lo actives, cada plato que se envía a cocina descuenta los insumos de su receta. Lo enviado antes no se descuenta.'}{' '}
+        Si la caja está sin internet, lo que venda desde entonces se descuenta cuando vuelva.
       </p>
       {error && (
         <p role="alert" className="text-alert-text">
@@ -482,25 +498,44 @@ function Empty({ children, onFirst }: { children: ReactNode; onFirst?: () => voi
 
 const ingredientsText = (n: number) => (n === 1 ? '1 insumo' : `${n} insumos`)
 
+/** What being below zero means and what to do, the same everywhere it shows. */
+export const NEGATIVE_TEXT =
+  'Las ventas desde tu último conteo gastaron más de lo que tenías anotado. Cuenta lo que hay y escribe ese número. Si pasa seguido, revisa las recetas.'
+
 /** What needs a look, above the list: each one opens its own. */
 export function StockNotice({
   negative,
+  uncounted,
   low,
   onSee,
 }: {
   negative: number
+  /** Sold without anyone having said how much there was. */
+  uncounted: number
   low: number
-  onSee: (filter: 'negative' | 'low') => void
+  onSee: (filter: 'negative' | 'uncounted' | 'low') => void
 }) {
   return (
     <>
       {negative > 0 && (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-alert-soft p-3 text-alert-text">
           <p>
-            <strong>{ingredientsText(negative)} en negativo.</strong> Salió más de lo registrado:
-            cuenta lo que hay y ajústalo.
+            <strong>{ingredientsText(negative)} en negativo.</strong> {NEGATIVE_TEXT}
           </p>
           <Button onClick={() => onSee('negative')}>Ver en negativo</Button>
+        </div>
+      )}
+      {uncounted > 0 && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-progress-soft p-3 text-progress-text">
+          <p>
+            <strong>
+              {uncounted === 1
+                ? '1 insumo vendido sin contar.'
+                : `${uncounted} insumos vendidos sin contar.`}
+            </strong>{' '}
+            Escribe lo que hay ahora; no le sumes lo vendido.
+          </p>
+          <Button onClick={() => onSee('uncounted')}>Ver sin contar</Button>
         </div>
       )}
       {low > 0 && (
@@ -516,7 +551,10 @@ export function StockNotice({
 }
 
 /** The sales not taken from the stock yet: they are safe, only what there is is behind. */
-export function PendingNotice({ orders, failing }: InventoryAnswer['pending']) {
+export function PendingNotice({
+  orders,
+  failing,
+}: Pick<InventoryAnswer['pending'], 'orders' | 'failing'>) {
   if (orders === 0) return null
   const text = (n: number) => (n === 1 ? '1 pedido' : `${n} pedidos`)
   return (
@@ -528,9 +566,55 @@ export function PendingNotice({ orders, failing }: InventoryAnswer['pending']) {
   )
 }
 
+/** The register PC says nothing: what it sells meanwhile is not taken yet, and will be. */
+export function RegisterNotice({
+  enabled,
+  local,
+  server_now: now,
+  timeZone,
+}: Pick<InventoryAnswer, 'enabled' | 'local' | 'server_now'> & { timeZone: string }) {
+  const seen = local.last_seen_at
+  if (!seen || Date.parse(now) - Date.parse(seen) <= NO_NEWS_MS) return null
+  const day = (at: string) => dayName(at, timeZone, new Date(now))
+  const time = timeOf(seen, timeZone)
+  const since = day(seen) === day(now) ? `las ${time}` : `el ${day(seen)}, ${time}`
+  return (
+    <p role="status" className="mb-3 rounded-xl bg-progress-soft p-3 text-progress-text">
+      Sin noticias de la caja desde {since}
+      {since.endsWith('.') ? '' : '.'} Puede estar apagada o sin internet.{' '}
+      {enabled
+        ? 'Lo que haya vendido desde entonces no está descontado aquí: se descuenta solo cuando vuelva.'
+        : 'Si activas el inventario ahora, lo que venda desde este momento se descuenta cuando vuelva.'}
+    </p>
+  )
+}
+
+/** Orders from before it was turned on that arrived after: they may be the clock's fault. */
+export function EarlierNotice({ orders }: { orders: number }) {
+  if (orders === 0) return null
+  return (
+    <p role="status" className="mb-3 rounded-xl bg-progress-soft p-3 text-progress-text">
+      <strong>
+        {orders === 1 ? '1 pedido no se descontó' : `${orders} pedidos no se descontaron`}.
+      </strong>{' '}
+      {orders === 1 ? 'Llegó' : 'Llegaron'} después de activar el inventario, pero con una hora de
+      antes. Pasa si la caja estaba sin internet o si su reloj está atrasado: revisa la hora del PC
+      de caja y vuelve a contar lo que hay.
+    </p>
+  )
+}
+
 // ── Ingredients ────────────────────────────────────────────────────────────────────────────────
 
-type IngredientFilter = 'all' | 'negative' | 'low' | 'no_cost' | 'archived'
+type IngredientFilter = 'all' | 'negative' | 'uncounted' | 'low' | 'no_cost' | 'archived'
+
+/** Under its name in the list: what it costs, or that it was sold without counting it. */
+function ingredientDetail(i: IngredientView): string {
+  const sold = i.soldUncounted > 0 && `vendidos ${quantityText(i.soldUncounted, i.unit)}`
+  if (sold && !i.counted) return `Sin contar · ${sold}`
+  const cost = i.cost ? `Cuesta ${averageText(i.cost, i)}` : averageText(null, i)
+  return sold ? `${cost} · Una bodega sin contar: ${sold}` : cost
+}
 
 export function Ingredients({
   model,
@@ -548,15 +632,24 @@ export function Ingredients({
   const [open, setOpen] = useState<string | 'new' | null>(null)
   const active = model.ingredients.filter((i) => i.active)
   const negative = active.filter((i) => i.negative)
+  const uncounted = active.filter((i) => i.soldUncounted > 0)
   const low = active.filter((i) => i.low)
   const noCost = active.filter((i) => !i.cost)
   const archived = model.ingredients.filter((i) => !i.active)
   const shown = text.trim()
     ? search(model.ingredients, text, (i) => i.name)
-    : { all: active, negative, low, no_cost: noCost, archived }[filter]
+    : { all: active, negative, uncounted, low, no_cost: noCost, archived }[filter]
   const opened = model.ingredients.find((i) => i.id === open) ?? null
+  // The notice goes away with its button: the focus goes to the filter it chose.
+  const box = useRef<HTMLElement>(null)
+  const [seeing, setSeeing] = useState(false)
+  useEffect(() => {
+    if (!seeing) return
+    box.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus()
+    setSeeing(false)
+  }, [seeing])
   return (
-    <section aria-label="Insumos">
+    <section ref={box} aria-label="Insumos">
       <Finder label="Buscar un insumo" value={text} onChange={setText}>
         <Button variant="main" icon="more" onClick={() => setOpen('new')}>
           Nuevo insumo
@@ -570,6 +663,10 @@ export function Ingredients({
           options={[
             { key: 'all', name: 'Todos' },
             { key: 'negative', name: `En negativo (${negative.length})` },
+            // Only while there is one: with everything counted it says nothing.
+            ...(uncounted.length > 0 || filter === 'uncounted'
+              ? [{ key: 'uncounted' as const, name: `Vendidos sin contar (${uncounted.length})` }]
+              : []),
             { key: 'low', name: `Bajo el mínimo (${low.length})` },
             { key: 'no_cost', name: `Sin costo (${noCost.length})` },
             { key: 'archived', name: `Archivados (${archived.length})` },
@@ -577,7 +674,18 @@ export function Ingredients({
         />
       )}
       {filter === 'all' && !text.trim() && (
-        <StockNotice negative={negative.length} low={low.length} onSee={setFilter} />
+        <StockNotice
+          negative={negative.length}
+          uncounted={uncounted.length}
+          low={low.length}
+          onSee={(which) => {
+            setFilter(which)
+            setSeeing(true)
+          }}
+        />
+      )}
+      {filter === 'negative' && !text.trim() && negative.length > 0 && (
+        <p className="mb-3 rounded-xl bg-alert-soft p-3 text-alert-text">{NEGATIVE_TEXT}</p>
       )}
       <ul className={listClass}>
         {shown.length === 0 &&
@@ -594,11 +702,17 @@ export function Ingredients({
           <Row
             key={i.id}
             title={i.name}
-            detail={i.cost ? `Cuesta ${averageText(i.cost, i)}` : averageText(null, i)}
-            trailing={i.counted ? quantityText(i.quantity, i.unit) : 'Sin registrar'}
+            detail={ingredientDetail(i)}
+            trailing={
+              i.counted
+                ? quantityText(i.quantity, i.unit)
+                : i.soldUncounted > 0
+                  ? undefined
+                  : 'Sin contar'
+            }
             mark={
               (i.negative || i.low) && (
-                <Label tone="warning" icon="warning">
+                <Label tone={i.negative ? 'warning' : 'progress'} icon="warning">
                   {i.negative ? 'En negativo' : 'Bajo el mínimo'}
                 </Label>
               )

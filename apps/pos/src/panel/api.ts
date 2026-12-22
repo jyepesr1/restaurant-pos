@@ -467,7 +467,13 @@ export interface PanelApi {
   inventory(): Promise<InventoryAnswer>
   /** An ingredient's movements, newest first; `before`, the ones before that sequence. */
   /** With `id`, only the one a screen sent with it, wherever it is in the history. */
-  stockMovements(ingredientId: string, before?: number, id?: string): Promise<MovementsAnswer>
+  stockMovements(
+    ingredientId: string,
+    before?: number,
+    /** Only the one its form sent with this id. */
+    id?: string,
+    kind?: HistoryKind,
+  ): Promise<MovementsAnswer>
   /** `after`: the stock's last movement on screen, or null if it had none. */
   moveStock(movement: StockMovementData, after: number | null): Promise<{ repeated: boolean }>
   /** Uploads a product's photo (a data URL); returns its file name. */
@@ -505,9 +511,24 @@ export interface InventoryAnswer {
   rounding_mode: RoundingMode
   records: PanelRecord[]
   balances: StockBalance[]
-  /** Orders whose stock is still to be taken; `failing`, the ones that could not be yet. */
-  pending: { orders: number; failing: number }
+  pending: {
+    /** Orders whose ingredients are still to be taken. */
+    orders: number
+    /** How many of them could not be, and wait for their next try. */
+    failing: number
+    /** When that is; null if none waits. */
+    retry_at: string | null
+    /** Orders that arrived with the inventory on, from before it was: they took nothing. */
+    before_activation: number
+  }
+  /** The cloud's time: the device's clock may be off. */
+  server_now: string
+  /** Since when there is no news of the register PC (as in «Hoy»). */
+  local: Summary['local']
 }
+
+/** What part of an ingredient's history is read. */
+export type HistoryKind = 'all' | 'by_hand' | 'sales' | 'returns'
 
 export interface StockMovement {
   sequence: number
@@ -531,6 +552,8 @@ export interface StockMovement {
     table: string | null
     channel: string
     number: number | null
+    /** The event that did it (`ItemVoided`…), or null if it is not known. */
+    event: string | null
   } | null
   /** It fixes one recorded before something of the order arrived late. */
   correction: boolean
@@ -657,13 +680,14 @@ export function panelApi({
         kind: 'action',
       }),
     inventory: () => call<InventoryAnswer>('GET', '/v1/panel/inventory'),
-    stockMovements: (ingredientId, before, id) =>
+    stockMovements: (ingredientId, before, id, kind) =>
       call<MovementsAnswer>(
         'GET',
         `/v1/panel/inventory/movements?${new URLSearchParams({
           ingredient: ingredientId,
           ...(before === undefined ? {} : { before: String(before) }),
           ...(id === undefined ? {} : { id }),
+          ...(kind === undefined || kind === 'all' ? {} : { kind }),
         })}`,
       ),
     moveStock: (movement, after) =>

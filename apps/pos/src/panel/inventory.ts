@@ -70,8 +70,10 @@ export interface IngredientView {
   counted: boolean
   /** Below its minimum; without one (0) it never warns, not even below zero: that is `negative`. */
   low: boolean
-  /** Some warehouse has less than nothing: more went out than what was recorded. */
+  /** A counted warehouse has less than nothing: more was sold than what was recorded. */
   negative: boolean
+  /** What was sold of it from warehouses where nobody has said how much there is. */
+  soldUncounted: number
 }
 
 export interface WarehouseView {
@@ -177,6 +179,10 @@ export function inventoryOf(answer: InventoryAnswer): InventoryModel {
       const quantity = known.reduce((n, s) => n + s.quantity, 0)
       const minimum = Number(r.content.minimum_stock ?? 0)
       const counted = known.some((s) => s.byHand !== null)
+      const soldUncounted = known.reduce(
+        (n, s) => n + (s.byHand === null && s.quantity < 0 ? -s.quantity : 0),
+        0,
+      )
       return {
         id: r.id,
         name: nameOf(r),
@@ -203,9 +209,10 @@ export function inventoryOf(answer: InventoryAnswer): InventoryModel {
         cost: costInLocation(known),
         moved: known.length > 0,
         counted,
-        low: on(r) && minimum > 0 && quantity < minimum,
         // Until someone says what there is, below zero only says what was sold.
-        negative: on(r) && counted && known.some((s) => s.quantity < 0),
+        low: on(r) && minimum > 0 && quantity < minimum && (counted || soldUncounted === 0),
+        negative: on(r) && known.some((s) => s.byHand !== null && s.quantity < 0),
+        soldUncounted,
       }
     })
     .sort(byName)
@@ -600,6 +607,8 @@ export interface MovementDraft {
   lostCost: Lost | null
   /** Someone's last movement of the stock when the form opened: if there is a newer one, it says so. */
   seen: number | null
+  /** What there was when the form opened: the sales may change it meanwhile. */
+  seenQuantity: number
 }
 
 export const newMovement = (
@@ -621,7 +630,12 @@ export const newMovement = (
   lostQuantity: null,
   lostCost: null,
   seen: i.stocks.find((s) => s.warehouseId === warehouseId)?.byHand ?? null,
+  seenQuantity: stockIn(i, warehouseId),
 })
+
+/** What there is in a warehouse, as it was read last. */
+export const stockIn = (i: IngredientView, warehouseId: string): number =>
+  i.stocks.find((s) => s.warehouseId === warehouseId)?.quantity ?? 0
 
 /** Whether something was typed: what would be lost by closing. */
 export const isTyped = (d: MovementDraft | null): boolean =>
@@ -738,6 +752,12 @@ export function movementData(d: MovementDraft, i: IngredientView): Ready<StockMo
   }
   if (d.type === 'initial')
     return { data: { ...base, type: 'initial', quantity, cost }, issue: null }
+  // The cloud takes the difference from what there is, only if it is still what this screen shows.
+  if (d.type === 'count')
+    return {
+      data: { ...base, type: 'count', quantity, seen: stockIn(i, d.warehouseId) },
+      issue: null,
+    }
   if (quantity === 0) return missing('Escribe una cantidad mayor que cero')
   if (reason.length < 3) return missing(reason === '' ? NO_REASON : BAD_REASON)
   return {
@@ -746,8 +766,31 @@ export function movementData(d: MovementDraft, i: IngredientView): Ready<StockMo
   }
 }
 
+/**
+ * What a count is going to do, to check it before saving: «Hay 5 kilos y contaste 3: se restan 2
+ * kilos». In purchase units if it was typed in them and they say it exactly.
+ */
+export function countText(counted: number, d: MovementDraft, i: IngredientView): string {
+  const there = stockIn(i, d.warehouseId)
+  const difference = counted - there
+  const bought = (q: number) => BigInt(q) * BigInt(THOUSANDTHS)
+  const purchase =
+    d.inPurchase &&
+    i.factor !== THOUSANDTHS &&
+    [there, counted].every((q) => bought(q) % BigInt(i.factor) === 0n)
+  const inUnit = (q: number) => (purchase ? Number(bought(q) / BigInt(i.factor)) : q)
+  const text = (q: number) =>
+    purchase ? purchaseText(inUnit(q), i.purchaseUnit) : quantityWords(q, i.unit)
+  const both = `Hay ${text(there)} y contaste ${formatQuantity(inUnit(counted))}`
+  if (difference === 0) return `${both}: no cambia nada.`
+  // «se resta 1 kilo», «se restan 2 kilos».
+  const many = Math.abs(inUnit(difference)) === THOUSANDTHS ? '' : 'n'
+  return `${both}: se ${difference < 0 ? 'resta' : 'suma'}${many} ${text(Math.abs(difference))}.`
+}
+
 const MOVEMENT_NAMES: Record<string, string> = {
-  initial: 'Existencia inicial',
+  initial: 'Primer conteo',
+  count: 'Conteo',
   adjustment: 'Ajuste',
   cost_adjustment: 'Corrección del costo',
   consumption: 'Consumo',
@@ -773,12 +816,54 @@ export function orderText(o: NonNullable<StockMovement['order']>): string {
   return `${o.units} ${o.dish} · ${where}`
 }
 
+/** «martes, 22 de diciembre», with its year if it is not this one. */
+export function dayName(at: string, timeZone: string, now = new Date()): string {
+  const year = (d: Date) =>
+    new Intl.DateTimeFormat('es-CO', { year: 'numeric', timeZone }).format(d)
+  const day = new Date(at)
+  return new Intl.DateTimeFormat('es-CO', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    ...(year(day) === year(now) ? {} : { year: 'numeric' }),
+    timeZone,
+  }).format(day)
+}
+
+/**
+ * The history split by day, in the order it was recorded: a sale uploaded late goes where it was
+ * taken, so what was left always follows from one to the next.
+ */
+export function movementDays(movements: readonly StockMovement[], timeZone: string) {
+  const days: { name: string; movements: StockMovement[] }[] = []
+  for (const m of movements) {
+    const name = dayName(m.at, timeZone)
+    const last = days.at(-1)
+    if (last?.name === name) last.movements.push(m)
+    else days.push({ name, movements: [m] })
+  }
+  return days
+}
+
+/** Why something came back, by the event that did it: only a voided dish was not made. */
+const RETURN_NOTES: Record<string, string> = {
+  ItemModifiedAfterSend:
+    'Cambiaron el plato después de enviarlo: lo que ya no lleva volvió a la bodega.',
+  ItemChanged: 'Cambiaron el plato al reabrir la cuenta: lo que ya no lleva volvió a la bodega.',
+  ItemRemoved: 'Lo quitaron al reabrir la cuenta: los insumos volvieron a la bodega.',
+}
+
 /** What its name does not say of an order's movement, or null. */
 export function movementNote(m: Pick<StockMovement, 'type' | 'correction' | 'order'>) {
   if (!m.order) return null
-  if (m.correction) return 'Corrige lo que se descontó: un cambio del pedido llegó tarde.'
+  if (m.correction)
+    return 'Corrige algo que ya se había descontado: el pedido cambió después de enviarlo.'
+  const event = m.order.event ?? ''
   if (m.type === 'waste') return 'Ya se había descontado al enviarlo: lo que hay no cambia.'
-  if (m.type === 'return') return 'No se alcanzó a preparar: volvió a lo que hay.'
+  if (m.type === 'return')
+    return RETURN_NOTES[event] ?? 'No se preparó: los insumos volvieron a la bodega.'
+  if (event === 'OrderClosed')
+    return 'Se cobró sin enviarlo a cocina: se descontó al cerrar la cuenta.'
   return null
 }
 

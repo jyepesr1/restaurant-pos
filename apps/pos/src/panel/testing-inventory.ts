@@ -123,6 +123,12 @@ export const inventoryAnswerOf = (over: Partial<InventoryAnswer> = {}): Inventor
       by_hand: 8,
     },
   ],
-  pending: { orders: 0, failing: 0 },
+  pending: { orders: 0, failing: 0, retry_at: null, before_activation: 0 },
+  server_now: '2026-12-22T20:00:00.000Z',
+  local: {
+    last_seen_at: '2026-12-22T19:59:40.000Z',
+    last_event_at: '2026-12-22T19:58:00.000Z',
+    pending: 0,
+  },
   ...over,
 })

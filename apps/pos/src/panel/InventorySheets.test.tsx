@@ -43,6 +43,7 @@ const footerOf = (tree: unknown) =>
 const actionsOf = (over: object = {}) => ({
   edit: vi.fn(async (..._: unknown[]) => null as string | null),
   move: vi.fn(async (..._: unknown[]) => null as string | null),
+  refresh: vi.fn(),
   lock: null as string | null,
   ...over,
 })
@@ -276,6 +277,42 @@ describe('a stock that moved while a movement was being typed', () => {
     expect(lookUp).not.toHaveBeenCalled()
   })
 
+  it('opening a form reads what there is again', async () => {
+    const refresh = vi.fn()
+    await typing(vi.fn(), { refresh })
+    expect(refresh).toHaveBeenCalledOnce()
+  })
+
+  it('a count refused because of a sale keeps what was typed and goes with the new quantity', async () => {
+    const move = vi.fn(async (_: { seen?: number }): Promise<string | null> => {
+      if (move.mock.calls.length > 1) return null
+      s.reads(inventoryOf(moved({ quantity: 3_750_000, sequence: 12, by_hand: 7 })))
+      return 'La existencia cambió mientras contabas: revísala y guarda'
+    })
+    const s = openIngredient(ID.flour, { move })
+    await s.m.act(() =>
+      (find(s.m.tree, (p) => 'onMove' in p).onMove as (...a: string[]) => void)(
+        'count',
+        ID.warehouse,
+      ),
+    )
+    const form = () => find(s.m.tree, (p) => 'onBack' in p)
+    await s.m.act(() => (form().patch as (p: object) => void)({ quantity: '3' }))
+    await s.m.act(() => footerOf(s.m.tree).onSave())
+    expect(footerOf(s.m.tree).error).toContain('revísala y guarda')
+    expect(form()).toMatchObject({
+      news: null,
+      draft: { quantity: '3', seenQuantity: 4_000_000 },
+      ingredient: { quantity: 3_750_000 },
+    })
+    await s.m.act(() => footerOf(s.m.tree).onSave())
+    expect(move.mock.calls.map(([m]) => m)).toMatchObject([
+      { type: 'count', quantity: 3_000_000, seen: 4_000_000 },
+      { type: 'count', quantity: 3_000_000, seen: 3_750_000 },
+    ])
+    expect(form()).toEqual({})
+  })
+
   it('by saving it, there is nothing to look up', async () => {
     const lookUp = vi.fn()
     const s = await typing(lookUp, {
@@ -295,7 +332,7 @@ describe('a movement', () => {
   if (!flour) throw new Error('no flour')
   const form = (
     over: object,
-    type: 'initial' | 'adjustment' | 'cost_adjustment' = 'adjustment',
+    type: 'initial' | 'count' | 'adjustment' | 'cost_adjustment' = 'adjustment',
     news: 'checking' | 'other' | 'unknown' | null = null,
   ) => {
     const patch = vi.fn()
@@ -335,6 +372,28 @@ describe('a movement', () => {
       expect(said(news)).not.toContain('Otra persona')
   })
 
+  it('a count says what it will add or take away, and does not ask why', () => {
+    const { m } = form({ quantity: '3' }, 'count')
+    const text = textOf(m.tree)
+    const labels = [...walk(m.tree)].flatMap((e) => (e.props.label ? [e.props.label] : []))
+    // Neither its reason nor its cost: a count only says what there is.
+    expect(labels).toEqual(['En qué lo escribes', 'Cuánto contaste'])
+    expect(text).toContain('Hay 4 kilos y contaste 3: se resta 1 kilo.')
+    expect(text).toContain('Las ventas que la caja todavía no ha subido se restan cuando lleguen.')
+    expect(text).not.toContain('Las ventas cambiaron')
+  })
+
+  it('what was sold since it opened is said before saving, in a count and in an adjustment', () => {
+    for (const type of ['count', 'adjustment'] as const)
+      expect(textOf(form({ quantity: '3', seenQuantity: 5_000_000 }, type).m.tree)).toContain(
+        'Las ventas cambiaron lo que hay: antes 5.000 g (5 kilos), ahora 4.000 g (4 kilos).',
+      )
+    // Someone's movement has its own notice.
+    expect(textOf(form({ seenQuantity: 5_000_000 }, 'count', 'other').m.tree)).not.toContain(
+      'Las ventas cambiaron',
+    )
+  })
+
   it('a new price is not a correction of the cost', () => {
     const text = textOf(form({}, 'cost_adjustment').m.tree)
     expect(text).toContain('Si el proveedor subió el precio, déjalo como está')
@@ -347,10 +406,9 @@ describe('a movement', () => {
     expect(textOf(m.tree)).toContain('Queda en 2 kilos (2.000 gramos)')
     const reasons = [...walk(m.tree)].filter((e) => 'selected' in e.props && !e.props.radio)
     expect(reasons.map((e) => [e.props.children, e.props.selected])).toEqual([
-      ['Conteo', false],
-      ['Error al registrar', false],
       ['Se dañó', false],
       ['Consumo interno', false],
+      ['Error al registrar', false],
     ])
   })
 
