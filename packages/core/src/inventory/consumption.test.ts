@@ -2,6 +2,8 @@ import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import type { OrderEvent } from '../events/order'
 import { newId } from '../id'
+import { applyEvent } from '../order/apply'
+import type { OrderState } from '../order/state'
 import { event, itemCopy, TIME } from '../testing/factory'
 import { shuffle } from '../testing/freeze'
 import { actionArb, Service } from '../testing/simulator'
@@ -17,7 +19,7 @@ import {
 import type { Recipe, RecipeItem, RecipeTarget } from './costs'
 import { EMPTY_STOCK, enterStock, initialStock, moveStock, type Stock, unitCost } from './stock'
 
-// The cases of docs/DINERO.md#consumo-devolución-y-merma-de-un-pedido (C1 to C20).
+// The cases of docs/DINERO.md#consumo-devolución-y-merma-de-un-pedido (C1 to C25).
 
 const KG = 1_000_000
 const item = (id: string, units: number, waste = 0): RecipeItem => ({
@@ -333,6 +335,130 @@ describe('changes after sending', () => {
   })
 })
 
+describe('what is charged without being sent', () => {
+  const closed = (id: string, extras: Partial<OrderEvent> = {}) =>
+    event(id, 'OrderClosed', {}, extras)
+  const reopened = (id: string) =>
+    event(id, 'OrderReopened', {}, { reason: 'Faltaba algo por cobrar' })
+  /** Two pizzas charged and never sent. */
+  const charged = (extras: Partial<OrderEvent> = {}) => {
+    const o = sentLine({ quantity: 2, unit_price: 0 })
+    return { ...o, events: [...o.events.slice(0, 2), closed(o.id, extras)] as OrderEvent[] }
+  }
+  const TWO = { cheese: -266_667, flour: -500_000, oil: -8000, tomato: -200_000 }
+
+  it('C21: it is taken when the order closes, at that hour and from its own station', () => {
+    const o = charged()
+    const asked: unknown[] = []
+    const all = movementsOf(o.events, {
+      warehouseFor: (line) => {
+        asked.push(line)
+        return 'the bar'
+      },
+    })
+    expect(totals(all)).toEqual(TWO)
+    expect(all.every((m) => m.type === 'consumption' && m.eventId === o.events[2]?.id)).toBe(true)
+    expect(all.every((m) => m.warehouseId === 'the bar' && m.units === 2)).toBe(true)
+    expect(asked).toEqual([
+      { eventId: o.events[2]?.id, itemId: o.item, productId: PIZZA, stationId: null, at: TIME },
+    ])
+  })
+
+  it('what is held is charged too, and what was sent is not taken again', () => {
+    const o = sentLine({ unit_price: 0 })
+    const held = newId()
+    const all = movementsOf([
+      ...o.events,
+      added(o.id, { item_id: held, unit_price: 0, course: 'dessert' }),
+      event(o.id, 'CourseHeld', { course: 'dessert' }),
+      closed(o.id),
+    ])
+    expect(new Set(all.map((m) => m.itemId))).toEqual(new Set([o.item, held]))
+    expect(totals(all).flour).toBe(-500_000)
+  })
+
+  it('C22: open again and sent, or closed again, it is not taken twice', () => {
+    const o = charged()
+    const once = short(movementsOf(o.events))
+    const again = [...o.events, reopened(o.id), sent(o.id, [o.item])]
+    // Not even if the recipe changed in between: it was taken with the one of when it was charged.
+    let books = 0
+    const recipesAt = () => (books++ === 0 ? BOOK : new RecipeBook([sauce, pizza(999)]))
+    expect(short(movementsOf(again, { recipesAt }))).toEqual(once)
+    expect(short(movementsOf([...again, closed(o.id)]))).toEqual(once)
+    expect(short(movementsOf([...o.events, reopened(o.id), closed(o.id)]))).toEqual(once)
+  })
+
+  it('C23: open again, more or fewer units take or put back the difference', () => {
+    const o = charged()
+    const quantity = (n: number) => event(o.id, 'ItemChanged', { item_id: o.item, quantity: n })
+    const more = movementsOf([...o.events, reopened(o.id), quantity(3)])
+    expect(short(more.slice(4))).toEqual(consumed(C1))
+    const less = movementsOf([...o.events, reopened(o.id), quantity(3), quantity(1)])
+    expect(new Set(less.slice(8).map((m) => m.type))).toEqual(new Set(['return']))
+    expect(totals(less)).toEqual({
+      cheese: -133_333,
+      flour: -250_000,
+      oil: -4000,
+      tomato: -100_000,
+    })
+    // Before being charged, changing the quantity is only writing the order.
+    expect(movementsOf([...o.events.slice(0, 2), quantity(3)])).toEqual([])
+  })
+
+  it('C24: open again and removed, canceled or voided after sending it, everything is back', () => {
+    const o = charged()
+    for (const end of [
+      [event(o.id, 'ItemRemoved', { item_id: o.item })],
+      [event(o.id, 'OrderCanceled', {}, { reason: 'Se fueron' })],
+      [sent(o.id, [o.item]), voided(o.id, o.item, 1), voided(o.id, o.item, 1)],
+    ]) {
+      const all = movementsOf([...o.events, reopened(o.id), ...end])
+      expect(totals(all)).toEqual({ cheese: 0, flour: 0, oil: 0, tomato: 0 })
+      expect(all.some((m) => m.type === 'waste')).toBe(false)
+    }
+    const made = movementsOf([
+      ...o.events,
+      reopened(o.id),
+      sent(o.id, [o.item]),
+      voided(o.id, o.item, 2, true),
+    ])
+    expect(totals(made)).toEqual(TWO)
+    expect(totals(made.filter((m) => m.type === 'waste'))).toEqual(TWO)
+  })
+
+  it('C25: charged before the inventory was on, closing it again takes nothing', () => {
+    const at = (time: string) => ({ hub_estimated_time: time, received_at: time })
+    const o = charged(at('2026-07-18T12:00:00.000Z'))
+    const enabledAt = '2026-07-18T13:00:00.000Z'
+    const saved = '2026-07-18T23:00:00.000Z'
+    const after = at('2026-07-18T14:00:00.000Z')
+    const run = (events: OrderEvent[]) => {
+      const earlier: string[] = []
+      const all = orderMovements(stored(events, saved), {
+        ...EVERYTHING,
+        enabledAt,
+        onEarlier: (e) => earlier.push(e.event.type),
+      })
+      return { all, earlier }
+    }
+    const half = newId()
+    const reopen = { ...reopened(o.id), ...after }
+    const split = {
+      ...event(o.id, 'ItemSplit', { item_id: o.item, new_item_id: half, quantity: 1 }),
+      ...after,
+    }
+    expect(run([...o.events, reopen, split, closed(o.id, after)])).toEqual({
+      all: [],
+      earlier: ['OrderClosed'],
+    })
+    // Sent now, the kitchen does make it now.
+    expect(totals(run([...o.events, reopen, sent(o.id, [o.item], KITCHEN, after)]).all)).toEqual(
+      TWO,
+    )
+  })
+})
+
 describe('what does not move the stock', () => {
   it('moving a dish: it is voided from its new order, from where it was taken', () => {
     const o = sentLine({ variant_id: LARGE })
@@ -489,6 +615,24 @@ describe('for any service', () => {
     return new RecipeBook([...recipes.values()])
   }
 
+  /** The lines some charge found without sending: they count as sold too, also as they are divided. */
+  const chargedUnsent = (log: readonly OrderEvent[]) => {
+    const orders = new Map<string, OrderState | null>()
+    const charged = new Set<string>()
+    for (const e of log)
+      for (const id of new Set([e.aggregate_id, ...e.related])) {
+        const before = orders.get(id) ?? null
+        const { status } = applyEvent(before, e)
+        orders.set(id, status)
+        if (status === before || id !== e.aggregate_id) continue
+        if (e.type === 'OrderClosed')
+          for (const i of Object.values(before?.items ?? {}))
+            if (i.status === 'pending' || i.status === 'held') charged.add(i.id)
+        if (e.type === 'ItemSplit' && charged.has(e.data.item_id)) charged.add(e.data.new_item_id)
+      }
+    return charged
+  }
+
   it('what counts as sold is what is left alive, and nothing is lost on the way', () => {
     /** How many of each kind, and by which event, so the property is known to try them all. */
     const seen: Record<string, number> = {}
@@ -512,10 +656,12 @@ describe('for any service', () => {
         })
         // What is not waste nor came back is what the orders still have, by their recipes.
         const expected: Record<string, number> = {}
+        const charged = chargedUnsent(service.log)
         for (const status of service.statuses)
           if (status && status.status !== 'canceled')
             for (const i of Object.values(status.items)) {
-              if (['pending', 'held', 'voided'].includes(i.status)) continue
+              if (i.status === 'voided') continue
+              if ((i.status === 'pending' || i.status === 'held') && !charged.has(i.id)) continue
               const uses = book.dish({
                 productId: i.productId,
                 variantId: i.variantId,
@@ -535,8 +681,76 @@ describe('for any service', () => {
       }),
       { numRuns: 1500, seed: 20261222 },
     )
-    const kinds = ['consumption', 'return', 'waste', ...STOCK_EVENTS]
+    // The last two only count after charging and opening again: the next property makes them.
+    const kinds = ['consumption', 'return', 'waste', ...STOCK_EVENTS.slice(0, 5)]
     expect(kinds.filter((k) => (seen[k] ?? 0) < 20)).toEqual([])
+  })
+
+  it('charging and opening again, in any mix with sending, takes each unit once', () => {
+    const step = fc.record({
+      line: fc.nat(9),
+      act: fc.constantFrom('charge', 'charge', 'send', 'units', 'split', 'void', 'remove'),
+      units: fc.nat(9),
+    })
+    const seen: Record<string, number> = {}
+    fc.assert(
+      fc.property(fc.array(step, { minLength: 5, maxLength: 30, size: 'max' }), (steps) => {
+        const id = newId()
+        const first = newId()
+        const events: OrderEvent[] = [
+          opened(id),
+          added(id, { item_id: first, quantity: 4, unit_price: 0 }),
+        ]
+        type Own = { id: string; units: number; sent: boolean; taken: boolean }
+        const lines: Own[] = [{ id: first, units: 4, sent: false, taken: false }]
+        for (const s of steps) {
+          const line = lines[s.line % lines.length]
+          if (!line || line.units === 0) continue
+          const units = 1 + (s.units % line.units)
+          if (s.act === 'charge') {
+            events.push(
+              event(id, 'OrderClosed', {}),
+              event(id, 'OrderReopened', {}, { reason: 'Faltaba algo' }),
+            )
+            for (const l of lines) if (l.units > 0) l.taken = true
+          } else if (s.act === 'send' && !line.sent) {
+            events.push(sent(id, [line.id]))
+            Object.assign(line, { sent: true, taken: true })
+          } else if (s.act === 'units' && !line.sent) {
+            line.units = 1 + s.units
+            events.push(event(id, 'ItemChanged', { item_id: line.id, quantity: line.units }))
+          } else if (s.act === 'remove' && !line.sent) {
+            events.push(event(id, 'ItemRemoved', { item_id: line.id }))
+            line.units = 0
+          } else if (s.act === 'void' && line.sent) {
+            events.push(voided(id, line.id, units))
+            line.units -= units
+          } else if (s.act === 'split' && units < line.units) {
+            const part = { ...line, id: newId(), units }
+            events.push(
+              event(id, 'ItemSplit', { item_id: line.id, new_item_id: part.id, quantity: units }),
+            )
+            line.units -= units
+            lines.push(part)
+          }
+        }
+        const all = movementsOf(events)
+        const types = new Map(events.map((e) => [e.id, e.type]))
+        for (const m of all) {
+          const type = types.get(m.eventId) ?? ''
+          seen[type] = (seen[type] ?? 0) + 1
+        }
+        const units = lines.reduce((n, l) => n + (l.taken ? l.units : 0), 0)
+        expect((totals(all).flour ?? 0) + units * 250_000).toBe(0)
+        // With thirds in the recipe, each step can round by half a thousandth.
+        expect(Math.abs((totals(all).cheese ?? 0) + (units * 400_000) / 3)).toBeLessThanOrEqual(
+          steps.length,
+        )
+      }),
+      { numRuns: 500, seed: 20261222 },
+    )
+    for (const kind of ['OrderClosed', 'ItemsSent', 'ItemChanged', 'ItemRemoved', 'ItemVoided'])
+      expect([kind, (seen[kind] ?? 0) > 100]).toEqual([kind, true])
   })
 
   it('sending, dividing, changing and voiding everything unmade leaves the quantities as they were', () => {

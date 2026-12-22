@@ -1,6 +1,6 @@
 import { newId } from '@pos/core'
 import type { ApiEnv } from '../api'
-import type { InventoryView, MovementView, StockBalance } from '../inventory'
+import type { HistoryKind, InventoryView, MovementView, StockBalance } from '../inventory'
 import type { StoredRecord } from '../records'
 import { panelRequest } from './panel'
 import { copyIds, copyOf, putCopy } from './records'
@@ -78,10 +78,10 @@ export function panelOf(m: World, cookie: string, environment: Partial<ApiEnv> =
     if (r.status !== 200) throw new Error(`movement refused: ${JSON.stringify(r)}`)
     return r.body
   }
-  const history = async (ingredient: string, before?: number, id?: string) => {
+  const history = async (ingredient: string, before?: number, id?: string, kind?: HistoryKind) => {
     const r = await send(
       'GET',
-      `/v1/panel/inventory/movements?ingredient=${ingredient}${before ? `&before=${before}` : ''}${id ? `&id=${id}` : ''}`,
+      `/v1/panel/inventory/movements?ingredient=${ingredient}${before ? `&before=${before}` : ''}${id ? `&id=${id}` : ''}${kind ? `&kind=${kind}` : ''}`,
     )
     return (await r.json()) as { movements: MovementView[]; more: boolean }
   }
@@ -143,4 +143,19 @@ export const adjustment = (warehouse: string, ingredient: string, quantity: numb
   unit: 'g',
   quantity,
   reason: 'Conteo de prueba',
+})
+/** What someone counted, with what the screen said there was. */
+export const counting = (
+  warehouse: string,
+  ingredient: string,
+  quantity: number,
+  seen: number,
+) => ({
+  type: 'count',
+  id: newId(),
+  warehouse_id: warehouse,
+  ingredient_id: ingredient,
+  unit: 'g',
+  quantity,
+  seen,
 })

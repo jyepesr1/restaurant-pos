@@ -1,4 +1,5 @@
 import { Client } from 'pg'
+import { settledWithin } from './after'
 import { handle, type RateLimiter } from './api'
 import type { HubChannel } from './hub-channel'
 import type { HubChannels } from './hub-channel-protocol'
@@ -90,7 +91,7 @@ export default {
       // Closing it cuts whatever is still running on it.
       if (opened)
         context.waitUntil(
-          Promise.allSettled(after)
+          settledWithin(after)
             .then(() => opened.end())
             .catch(() => {}),
         )

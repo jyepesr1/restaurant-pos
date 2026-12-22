@@ -16,6 +16,7 @@ import {
   unitCost,
 } from '@pos/core'
 import { inRestaurant } from './cloud'
+import { type LocalState, localState } from './panel'
 import {
   counterOf,
   lockCounter,
@@ -25,6 +26,7 @@ import {
   type StoredRecord,
 } from './records'
 import type { Sql } from './sql'
+import { EARLIER } from './stock-queue'
 
 // The inventory in the cloud (tasks 2.1 and 2.2, ADR-022): what each warehouse has, from its
 // movements. A movement is only added; next to it, in the same transaction, `stock_balances` keeps
@@ -59,9 +61,19 @@ export interface StockBalance {
 /** The orders whose dishes are still to be taken from the stock (`stock_queue`). */
 export interface PendingOrders {
   orders: number
-  /** How many of them failed at least once and are waiting to be tried again. */
+  /** How many of them failed and are waiting for their next try, not being tried now. */
   failing: number
+  /** When the first of those is tried again, or null: none is waiting. */
+  retry_at: string | null
+  /**
+   * Orders that arrived with the inventory on but whose time was from before, and took nothing:
+   * the register PC was offline, or its clock is behind (docs/DINERO.md, «Qué hora manda»).
+   */
+  before_activation: number
 }
+
+/** How long the panel says so: by then someone has counted. */
+export const EARLIER_SHOWN_MS = 7 * 24 * 60 * 60_000
 
 export interface InventoryView {
   /** Off, nothing else is edited; `records` has what there was. */
@@ -73,6 +85,9 @@ export interface InventoryView {
   /** `by_hand`: its last movement that is not a sale's, or null: nobody has said what there is. */
   balances: (StockBalance & { by_hand: number | null })[]
   pending: PendingOrders
+  server_now: string
+  /** Since when the register PC says nothing: what it sells meanwhile is not taken yet. */
+  local: LocalState
 }
 
 export interface MovementView {
@@ -98,6 +113,8 @@ export interface MovementView {
     table: string | null
     channel: string
     number: number | null
+    /** The event that did it, or null: it is not in the cloud any more. */
+    event: string | null
   } | null
   /** It fixes one recorded before something that arrived late. */
   correction: boolean
@@ -106,9 +123,27 @@ export interface MovementView {
 /** Movements per page of an ingredient's history. */
 export const HISTORY_PAGE = 50
 
+/** What part of an ingredient's history is asked for. Written out so their indexes apply. */
+const HISTORY_KINDS = {
+  all: '',
+  by_hand: `AND m.source <> 'order'`,
+  sales: `AND m.type = 'consumption'`,
+  returns: `AND m.type IN ('return', 'waste')`,
+} as const
+export type HistoryKind = keyof typeof HISTORY_KINDS
+export const isHistoryKind = (value: string): value is HistoryKind =>
+  Object.hasOwn(HISTORY_KINDS, value)
+
 export type MovementAnswer =
   | { ok: true; balance: StockBalance; repeated: boolean }
-  | { ok: false; status: 400 | 403 | 409; code: string; message: string }
+  | {
+      ok: false
+      status: 400 | 403 | 409
+      code: string
+      message: string
+      /** With `stock_moved`: what there is now, for the person to see before saving. */
+      balance?: StockBalance
+    }
 
 interface Scope {
   restaurantId: string
@@ -308,11 +343,14 @@ const refused = (
 /** What a movement by hand does to its stock (docs/DINERO.md, «Existencia, valor y promedio»). */
 function changeOf(d: StockMovementData): (before: Stock) => StockChange {
   if (d.type === 'adjustment') return (before) => moveStock(before, d.quantity)
+  if (d.type === 'count') return (before) => moveStock(before, d.quantity - before.quantity)
   const cost = d.cost && unitCost(d.cost.pesos, d.cost.factor)
   if (d.type === 'cost_adjustment')
     return (before) => correctCost(before, cost as NonNullable<typeof cost>)
   return (before) => initialStock(d.quantity, cost, before)
 }
+
+const reasonOf = (d: StockMovementData) => ('reason' in d ? d.reason : null)
 
 export class Inventory {
   private readonly sql: Sql
@@ -344,11 +382,28 @@ export class Inventory {
            FROM stock_balances b WHERE restaurant_id = $1 AND location_id = $2`,
           [scope.restaurantId, scope.locationId],
         )
-        const [pending] = await tx.query<{ orders: number; failing: number }>(
-          `SELECT count(DISTINCT order_id)::int AS orders,
-                  count(DISTINCT order_id) FILTER (WHERE attempts > 0)::int AS failing
-           FROM stock_queue WHERE restaurant_id = $1 AND location_id = $2`,
-          [scope.restaurantId, scope.locationId],
+        const now = this.clock()
+        // An order with a note that is due is about to be tried, although another try failed.
+        const [pending] = await tx.query<Omit<PendingOrders, 'retry_at'> & { retry_at: unknown }>(
+          `WITH noted AS (
+             SELECT order_id, min(retry_at) AS retry_at, max(attempts) AS attempts
+             FROM stock_queue
+             WHERE restaurant_id = $1 AND location_id = $2 AND error IS DISTINCT FROM $4
+             GROUP BY order_id)
+           SELECT count(*)::int AS orders,
+                  (count(*) FILTER (WHERE attempts > 0 AND retry_at > $3))::int AS failing,
+                  min(retry_at) FILTER (WHERE attempts > 0 AND retry_at > $3) AS retry_at,
+                  (SELECT count(DISTINCT order_id)::int FROM stock_queue
+                   WHERE restaurant_id = $1 AND location_id = $2 AND error = $4
+                     AND added_at > $5) AS before_activation
+           FROM noted`,
+          [
+            scope.restaurantId,
+            scope.locationId,
+            now.toISOString(),
+            EARLIER,
+            new Date(now.getTime() - EARLIER_SHOWN_MS).toISOString(),
+          ],
         )
         const restaurant = all.find((r) => r.entity === 'restaurants')
         return {
@@ -361,7 +416,14 @@ export class Inventory {
             ...balanceOf(b),
             by_hand: b.by_hand === null ? null : Number(b.by_hand),
           })),
-          pending: pending ?? { orders: 0, failing: 0 },
+          pending: {
+            orders: pending?.orders ?? 0,
+            failing: pending?.failing ?? 0,
+            retry_at: pending?.retry_at ? new Date(pending.retry_at as string).toISOString() : null,
+            before_activation: pending?.before_activation ?? 0,
+          },
+          server_now: now.toISOString(),
+          local: await localState(tx, scope.restaurantId, scope.locationId),
         }
       },
       { readOnly: true },
@@ -385,23 +447,11 @@ export class Inventory {
         if (repeated) return repeated
         const problem = await this.problem(tx, scope, d)
         if (problem) return problem
-        const [moved] = await tx.query(
-          // An initial stock is only the first movement, whatever made the others; what the sales
-          // took meanwhile is not someone fixing the same thing.
-          `SELECT 1 FROM stock_movements
-           WHERE restaurant_id = $1 AND location_id = $2 AND ingredient_id = $3 AND warehouse_id = $4
-             AND source <> 'order' AND sequence > $5 AND (source = $6 OR $7) LIMIT 1`,
-          [
-            scope.restaurantId,
-            scope.locationId,
-            d.ingredient_id,
-            d.warehouse_id,
-            d.type === 'initial' ? 0 : (after ?? 0),
-            PANEL_SOURCE,
-            d.type === 'initial',
-          ],
-        )
-        if (moved) return refused(409, 'conflict', new EditConflict().message)
+        const changed =
+          d.type === 'count'
+            ? await this.changedSince(tx, scope, d)
+            : await this.movedByOther(tx, scope, d, after)
+        if (changed) return changed
         const balances = await saveMovements(
           tx,
           scope,
@@ -412,7 +462,7 @@ export class Inventory {
               ingredientId: d.ingredient_id,
               source: PANEL_SOURCE,
               sourceId: d.id,
-              reason: d.type === 'initial' ? null : d.reason,
+              reason: reasonOf(d),
               cost: null,
               at: now,
               change: changeOf(d),
@@ -428,22 +478,69 @@ export class Inventory {
     }
   }
 
+  /**
+   * Whether someone moved it by hand since the screen read it. An initial stock is only the first
+   * movement, whatever made the others; what the sales took meanwhile is not someone fixing the
+   * same thing.
+   */
+  private async movedByOther(
+    tx: Sql,
+    scope: Scope,
+    d: StockMovementData,
+    after: number | null,
+  ): Promise<MovementAnswer | null> {
+    const initial = d.type === 'initial'
+    const [moved] = await tx.query(
+      `SELECT 1 FROM stock_movements
+       WHERE restaurant_id = $1 AND location_id = $2 AND ingredient_id = $3 AND warehouse_id = $4
+         AND source <> 'order' AND sequence > $5 AND (source = $6 OR $7) LIMIT 1`,
+      [
+        scope.restaurantId,
+        scope.locationId,
+        d.ingredient_id,
+        d.warehouse_id,
+        initial ? 0 : (after ?? 0),
+        PANEL_SOURCE,
+        initial,
+      ],
+    )
+    return moved ? refused(409, 'conflict', new EditConflict().message) : null
+  }
+
+  /**
+   * Whether there is another quantity than the one the person saw while counting: with it, for
+   * the screen to show it before anything is recorded.
+   */
+  private async changedSince(
+    tx: Sql,
+    scope: Scope,
+    d: Extract<StockMovementData, { type: 'count' }>,
+  ): Promise<MovementAnswer | null> {
+    const stock = { warehouseId: d.warehouse_id, ingredientId: d.ingredient_id }
+    const balance = (await lockBalances(tx, scope.restaurantId, [stock])).get(keyOf(d))
+    if ((balance?.quantity ?? 0) === d.seen) return null
+    return {
+      ...refused(409, 'stock_moved', 'La existencia cambió mientras contabas: revísala y guarda'),
+      ...(balance ? { balance } : {}),
+    }
+  }
+
   /** The answer to a movement that was already recorded (the same in everything), or null if new. */
   private async repeated(
     tx: Sql,
     scope: Scope,
     d: StockMovementData,
   ): Promise<MovementAnswer | null> {
-    const cost = d.type === 'adjustment' ? null : d.cost && unitCost(d.cost.pesos, d.cost.factor)
+    const cost = 'cost' in d ? d.cost && unitCost(d.cost.pesos, d.cost.factor) : null
     const [row] = await tx.query<{ same: boolean }>(
       `SELECT warehouse_id = $4 AND ingredient_id = $5 AND type = $6
-              -- An initial stock says what there is, not the difference with what was sold before.
-              AND CASE WHEN type = 'initial' THEN quantity_after ELSE quantity END = $7
+              -- An initial stock or a count says what there is, not the difference with before.
+              AND CASE WHEN type IN ('initial', 'count') THEN quantity_after ELSE quantity END = $7
               AND location_id = $10 AND reason IS NOT DISTINCT FROM $11
               -- The unit it was recorded in: it cannot change once there is a movement.
               AND EXISTS (SELECT 1 FROM records i WHERE i.restaurant_id = $1
                 AND i.entity = 'ingredients' AND i.id = $5 AND i.content->>'unit' = $12)
-              AND (type = 'adjustment' OR (average_n IS NOT DISTINCT FROM $8::bigint
+              AND (type IN ('adjustment', 'count') OR (average_n IS NOT DISTINCT FROM $8::bigint
                                            AND average_d IS NOT DISTINCT FROM $9::bigint)) AS same
        FROM stock_movements WHERE restaurant_id = $1 AND source = $2 AND source_id = $3`,
       [
@@ -457,7 +554,7 @@ export class Inventory {
         cost ? String(cost.n) : null,
         cost ? String(cost.d) : null,
         scope.locationId,
-        d.type === 'initial' ? null : d.reason,
+        reasonOf(d),
         d.unit,
       ],
     )
@@ -509,6 +606,7 @@ export class Inventory {
     before: number | null,
     /** Only the one the panel sent with this id. */
     id: string | null = null,
+    kind: HistoryKind = 'all',
   ): Promise<{ movements: MovementView[]; more: boolean } | null> {
     return inRestaurant(
       this.sql,
@@ -530,6 +628,7 @@ export class Inventory {
             table_name: string | null
             channel: string | null
             order_number: number | null
+            event_type: string | null
             part: number
           }
         >(
@@ -538,15 +637,18 @@ export class Inventory {
                   m.average_d::text, m.reason, m.at, u.content->>'name' AS user_name,
                   CASE WHEN m.source = $6 THEN m.source_id END AS panel_id,
                   m.order_id, m.dish, m.units, t.content->>'name' AS table_name, m.channel,
-                  m.order_number, m.part
+                  m.order_number, m.part, e.type AS event_type
            FROM stock_movements m
            LEFT JOIN records u ON u.restaurant_id = m.restaurant_id AND u.entity = 'users'
              AND u.id = m.user_id
            LEFT JOIN records t ON t.restaurant_id = m.restaurant_id AND t.entity = 'dining_tables'
              AND t.id = m.table_id
+           LEFT JOIN events e ON m.source = 'order' AND e.restaurant_id = m.restaurant_id
+             AND e.id = m.source_id
            WHERE m.restaurant_id = $1 AND m.location_id = $2 AND m.ingredient_id = $3
              AND ($4::bigint IS NULL OR m.sequence < $4)
              AND ($7::text IS NULL OR (m.source = $6 AND m.source_id = $7))
+             ${HISTORY_KINDS[kind]}
              -- A dish voided after being made stops being a sale and becomes waste: two movements
              -- one after the other that change nothing. The person reads the second one.
              AND NOT (m.type = 'consumption' AND EXISTS (
@@ -588,6 +690,7 @@ export class Inventory {
                     table: r.table_name,
                     channel: r.channel ?? 'dine_in',
                     number: r.order_number,
+                    event: r.event_type,
                   },
             correction: r.part > 0,
           })),

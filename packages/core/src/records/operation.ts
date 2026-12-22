@@ -31,6 +31,11 @@ export interface EditContext {
 export interface StockFacts {
   /** Whether an ingredient has ever moved, in any location: its unit no longer changes. */
   hasMoved(ingredientId: string): boolean
+  /**
+   * Whether any recipe used it before, although none does now: an order that arrives late takes the
+   * recipe of when it was sent. The cloud only looks it up for the ingredients being edited.
+   */
+  wasInRecipe(ingredientId: string): boolean
   /** Whether there is any of an ingredient left, or anything in a warehouse (or it is negative). */
   hasStock(id: string): boolean
 }

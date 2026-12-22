@@ -20,6 +20,8 @@ const minusLine = (n: number) => ({
   cheese: 5 * KG - Math.round((n * 400_000) / 3),
 })
 
+const NOTHING_PENDING = { orders: 0, failing: 0, retry_at: null, before_activation: 0 }
+
 describe('sending to the kitchen', () => {
   it('takes the recipe from the station’s warehouse, and the history says what dish it was', async () => {
     const m = await createWorld()
@@ -48,7 +50,7 @@ describe('sending to the kitchen', () => {
       order: { dish: 'Pizza · Grande', units: 2, table: 'Mesa 1', channel: 'dine_in', number: 7 },
     })
     expect(movements[1]).toMatchObject({ type: 'initial', order: null, correction: false })
-    expect((await w.read()).pending).toEqual({ orders: 0, failing: 0 })
+    expect((await w.read()).pending).toEqual(NOTHING_PENDING)
     expect(await ledgerMatches(m)).toBe(true)
   })
 
@@ -159,6 +161,9 @@ describe('voids and changes', () => {
     await w.register.upload()
     expect(await w.left()).toEqual(minus(1))
     expect((await w.history(w.flour)).movements).toHaveLength(2)
+    // What came back says why: nobody claims it was not made.
+    const { movements } = await w.history(w.cheese, undefined, undefined, 'returns')
+    expect(movements.map((x) => x.order?.event)).toEqual(['ItemModifiedAfterSend'])
   })
 
   it('what comes back is what was taken, although the recipe changed', async () => {
@@ -507,7 +512,12 @@ describe('when the calculation fails', () => {
     // Not a movement without its balance.
     expect(await w.left()).toEqual(FULL)
     expect(await ledgerMatches(m)).toBe(true)
-    expect((await w.read()).pending).toEqual({ orders: 2, failing: 2 })
+    expect((await w.read()).pending).toEqual({
+      orders: 2,
+      failing: 2,
+      retry_at: new Date(m.clock.now.getTime() + 60_000).toISOString(),
+      before_activation: 0,
+    })
     const { rows } = await m.db.query('SELECT attempts, error, retry_at FROM stock_queue')
     expect(rows).toHaveLength(2)
     expect(rows[0]).toMatchObject({ attempts: 1, error: 'XX000' })
@@ -524,7 +534,7 @@ describe('when the calculation fails', () => {
       failed: 0,
     })
     expect(await w.left()).toEqual(minus(2))
-    expect((await w.read()).pending).toEqual({ orders: 0, failing: 0 })
+    expect((await w.read()).pending).toEqual(NOTHING_PENDING)
     log.mockRestore()
   })
 
@@ -591,8 +601,8 @@ describe('when the calculation fails', () => {
     const more = new Register(m, w.hub, 4)
     more.sold(w.pizza)
     await m.cloud.receiveEvents(w.hub.hub, more.events)
-    expect((await w.read()).pending).toEqual({ orders: 1, failing: 0 })
-    expect((await w.read()).pending).toEqual({ orders: 0, failing: 0 })
+    expect((await w.read()).pending).toEqual({ ...NOTHING_PENDING, orders: 1 })
+    expect((await w.read()).pending).toEqual(NOTHING_PENDING)
     expect((await w.left()).flour).toBe(9_500_000)
   })
 

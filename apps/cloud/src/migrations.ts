@@ -769,7 +769,10 @@ CREATE UNIQUE INDEX stock_movements_once ON stock_movements
   (restaurant_id, source, source_id, type, warehouse_id, ingredient_id, coalesce(item_id, ''), part);
 -- Which stocks someone has written by hand: the sales may move one before anyone says what there is.
 CREATE INDEX stock_movements_by_hand ON stock_movements
-  (restaurant_id, location_id, warehouse_id, ingredient_id, sequence) WHERE source <> 'order';
+  (restaurant_id, location_id, ingredient_id, warehouse_id, sequence) WHERE source <> 'order';
+-- The history of an ingredient shows only these if asked: few among thousands of sales.
+CREATE INDEX stock_movements_not_sold ON stock_movements
+  (restaurant_id, location_id, ingredient_id, sequence) WHERE type IN ('return', 'waste');
 
 -- The orders whose events may have moved the stock and are still to be calculated: written in the
 -- same transaction that stores the events, deleted in the one that records their movements. If the
@@ -782,11 +785,16 @@ CREATE TABLE stock_queue (
   added_at timestamptz NOT NULL,
   attempts integer NOT NULL DEFAULT 0,
   retry_at timestamptz NOT NULL,
-  -- A code, never a row's values.
+  -- A code, never a row's values. 'before_activation' is not a failure: the order arrived with the
+  -- inventory on and a time from before, and took nothing. It stays, never due, for the panel to say.
   error text CHECK (error IS NULL OR length(error) <= 100),
   PRIMARY KEY (restaurant_id, id)
 );
 CREATE INDEX stock_queue_of_location ON stock_queue (restaurant_id, location_id, retry_at);
+-- If the notes of a batch could not be written, its events are stored anyway: from which of the
+-- hub's numbers on the orders are still to be noted.
+ALTER TABLE hubs ADD COLUMN stock_missed_from bigint;
+GRANT SELECT (stock_missed_from), UPDATE (stock_missed_from) ON hubs TO faro_data;
 
 -- The recipes as they were at some moment: the current ones, minus what changed since.
 CREATE INDEX record_changes_by_time ON record_changes (restaurant_id, done_at);

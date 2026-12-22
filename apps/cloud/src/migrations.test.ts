@@ -260,6 +260,7 @@ describe('apply', () => {
       'hubs.hub_max_sequence',
       'hubs.last_seen_at',
       'hubs.revoked_at',
+      'hubs.stock_missed_from',
       'location_copies.content',
       'location_copies.fingerprint',
       'location_copies.hub_id',

@@ -30,7 +30,7 @@ const context = (stock?: Partial<StockFacts>): EditContext => ({
   locationId: LOCATION,
   now: '2026-12-22T15:00:00.000Z',
   userId: null,
-  stock: { hasMoved: () => false, hasStock: () => false, ...stock },
+  stock: { hasMoved: () => false, hasStock: () => false, wasInRecipe: () => false, ...stock },
   secrets: { newPin: () => '', pinVerifier: () => '', passwordHash: () => '' },
 })
 
@@ -190,6 +190,11 @@ describe('ingredients', () => {
     run(set, 'inventory.ingredient', flour)
     const moved = context({ hasMoved: (id) => id === flour.id })
     expect(() => run(set, 'inventory.ingredient', { ...flour, unit: 'ml' }, moved)).toThrow(
+      'La unidad no se cambia',
+    )
+    // No recipe has it now, but one did: a sale of then may still be on its way.
+    const before = context({ wasInRecipe: (id) => id === flour.id })
+    expect(() => run(set, 'inventory.ingredient', { ...flour, unit: 'ml' }, before)).toThrow(
       'La unidad no se cambia',
     )
     const r = recipe('product', PIZZA, [line(flour.id)])
@@ -524,6 +529,10 @@ describe('movements recorded by hand', () => {
     expect(valid({ type: 'adjustment', quantity: 0, reason: 'Se regó' })).toBe(false)
     expect(valid({ type: 'adjustment', quantity: 5, reason: '  ' })).toBe(false)
     expect(valid({ type: 'cost_adjustment', cost, reason: 'Mal digitado' })).toBe(true)
+    // A count is what there is, never less than nothing; what the screen said may be.
+    expect(valid({ type: 'count', quantity: 0, seen: -500 })).toBe(true)
+    expect(valid({ type: 'count', quantity: -1, seen: 0 })).toBe(false)
+    expect(valid({ type: 'count', quantity: 5 })).toBe(false)
     expect(valid({ type: 'purchase', quantity: 5, cost })).toBe(false)
     // Without the unit the screen had, nobody knows what the quantity is of.
     expect(valid({ type: 'initial', quantity: 5, cost, unit: undefined })).toBe(false)

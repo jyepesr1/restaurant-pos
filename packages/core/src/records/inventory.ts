@@ -17,7 +17,7 @@ import {
   WASTE_LIMIT,
 } from '../inventory'
 import type { RecordEntity, RecordRow } from './entities'
-import { type AnyOperation, type EditContext, operation } from './operation'
+import { type AnyOperation, type EditContext, operation, type StockFacts } from './operation'
 import { EditConflict, EditError, type RecordSet } from './record-set'
 
 // Editing the inventory's records (tasks 2.1 and 2.2, ADR-022): what the restaurant buys, where
@@ -99,7 +99,7 @@ const MovementBase = {
   unit: z.enum(BASE_UNITS),
 }
 
-/** What the panel records by hand in tasks 2.1 and 2.2; purchases, waste and counts come in 2.4. */
+/** What the panel records by hand; purchases, waste and the count of a whole warehouse, in 2.4. */
 export const StockMovementData = z.discriminatedUnion('type', [
   z.strictObject({
     ...MovementBase,
@@ -119,6 +119,15 @@ export const StockMovementData = z.discriminatedUnion('type', [
       .max(STOCK_LIMIT)
       .refine((q) => q !== 0, 'No puede ser cero'),
     reason: MovementReason,
+  }),
+  z.strictObject({
+    ...MovementBase,
+    /** «Contar lo que hay ahora»: the cloud works out the difference with what there is then. */
+    type: z.literal('count'),
+    /** What the person counted. */
+    quantity: z.int().min(0).max(STOCK_LIMIT),
+    /** What the screen said there was: if it is another by now, the person sees it first. */
+    seen: z.int().min(-STOCK_LIMIT).max(STOCK_LIMIT),
   }),
   z.strictObject({
     ...MovementBase,
@@ -186,7 +195,11 @@ export function warehouseOfStation(
 
 // ── Rules ──────────────────────────────────────────────────────────────────────────────────────
 
-const NO_FACTS = { hasMoved: () => false, hasStock: () => false }
+const NO_FACTS: StockFacts = {
+  hasMoved: () => false,
+  hasStock: () => false,
+  wasInRecipe: () => false,
+}
 
 const sameName = (a: unknown, b: unknown) =>
   String(a).normalize('NFC').toLocaleLowerCase('es') ===
@@ -248,8 +261,13 @@ function saveIngredient(set: RecordSet, data: IngredientData, ctx: EditContext) 
   const current = set.get('ingredients', data.id)
   if (data.active) requireFreeName(set, 'ingredients', data, 'un insumo')
   if (current && current.unit !== data.unit) {
-    // Every quantity stored of it would mean something else, archived recipes' too.
-    if (facts.hasMoved(data.id) || usedBy(set, data.id, set.all('recipes').map(recipeOf)))
+    // Every quantity stored of it would mean something else: archived recipes' too, and the ones
+    // recipes had before, which a sale that has not arrived yet still takes (task 2.3).
+    if (
+      facts.hasMoved(data.id) ||
+      facts.wasInRecipe(data.id) ||
+      usedBy(set, data.id, set.all('recipes').map(recipeOf))
+    )
       throw new EditError(
         'La unidad no se cambia después de usar el insumo: archívalo y crea otro con la unidad correcta',
       )

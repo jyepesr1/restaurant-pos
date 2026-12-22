@@ -24,7 +24,7 @@ import { settleStock } from './consumption'
 import { MAX_COPY_BYTES, readCopy, saveCopy } from './copies'
 import { copyFromRecords, importHubCopy, reviewRestaurantMenu } from './copy-import'
 import { HUB_HEADER, type HubChannels } from './hub-channel-protocol'
-import { Inventory } from './inventory'
+import { Inventory, isHistoryKind } from './inventory'
 import {
   EXPIRES_HEADER,
   type LiveReason,
@@ -1545,8 +1545,10 @@ async function inventoryRoute(
     const ingredient = query.get('ingredient')
     const before = query.get('before')
     const id = query.get('id')
+    const kind = query.get('kind') ?? 'all'
     if (
       !ingredient ||
+      !isHistoryKind(kind) ||
       !isValidId(ingredient) ||
       (id !== null && !isValidId(id)) ||
       (before !== null && !/^[1-9]\d{0,14}$/.test(before))
@@ -1557,6 +1559,7 @@ async function inventoryRoute(
       ingredient,
       before === null ? null : Number(before),
       id,
+      kind,
     )
     return page ? json(200, page) : notAllowed()
   }
@@ -1566,7 +1569,11 @@ async function inventoryRoute(
   if (!data.success || !isValidText(data.data))
     return error(400, 'invalid_data', 'Movimiento con formato inesperado')
   const r = await inventory.move(scope, data.data.movement, data.data.after)
-  if (!r.ok) return error(r.status, r.code, r.message)
+  if (!r.ok) {
+    // What there is now goes with the refusal: the person reads it before saving again.
+    const { status, code, message, balance } = r
+    return json(status, { error: code, message, ...(balance ? { balance } : {}) })
+  }
   return json(200, { balance: r.balance, repeated: r.repeated })
 }
 

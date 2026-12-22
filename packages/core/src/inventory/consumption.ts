@@ -18,12 +18,18 @@ import { THOUSANDTHS } from './quantities'
 // already stored, so an event that comes twice, late or out of order changes nothing or just the
 // difference.
 
-/** The events that take from the stock or put back; the rest only say how the order was. */
+/**
+ * The events that take from the stock or put back; the rest only say how the order was. The last
+ * two only do it with a line that was charged without being sent, when the order is open again.
+ */
 export const STOCK_EVENTS: readonly OrderEventType[] = [
   'ItemsSent',
+  'OrderClosed',
   'ItemModifiedAfterSend',
   'ItemVoided',
   'OrderCanceled',
+  'ItemChanged',
+  'ItemRemoved',
 ]
 
 // ── What a dish takes ──────────────────────────────────────────────────────────────────────────
@@ -162,22 +168,28 @@ export interface OrderMovement {
   tableId: string | null
   channel: Channel
   orderNumber: number | null
+  /** What took the line in the first place. */
+  taken: TakenLine
 }
 
-/** Where a line is taken from: the send that did it, to find it again. */
-export interface SentLine {
+/** Where a line is taken from: the event that did it, to find it again. */
+export interface TakenLine {
   eventId: string
   itemId: string
-  stationId: string
+  productId: string
+  /** The station it was sent to, or null: it was charged without being sent to any. */
+  stationId: string | null
   at: string
 }
 
 export interface ConsumptionContext {
-  /** What was sent before this moment neither takes nor puts back. */
+  /** What was sent, or charged without sending it, before this moment neither takes nor puts back. */
   enabledAt: string
+  /** Told of each event that took nothing for being before `enabledAt`. */
+  onEarlier?: (event: StoredEvent) => void
   recipesAt: (at: string) => RecipeBook
   /** The warehouse of a line, or null if the location has none. */
-  warehouseFor: (line: SentLine) => string | null
+  warehouseFor: (line: TakenLine) => string | null
 }
 
 /** The location has no warehouse to take from: it cannot be recorded yet. */
@@ -189,6 +201,7 @@ export class NoWarehouseError extends Error {
 
 /** What a line really took, which is what comes back or is wasted later. */
 interface Line {
+  taken: TakenLine
   warehouseId: string
   recipes: RecipeBook
   /** What one unit takes with its options as they are now. */
@@ -197,6 +210,7 @@ interface Line {
   used: Map<string, number>
 }
 
+const isUnsent = (status: ItemStatus) => status === 'pending' || status === 'held'
 const live = (item: OrderItem) => item.quantity - item.voidedQuantity
 const dishOf = (item: OrderItem): OrderedDish => ({
   productId: item.productId,
@@ -235,12 +249,15 @@ export function orderMovements(
   context: ConsumptionContext,
 ): OrderMovement[] {
   const orders = new Map<string, OrderState | null>()
-  /** Lines sent with the inventory on, by item: the id stays when the dish moves. */
+  /** Lines taken with the inventory on, by item: the id stays when the dish moves. */
   const lines = new Map<string, Line>()
+  /** Lines charged without sending them before it was on: closing the order again is not a sale. */
+  const chargedEarlier = new Set<string>()
   const enabledAt = Date.parse(context.enabledAt)
   const out: OrderMovement[] = []
 
-  events.forEach(({ event: stored, savedAt }, i) => {
+  events.forEach((entry, i) => {
+    const { event: stored, savedAt } = entry
     // Its place in the list: two register PCs of a location may have used the same number.
     const event: OrderEvent = { ...stored, sequence: i + 1 }
     const before = orders.get(event.aggregate_id) ?? null
@@ -280,7 +297,43 @@ export function orderMovements(
         tableId: before.tableId,
         channel: before.channel,
         orderNumber: before.dayNumber,
+        taken: line.taken,
       })
+    /** Leaves a line with what `units` take now of those ingredients: records the difference. */
+    const settle = (
+      item: OrderItem,
+      line: Line,
+      units: number,
+      exact: Uses,
+      ingredients: Iterable<string>,
+    ) => {
+      for (const id of [...new Set(ingredients)].sort()) {
+        const used = line.used.get(id) ?? 0
+        const now = exact.get(id)
+        const target = now ? forUnits(now, units) : 0
+        line.used.set(id, target)
+        if (target > used) record('consumption', item, units, line, id, used - target)
+        else if (target < used) record('return', item, units, line, id, used - target)
+      }
+    }
+    /** Takes a line for the first time: once, whether it is sent or charged first. */
+    const take = (item: OrderItem, stationId: string | null) => {
+      const taken = {
+        eventId: event.id,
+        itemId: item.id,
+        productId: item.productId,
+        stationId,
+        at,
+      }
+      // Also with no recipe: an option added later may have one.
+      const warehouseId = context.warehouseFor(taken)
+      if (warehouseId === null) throw new NoWarehouseError()
+      const recipes = context.recipesAt(at)
+      const exact = recipes.dish(dishOf(item))
+      const line: Line = { taken, warehouseId, recipes, exact, used: new Map() }
+      lines.set(item.id, line)
+      settle(item, line, live(item), exact, exact.keys())
+    }
     /** Units that will not be sold: back to the shelf, or wasted if they were made. */
     const drop = (item: OrderItem, units: number, made: boolean) => {
       const line = lines.get(item.id)
@@ -297,49 +350,53 @@ export function orderMovements(
 
     switch (event.type) {
       case 'ItemsSent': {
-        if (Date.parse(at) < enabledAt) return
+        // In two tickets, it is one dish; and only what this event did send, if it was not taken
+        // already when the order was charged.
+        const sent = new Map<OrderItem, string>()
         for (const ticket of event.data.tickets)
           for (const itemId of ticket.item_ids) {
             const item = before.items[itemId]
-            // In two tickets, it is one dish; and only what this event did send.
-            if (item?.status !== 'pending' || lines.has(itemId)) continue
-            const recipes = context.recipesAt(at)
-            const exact = recipes.dish(dishOf(item))
-            const units = live(item)
-            // Also with no recipe: an option added later may have one.
-            const warehouseId = context.warehouseFor({
-              eventId: event.id,
-              itemId,
-              stationId: ticket.station_id,
-              at,
-            })
-            if (warehouseId === null) throw new NoWarehouseError()
-            const line: Line = { warehouseId, recipes, exact, used: new Map() }
-            lines.set(itemId, line)
-            for (const [id, fraction] of [...exact].sort(byId)) {
-              const used = forUnits(fraction, units)
-              line.used.set(id, used)
-              if (used !== 0) record('consumption', item, units, line, id, -used)
-            }
+            if (item?.status === 'pending' && !lines.has(itemId) && !sent.has(item))
+              sent.set(item, ticket.station_id)
           }
+        if (sent.size === 0) return
+        if (Date.parse(at) < enabledAt) context.onEarlier?.(entry)
+        else for (const [item, stationId] of sent) take(item, stationId)
+        return
+      }
+      case 'OrderClosed': {
+        const unsent = Object.values(before.items).filter(
+          (i) => isUnsent(i.status) && !lines.has(i.id) && !chargedEarlier.has(i.id),
+        )
+        if (unsent.length === 0) return
+        if (Date.parse(at) < enabledAt) {
+          for (const item of unsent) chargedEarlier.add(item.id)
+          context.onEarlier?.(entry)
+        } else for (const item of unsent) take(item, null)
+        return
+      }
+      case 'ItemChanged': {
+        const item = after.items[event.data.item_id]
+        const line = lines.get(event.data.item_id)
+        if (item && line && event.data.quantity !== undefined)
+          settle(item, line, live(item), line.exact, line.exact.keys())
+        return
+      }
+      case 'ItemRemoved': {
+        const item = before.items[event.data.item_id]
+        if (item) drop(item, live(item), false)
         return
       }
       case 'ItemModifiedAfterSend': {
         const item = after.items[event.data.item_id]
         const line = lines.get(event.data.item_id)
         if (!item || !line || event.data.modifiers === undefined) return
-        const units = live(item)
         const exact = line.recipes.dish(dishOf(item))
-        for (const id of [...new Set([...line.exact.keys(), ...exact.keys()])].sort()) {
-          const now = exact.get(id)
-          if (sameFraction(now, line.exact.get(id))) continue
-          const used = line.used.get(id) ?? 0
-          const target = now ? forUnits(now, units) : 0
-          line.used.set(id, target)
-          if (target > used) record('consumption', item, units, line, id, used - target)
-          else if (target < used) record('return', item, units, line, id, used - target)
-        }
+        const changed = [...line.exact.keys(), ...exact.keys()].filter(
+          (id) => !sameFraction(exact.get(id), line.exact.get(id)),
+        )
         line.exact = exact
+        settle(item, line, live(item), exact, changed)
         return
       }
       case 'ItemVoided': {
@@ -354,6 +411,7 @@ export function orderMovements(
         const { item_id, new_item_id, quantity } = event.data
         const item = before.items[item_id]
         const line = lines.get(item_id)
+        if (chargedEarlier.has(item_id)) chargedEarlier.add(new_item_id)
         if (item && line)
           lines.set(new_item_id, { ...line, used: takeOut(line, quantity, live(item)) })
         return
@@ -362,6 +420,3 @@ export function orderMovements(
   })
   return out
 }
-
-const byId = (a: readonly [string, unknown], b: readonly [string, unknown]) =>
-  a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0
