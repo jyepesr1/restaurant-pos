@@ -303,9 +303,9 @@ pnpm --filter @pos/hub test-register seed
 
 **Sin impresora:** en otra terminal, `pnpm --filter @pos/hub test-printer` abre una impresora de mentira en el puerto 9100; agrégala en **Cocina e impresoras** con la IP `127.0.0.1`.
 
-## Actualizar a la versión con la carta en la nube (tarea 1.11b)
+## Publicar la Fase 1 completa (diciembre de 2026)
 
-Lo hago yo (o tú con estos pasos) **una sola vez**, en este orden, antes de instalar el hub nuevo. Cada comando va en una terminal en la carpeta `restaurant-pos`, con `nvm use 24` primero.
+Lleva de una vez todo lo que estaba sin publicar: las acciones desde el panel (1.11d), la carta en la nube (1.11b), los reportes de cualquier período (1.11c-3) y el cierre de pendientes. Se hace **una sola vez**, con la caja cerrada y **en este orden**. Cada comando va en una terminal en la carpeta `restaurant-pos`, con `nvm use 24` primero. Si un paso falla, no sigas con el siguiente.
 
 1. **Crear el lugar de las fotos en Cloudflare** (un bucket privado de R2):
 
@@ -313,24 +313,31 @@ Lo hago yo (o tú con estos pasos) **una sola vez**, en este orden, antes de ins
 cd apps/cloud && npx wrangler@4.149.0 r2 bucket create faro-photos && cd ../..
 ```
 
-   Debes ver «Created bucket 'faro-photos'». Si dice que ya existe, sigue.
-2. **Poner al día la base de la nube** (migración 8: pasa la carta, el plano y el personal de cada sede a sus tablas nuevas):
+   Debes ver que creó el bucket `faro-photos`. Si dice que ya existe, sigue.
+2. **Poner al día la base de la nube:**
 
 ```bash
 pnpm --filter @pos/cloud migrate
 ```
 
-   Pide la cadena de conexión del rol dueño sin mostrarla. Debes ver que aplica la migración 8 y termina sin errores.
-3. **Publicar el Worker** con las rutas nuevas y el bucket:
+   Pide la cadena de conexión del rol dueño sin mostrarla. Debes ver «Done: applied migrations 5, 8, 9, 10, 12. The database is at version 12.» (la 6, la 7 y la 11 no existen).
+3. **Publicar el Worker**, con el panel:
 
 ```bash
 pnpm --filter @pos/cloud run deploy
 ```
 
-   Debes ver «Deployed faro-api» y, entre los bindings, `PHOTOS` con `faro-photos`.
-4. **Actualizar el PC de caja** con el instalador nuevo (sección «Cada día → Cuando haya una versión nueva»). Al arrancar, el hub sube una vez sus fotos y queda igual a la nube. Debes ver «Database updated to version 9.» en los registros de Faro.
-5. **Recargar cada equipo** (F5 o deslizar hacia abajo).
-6. **Revisar:** en el panel, **Más → Editar → Carta y precios** debe mostrar la carta del restaurante con sus fotos.
+   Debes ver que publicó `faro-api` y, entre los bindings, `PHOTOS` con `faro-photos`.
+4. **Rehacer los resúmenes de los reportes** de cada restaurante (La Spritzzería y Faro Pruebas). Cambia `<restaurante>` por su id:
+
+```bash
+CLOUD_URL=https://faro-api.johanyepes.workers.dev pnpm --filter @pos/cloud admin rebuild-reports <restaurante>
+```
+
+   Pide el token de administración sin mostrarlo. Debes ver «Done: the reports of every period are up to date.».
+5. **Actualizar el PC de caja** con el instalador nuevo (sección «Cada día → Cuando haya una versión nueva»). Al arrancar, sube una vez sus fotos y queda igual a la nube. En los registros de Faro debes ver «Database updated to version 11.».
+6. **Recargar todos los equipos a la vez** (F5, o deslizar hacia abajo en el celular). Un equipo con la app vieja no conoce los cambios nuevos y puede sumar mal.
+7. **Revisar:** en el panel, **Más → Editar → Carta y precios** debe mostrar la carta del restaurante con sus fotos.
 
 ## El WhatsApp de soporte de Faro
 

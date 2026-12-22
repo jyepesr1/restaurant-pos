@@ -57,6 +57,13 @@ Orden aprobado por el dueño el 24-oct-2026.
 - **1.11d**, actuar: agotar, autorizar y cerrar sesiones;
 - **1.11b**, la carta: editar la carta y los precios.
 
+**Estado de la Fase 1 (22-dic-2026):** el código está completo y `pnpm check` pasa entero (core 1128, db 447, printing 165, sync 565, app 2265, hub 2892 y nube 974 pruebas). Falta:
+- publicar, con los pasos de [Publicar la Fase 1 completa](PUESTA_EN_MARCHA.md#publicar-la-fase-1-completa-diciembre-de-2026);
+- probar el instalador en el PC piloto (1.13);
+- la prueba de aceptación, con las pruebas Playwright (1.14).
+
+Las pruebas necesitan el Mac conectado y sin el modo de bajo consumo: en ese modo, las del hub se pasan de su tiempo límite sin que haya un error.
+
 Los **avisos en el celular** (anulaciones grandes, cierre Z, cocina con demora) quedan para una tarea posterior, sin fecha.
 
 **Operar sin instalar nada (13-dic-2026):** el dueño preguntó si se puede trabajar solo con la nube, entrando desde el navegador en los equipos del local y sin instalar el hub. Hoy no se puede: el hub imprime las comandas y es la autoridad del salón ([ADR-016](DECISIONES.md#adr-016--nube-primero-postgres-en-neon-como-base-oficial-y-el-pc-de-caja-como-puente-local)). Construirlo pediría tres cosas:
@@ -206,7 +213,7 @@ Decisiones del dueño del 18-dic-2026 en el [ADR-021](DECISIONES.md#adr-021--la-
 - **Migraciones:** la 8 de la nube y la **0009** del hub (`cloud_records`). Las dos aceptan números salteados. Después de unir las ramas: la 9 de la nube es de la 1.11c-3 y la 0008 del hub de «Caja y dinero»; la 6 y la 7 de la nube y la 0007 del hub no existen.
 
 **Queda pendiente:**
-- **Publicar, en este orden** (pasos en [PUESTA_EN_MARCHA.md](PUESTA_EN_MARCHA.md#actualizar-a-la-versión-con-la-carta-en-la-nube-tarea-111b)):
+- **Publicar, en este orden** (pasos en [PUESTA_EN_MARCHA.md](PUESTA_EN_MARCHA.md#publicar-la-fase-1-completa-diciembre-de-2026)):
   1. crear el bucket: `cd apps/cloud && npx wrangler@4.149.0 r2 bucket create faro-photos`;
   2. la migración 8 de la nube (`pnpm --filter @pos/cloud migrate`);
   3. el Worker (`pnpm --filter @pos/cloud run deploy`);
