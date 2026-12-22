@@ -1141,3 +1141,59 @@ Lo que cambió del diseño:
   5. recargar los equipos.
   
   Un hub viejo sigue editando solo y subiendo su copia: la nube la convierte en registros. Lo que se edite en el panel no le llega hasta que se actualice.
+
+## ADR-022 · Inventario: vive en la nube y se descuenta de los eventos del pedido
+
+**Fecha:** 22-dic-2026 · **Estado:** aceptada (diseño; sin construir) · **Tareas:** 2.1 a 2.6 · **Usa:** los registros de la nube del [ADR-021](#adr-021--la-nube-es-la-dueña-de-la-carta-la-configuración-el-personal-y-el-plano)
+
+### Decisiones del dueño (22-dic-2026)
+
+- **Alcance completo:** insumos, recetas y sub-recetas, descuento automático, mermas, bodegas y traslados, conteo físico, costo y margen por plato, y entradas desde la factura XML del proveedor.
+- **Los insumos se descuentan al enviar a cocina**, no al cobrar.
+- **Una anulación después de enviar depende del motivo:** si el plato se preparó, sus insumos quedan como merma; si no, vuelven.
+- **Costo promedio ponderado** (validar con el contador).
+- **Sin existencias se avisa y se deja vender.** El inventario puede quedar en negativo; agotar un plato sigue siendo a mano.
+
+### Decisión
+
+**Todo en la nube.** El PC de caja no guarda inventario ni lo necesita para vender. La nube ya recibe cada evento del pedido, así que calcula el consumo sola. Sin internet el salón sigue igual y el consumo se registra cuando suben los eventos.
+
+**Insumos, recetas y bodegas son registros** (`records`, ADR-021): misma edición, concurrencia e historial que la carta.
+- Los insumos y las recetas son del restaurante; las bodegas y las existencias, de cada sede.
+- **No bajan a los hubs.** La nube los deja fuera de `GET /v1/hubs/records`: un hub viejo no conoce esas entidades.
+- Cada estación descuenta de una bodega (por defecto, la única de la sede).
+
+**Una receta es de un producto, una variante, una opción (modificador) o una sub-receta.**
+- La receta de la variante reemplaza la del producto. La de una opción suma o quita insumos.
+- Una receta no puede contenerse a sí misma, ni a través de otras.
+- Un producto sin receta no descuenta nada, y el reporte lo dice.
+
+**Las existencias son un libro de movimientos** (`stock_movements`), solo de agregar: consumo, devolución, merma, compra, traslado, consumo interno y ajuste por conteo. Nada se borra: un error se corrige con otro movimiento.
+- El consumo sale de `ItemsSent` y usa **la receta vigente a la hora del envío**.
+- Un cambio de opciones después de enviar mueve solo la diferencia.
+- En una anulación manda `already_prepared` del evento, que ya existe. El motivo solo pone el valor inicial del interruptor de la pantalla, y cada restaurante decide qué motivo cuenta como preparado.
+- Cada movimiento lleva el evento que lo causó y no se repite aunque el evento llegue dos veces.
+- Mover un plato de mesa o dividir una línea no toca el inventario.
+
+**Costo.** Las cantidades van en milésimas de la unidad base. El valor de las existencias va en **centésimas de peso**, porque el costo de unos gramos es menor que un peso. Es una valoración, no dinero que se cobra: la regla de pesos enteros sigue igual para todo lo que se cobra. Lo que ve el usuario se redondea una vez por plato o por total.
+- Cada compra recalcula el promedio; las salidas usan el promedio del momento en que se registran.
+- Un evento que llega tarde no recalcula lo anterior.
+- Con existencias en cero o negativas, el promedio pasa a ser el costo de la siguiente compra.
+- Las fórmulas exactas y sus pruebas van en `DINERO.md` antes de programar la 2.2.
+
+**Conteo físico a ciegas**, como el arqueo de caja: quien cuenta no ve lo que Faro espera. La diferencia se compara con las existencias a la hora en que se contó, no a la de guardar.
+
+**Se activa por restaurante.** Mientras no se active, no se calcula nada. Al activarlo se hace un conteo inicial, y desde ahí se descuenta; las ventas anteriores no cuentan.
+
+### Alternativas descartadas
+
+- **Calcularlo en el hub:** permitiría ver existencias sin internet, pero duplica en cada PC algo que nadie necesita para vender, y con dos sedes no se podría consolidar.
+- **Un evento de inventario por cada plato desde la caja:** repetiría lo que ya dice el pedido, y podrían no coincidir.
+- **Guardar solo la existencia actual:** no explicaría de dónde sale una diferencia.
+
+### Lo que queda por validar
+
+- **Contador:** el promedio ponderado y el tratamiento de las cortesías y el consumo interno.
+- **Dueño:** qué motivos cuentan como preparado (propuesta: «Producto dañado o mal hecho» y «Demora», sí; «Error del mesero» y «El cliente cambió», según el estado del plato en cocina, como hoy).
+- **Dueño:** quién registra mermas, compras y conteos. Propuesta: un permiso «Administrar inventario» y otro «Registrar mermas y conteos».
+- **Registrar una merma sin internet** no se podrá en la primera versión.

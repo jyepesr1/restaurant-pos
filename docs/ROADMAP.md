@@ -79,6 +79,34 @@ Los **avisos en el celular** (anulaciones grandes, cierre Z, cocina con demora) 
 
 **Código en inglés (26-oct-2026):** el dueño decidió que el código y los commits vayan en inglés; la interfaz, lo impreso, la documentación y la conversación siguen en español ([ADR-010](DECISIONES.md#adr-010--idioma-código-y-commits-en-inglés-interfaz-y-documentación-en-español), [glosario](GLOSARIO.md)). Se reescribió todo el código sin cambiar la lógica antes de seguir con la 1.11 (sección «Código en inglés» más abajo).
 
+## Fase 2 — Cumplimiento DIAN e inventario
+
+Orden aprobado por el dueño el 22-dic-2026: facturación electrónica primero, con el inventario en paralelo porque no depende de terceros. La prueba de la Fase 1 sigue a la vez: sus errores tienen prioridad.
+
+| # | Tarea | Estado |
+|---|---|---|
+| 2.1 | Inventario: insumos con unidades de compra y de uso, bodegas y existencias ([ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-descuenta-de-los-eventos-del-pedido)) | ⏳ |
+| 2.2 | Recetas y sub-recetas; costo y margen por plato | ⏳ |
+| 2.3 | Descuento automático al enviar a cocina, con anulaciones y cambios | ⏳ |
+| 2.4 | Compras, mermas, traslados y conteo físico; alertas de existencias mínimas | ⏳ |
+| 2.5 | Entradas desde la factura XML del proveedor | ⏳ |
+| 2.6 | Reportes de inventario y costos | ⏳ |
+| 2.7 | Facturación: diseño (ADR) y elección del proveedor tecnológico | 🚧 (en investigación) |
+| 2.8 | Documentos electrónicos, numeración y resoluciones con un proveedor simulado | ⏳ |
+| 2.9 | Factura a nombre del cliente; notas de ajuste y notas crédito | ⏳ |
+| 2.10 | Contingencia sin internet y comprobante de informe diario | ⏳ |
+| 2.11 | Proveedor real en su ambiente de pruebas | ⏳ (necesita el contrato) |
+| 2.12 | Reportes fiscales para el contador | ⏳ |
+| 2.13 | Cobro con el datáfono Bold Smart Pro ([investigación](integraciones/bold.md)) | ⏳ (necesita respuestas de Bold y un datáfono) |
+| 2.14 | Importar reportes de Bold y Redeban | ⏳ (necesita un archivo real de cada uno) |
+| 2.15 | Cargar la carta desde una foto con IA | ⏳ |
+| 2.16 | Prueba de aceptación de la Fase 2 | ⏳ |
+
+**Decisiones del dueño (22-dic-2026):**
+- **Faro contrata un solo proveedor de facturación** para todos los restaurantes, si el proveedor lo permite.
+- **La Spritzzería factura hoy con Vendty.** Hasta que Faro emita documentos aceptados, sigue facturando allá; el cambio necesita planear la numeración con el contador.
+- Las del inventario están en el ADR-022.
+
 ### 0.1 — Prueba de conexión en dispositivos reales ✅
 
 Pantalla **Diagnóstico del dispositivo** en `/diagnostics` (queda como herramienta para instalar restaurantes). Comprueba en cada celular o tablet abierto por IP con HTTP:
