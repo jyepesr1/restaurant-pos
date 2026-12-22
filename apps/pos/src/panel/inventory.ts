@@ -1,14 +1,19 @@
 import {
+  ambiguousQuantity,
   type BaseUnit,
   costInLocation,
   type DishCost,
   dishMargin,
   type Fraction,
+  formatQuantity,
   type IngredientData,
   isBaseUnit,
   type LocatedStock,
   type Margin,
   newId,
+  pesosPerUnit,
+  quantityText,
+  RECIPE_QUANTITY_LIMIT,
   type Recipe,
   RecipeCosts,
   type RecipeData,
@@ -16,12 +21,14 @@ import {
   type RoundingMode,
   readQuantity,
   recipeOf,
+  roundSigned,
   STOCK_LIMIT,
   type StockMovementData,
   THOUSANDTHS,
   WASTE_LIMIT,
 } from '@pos/core'
 import { readPesos } from '../floor/drafts'
+import { pesos } from '../ui/format'
 import type { FractionText, InventoryAnswer, PanelRecord } from './api'
 
 // «Inventario» in the owner's panel (tasks 2.1 and 2.2, ADR-022): the cloud's answer turned into
@@ -55,6 +62,7 @@ export interface IngredientView {
   cost: Fraction | null
   /** Someone has already recorded a movement of it. */
   moved: boolean
+  /** Below its minimum; without one (0) it never warns, not even below zero. */
   low: boolean
 }
 
@@ -83,8 +91,13 @@ export interface DishView {
    * the sizes without their own.
    */
   sold: boolean
+  /** It, its category or its group left the menu: here only because it still has a recipe. */
+  archived: boolean
   price: number
-  /** Null in an option: its tax is its dish's. */
+  /**
+   * Null if it is not known: a product whose tax is missing, or an option whose dishes have
+   * different ones (or none). Its margin is not known either.
+   */
   taxRate: number | null
   recipe: Recipe | null
   /** A size without its own recipe uses its product's. */
@@ -131,7 +144,8 @@ export function inventoryOf(answer: InventoryAnswer): InventoryModel {
     .map((r) => ({ id: r.id, name: nameOf(r), active: on(r) }))
     // The oldest first: it is the one the stations use if nobody chose another.
     .sort((a, b) => (a.id < b.id ? -1 : 1))
-  const stocksOf = new Map<string, (WarehouseStock & LocatedStock)[]>()
+  type Known = WarehouseStock & LocatedStock & { sequence: number }
+  const stocksOf = new Map<string, Known[]>()
   for (const b of answer.balances) {
     const list = stocksOf.get(b.ingredient_id) ?? []
     list.push({
@@ -140,6 +154,7 @@ export function inventoryOf(answer: InventoryAnswer): InventoryModel {
       value: b.value,
       average: fraction(b.average),
       sequence: b.sequence,
+      costSequence: b.cost_sequence,
     })
     stocksOf.set(b.ingredient_id, list)
   }
@@ -172,7 +187,7 @@ export function inventoryOf(answer: InventoryAnswer): InventoryModel {
         value: known.reduce((n, s) => n + s.value, 0),
         cost: costInLocation(known),
         moved: known.length > 0,
-        low: on(r) && quantity < minimum,
+        low: on(r) && minimum > 0 && quantity < minimum,
       }
     })
     .sort(byName)
@@ -191,8 +206,9 @@ export function inventoryOf(answer: InventoryAnswer): InventoryModel {
   )
 
   const rates = new Map(of('taxes').map((r) => [r.id, Number(r.content.rate ?? 0)]))
+  const rateOf = (p: PanelRecord) => rates.get(String(p.content.tax_id)) ?? null
   const dish = (
-    d: Pick<DishView, 'target' | 'id' | 'name' | 'section' | 'sold' | 'price' | 'taxRate'>,
+    d: Omit<DishView, 'recipe' | 'inherited' | 'cost' | 'margin'>,
     inherited: Recipe | null = null,
   ): DishView => {
     const recipe = recipeFor.get(d.id) ?? null
@@ -203,51 +219,68 @@ export function inventoryOf(answer: InventoryAnswer): InventoryModel {
       recipe,
       inherited: recipe ? null : inherited,
       cost,
-      margin: d.sold && cost ? marginOf(d, cost, answer.rounding_mode) : null,
+      margin: cost && isPriced(d) ? marginOf(d, cost, answer.rounding_mode) : null,
     }
   }
-  const categories = of('categories').filter(on).sort(place)
-  const products = of('products').filter(on)
-  const variants = of('variants').filter(on).sort(place)
-  const dishes = categories.flatMap((c) =>
-    products
-      .filter((p) => p.content.category_id === c.id)
-      .sort(place)
-      .flatMap((p) => {
-        const sizes = variants.filter((v) => v.content.product_id === p.id)
-        const common = { section: nameOf(c), taxRate: rates.get(String(p.content.tax_id)) ?? 0 }
-        const product = dish({
-          ...common,
-          target: 'product',
-          id: p.id,
-          name: nameOf(p),
-          sold: sizes.length === 0,
-          price: Number(p.content.price ?? 0),
-        })
-        return [
-          product,
-          ...sizes.map((v) =>
-            dish(
-              {
-                ...common,
-                target: 'variant',
-                id: v.id,
-                name: `${nameOf(p)} · ${nameOf(v)}`,
-                sold: true,
-                price: Number(v.content.price ?? 0),
-              },
-              product.recipe,
+  // What left the menu is only here while it has a recipe: that one still uses its ingredients.
+  const shown = (d: DishView) => !d.archived || d.recipe !== null
+  const products = of('products')
+  const variants = of('variants').sort(place)
+  const dishes = of('categories')
+    .sort(place)
+    .flatMap((c) =>
+      products
+        .filter((p) => p.content.category_id === c.id)
+        .sort(place)
+        .flatMap((p) => {
+          const archived = !on(c) || !on(p)
+          const sizes = variants.filter((v) => v.content.product_id === p.id)
+          const common = { section: nameOf(c), taxRate: rateOf(p) }
+          const product = dish({
+            ...common,
+            target: 'product',
+            id: p.id,
+            name: nameOf(p),
+            sold: !sizes.some(on),
+            archived,
+            price: Number(p.content.price ?? 0),
+          })
+          return [
+            product,
+            ...sizes.map((v) =>
+              dish(
+                {
+                  ...common,
+                  target: 'variant',
+                  id: v.id,
+                  name: `${nameOf(p)} · ${nameOf(v)}`,
+                  sold: true,
+                  archived: archived || !on(v),
+                  price: Number(v.content.price ?? 0),
+                },
+                product.recipe,
+              ),
             ),
-          ),
-        ]
-      }),
-  )
+          ]
+        }),
+    )
+    .filter(shown)
+  /** The tax of the dishes that offer a group, if it is the same in all of them. */
+  const groupRate = (groupId: string) => {
+    const offered = new Set(
+      of('product_modifier_groups')
+        .filter((l) => on(l) && l.content.group_id === groupId)
+        .map((l) => String(l.content.product_id)),
+    )
+    const found = new Set(products.filter((p) => on(p) && offered.has(p.id)).map(rateOf))
+    return found.size === 1 ? ([...found][0] ?? null) : null
+  }
   const options = of('modifier_groups')
-    .filter(on)
     .sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'es'))
-    .flatMap((g) =>
-      of('modifiers')
-        .filter((m) => on(m) && m.content.group_id === g.id)
+    .flatMap((g) => {
+      const taxRate = groupRate(g.id)
+      return of('modifiers')
+        .filter((m) => m.content.group_id === g.id)
         .sort(place)
         .map((m) =>
           dish({
@@ -256,11 +289,13 @@ export function inventoryOf(answer: InventoryAnswer): InventoryModel {
             name: nameOf(m),
             section: nameOf(g),
             sold: false,
+            archived: !on(g) || !on(m),
             price: Number(m.content.extra_price ?? 0),
-            taxRate: null,
+            taxRate,
           }),
-        ),
-    )
+        )
+    })
+    .filter(shown)
 
   const links = of('station_warehouses').filter(on)
   return {
@@ -301,6 +336,10 @@ export function inventoryOf(answer: InventoryAnswer): InventoryModel {
 export const batchCost = (costs: RecipeCosts, recipe: Recipe): DishCost =>
   costs.dish({ ...recipe, yield: THOUSANDTHS })
 
+/** Whether it has its own price to compare the cost with: a dish, or an option that is charged. */
+export const isPriced = (d: Pick<DishView, 'target' | 'sold' | 'price'>) =>
+  d.sold || (d.target === 'modifier' && d.price > 0)
+
 export const marginOf = (
   d: Pick<DishView, 'price' | 'taxRate'>,
   cost: DishCost,
@@ -310,9 +349,76 @@ export const marginOf = (
     ? null
     : dishMargin(d.price, d.taxRate, { pesos: cost.pesos, exact: cost.exact }, mode)
 
-/** Basis points as the person reads them: 2857 → «28,6 %». */
-export const percentText = (basisPoints: number) =>
-  `${(Math.round(basisPoints / 10) / 10).toLocaleString('es-CO')} %`
+/** Tenths of a percent as the person reads them: 286 → «28,6 %». */
+export const percentText = (tenths: number) => `${formatQuantity(tenths * 100)} %`
+
+/** What a dish or a recipe costs could not be said, in the person's words. */
+export const TOO_LARGE = 'Demasiado grande: revisa las cantidades'
+
+// ── Units in words ─────────────────────────────────────────────────────────────────────────────
+
+/** The unit written out, for the labels: «Cuánto lleva (gramos)». */
+export const UNIT_WORDS: Record<BaseUnit, string> = {
+  g: 'gramos',
+  ml: 'mililitros',
+  unit: 'unidades',
+}
+
+/** The usual purchase units inside a sentence, one and many; the rest go as they were typed. */
+const PURCHASE_WORDS: Record<string, readonly [one: string, many: string]> = {
+  Kilo: ['kilo', 'kilos'],
+  Libra: ['libra', 'libras'],
+  Gramo: ['gramo', 'gramos'],
+  Litro: ['litro', 'litros'],
+  'Botella 750 ml': ['botella de 750 ml', 'botellas de 750 ml'],
+  Mililitro: ['mililitro', 'mililitros'],
+  Unidad: ['unidad', 'unidades'],
+  Docena: ['docena', 'docenas'],
+  'Cubeta de 30': ['cubeta de 30', 'cubetas de 30'],
+}
+/** «kilo», or «Bulto de 50 kilos» as it was typed. */
+export const purchaseWord = (name: string) => PURCHASE_WORDS[name]?.[0] ?? name
+
+/** So many of a purchase unit, in thousandths: «12,5 kilos», «3 de «Bulto de 50 kilos»». */
+export function purchaseText(quantity: number, name: string): string {
+  const words = PURCHASE_WORDS[name]
+  const amount = formatQuantity(quantity)
+  if (!words) return `${amount} de «${name}»`
+  return `${amount} ${words[Math.abs(quantity) === THOUSANDTHS ? 0 : 1]}`
+}
+
+/**
+ * «12.500 g», and in purchase units when they are not the same: «12.500 g (12,5 kilos)». These are
+ * only to read them: rounded once, to a hundredth.
+ */
+export function bothUnits(
+  quantity: number,
+  i: Pick<IngredientView, 'unit' | 'factor' | 'purchaseUnit'>,
+): string {
+  const base = quantityText(quantity, i.unit)
+  if (i.factor === THOUSANDTHS || quantity === 0) return base
+  const hundredths = Number(roundSigned(BigInt(quantity) * 100n, BigInt(i.factor)))
+  // Too little of a purchase unit to say anything: «2 g (0 kilos)».
+  return hundredths === 0 ? base : `${base} (${purchaseText(hundredths * 10, i.purchaseUnit)})`
+}
+
+/** An average in pesos per purchase unit, «$4.000 por kilo», or that nobody has said it. */
+export const averageText = (
+  average: Fraction | null,
+  i: Pick<IngredientView, 'factor' | 'purchaseUnit'>,
+) =>
+  average
+    ? `${pesos(pesosPerUnit(average, i.factor))} por ${purchaseWord(i.purchaseUnit)}`
+    : 'Sin costo'
+
+/** Whole pesos of everything in a warehouse (its values are in hundredths), rounded once. */
+export function warehouseValue(model: Pick<InventoryModel, 'ingredients'>, id: string): number {
+  const hundredths = model.ingredients.reduce(
+    (n, i) => n + BigInt(i.stocks.find((s) => s.warehouseId === id)?.value ?? 0),
+    0n,
+  )
+  return Number(roundSigned(hundredths, 100n))
+}
 
 // ── Ingredient ─────────────────────────────────────────────────────────────────────────────────
 
@@ -380,14 +486,25 @@ export const ingredientDraft = (i: IngredientView): IngredientDraft => ({
 
 export type Ready<T> = { data: T; issue: null } | { data: null; issue: string }
 const missing = (issue: string) => ({ data: null, issue }) as const
+const TOO_MUCH = 'Es demasiada cantidad: revísala'
+const BAD_QUANTITY = 'Escribe la cantidad con números: 1.200 o 1,5'
+const BAD_REASON = 'Escribe el motivo (al menos 3 letras)'
+const BAD_COST = 'Escribe el costo en pesos, sin centavos: 4.500'
 
 export function ingredientData(d: IngredientDraft): Ready<IngredientData> {
   const factor = readQuantity(d.factor)
   const minimum = d.minimum.trim() === '' ? 0 : readQuantity(d.minimum)
-  if (!d.name.trim()) return missing('Falta el nombre')
+  const words = UNIT_WORDS[d.unit]
+  if (!d.name.trim()) return missing('Escribe el nombre del insumo')
   if (!d.purchaseUnit.trim()) return missing('Escribe cómo se compra: kilo, botella…')
-  if (factor === null || factor <= 0) return missing('Escribe cuánto trae cada unidad de compra')
-  if (minimum === null || minimum < 0) return missing('Revisa la existencia mínima')
+  if (factor === null || factor <= 0)
+    return missing(`Escribe cuánto trae en ${words}, con números: 1.000 o 1,5`)
+  if (factor > RECIPE_QUANTITY_LIMIT) return missing(TOO_MUCH)
+  if (minimum === null || minimum < 0)
+    return missing(
+      'Escribe con números cuándo avisar: 1.200 o 1,5. Déjalo vacío si no quieres aviso',
+    )
+  if (minimum > STOCK_LIMIT) return missing(TOO_MUCH)
   return {
     data: {
       id: d.id,
@@ -417,7 +534,14 @@ export interface MovementDraft {
   /** Pesos per purchase unit; empty: not known. */
   cost: string
   reason: string
+  /** The ingredient's unit when the quantity was typed: with another one it means something else. */
+  unit: BaseUnit
+  /** The stock's last movement when the form opened: if there is a newer one, the form says it. */
+  seen: number | null
 }
+
+/** What an adjustment nearly always is: whoever counted just types how much. */
+export const USUAL_REASON = 'Conteo'
 
 export const newMovement = (
   type: StockMovementData['type'],
@@ -431,8 +555,35 @@ export const newMovement = (
   quantity: '',
   inPurchase: i.factor !== THOUSANDTHS,
   cost: '',
-  reason: '',
+  reason: type === 'adjustment' ? USUAL_REASON : '',
+  unit: i.unit,
+  seen: i.stocks.find((s) => s.warehouseId === warehouseId)?.sequence ?? null,
 })
+
+/** Whether something was typed: what would be lost by closing. */
+export const isTyped = (d: MovementDraft | null): boolean =>
+  d !== null &&
+  (d.quantity.trim() !== '' ||
+    d.cost.trim() !== '' ||
+    d.reason.trim() !== (d.type === 'adjustment' ? USUAL_REASON : ''))
+
+/**
+ * «1.250» by the kilo: a thousand and a quarter kilos, or one and a quarter. The screen asks, and
+ * each answer writes the quantity so that it is read in only one way. Null if there is no doubt.
+ */
+export function quantityDoubt(
+  d: Pick<MovementDraft, 'quantity' | 'inPurchase'>,
+  i: IngredientView,
+) {
+  const both = d.inPurchase && i.factor !== THOUSANDTHS ? ambiguousQuantity(d.quantity) : null
+  return (
+    both &&
+    [both.thousands, both.decimal].map((q) => ({
+      typed: typedQuantity(q),
+      text: purchaseText(q, i.purchaseUnit),
+    }))
+  )
+}
 
 /** What was typed, in thousandths of the ingredient's unit, or null. */
 export function movedQuantity(
@@ -448,25 +599,29 @@ export function movedQuantity(
 }
 
 export function movementData(d: MovementDraft, i: IngredientView): Ready<StockMovementData> {
-  const base = { id: d.id, warehouse_id: d.warehouseId, ingredient_id: i.id }
-  const pesos = d.cost.trim() === '' ? null : readPesos(d.cost)
+  const base = { id: d.id, warehouse_id: d.warehouseId, ingredient_id: i.id, unit: i.unit }
+  const typed = d.cost.trim() === '' ? null : readPesos(d.cost)
   const reason = d.reason.trim()
-  if (d.cost.trim() !== '' && pesos === null)
-    return missing('Escribe el costo en pesos, sin centavos')
-  const cost = pesos === null ? null : { pesos, factor: i.factor }
+  if (d.cost.trim() !== '' && typed === null) return missing(BAD_COST)
+  const cost = typed === null ? null : { pesos: typed, factor: i.factor }
   if (d.type === 'cost_adjustment') {
-    if (!cost) return missing('Escribe cuánto cuesta')
-    if (reason.length < 3) return missing('Escribe el motivo')
+    if (!cost) return missing(BAD_COST)
+    if (reason.length < 3) return missing(BAD_REASON)
     return { data: { ...base, type: 'cost_adjustment', cost, reason }, issue: null }
   }
+  if (d.unit !== i.unit)
+    return missing(`Ahora se mide en ${UNIT_WORDS[i.unit]}: escribe la cantidad de nuevo`)
+  const doubt = quantityDoubt(d, i)
+  if (doubt) return missing(`Escoge cuál es: ${doubt.map((x) => x.text).join(' o ')}`)
   const quantity = movedQuantity(d, i.factor)
-  if (d.quantity.trim() === '')
-    return missing(d.type === 'initial' ? 'Escribe cuánto hay' : 'Escribe cuánto')
-  if (quantity === null) return missing('Revisa la cantidad')
+  if (quantity === null) {
+    const read = readQuantity(d.quantity)
+    return missing(read === null || read < 0 ? BAD_QUANTITY : TOO_MUCH)
+  }
   if (d.type === 'initial')
     return { data: { ...base, type: 'initial', quantity, cost }, issue: null }
-  if (quantity === 0) return missing('La cantidad no puede ser cero')
-  if (reason.length < 3) return missing('Escribe el motivo')
+  if (quantity === 0) return missing('Escribe una cantidad mayor que cero')
+  if (reason.length < 3) return missing(BAD_REASON)
   return {
     data: { ...base, type: 'adjustment', quantity: d.takes ? -quantity : quantity, reason },
     issue: null,
@@ -561,10 +716,7 @@ function lineOf(x: RecipeLineDraft) {
 
 export function recipeData(d: RecipeDraft, nameOfLine: (id: string) => string): Ready<RecipeData> {
   const sub = d.target === 'sub_recipe'
-  if (sub && !d.name.trim()) return missing('Falta el nombre')
-  const amount = readQuantity(d.yield)
-  if (amount === null || amount <= 0)
-    return missing(sub ? 'Escribe cuánto rinde' : 'Escribe cuántas porciones rinde')
+  if (sub && !d.name.trim()) return missing('Escribe el nombre de la sub-receta')
   if (d.items.length === 0) return missing('Agrega al menos un insumo')
   const items = []
   for (const x of d.items) {
@@ -572,11 +724,22 @@ export function recipeData(d: RecipeDraft, nameOfLine: (id: string) => string): 
     if (!line)
       return missing(
         wasteOf(x.waste) === null
-          ? `La merma de ${nameOfLine(x.id)} va de 0 a 99 %`
-          : `Escribe cuánto lleva de ${nameOfLine(x.id)}`,
+          ? `La merma de ${nameOfLine(x.id)} va de 0 a 99: escribe 10 o 12,5`
+          : x.quantity.trim() === ''
+            ? `Falta la cantidad de ${nameOfLine(x.id)}`
+            : `La cantidad de ${nameOfLine(x.id)} va con números: 1.200 o 1,5`,
       )
+    if (Math.abs(line.quantity) > RECIPE_QUANTITY_LIMIT) return missing(TOO_MUCH)
     items.push(line)
   }
+  const amount = readQuantity(d.yield)
+  if (amount === null || amount <= 0)
+    return missing(
+      sub
+        ? 'Escribe cuánto sale en total, con números: 2.000'
+        : 'Escribe cuántas porciones salen: 1 o 4',
+    )
+  if (amount > RECIPE_QUANTITY_LIMIT) return missing(TOO_MUCH)
   return {
     data: {
       id: d.id,
@@ -593,13 +756,20 @@ export function recipeData(d: RecipeDraft, nameOfLine: (id: string) => string): 
 }
 
 /**
- * What the draft costs while it is typed, without the lines that are not ready (their places keep
- * `null`): a portion of a dish, or everything a sub-recipe yields. Null without a yield.
+ * What the draft costs while it is typed: a portion of a dish, or everything a sub-recipe yields.
+ * With a line that is not ready there is no total, only the lines that are (docs/DINERO.md: a
+ * partial cost is never shown as the whole one). Null without a yield.
  */
 export function draftCost(
   d: RecipeDraft,
   costs: RecipeCosts,
-): { cost: DishCost; lines: (number | null)[] } | null {
+): {
+  /** Null while a line has no quantity. */
+  cost: DishCost | null
+  lines: (number | null)[]
+  /** The lines without a quantity yet. */
+  waiting: string[]
+} | null {
   const amount = readQuantity(d.yield)
   if (amount === null || amount <= 0) return null
   const ready = d.items.map(lineOf)
@@ -612,14 +782,16 @@ export function draftCost(
     yield: d.target === 'sub_recipe' ? THOUSANDTHS : amount,
     items: ready.filter((x) => x !== null),
   }
-  const cost = costs.dish(recipe)
+  const waiting = d.items.filter((_, at) => !ready[at]).map((x) => x.id)
+  const cost = waiting.length > 0 ? null : costs.dish(recipe)
   let next = 0
   return {
     cost,
+    waiting,
     lines: ready.map((x) => {
       if (!x) return null
       // With another line's cost unknown, the ones that are known still show theirs.
-      return cost.lines[next++] ?? costs.dish({ ...recipe, items: [x] }).pesos
+      return cost?.lines[next++] ?? costs.dish({ ...recipe, items: [x] }).pesos
     }),
   }
 }

@@ -310,7 +310,7 @@ describe('the inventory (tasks 2.1 and 2.2)', () => {
   })
 
   it('a stock someone else moved is a conflict, in the cloud’s words', async () => {
-    const message = 'Esto cambió, revisa antes de guardar'
+    const message = 'Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.'
     const e = withAnswer(json(409, { error: 'conflict', message }))
     const movement = { type: 'adjustment' } as never
     await expect(e.api.moveStock(movement, null)).rejects.toMatchObject({

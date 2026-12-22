@@ -7,6 +7,11 @@ import { INVENTORY_IDS as ID, inventoryAnswerOf } from './testing-inventory'
 // when someone else saved first. Runs on the tiny hook runtime (no DOM).
 
 const notify = vi.fn()
+const press = (tree: unknown, label: string) => {
+  const run = byText(tree, label)?.props.onClick as (() => void) | undefined
+  if (!run) throw new Error(`no button «${label}»`)
+  run()
+}
 vi.mock('react', async () => ({
   ...(await vi.importActual<object>('react')),
   ...hooks,
@@ -17,7 +22,10 @@ vi.mock('../ui/theme', () => ({
 }))
 vi.mock('../ui/toasts', () => ({ useNotify: () => notify }))
 
-const { PanelInventory, Activation } = await import('./PanelInventory')
+const { PanelInventory, Activation, OFFLINE_INVENTORY, WarehouseSheet } = await import(
+  './PanelInventory'
+)
+const { DataStatus } = await import('./DataStatus')
 const { useDraft } = await import('./useDraft')
 type Actions = Parameters<typeof Activation>[0]['actions']
 type Model = Parameters<typeof Activation>[0]['model']
@@ -56,14 +64,18 @@ describe('PanelInventory', () => {
     const e = await open(async () => inventoryAnswerOf({ version: version++ }))
     expect(await e.props().actions.edit('inventory.warehouse', { id: 'x' }, 'Guardaste')).toBeNull()
     expect(e.api.edit).toHaveBeenLastCalledWith('inventory.warehouse', { id: 'x' }, 40)
-    expect(notify).toHaveBeenCalledWith('Guardaste')
+    expect(notify).toHaveBeenCalledWith('Guardaste', undefined)
     await e.m.flush()
     await e.props().actions.edit('inventory.warehouse', { id: 'x' }, 'Guardaste')
     expect(e.api.edit).toHaveBeenLastCalledWith('inventory.warehouse', { id: 'x' }, 41)
   })
 
   it('someone saved first: it brings what they saved, and nothing says it was saved', async () => {
-    const conflict = new PanelError('conflict', 'Esto cambió, revisa antes de guardar', 409)
+    const conflict = new PanelError(
+      'conflict',
+      'Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.',
+      409,
+    )
     let version = 40
     const e = await open(async () => inventoryAnswerOf({ version: version++ }), {
       edit: vi.fn(async () => {
@@ -107,6 +119,87 @@ describe('PanelInventory', () => {
     await e.m.act(() => again())
     await e.m.flush()
     expect(e.props().model.ingredients).toHaveLength(3)
+  })
+
+  it('losing internet, it says when what is shown was read and saves nothing until it is back', async () => {
+    let up = true
+    const e = await open(
+      async () => {
+        if (!up) throw new PanelError('offline', 'Sin conexión a internet.')
+        return inventoryAnswerOf()
+      },
+      {
+        edit: vi.fn(async () => {
+          throw new PanelError('offline', 'Sin conexión a internet.')
+        }),
+      },
+    )
+    const state = () =>
+      [...walk(e.m.tree)].find((x) => x.type === DataStatus)?.props.state as { text: string }
+    expect(state().text).toMatch(/^Actualizado \d/)
+    expect(e.props().actions.lock).toBeNull()
+    up = false
+    expect(await e.props().actions.edit('inventory.warehouse', {}, 'x')).toBe(
+      'Sin conexión a internet.',
+    )
+    await e.m.flush()
+    expect(e.props().actions.lock).toBe(OFFLINE_INVENTORY)
+    expect(state()).toMatchObject({ kind: 'offline', detail: expect.stringMatching(/^Lo que ves/) })
+    // What is on screen stays, and it comes back with the next read.
+    expect(e.props().model.ingredients).toHaveLength(3)
+    up = true
+    const retry = [...walk(e.m.tree)].find((x) => x.type === DataStatus)?.props
+      .onRetry as () => void
+    await e.m.act(() => retry())
+    await e.m.flush()
+    expect(e.props().actions.lock).toBeNull()
+  })
+
+  it('«Deshacer» puts it back with the version that came of the change, one step after another', async () => {
+    let version = 40
+    const edit = vi.fn(async () => ({ result: {}, version: ++version, records: [] }))
+    const e = await open(async () => inventoryAnswerOf({ version }), { edit })
+    await e.props().actions.edit('inventory.warehouse', { active: false }, 'Archivaste Barra', [
+      { operation: 'inventory.warehouse', data: { active: true } },
+      { operation: 'inventory.station_warehouse', data: { station_id: 's' } },
+    ])
+    expect(edit).toHaveBeenLastCalledWith('inventory.warehouse', { active: false }, 40)
+    const undo = notify.mock.lastCall?.[1] as () => void
+    undo()
+    await e.m.flush()
+    expect(edit.mock.calls.slice(1)).toEqual([
+      ['inventory.warehouse', { active: true }, 41],
+      ['inventory.station_warehouse', { station_id: 's' }, 42],
+    ])
+    expect(notify).toHaveBeenLastCalledWith('Deshiciste el cambio')
+  })
+
+  it('«Deshacer» does not undo what someone else did after', async () => {
+    const edit = vi
+      .fn()
+      .mockResolvedValueOnce({ result: {}, version: 41, records: [] })
+      .mockRejectedValueOnce(new PanelError('conflict', 'Otra persona guardó antes.', 409))
+    const e = await open(async () => inventoryAnswerOf(), { edit })
+    await e
+      .props()
+      .actions.edit('inventory.ingredient', {}, 'Archivaste Sal', [
+        { operation: 'inventory.ingredient', data: {} },
+      ])
+    const undo = notify.mock.lastCall?.[1] as () => void
+    undo()
+    await e.m.flush()
+    expect(notify).toHaveBeenLastCalledWith('No se deshizo: después hubo otro cambio')
+  })
+
+  it('turned on from here, the focus goes to the tabs; on arriving, it does not', async () => {
+    let enabled = false
+    const e = await open(async () => inventoryAnswerOf({ enabled }))
+    const focused = () => (e.props() as unknown as { focused: boolean }).focused
+    expect(focused()).toBe(false)
+    enabled = true
+    await e.props().actions.edit('inventory.activation', { enabled: true }, 'Activaste')
+    await e.m.flush()
+    expect([e.props().model.enabled, focused()]).toEqual([true, true])
   })
 
   it('an older answer that arrives last is ignored', async () => {
@@ -156,6 +249,44 @@ describe('useDraft', () => {
     expect(draft?.noChanges).toBe(false)
   })
 
+  it('a line the other person took out goes; one changed here stays, and it is said', async () => {
+    const both: Draft = { ...saved, items: [...saved.items, { id: ID.salt, quantity: '5' }] }
+    const taken: Draft = { ...both, items: [] }
+    const run = async (mine: Draft | null) => {
+      let now = both
+      let draft = null as ReturnType<typeof useDraft<Draft>> | null
+      const m = mount(() => {
+        draft = useDraft<Draft>(both, now)
+        return null
+      })
+      if (mine) await m.act(() => draft?.patch(mine))
+      now = taken
+      await m.act(() => {})
+      return draft
+    }
+    const untouched = await run(null)
+    expect([untouched?.draft.items, untouched?.changed]).toEqual([[], false])
+    const touched = await run({
+      ...both,
+      items: [{ id: ID.flour, quantity: '300' }, both.items[1] as Line],
+    })
+    expect(touched?.draft.items).toEqual([{ id: ID.flour, quantity: '300' }])
+    expect([touched?.changed, touched?.noChanges]).toEqual([true, false])
+  })
+
+  it('what was saved from here is not somebody else’s change', async () => {
+    let now = saved
+    let draft = null as ReturnType<typeof useDraft<Draft>> | null
+    const m = mount(() => {
+      draft = useDraft<Draft>(saved, now)
+      return null
+    })
+    await m.act(() => draft?.patch({ yield: '2' }))
+    now = { ...saved, yield: '2' }
+    await m.act(() => draft?.accept())
+    expect([draft?.draft, draft?.noChanges, draft?.changed]).toEqual([now, true, false])
+  })
+
   it('a new recipe joins the one another person just made for the same dish', async () => {
     const mine: Draft = { id: 'mine', yield: '1', items: [] }
     let now: Draft | null = null
@@ -170,5 +301,45 @@ describe('useDraft', () => {
     // Its id is the saved one: saving again changes that recipe, it does not make a second one.
     expect(draft?.draft.id).toBe(ID.pizzaRecipe)
     expect(draft?.draft.items.map((x) => x.id)).toEqual([ID.salt, ID.flour])
+  })
+})
+
+describe('a warehouse open while someone else changes it', () => {
+  it('takes what they saved and says so over what was typed', async () => {
+    let now = { id: ID.warehouse, name: 'Bodega', active: true }
+    const edit = vi.fn(async () => null)
+    const actions: Actions = { edit, move: vi.fn(), lock: null }
+    const m = mount(() =>
+      WarehouseSheet({
+        warehouse: now,
+        stations: [{ id: 'grill' }],
+        only: false,
+        actions,
+        onClose: () => {},
+      }),
+    )
+    const save = () =>
+      (
+        m.tree as { props: { footer: { props: { onSave: () => Promise<void> } } } }
+      ).props.footer.props.onSave()
+    await m.act(() => press(m.tree, 'Archivar esta bodega'))
+    now = { ...now, name: 'Bodega fría' }
+    await m.act(() => {})
+    const notice = [...walk(m.tree)].find((e) => 'shown' in e.props)
+    expect(notice?.props.shown).toBe(true)
+    await save()
+    // Their name stays, and «Deshacer» gives its stations back.
+    expect(edit).toHaveBeenCalledWith(
+      'inventory.warehouse',
+      { id: ID.warehouse, name: 'Bodega fría', active: false },
+      'Archivaste Bodega fría',
+      [
+        { operation: 'inventory.warehouse', data: now },
+        {
+          operation: 'inventory.station_warehouse',
+          data: { station_id: 'grill', warehouse_id: ID.warehouse },
+        },
+      ],
+    )
   })
 })

@@ -76,14 +76,18 @@ describe('the panel’s source', () => {
   it('a conflict reaches the editors as theirs, with the cloud’s words', async () => {
     const api = fakeApi()
     api.edit.mockRejectedValueOnce(
-      new PanelError('conflict', 'Esto cambió, revisa antes de guardar', 409),
+      new PanelError(
+        'conflict',
+        'Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.',
+        409,
+      ),
     )
     const source = panelSource(api, { restaurantId: ID('R') })
     const attempt = source.editCatalog([])
     await expect(attempt).rejects.toBeInstanceOf(ApiError)
     await expect(attempt).rejects.toMatchObject({
       code: 'conflict',
-      message: 'Esto cambió, revisa antes de guardar',
+      message: 'Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.',
     })
   })
 

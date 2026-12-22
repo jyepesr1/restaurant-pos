@@ -1,14 +1,6 @@
-import {
-  type BaseUnit,
-  type Fraction,
-  formatQuantity,
-  pesosPerUnit,
-  quantityText,
-  readQuantity,
-  THOUSANDTHS,
-  unitName,
-} from '@pos/core'
+import { type BaseUnit, pesosPerUnit, quantityText, readQuantity, THOUSANDTHS } from '@pos/core'
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { LockNotice } from '../floor/EditLock'
 import { Field, SaveFooter, usePanel } from '../floor/editor-parts'
 import { Button } from '../ui/Button'
 import { fieldClass } from '../ui/field'
@@ -19,10 +11,13 @@ import { SidePanel } from '../ui/SidePanel'
 import { TabPanel, Tabs } from '../ui/Tabs'
 import type { StockMovement } from './api'
 import {
+  averageText,
+  bothUnits,
   type IngredientView,
   type InventoryModel,
   ingredientData,
   ingredientDraft,
+  isTyped,
   type MovementDraft,
   movedQuantity,
   movementData,
@@ -30,9 +25,19 @@ import {
   newIngredient,
   newMovement,
   PURCHASE_UNITS,
+  purchaseWord,
+  quantityDoubt,
   typedQuantity,
+  UNIT_WORDS,
 } from './inventory'
-import type { InventoryActions, InventoryApi } from './PanelInventory'
+import {
+  Announce,
+  ChangedNotice,
+  type InventoryActions,
+  type InventoryApi,
+  type Undo,
+  usedNotice,
+} from './PanelInventory'
 import { useDraft } from './useDraft'
 
 // An ingredient's sheet (task 2.1): what there is of it, with its first stock, its adjustments and
@@ -68,7 +73,7 @@ export function IngredientSheet({
   const idTabs = useId()
   const saved = useMemo(() => ingredient && ingredientDraft(ingredient), [ingredient])
   const [initial] = useState(() => saved ?? newIngredient())
-  const { draft, patch, noChanges } = useDraft(initial, saved)
+  const { draft, patch, noChanges, changed, accept } = useDraft(initial, saved)
   const [movement, setMovement] = useState<MovementDraft | null>(null)
   const [error, setError] = useState<string | null>(null)
   const panel = usePanel(noChanges && !isTyped(movement), onClose)
@@ -78,15 +83,24 @@ export function IngredientSheet({
 
   const saveData = async () => {
     if (!ready.data) return
+    const before = saved && saved.active !== draft.active ? ingredientData(saved).data : null
+    const undo: Undo | undefined = before
+      ? [{ operation: 'inventory.ingredient', data: before }]
+      : undefined
     const why = await actions.edit(
       'inventory.ingredient',
       ready.data,
-      `Guardaste ${draft.name.trim()}`,
+      usedNotice(draft.name.trim(), saved?.active ?? true, draft.active),
+      undo,
     )
     setError(why)
     if (why) return
-    if (ingredient) onClose()
-    else onCreated(draft.id)
+    if (!ingredient) onCreated(draft.id)
+    else if (isTyped(movement)) {
+      // A movement half typed in «Existencias» is not lost: the sheet goes back to it.
+      accept()
+      setTab('stock')
+    } else onClose()
   }
   const saveMovement = async () => {
     if (!moving?.data || !movement || !ingredient) return
@@ -101,6 +115,7 @@ export function IngredientSheet({
   }
   const footer = (
     <SaveFooter
+      locked={actions.lock !== null}
       issues={moving ? [moving.issue ?? ''].filter(Boolean) : ready.issue ? [ready.issue] : []}
       noChanges={moving ? false : noChanges}
       error={error}
@@ -121,7 +136,11 @@ export function IngredientSheet({
       onClose={panel.close}
       // «Existencias» without a form and «Movimientos» have nothing to save.
       footer={tab === 'data' || moving || panel.confirming ? footer : undefined}
+      locked={actions.lock && <LockNotice lock={actions.lock} />}
+      lockFields={false}
+      lockFooter={false}
     >
+      <ChangedNotice shown={changed && tab === 'data' && !error} />
       {ingredient && (
         <Tabs
           label="Qué ver del insumo"
@@ -171,9 +190,6 @@ export function IngredientSheet({
   )
 }
 
-const isTyped = (d: MovementDraft | null) =>
-  d !== null && [d.quantity, d.cost, d.reason].some((x) => x.trim() !== '')
-
 function Note({ children }: { children: ReactNode }) {
   return <p className="mb-4 rounded-xl bg-neutral-soft p-3 text-neutral-text">{children}</p>
 }
@@ -191,10 +207,15 @@ function DataFields({
   fixedUnit: boolean
   fresh: boolean
 }) {
-  const many = unitName(d.unit)
+  const many = UNIT_WORDS[d.unit]
+  const why = useId()
   return (
     <>
-      {!d.active && <Note>Archivado: no se puede usar en recetas nuevas.</Note>}
+      {!d.active && (
+        <Note>
+          Archivado: no sale en las recetas ni recibe movimientos. Su historial se conserva.
+        </Note>
+      )}
       <Field label="Nombre">
         <input
           className={fieldClass}
@@ -213,6 +234,7 @@ function DataFields({
               radio
               selected={d.unit === u.unit}
               disabled={fixedUnit && d.unit !== u.unit}
+              describedBy={fixedUnit && d.unit !== u.unit ? why : undefined}
               onChoose={() => {
                 const usual = PURCHASE_UNITS[u.unit][0]
                 if (d.unit !== u.unit && usual)
@@ -228,7 +250,7 @@ function DataFields({
           ))}
         </Group>
         {fixedUnit && (
-          <p className="mt-1 text-sm text-muted">
+          <p id={why} className="mt-1 text-sm text-muted">
             Ya tiene movimientos: la unidad no se cambia. Si está mal, archívalo y crea otro.
           </p>
         )}
@@ -247,7 +269,7 @@ function DataFields({
           ))}
         </Group>
         <div className="flex gap-2">
-          <SmallField label={'Nombre'} className="flex-1">
+          <SmallField label="Nombre de la compra" className="flex-1">
             <input
               className={fieldClass}
               value={d.purchaseUnit}
@@ -256,12 +278,15 @@ function DataFields({
               onChange={(e) => patch({ purchaseUnit: e.target.value })}
             />
           </SmallField>
-          <SmallField label={`Trae (${many})`} className="w-36">
+          <SmallField
+            label={`${d.unit === 'unit' ? 'Cuántas' : 'Cuántos'} ${many} trae`}
+            className="w-40"
+          >
             <QuantityInput value={d.factor} onChange={(factor) => patch({ factor })} />
           </SmallField>
         </div>
       </div>
-      <Field label={`Avisar cuando haya menos de (${many}, opcional)`}>
+      <Field label={`Avisar cuando queden menos de (${many}, opcional)`}>
         <QuantityInput
           value={d.minimum}
           placeholder="Sin aviso"
@@ -269,9 +294,17 @@ function DataFields({
         />
       </Field>
       {!fresh && (
-        <Button onClick={() => patch({ active: !d.active })}>
-          {d.active ? 'Archivar este insumo' : 'Volver a usarlo'}
-        </Button>
+        <>
+          <Button onClick={() => patch({ active: !d.active })}>
+            {d.active ? 'Archivar este insumo' : 'Volver a usarlo'}
+          </Button>
+          {d.active && (
+            <p className="mt-2 text-sm text-muted">
+              Archivado deja de salir en las recetas y no recibe movimientos; su historial se
+              conserva. Antes debe estar en cero y fuera de todas las recetas.
+            </p>
+          )}
+        </>
       )}
     </>
   )
@@ -289,7 +322,7 @@ export function SmallField({
 }) {
   return (
     // biome-ignore lint/a11y/noLabelWithoutControl: the control comes in `children`
-    <label className={`flex flex-col gap-1 ${className}`}>
+    <label className={`flex flex-col justify-end gap-1 ${className}`}>
       <span className="text-sm text-muted">{label}</span>
       {children}
     </label>
@@ -303,6 +336,8 @@ export function QuantityInput({
   label,
   placeholder,
   focused = false,
+  describedBy,
+  onEnter,
 }: {
   value: string
   onChange: (text: string) => void
@@ -311,6 +346,9 @@ export function QuantityInput({
   /** Only if no visible label holds it. */
   label?: string
   placeholder?: string
+  describedBy?: string
+  /** What Enter («Siguiente» on the phone's keyboard) does instead of saving the sheet. */
+  onEnter?: () => void
 }) {
   const field = useRef<HTMLInputElement>(null)
   useEffect(() => {
@@ -320,29 +358,25 @@ export function QuantityInput({
     <input
       ref={field}
       aria-label={label}
+      aria-describedby={describedBy}
       inputMode="decimal"
+      enterKeyHint={onEnter ? 'next' : undefined}
       value={value}
       placeholder={placeholder}
       onFocus={(e) => e.currentTarget.select()}
       onChange={(e) => onChange(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key !== 'Enter' || !onEnter) return
+        e.preventDefault()
+        e.stopPropagation()
+        onEnter()
+      }}
       className={`${fieldClass} figures text-right`}
     />
   )
 }
 
 // ── Stock ──────────────────────────────────────────────────────────────────────────────────────
-
-const averageText = (average: Fraction | null, i: IngredientView) =>
-  average ? `${pesos(pesosPerUnit(average, i.factor))} por ${i.purchaseUnit}` : 'Sin costo'
-
-/** «12.500 g», and in purchase units when they are not the same («12,5 Kilo»). */
-function bothUnits(quantity: number, i: IngredientView): string {
-  const base = quantityText(quantity, i.unit)
-  if (i.factor === THOUSANDTHS || quantity === 0) return base
-  // Only to read it: rounded to two decimals.
-  const bought = Math.round((quantity / i.factor) * 100) * 10
-  return `${base} (${formatQuantity(bought)} × ${i.purchaseUnit})`
-}
 
 function Stock({
   ingredient: i,
@@ -381,11 +415,20 @@ function Stock({
               </>
             ) : (
               <>
-                <p className="figures text-xl font-semibold">{bothUnits(s.quantity, i)}</p>
-                <p className="figures mb-3 text-muted">
-                  {averageText(s.average, i)}
-                  {s.average && ` · vale ${pesos(pesosPerUnit({ n: BigInt(s.value), d: 1n }, 1))}`}
-                </p>
+                <dl className="mb-3">
+                  <dt className="text-sm text-muted">Cuánto hay</dt>
+                  <dd className="figures text-xl font-semibold">{bothUnits(s.quantity, i)}</dd>
+                  <dt className="mt-2 text-sm text-muted">Costo</dt>
+                  <dd className="figures">
+                    {averageText(s.average, i)}
+                    {s.average && (
+                      <span className="block text-sm text-muted">
+                        Es el promedio de tus compras. Todo lo que hay vale{' '}
+                        {pesos(pesosPerUnit({ n: BigInt(s.value), d: 1n }, 1))}.
+                      </span>
+                    )}
+                  </dd>
+                </dl>
                 {s.quantity < 0 && (
                   <p className="mb-3 text-alert-text">
                     Está en negativo: salió más de lo registrado. Cuenta lo que hay y ajústalo.
@@ -413,10 +456,10 @@ function Stock({
 
 const REASONS: Record<'adjustment' | 'cost_adjustment', readonly string[]> = {
   adjustment: ['Conteo', 'Error al registrar', 'Se dañó', 'Consumo interno'],
-  cost_adjustment: ['Error al registrar', 'Cambió el precio'],
+  cost_adjustment: ['Error al registrar'],
 }
 
-function MovementForm({
+export function MovementForm({
   ingredient: i,
   model,
   draft: d,
@@ -439,6 +482,16 @@ function MovementForm({
       : quantity === null
         ? null
         : before + (d.takes ? -quantity : quantity)
+  const doubt = d.type === 'cost_adjustment' ? null : quantityDoubt(d, i)
+  // Someone recorded another movement while this one was typed: what there is changed.
+  const stale = (stock?.sequence ?? null) !== d.seen
+  const buys = purchaseWord(i.purchaseUnit)
+  // On a phone the question would come out under the footer: it scrolls into sight.
+  const question = useRef<HTMLDivElement>(null)
+  const asks = doubt !== null
+  useEffect(() => {
+    if (asks) question.current?.scrollIntoView({ block: 'nearest' })
+  }, [asks])
   return (
     <>
       <Button variant="ghost" icon="back" className="-ml-3 mb-2" onClick={onBack}>
@@ -449,6 +502,18 @@ function MovementForm({
         {warehouse}
         {d.type !== 'initial' && ` · hay ${bothUnits(before, i)}`}
       </p>
+      {stale && (
+        <p role="status" className="mb-4 rounded-xl bg-progress-soft p-3 text-progress-text">
+          Otra persona registró un movimiento mientras escribías: ahora hay {bothUnits(before, i)}.
+          Revisa antes de guardar.
+        </p>
+      )}
+      {d.type === 'cost_adjustment' && (
+        <Note>
+          Es para corregir un costo mal escrito: cambia el valor de lo que ya hay. Si el proveedor
+          subió el precio, no lo cambies aquí: el precio nuevo entra con la siguiente compra.
+        </Note>
+      )}
       {d.type === 'adjustment' && (
         <Group label="Qué pasó" single className="mb-4 grid grid-cols-2 gap-2">
           <Option radio shape="card" selected={d.takes} onChoose={() => patch({ takes: true })}>
@@ -474,22 +539,45 @@ function MovementForm({
           <Field
             label={d.type === 'initial' ? 'Cuánto hay' : d.takes ? 'Cuánto menos' : 'Cuánto más'}
           >
-            <QuantityInput value={d.quantity} onChange={(text) => patch({ quantity: text })} />
+            <QuantityInput
+              value={d.quantity}
+              onChange={(text) => patch({ quantity: text, unit: i.unit })}
+            />
           </Field>
-          {quantity !== null && after !== null && d.quantity.trim() !== '' && (
-            <p className="-mt-2 text-muted" aria-live="polite">
-              {d.type === 'initial' ? 'Son ' : 'Queda en '}
-              <span className="figures font-semibold text-foreground">
-                {quantityText(after, i.unit)}
-              </span>
-            </p>
+          {doubt && (
+            <div
+              ref={question}
+              className="-mt-2 rounded-xl bg-progress-soft p-3 text-progress-text"
+            >
+              <p role="status" className="mb-2 font-semibold">
+                ¿{doubt.map((x) => x.text).join(' o ')}?
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {doubt.map((x) => (
+                  <Button key={x.typed} onClick={() => patch({ quantity: x.typed })}>
+                    {x.text}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
+          {!doubt && quantity !== null && after !== null && d.quantity.trim() !== '' && (
+            <>
+              <p className="-mt-2 text-muted">
+                {d.type === 'initial' ? 'Son ' : 'Queda en '}
+                <span className="figures font-semibold text-foreground">
+                  {quantityText(after, i.unit)}
+                </span>
+              </p>
+              <Announce
+                text={`${d.type === 'initial' ? 'Son' : 'Queda en'} ${quantityText(after, i.unit)}`}
+              />
+            </>
           )}
         </div>
       )}
       {d.type !== 'adjustment' && (
-        <Field
-          label={`Cuánto cuesta cada ${i.purchaseUnit}${d.type === 'initial' ? ' (si lo sabes)' : ''}`}
-        >
+        <Field label={`Cuánto cuesta cada ${buys}${d.type === 'initial' ? ' (si lo sabes)' : ''}`}>
           <input
             inputMode="numeric"
             className={`${fieldClass} figures text-right`}
@@ -519,8 +607,11 @@ function MovementForm({
         </div>
       )}
       <p className="text-sm text-muted">
-        Queda en los movimientos con tu nombre y la hora, y no se borra. Un error se corrige con
-        otro movimiento.
+        {d.type === 'initial'
+          ? 'Esto queda registrado con tu nombre y la hora. Para corregirlo, haz un ajuste.'
+          : d.type === 'cost_adjustment'
+            ? 'Esto queda registrado con tu nombre y la hora. Para corregirlo, corrige el costo otra vez.'
+            : 'Esto queda registrado. Para corregirlo, haz otro ajuste.'}
       </p>
     </>
   )
@@ -589,7 +680,7 @@ function History({
             <p className="text-sm text-muted">
               {[
                 when(m.at),
-                m.user ?? 'Faro',
+                m.user ?? 'Sistema',
                 several ? model.warehouses.find((w) => w.id === m.warehouse_id)?.name : '',
                 `quedaron ${quantityText(m.quantity_after, i.unit)}`,
               ]

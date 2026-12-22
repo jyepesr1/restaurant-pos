@@ -238,7 +238,11 @@ describe('the panel’s settings source', () => {
   it('a conflict reaches the editor as «conflict» and tells the screens to read again', async () => {
     const api = fakeApi()
     api.edit.mockRejectedValueOnce(
-      new PanelError('conflict', 'Esto cambió, revisa antes de guardar', 409),
+      new PanelError(
+        'conflict',
+        'Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.',
+        409,
+      ),
     )
     const { settings } = panelSources(api, { restaurantId: ID('R') })
     const reload = vi.fn()

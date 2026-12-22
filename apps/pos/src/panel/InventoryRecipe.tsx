@@ -1,5 +1,6 @@
-import { type BaseUnit, unitName } from '@pos/core'
-import { useMemo, useState } from 'react'
+import { type BaseUnit, readQuantity, unitName } from '@pos/core'
+import { type RefObject, useId, useMemo, useRef, useState } from 'react'
+import { LockNotice } from '../floor/EditLock'
 import { Field, SaveFooter, usePanel } from '../floor/editor-parts'
 import { Button } from '../ui/Button'
 import { fieldClass } from '../ui/field'
@@ -7,20 +8,31 @@ import { pesos } from '../ui/format'
 import { Group, Option } from '../ui/Options'
 import { SidePanel } from '../ui/SidePanel'
 import { search } from '../ui/search'
+import { useNotify } from '../ui/toasts'
 import { QuantityInput, SmallField } from './InventoryIngredient'
 import {
   copiedFrom,
   type DishView,
   draftCost,
   type InventoryModel,
+  isPriced,
   marginOf,
   newRecipe,
   percentText,
   type RecipeLineDraft,
   recipeData,
   recipeDraft,
+  TOO_LARGE,
+  typedQuantity,
+  UNIT_WORDS,
 } from './inventory'
-import type { InventoryActions } from './PanelInventory'
+import {
+  Announce,
+  ChangedNotice,
+  type InventoryActions,
+  type Undo,
+  usedNotice,
+} from './PanelInventory'
 import { useDraft } from './useDraft'
 
 // A recipe's sheet (task 2.2): what a dish, a size, an option or a sub-recipe takes, with what it
@@ -32,7 +44,7 @@ export type RecipeTargetView =
   | { kind: 'sub_recipe'; id: string | null }
 
 /** What a line can be: an ingredient or another sub-recipe. */
-interface Pick {
+export interface Choice {
   id: string
   type: 'ingredient' | 'sub_recipe'
   name: string
@@ -40,7 +52,7 @@ interface Pick {
   active: boolean
 }
 
-const picksOf = (model: InventoryModel): Pick[] => [
+const picksOf = (model: InventoryModel): Choice[] => [
   ...model.ingredients.map((i) => ({ ...i, type: 'ingredient' as const })),
   ...model.subRecipes.map((s) => ({ ...s, type: 'sub_recipe' as const })),
 ]
@@ -71,10 +83,24 @@ export function RecipeSheet({
   const [initial] = useState(
     () => saved ?? (dish ? newRecipe(dish.target, dish.id) : newRecipe('sub_recipe', null)),
   )
-  const { draft: d, patch, noChanges } = useDraft(initial, saved)
+  const { draft: d, patch, noChanges, changed } = useDraft(initial, saved)
   const [error, setError] = useState<string | null>(null)
   const [added, setAdded] = useState<string | null>(null)
-  const panel = usePanel(noChanges, onClose)
+  const notify = useNotify()
+  const finder = useRef<HTMLInputElement>(null)
+  // The recipe that was here when the sheet opened, or that came later: if someone takes it away
+  // meanwhile, saving would put it back without anybody seeing it. It asks first.
+  const had = useRef(saved)
+  const [back, setBack] = useState(false)
+  if (saved) had.current = saved
+  const taken = had.current !== null && saved === null && !back
+  // The lines that were saved some time while the sheet was open: one that is not any more, and is
+  // still here because this person changed it, was taken out by someone else.
+  const known = useRef(new Set<string>())
+  for (const x of saved?.items ?? []) known.current.add(x.id)
+  const outside = (id: string) =>
+    saved !== null && known.current.has(id) && !saved.items.some((x) => x.id === id)
+  const panel = usePanel(noChanges && !(back && saved === null), onClose)
 
   const picks = useMemo(() => picksOf(model), [model])
   const pickOf = (id: string) => picks.find((p) => p.id === id)
@@ -85,43 +111,89 @@ export function RecipeSheet({
   const isOption = d.target === 'modifier'
   const title = dish?.name ?? sub?.name ?? 'Nueva sub-receta'
   const changeLine = (id: string, p: Partial<RecipeLineDraft>) =>
-    patch({ items: d.items.map((x) => (x.id === id ? { ...x, ...p } : x)) })
+    patch((now) => ({ items: now.items.map((x) => (x.id === id ? { ...x, ...p } : x)) }))
+  const removeLine = (line: RecipeLineDraft, at: number) => {
+    patch((now) => ({ items: now.items.filter((x) => x.id !== line.id) }))
+    notify(`Quitaste ${nameOf(line.id)} de la receta`, () =>
+      patch((now) =>
+        now.items.some((x) => x.id === line.id)
+          ? {}
+          : { items: [...now.items.slice(0, at), line, ...now.items.slice(at)] },
+      ),
+    )
+  }
+  const save = async () => {
+    // Taking a recipe away does not need its lines to be right.
+    const before = saved ? recipeData(saved, nameOf).data : null
+    const data = d.active ? ready.data : before && { ...before, active: false }
+    if (!data) return
+    const name = isSub ? d.name.trim() || title : `la receta de ${title}`
+    const undo: Undo | undefined =
+      before && before.active !== data.active
+        ? [{ operation: 'inventory.recipe', data: before }]
+        : undefined
+    const why = await actions.edit(
+      'inventory.recipe',
+      data,
+      isSub
+        ? usedNotice(name, saved?.active ?? true, d.active)
+        : d.active
+          ? `Guardaste ${name}`
+          : `Quitaste ${name}`,
+      undo,
+    )
+    setError(why)
+    if (!why) onClose()
+  }
 
   return (
     <SidePanel
       opened
       title={title}
       onClose={panel.close}
+      locked={actions.lock && <LockNotice lock={actions.lock} />}
+      lockFields={false}
+      lockFooter={false}
       footer={
         <SaveFooter
-          issues={ready.issue && d.active ? [ready.issue] : []}
-          noChanges={noChanges}
-          error={error}
-          onSave={async () => {
-            // Taking a recipe away does not need its lines to be right.
-            const data =
-              ready.data ?? (saved ? { ...recipeData(saved, nameOf).data, active: false } : null)
-            if (!data) return
-            const why = await actions.edit(
-              'inventory.recipe',
-              data,
-              d.active
-                ? `Guardaste la receta de ${isSub ? d.name.trim() : title}`
-                : 'Quitaste la receta',
-            )
-            setError(why)
-            if (!why) onClose()
-          }}
+          locked={actions.lock !== null}
+          issues={
+            taken
+              ? ['Otra persona quitó esta receta: decide arriba si la vuelves a poner']
+              : ready.issue && d.active
+                ? [ready.issue]
+                : []
+          }
+          noChanges={noChanges && !(back && saved === null)}
+          error={taken ? null : error}
+          onSave={save}
           confirmingClose={panel.confirming}
           onContinue={panel.proceed}
           onDiscard={onClose}
         />
       }
     >
+      {taken && (
+        <div className="mb-4 rounded-xl bg-progress-soft p-3 text-progress-text">
+          <p role="status" className="mb-2">
+            Otra persona quitó esta receta mientras la tenías abierta. Lo que ves es lo que había y
+            lo que escribiste.
+          </p>
+          <Button
+            onClick={() => {
+              setError(null)
+              setBack(true)
+            }}
+          >
+            Volver a poner la receta
+          </Button>
+        </div>
+      )}
+      <ChangedNotice shown={changed && !error && !taken} />
       {!d.active && (
         <p className="mb-4 rounded-xl bg-neutral-soft p-3 text-neutral-text">
           {isSub
-            ? 'Archivada: no se puede usar en recetas.'
+            ? 'Archivada: no sale al armar recetas. Lo que lleva se conserva.'
             : 'Al guardar, queda sin receta. Lo que tenía se conserva en el historial.'}
         </p>
       )}
@@ -168,28 +240,30 @@ export function RecipeSheet({
             pesos={costed?.lines[at] ?? null}
             option={isOption}
             fresh={x.id === added}
+            outside={outside(x.id)}
             onChange={(p) => changeLine(x.id, p)}
-            onRemove={() => patch({ items: d.items.filter((y) => y.id !== x.id) })}
+            onNext={() => finder.current?.focus()}
+            onRemove={() => removeLine(x, at)}
           />
         ))}
       </ul>
       <AddLine
+        field={finder}
         picks={picks.filter(
           (p) => p.active && p.id !== d.id && !d.items.some((x) => x.id === p.id),
         )}
         empty={picks.length === 0}
-        onAdd={(p) => {
-          setAdded(p.id)
-          patch({
-            items: [...d.items, { id: p.id, type: p.type, quantity: '', takes: false, waste: '' }],
-          })
+        onAdd={(p, quantity) => {
+          // With its quantity already typed, the search keeps the focus for the next one.
+          setAdded(quantity === '' ? p.id : null)
+          patch((now) => ({
+            items: [...now.items, { id: p.id, type: p.type, quantity, takes: false, waste: '' }],
+          }))
         }}
       />
       {!isOption && (
         <Field
-          label={
-            isSub ? `Con eso salen (${unitName(d.unit)})` : 'Con eso salen (porciones que vendes)'
-          }
+          label={isSub ? `Cuánto sale en total (${UNIT_WORDS[d.unit]})` : 'Cuántas porciones salen'}
         >
           <QuantityInput value={d.yield} onChange={(text) => patch({ yield: text })} />
         </Field>
@@ -207,7 +281,7 @@ export function RecipeSheet({
               : 'Quitar esta receta'
             : isSub
               ? 'Volver a usarla'
-              : 'Dejar la receta'}
+              : 'Volver a poner la receta'}
         </Button>
       )}
     </SidePanel>
@@ -227,26 +301,36 @@ function Intro({ dish }: { dish: DishView | null }) {
   return text && <p className="mb-4 text-muted">{text}</p>
 }
 
-function Line({
+export function Line({
   line,
   pick,
   pesos: cost,
   option,
   fresh,
+  outside = false,
   onChange,
+  onNext,
   onRemove,
 }: {
   line: RecipeLineDraft
-  pick: Pick | undefined
+  pick: Choice | undefined
   pesos: number | null
   option: boolean
   /** Just added: its quantity takes the focus. */
   fresh: boolean
+  /** Someone else took it out of the saved recipe; here it stays because it was changed. */
+  outside?: boolean
   onChange: (p: Partial<RecipeLineDraft>) => void
+  /** Its quantity is ready: back to the search, for the next one. */
+  onNext: () => void
   onRemove: () => void
 }) {
   const name = pick?.name ?? 'Insumo que ya no está'
-  const unit = pick ? unitName(pick.unit) : ''
+  const unit = pick ? UNIT_WORDS[pick.unit] : ''
+  // Few ingredients lose anything: the field is behind a button until it is needed.
+  const [waste, setWaste] = useState(false)
+  const showsWaste = waste || line.waste.trim() !== ''
+  const help = useId()
   return (
     <li className="border-b border-border py-3">
       <div className="flex items-center gap-2">
@@ -258,6 +342,11 @@ function Line({
           {pick && !pick.active && (
             <span className="block text-sm font-normal text-alert-text">
               Archivado: quítalo de la receta
+            </span>
+          )}
+          {outside && (
+            <span className="block text-sm font-normal text-progress-text">
+              Otra persona lo quitó. Si ya no va, quítalo también.
             </span>
           )}
         </span>
@@ -274,24 +363,46 @@ function Line({
           </Option>
         </Group>
       )}
-      <div className="flex gap-2">
-        <SmallField label={`Cantidad (${unit})`} className="flex-1">
+      <div className="flex items-end gap-2">
+        <SmallField label={`Cuánto lleva (${unit})`} className="flex-1">
           <QuantityInput
-            label={`Cantidad de ${name} en ${unit}`}
+            label={`Cuánto lleva de ${name}, en ${unit}`}
             value={line.quantity}
             focused={fresh}
+            onEnter={onNext}
             onChange={(quantity) => onChange({ quantity })}
           />
         </SmallField>
-        <SmallField label={'Merma (%)'} className="w-32">
-          <QuantityInput
-            label={`Merma de ${name} en porcentaje`}
-            value={line.waste}
-            placeholder="0"
-            onChange={(waste) => onChange({ waste })}
-          />
-        </SmallField>
+        {showsWaste ? (
+          <SmallField label="Merma (%)" className="w-32">
+            <QuantityInput
+              label={`Merma de ${name}, en porcentaje`}
+              describedBy={help}
+              value={line.waste}
+              focused={waste}
+              placeholder="0"
+              onEnter={onNext}
+              onChange={(text) => {
+                setWaste(true)
+                onChange({ waste: text })
+              }}
+            />
+          </SmallField>
+        ) : (
+          <Button
+            variant="ghost"
+            aria-label={`Agregar merma de ${name}`}
+            onClick={() => setWaste(true)}
+          >
+            + merma
+          </Button>
+        )}
       </div>
+      {showsWaste && (
+        <p id={help} className="mt-1 text-sm text-muted">
+          Lo que se pierde al pelar, cortar o quemar.
+        </p>
+      )}
     </li>
   )
 }
@@ -299,62 +410,105 @@ function Line({
 /** How many matches the search shows: the rest come up by typing more. */
 const MATCHES = 8
 
-function AddLine({
+const TYPED_UNITS: Record<string, BaseUnit> = { g: 'g', gr: 'g', ml: 'ml', u: 'unit' }
+
+/**
+ * «harina 250»: the ingredient and how much of it, in one go. A name that ends in a number («Harina
+ * 000») is looked for whole first. `quantity` is empty if there is none.
+ */
+export function findChoices(
+  picks: readonly Choice[],
+  text: string,
+): { found: Choice[]; quantity: string } {
+  const find = (among: readonly Choice[], words: string) =>
+    search(among, words, (p) => p.name).slice(0, MATCHES)
+  if (!text.trim()) return { found: [], quantity: '' }
+  const whole = find(picks, text)
+  const m = /^(.*\S)\s+(\d[\d.,]*)\s*(g|gr|ml|u)?$/i.exec(text.trim())
+  const read = m ? readQuantity(m[2] as string) : null
+  if (whole.length > 0 || !m || !read) return { found: whole, quantity: '' }
+  const unit = m[3] && TYPED_UNITS[m[3].toLowerCase()]
+  return {
+    found: find(unit ? picks.filter((p) => p.unit === unit) : picks, m[1] as string),
+    quantity: typedQuantity(read),
+  }
+}
+
+export function AddLine({
+  field,
   picks,
   empty,
   onAdd,
 }: {
-  picks: readonly Pick[]
+  field: RefObject<HTMLInputElement | null>
+  picks: readonly Choice[]
   /** There is nothing to pick from yet. */
   empty: boolean
-  onAdd: (p: Pick) => void
+  /** With the quantity, if it was typed too. */
+  onAdd: (p: Choice, quantity: string) => void
 }) {
   const [text, setText] = useState('')
+  const help = useId()
   if (empty)
     return (
       <p className="mb-4 text-muted">
         Todavía no hay insumos: créalos primero en la pestaña Insumos.
       </p>
     )
-  const found = text.trim() ? search(picks, text, (p) => p.name).slice(0, MATCHES) : []
+  const { found, quantity } = findChoices(picks, text)
+  const add = (p: Choice | undefined) => {
+    if (!p) return
+    onAdd(p, quantity)
+    setText('')
+    if (quantity !== '') field.current?.focus()
+  }
   return (
     <div className="mb-4">
       <label>
-        <span className="sr-only">Agregar un insumo</span>
+        <span className="sr-only">Agregar un insumo o sub-receta</span>
         <input
+          ref={field}
           type="search"
           value={text}
-          placeholder="Agregar un insumo o sub-receta"
+          placeholder="Agregar: harina 250"
+          aria-describedby={help}
+          enterKeyHint="next"
+          autoComplete="off"
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             // Enter adds the first match; it never saves the recipe from here.
             if (e.key !== 'Enter') return
             e.preventDefault()
             e.stopPropagation()
-            const first = found[0]
-            if (!first) return
-            onAdd(first)
-            setText('')
+            add(found[0])
           }}
           className={fieldClass}
         />
       </label>
+      <p id={help} className="mt-1 text-sm text-muted">
+        Escribe el insumo y cuánto lleva, y toca Enter para seguir con el otro.
+      </p>
       {text.trim() !== '' && (
         <ul className="mt-1 rounded-xl border border-border">
-          {found.length === 0 && <li className="p-3 text-muted">No hay insumos con ese nombre.</li>}
+          {found.length === 0 && (
+            <li className="p-3 text-muted">
+              No hay insumos con ese nombre. Créalo en la pestaña Insumos.
+            </li>
+          )}
           {found.map((p) => (
             <li key={p.id}>
               <button
                 type="button"
                 className="flex min-h-12 w-full items-center gap-2 px-3 py-2 text-left hover:bg-surface-2 focus-visible:outline-3 focus-visible:outline-focus"
-                onClick={() => {
-                  onAdd(p)
-                  setText('')
-                }}
+                onClick={() => add(p)}
               >
                 <span className="flex-1 font-semibold">{p.name}</span>
                 <span className="text-sm text-muted">
-                  {p.type === 'sub_recipe' ? 'Sub-receta' : unitName(p.unit)}
+                  {quantity !== ''
+                    ? `${quantity} ${unitName(p.unit)}`
+                    : p.type === 'sub_recipe'
+                      ? 'Sub-receta'
+                      : unitName(p.unit)}
                 </span>
               </button>
             </li>
@@ -365,63 +519,85 @@ function AddLine({
   )
 }
 
+const listed = new Intl.ListFormat('es-CO', { type: 'conjunction' })
+
 /** What it costs and leaves, with the single rounding of docs/DINERO.md. */
-function Cost({
+export function Cost({
   model,
   dish,
   costed,
   sub,
   nameOf,
 }: {
-  model: InventoryModel
+  model: Pick<InventoryModel, 'mode'>
   dish: DishView | null
   costed: ReturnType<typeof draftCost>
   sub: boolean
   nameOf: (id: string) => string
 }) {
   if (!costed) return null
-  const { cost } = costed
-  const margin = dish?.sold ? marginOf(dish, cost, model.mode) : null
+  const { cost, waiting } = costed
+  const box = 'rounded-2xl border border-border bg-surface-2 p-4'
+  const names = (ids: readonly string[]) => listed.format(ids.map(nameOf))
+  // Never a total with something missing: it would look like the dish costs less.
+  const why = !cost
+    ? `Falta la cantidad de ${names(waiting)}.`
+    : cost.tooLarge
+      ? `${TOO_LARGE}.`
+      : cost.pesos === null
+        ? `Falta el costo de ${names(cost.missing)}. Se escribe en Insumos.`
+        : null
+  if (!cost || cost.pesos === null || why)
+    return (
+      <section aria-label="Costo" className={box}>
+        <p>{why}</p>
+        <Announce text={why ?? ''} />
+      </section>
+    )
+  const priced = dish !== null && isPriced(dish)
+  const isOption = dish?.target === 'modifier'
+  const margin = dish && priced ? marginOf(dish, cost, model.mode) : null
   const row = (name: string, value: string, strong = false) => (
     <div className={`flex justify-between gap-3 ${strong ? 'text-lg font-semibold' : ''}`}>
       <dt>{name}</dt>
       <dd className="figures">{value}</dd>
     </div>
   )
+  const costs = sub
+    ? 'Toda la preparación cuesta'
+    : isOption
+      ? 'Cambia el costo en'
+      : 'La porción cuesta'
   return (
-    <section
-      aria-label="Costo"
-      className="rounded-2xl border border-border bg-surface-2 p-4"
-      aria-live="polite"
-    >
-      {cost.pesos === null ? (
-        <p>
-          Para saber cuánto cuesta, falta el costo de{' '}
-          <strong>{cost.missing.map(nameOf).join(', ')}</strong>. Se escribe en Insumos.
+    <section aria-label="Costo" className={box}>
+      <dl className="flex flex-col gap-1">
+        {row(costs, pesos(cost.pesos), true)}
+        {dish && priced && row(isOption ? 'Se cobra' : 'Precio en la carta', pesos(dish.price))}
+        {margin && (
+          <>
+            {row('Precio sin impuesto', pesos(margin.netPrice))}
+            {row('Te deja', pesos(margin.margin), true)}
+            {margin.costPercent !== null &&
+              row('Se va en insumos', percentText(margin.costPercent))}
+          </>
+        )}
+      </dl>
+      {margin && (
+        <p className="mt-2 text-sm text-muted">
+          Lo que queda del precio después de los insumos, sin descontar arriendo ni sueldos.
+          {!isOption && ' No incluye las opciones.'}
         </p>
-      ) : (
-        <dl className="flex flex-col gap-1">
-          {row(
-            sub
-              ? 'Toda la preparación cuesta'
-              : dish?.target === 'modifier'
-                ? 'Cambia el costo en'
-                : 'La porción cuesta',
-            pesos(cost.pesos),
-            true,
-          )}
-          {dish?.target === 'modifier' && row('Se cobra', pesos(dish.price))}
-          {dish && margin && (
-            <>
-              {row('Precio en la carta', pesos(dish.price))}
-              {row('Precio sin impuesto', pesos(margin.netPrice))}
-              {row('Te deja', pesos(margin.margin), true)}
-              {margin.costPercent !== null &&
-                row('Se va en insumos', percentText(margin.costPercent))}
-            </>
-          )}
-        </dl>
       )}
+      {priced && !margin && (
+        <p className="mt-2 text-sm text-muted">
+          {isOption
+            ? 'No se sabe cuánto te deja: los platos que la ofrecen no tienen todos el mismo impuesto.'
+            : 'No se sabe cuánto te deja: el producto no tiene su impuesto. Revísalo en la carta.'}
+        </p>
+      )}
+      <Announce
+        text={`${costs} ${pesos(cost.pesos)}${margin ? `, te deja ${pesos(margin.margin)}` : ''}`}
+      />
     </section>
   )
 }

@@ -46,7 +46,11 @@ describe('the panel’s answers of the cloud', () => {
       '/v1/panel/records': records,
       '/v1/panel/edits': () =>
         json(
-          { error: 'conflict', message: 'Esto cambió, revisa antes de guardar', records: [] },
+          {
+            error: 'conflict',
+            message: 'Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.',
+            records: [],
+          },
           409,
         ),
     })
@@ -56,7 +60,7 @@ describe('the panel’s answers of the cloud', () => {
     await expect(attempt).rejects.toBeInstanceOf(ApiError)
     await expect(attempt).rejects.toMatchObject({
       code: 'conflict',
-      message: 'Esto cambió, revisa antes de guardar',
+      message: 'Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.',
     })
     await source.editCatalog(change).catch(() => {})
     expect(c.edits().map((e) => e.body?.after)).toEqual([9, 9])

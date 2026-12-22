@@ -109,6 +109,7 @@ export const inventoryAnswerOf = (over: Partial<InventoryAnswer> = {}): Inventor
       value: 1_600_000,
       average: { n: '4', d: '10' },
       sequence: 7,
+      cost_sequence: 7,
     },
     {
       warehouse_id: ID.warehouse,
@@ -117,6 +118,7 @@ export const inventoryAnswerOf = (over: Partial<InventoryAnswer> = {}): Inventor
       value: 500_000,
       average: { n: '1', d: '2' },
       sequence: 8,
+      cost_sequence: 8,
     },
   ],
   ...over,

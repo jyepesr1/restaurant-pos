@@ -174,7 +174,11 @@ describe('the version an editor loaded', () => {
       if (l.route === '/api/catalog/editing') return json(editing(7))
       if (l.route === '/api/catalog/changes')
         return json(
-          { error: 'conflict', code: 'conflict', message: 'Esto cambió, revisa antes de guardar' },
+          {
+            error: 'conflict',
+            code: 'conflict',
+            message: 'Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.',
+          },
           409,
         )
       return undefined
@@ -186,7 +190,7 @@ describe('the version an editor loaded', () => {
     await expect(attempt).rejects.toBeInstanceOf(ApiError)
     await expect(attempt).rejects.toMatchObject({
       code: 'conflict',
-      message: 'Esto cambió, revisa antes de guardar',
+      message: 'Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.',
     })
     // Retrying without reading again is still checked against what the screen saw…
     await floor.editCatalog([change]).catch(() => {})

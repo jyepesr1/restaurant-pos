@@ -369,7 +369,8 @@ const withIds = (v: unknown): v is { id: string }[] =>
 /**
  * A draft brought up to what someone else saved meanwhile (task 1.11b): what this person changed
  * from `base` (what they opened) stays, the rest takes `theirs`. Lists with ids (variants,
- * options) go one by one, so another person's price on another variant is not undone.
+ * options) go one by one, so another person's price on another variant is not undone; what they
+ * took out goes too, unless this person changed it: then it stays, to be looked at.
  */
 export function rebase<T>(base: T, mine: T, theirs: T): T {
   if (same(mine, base)) return theirs
@@ -377,11 +378,13 @@ export function rebase<T>(base: T, mine: T, theirs: T): T {
   if (withIds(base) && withIds(mine) && withIds(theirs)) {
     const before = new Map(base.map((x) => [x.id, x]))
     const after = new Map(theirs.map((x) => [x.id, x]))
-    const out = mine.map((x) => {
-      const b = before.get(x.id)
-      const t = after.get(x.id)
-      return b && t ? rebase(b, x, t) : x
-    })
+    const out = mine
+      .filter((x) => after.has(x.id) || !same(before.get(x.id), x))
+      .map((x) => {
+        const b = before.get(x.id)
+        const t = after.get(x.id)
+        return b && t ? rebase(b, x, t) : x
+      })
     // What the other person added stays too.
     for (const t of theirs) if (!before.has(t.id) && !mine.some((x) => x.id === t.id)) out.push(t)
     return out as T

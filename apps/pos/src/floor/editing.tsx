@@ -56,8 +56,8 @@ export interface StaffMemberSave {
 
 /**
  * The settings editors' reads and saves: «Cocina e impresoras», «Caja y pagos» and «Personal y
- * roles». Each read arms the version the next save is checked against («Esto cambió, revisa antes
- * de guardar»), as with the menu.
+ * roles». Each read arms the version the next save is checked against («Otra persona guardó
+ * antes…»), as with the menu.
  */
 export interface SettingsSource {
   /**

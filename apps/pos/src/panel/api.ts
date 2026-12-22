@@ -460,7 +460,7 @@ export interface PanelApi {
   records(): Promise<RecordsAnswer>
   /**
    * Saves an edit; `after` is the version the screen loaded (a record saved since is a conflict:
-   * «Esto cambió, revisa antes de guardar»).
+   * «Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.»).
    */
   edit(operation: string, data: object, after?: number): Promise<EditAnswer>
   /** What the location has, what each dish takes and what it costs (task 2.1). */
@@ -488,7 +488,10 @@ export interface StockBalance {
   /** Hundredths of a peso. */
   value: number
   average: FractionText | null
+  /** Its last movement, in the restaurant's count. */
   sequence: number
+  /** The last movement that said what it costs. */
+  cost_sequence: number | null
 }
 
 /** `GET /v1/panel/inventory`: the records are the menu's and the inventory's. */

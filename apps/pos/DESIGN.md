@@ -80,7 +80,7 @@ Es otra entrada de la app, con su propio marco (`src/panel/PanelFrame.tsx`) y si
   - un nombre largo se corta (`truncate`) en vez de empujar las otras pestañas fuera de la pantalla;
   - respeta la zona segura del teléfono (`env(safe-area-inset-bottom)`);
   - el contenido deja espacio abajo para que la barra no lo tape.
-- **Desde 768 px:** las mismas secciones van como pestañas en una fila propia debajo del encabezado y la barra inferior desaparece. Si no caben, bajan a otra línea; ninguna se esconde.
+- **Desde 768 px:** las mismas secciones van como pestañas en una fila propia debajo del encabezado y la barra inferior desaparece. Es **una sola línea** (`ScrollRow`): si no caben, se desliza hacia los lados, con la sección actual a la vista. Solo queda fija la barra superior; la fila se va al bajar, para no tapar el contenido.
 - **Estado de los datos:** un bloque `rounded-xl` arriba de las cifras (no una pastilla: en el celular angosto el texto largo se parte bien):
   - «Actualizado 9:41 p. m.» en neutro;
   - «Faltan N datos del local por llegar» en ámbar;

@@ -1540,7 +1540,7 @@ export class Floor {
   /** A call with the open session. If the hub says it is no longer valid, asks to sign in again. */
   /**
    * The catalog version the editor on screen loaded (task 1.11b): the next save sends it, and a
-   * record someone else saved after it is a conflict («Esto cambió, revisa antes de guardar»).
+   * record someone else saved after it is a conflict («Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.»).
    * Used once: after a save the screen reloads and arms it again; a save without one is not
    * checked, so a screen never conflicts with its own previous save. A save that fails (no
    * internet, a refusal, a conflict) gives it back: the next attempt is still checked.

@@ -2,11 +2,14 @@ import { newId } from '@pos/core'
 import { describe, expect, it } from 'vitest'
 import type { InventoryAnswer, PanelRecord } from './api'
 import {
+  averageText,
+  bothUnits,
   copiedFrom,
   draftCost,
   ingredientData,
   ingredientDraft,
   inventoryOf,
+  isTyped,
   type MovementDraft,
   movedQuantity,
   movementData,
@@ -14,9 +17,12 @@ import {
   newMovement,
   newRecipe,
   percentText,
+  purchaseText,
+  quantityDoubt,
   recipeData,
   recipeDraft,
   typedQuantity,
+  warehouseValue,
 } from './inventory'
 import { dishDetail } from './PanelInventory'
 import { INVENTORY_IDS as ID, inventoryAnswerOf, record } from './testing-inventory'
@@ -50,6 +56,36 @@ describe('ingredients', () => {
     expect(named(model({ balances }).ingredients, ID.flour).low).toBe(false)
   })
 
+  it('a minimum of zero never warns, not even below zero', () => {
+    const answer = inventoryAnswerOf()
+    const records = answer.records.map((r) =>
+      r.id === ID.flour ? { ...r, content: { ...r.content, minimum_stock: 0 } } : r,
+    )
+    const balances = answer.balances.map((b) => ({ ...b, quantity: -1_000 }))
+    const flour = named(model({ records, balances }).ingredients, ID.flour)
+    expect([flour.quantity, flour.low]).toEqual([-1_000, false])
+  })
+
+  it('without stock, it costs what was said last, not what the last warehouse moved had', () => {
+    const answer = inventoryAnswerOf()
+    const flour = answer.balances.find((b) => b.ingredient_id === ID.flour)
+    if (!flour) throw new Error('no flour')
+    const other = record('warehouses', { name: 'Barra', active: 1 })
+    const at = (warehouse_id: string, pesos: string, sequence: number, cost_sequence: number) => ({
+      ...flour,
+      warehouse_id,
+      quantity: 0,
+      value: 0,
+      average: { n: pesos, d: '1' },
+      sequence,
+      cost_sequence,
+    })
+    const m = model({ balances: [at(ID.warehouse, '6', 10, 10), at(other.id, '5', 12, 4)] }, [
+      other,
+    ])
+    expect(named(m.ingredients, ID.flour).cost).toEqual({ n: 6n, d: 1n })
+  })
+
   it('an archived warehouse is not offered, and an archived ingredient does not warn', () => {
     const answer = inventoryAnswerOf()
     const records = answer.records.map((r) =>
@@ -68,8 +104,8 @@ describe('dishes', () => {
     // at 21.600 with 8 % included: 20.000 without it.
     const pizza = named(model().dishes, ID.pizza)
     expect(pizza.cost?.pesos).toBe(2_000)
-    expect(pizza.margin).toEqual({ netPrice: 20_000, margin: 18_000, costPercent: 1_000 })
-    expect(dishDetail(pizza)).toBe('Cuesta $2.000 · deja $18.000')
+    expect(pizza.margin).toEqual({ netPrice: 20_000, margin: 18_000, costPercent: 100 })
+    expect(dishDetail(pizza)).toBe('Cuesta $2.000 · te deja $18.000')
   })
 
   it('a size without its own recipe uses its product’s; the product itself is not sold', () => {
@@ -101,7 +137,7 @@ describe('dishes', () => {
     expect(dishDetail(salad)).toBe('Faltan costos de sus insumos')
   })
 
-  it('an archived recipe does not count, nor what left the menu', () => {
+  it('an archived recipe does not count; what left the menu stays only while it has one', () => {
     const answer = inventoryAnswerOf()
     const off = (id: string) =>
       inventoryOf({
@@ -111,14 +147,115 @@ describe('dishes', () => {
         ),
       })
     expect(named(off(ID.pizzaRecipe).dishes, ID.pizza).cost).toBeNull()
-    expect(off(ID.pizza).dishes.some((d) => d.id === ID.pizza)).toBe(false)
-    expect(off(ID.category).dishes).toEqual([])
+    expect(named(off(ID.pizza).dishes, ID.pizza)).toMatchObject({ archived: true, sold: true })
+    // Everything in the category left: only the one with a recipe is still here.
+    expect(off(ID.category).dishes.map((d) => [d.id, d.archived])).toEqual([[ID.pizza, true]])
   })
 
   it('percentages have one decimal at most', () => {
-    expect([2857, 1000, 0, 12_345].map(percentText)).toEqual(['28,6 %', '10 %', '0 %', '123,5 %'])
+    expect([286, 100, 0, 1_235].map(percentText)).toEqual(['28,6 %', '10 %', '0 %', '123,5 %'])
+  })
+
+  it('rounds the percentage once, from the exact cost', () => {
+    // 1.494,54 pesos of 10.000: 14,9454 % → 14,9. Through basis points (14,95) it would be 15,0.
+    const m = withTax(0, 10_000, [
+      { type: 'ingredient', id: ID.flour, quantity: 373_635, waste: 0 },
+    ])
+    expect(named(m.dishes, ID.pizza).margin?.costPercent).toBe(149)
+  })
+
+  it('without the product’s tax its margin is not known: it is not 0 %', () => {
+    const answer = inventoryAnswerOf()
+    const m = inventoryOf({
+      ...answer,
+      records: answer.records.filter((r) => r.entity !== 'taxes'),
+    })
+    const pizza = named(m.dishes, ID.pizza)
+    expect([pizza.taxRate, pizza.cost?.pesos, pizza.margin]).toEqual([null, 2_000, null])
+    expect(dishDetail(pizza)).toBe('Cuesta $2.000')
+  })
+
+  it('the price without tax follows the restaurant’s rounding, down to the margin', () => {
+    // 13 at 4 % is exactly 12,5: half_up 13, half_even 12.
+    const items = [{ type: 'ingredient', id: ID.flour, quantity: 1_000, waste: 0 }]
+    const margin = (mode: 'half_up' | 'half_even') =>
+      named(withTax(4, 13, items, mode).dishes, ID.pizza).margin
+    expect(margin('half_up')).toMatchObject({ netPrice: 13, margin: 9 })
+    expect(margin('half_even')).toMatchObject({ netPrice: 12, margin: 8 })
+  })
+
+  it('a size has the margin of its own price', () => {
+    const m = model({}, [record('recipes', recipeContent('product', ID.wine))])
+    const [glass, bottle] = [ID.glass, ID.bottle].map((id) => named(m.dishes, id))
+    for (const d of [glass, bottle]) {
+      if (!d?.margin) throw new Error('no margin')
+      // The same 400 pesos of ingredients against two prices.
+      expect(d.margin.margin).toBe(d.margin.netPrice - 400)
+    }
+    expect(glass?.margin?.netPrice).not.toBe(bottle?.margin?.netPrice)
+  })
+
+  it('an option that is charged is compared with its price without the tax of its dishes', () => {
+    const [group, extra, free] = [newId(), newId(), newId()]
+    const option = (id: string, name: string, extra_price: number) => ({
+      ...record('modifiers', { group_id: group, name, extra_price, position: 1, active: 1 }),
+      id,
+    })
+    const offered = (product_id: string) =>
+      record('product_modifier_groups', { group_id: group, product_id, position: 1, active: 1 })
+    const base = [
+      { ...record('modifier_groups', { name: 'Adiciones', active: 1 }), id: group },
+      option(extra, 'Más harina', 2_160),
+      option(free, 'Sin harina', 0),
+      record('recipes', recipeContent('modifier', extra)),
+      record('recipes', recipeContent('modifier', free)),
+    ]
+    const withLinks = model({}, [...base, offered(ID.pizza)])
+    // 2.160 with 8 % included is 2.000; 100 g of flour are 400.
+    expect(named(withLinks.options, extra).margin).toMatchObject({ netPrice: 2_000, margin: 1_600 })
+    expect(named(withLinks.options, free).margin).toBeNull()
+    // Nobody offers it: which tax it has is not known.
+    expect(named(model({}, base).options, extra).margin).toBeNull()
+  })
+
+  it('a recipe that costs too much to be true says so, and the rest still shows', () => {
+    const answer = inventoryAnswerOf()
+    const m = inventoryOf({
+      ...answer,
+      // Saved before the limits: a price of many millions per gram.
+      balances: answer.balances.map((b) => ({
+        ...b,
+        average: { n: '900000000000000', d: '1' },
+      })),
+    })
+    const pizza = named(m.dishes, ID.pizza)
+    expect([pizza.cost?.tooLarge, pizza.cost?.pesos, pizza.margin]).toEqual([true, null, null])
+    expect(dishDetail(pizza)).toBe('Demasiado grande: revisa las cantidades')
+    expect(m.ingredients).toHaveLength(3)
   })
 })
+
+/** The menu with the pizza at another tax and price, with another recipe. */
+const withTax = (
+  percent: number,
+  price: number,
+  items: object[],
+  rounding_mode: 'half_up' | 'half_even' = 'half_up',
+) => {
+  const answer = inventoryAnswerOf({ rounding_mode })
+  const content = (r: PanelRecord) =>
+    r.entity === 'taxes'
+      ? { ...r.content, rate: percent * 100 }
+      : r.id === ID.pizza
+        ? { ...r.content, price }
+        : r.id === ID.pizzaRecipe
+          ? { ...r.content, items: JSON.stringify(items) }
+          : r.content
+  return inventoryOf({
+    ...answer,
+    records: answer.records.map((r) => ({ ...r, content: content(r) })),
+  })
+}
 
 const recipeContent = (target: string, targetId: string) => ({
   target,
@@ -152,11 +289,15 @@ describe('typed quantities', () => {
   })
 
   it.each([
-    [{ name: ' ' }, 'Falta el nombre'],
+    [{ name: ' ' }, 'Escribe el nombre del insumo'],
     [{ purchaseUnit: '' }, 'Escribe cómo se compra: kilo, botella…'],
-    [{ factor: '0' }, 'Escribe cuánto trae cada unidad de compra'],
-    [{ factor: 'mil' }, 'Escribe cuánto trae cada unidad de compra'],
-    [{ minimum: '-1' }, 'Revisa la existencia mínima'],
+    [{ factor: '0' }, 'Escribe cuánto trae en gramos, con números: 1.000 o 1,5'],
+    [{ factor: 'mil' }, 'Escribe cuánto trae en gramos, con números: 1.000 o 1,5'],
+    [{ factor: '99999999' }, 'Es demasiada cantidad: revísala'],
+    [
+      { minimum: '-1' },
+      'Escribe con números cuándo avisar: 1.200 o 1,5. Déjalo vacío si no quieres aviso',
+    ],
   ])('%o: %s', (change, issue) => {
     expect(ingredientData({ ...newIngredient(), name: 'Sal', ...change }).issue).toBe(issue)
   })
@@ -184,6 +325,7 @@ describe('movements', () => {
       warehouse_id: ID.warehouse,
       ingredient_id: ID.flour,
       type: 'initial',
+      unit: 'g',
       quantity: 0,
       cost: { pesos: 4200, factor: 1_000_000 },
     })
@@ -199,14 +341,43 @@ describe('movements', () => {
   })
 
   it.each([
-    ['initial', {}, 'Escribe cuánto hay'],
-    ['initial', { quantity: '1', cost: '4,5' }, 'Escribe el costo en pesos, sin centavos'],
-    ['adjustment', { quantity: '0', reason: 'Conteo' }, 'La cantidad no puede ser cero'],
-    ['adjustment', { quantity: '1' }, 'Escribe el motivo'],
-    ['cost_adjustment', { reason: 'Error' }, 'Escribe cuánto cuesta'],
-    ['cost_adjustment', { cost: '100', reason: 'x' }, 'Escribe el motivo'],
+    ['initial', {}, 'Escribe la cantidad con números: 1.200 o 1,5'],
+    ['initial', { quantity: 'mucho' }, 'Escribe la cantidad con números: 1.200 o 1,5'],
+    ['initial', { quantity: '1', cost: '4,5' }, 'Escribe el costo en pesos, sin centavos: 4.500'],
+    ['initial', { quantity: '1.250' }, 'Escoge cuál es: 1.250 kilos o 1,25 kilos'],
+    ['initial', { quantity: '999999999' }, 'Es demasiada cantidad: revísala'],
+    ['adjustment', { quantity: '0' }, 'Escribe una cantidad mayor que cero'],
+    ['adjustment', { quantity: '1', reason: 'x' }, 'Escribe el motivo (al menos 3 letras)'],
+    ['cost_adjustment', { reason: 'Error' }, 'Escribe el costo en pesos, sin centavos: 4.500'],
+    ['cost_adjustment', { cost: '100', reason: 'x' }, 'Escribe el motivo (al menos 3 letras)'],
   ] as const)('%s %o: %s', (type, over, issue) => {
     expect(movementData(draft(type, over), flour()).issue).toBe(issue)
+  })
+
+  it('an adjustment starts as a count: only the quantity is left to type', () => {
+    const d = draft('adjustment')
+    expect([d.reason, isTyped(d)]).toEqual(['Conteo', false])
+    expect(movementData({ ...d, quantity: '1' }, flour()).data).toMatchObject({ reason: 'Conteo' })
+    expect(isTyped({ ...d, reason: 'Se dañó' })).toBe(true)
+    expect(isTyped({ ...d, quantity: '1' })).toBe(true)
+  })
+
+  it('«1.250» by the kilo asks which one, and each answer is read in only one way', () => {
+    const d = draft('initial', { quantity: '1.250' })
+    const doubt = quantityDoubt(d, flour())
+    expect(doubt?.map((x) => x.text)).toEqual(['1.250 kilos', '1,25 kilos'])
+    const moved = doubt?.map((x) => movementData({ ...d, quantity: x.typed }, flour()).data)
+    expect(moved).toMatchObject([{ quantity: 1_250_000_000 }, { quantity: 1_250_000 }])
+    // In grams it is what the scale says, and with the comma there is no doubt.
+    expect(quantityDoubt({ ...d, inPurchase: false }, flour())).toBeNull()
+    expect(quantityDoubt({ ...d, quantity: '1,250' }, flour())).toBeNull()
+  })
+
+  it('typed in grams, it is not sent as millilitres if someone changes the unit meanwhile', () => {
+    const d = draft('initial', { quantity: '5' })
+    expect(movementData(d, { ...flour(), unit: 'ml' }).issue).toBe(
+      'Ahora se mide en mililitros: escribe la cantidad de nuevo',
+    )
   })
 })
 
@@ -235,47 +406,52 @@ describe('recipes', () => {
     expect(waste('12,5').data?.items[0]?.waste).toBe(1250)
     expect(waste('99').data?.items[0]?.waste).toBe(9900)
     for (const wrong of ['99,5', '100', '-1', '1,555', 'algo'])
-      expect(waste(wrong).issue).toBe('La merma de Harina va de 0 a 99 %')
+      expect(waste(wrong).issue).toBe('La merma de Harina va de 0 a 99: escribe 10 o 12,5')
   })
 
   it('an option can take away', () => {
     const d = { ...newRecipe('modifier', newId()), items: [line({ takes: true })] }
     expect(recipeData(d, name).data?.items[0]?.quantity).toBe(-100_000)
-    expect(draftCost(d, model().costs)?.cost.pesos).toBe(-400)
+    expect(draftCost(d, model().costs)?.cost?.pesos).toBe(-400)
   })
 
   it('says what is missing', () => {
     const issue = (over: object) =>
       recipeData({ ...newRecipe('product', ID.pizza), items: [line()], ...over }, name).issue
     expect(issue({ items: [] })).toBe('Agrega al menos un insumo')
-    expect(issue({ yield: '' })).toBe('Escribe cuántas porciones rinde')
-    expect(issue({ items: [line({ quantity: '' })] })).toBe('Escribe cuánto lleva de Harina')
-    expect(recipeData(newRecipe('sub_recipe', null), name).issue).toBe('Falta el nombre')
+    expect(issue({ yield: '' })).toBe('Escribe cuántas porciones salen: 1 o 4')
+    expect(issue({ items: [line({ quantity: '' })] })).toBe('Falta la cantidad de Harina')
+    expect(issue({ items: [line({ quantity: 'x' })] })).toBe(
+      'La cantidad de Harina va con números: 1.200 o 1,5',
+    )
+    expect(recipeData(newRecipe('sub_recipe', null), name).issue).toBe(
+      'Escribe el nombre de la sub-receta',
+    )
   })
 
-  it('costs the lines that are ready while the rest is typed', () => {
-    const costed = draftCost(
-      {
-        ...newRecipe('product', ID.pizza),
-        yield: '2',
-        items: [
-          line({ quantity: '' }),
-          line({ id: ID.salt }),
-          line({ id: ID.flour, quantity: '300' }),
-        ],
-      },
-      model().costs,
-    )
-    // Salt has no known cost: the dish has none, but flour shows its own (300 g for two: 600).
-    expect(costed?.cost).toMatchObject({ pesos: null, missing: [ID.salt] })
-    expect(costed?.lines).toEqual([null, null, 600])
+  it('with something missing there is no total, only the lines that are ready', () => {
+    const typed = (items: object[]) =>
+      draftCost(
+        { ...newRecipe('product', ID.pizza), yield: '2', items: items as never },
+        model().costs,
+      )
+    // The sauce has no quantity yet: a total would be only the flour's (300 g for two: 600).
+    const waiting = typed([
+      line({ id: ID.sauce, type: 'sub_recipe', quantity: '' }),
+      line({ quantity: '300' }),
+    ])
+    expect(waiting).toEqual({ cost: null, waiting: [ID.sauce], lines: [null, 600] })
+    // Salt has no known cost: the dish has none, but flour shows its own.
+    const unknown = typed([line({ id: ID.salt }), line({ quantity: '300' })])
+    expect(unknown?.cost).toMatchObject({ pesos: null, missing: [ID.salt] })
+    expect([unknown?.waiting, unknown?.lines]).toEqual([[], [null, 600]])
     expect(draftCost({ ...newRecipe('product', ID.pizza), yield: '0' }, model().costs)).toBeNull()
   })
 
   it('a sub-recipe shows what everything it yields costs', () => {
     const sauce = named(model().subRecipes, ID.sauce)
     expect(sauce.cost.pesos).toBe(10_000)
-    expect(draftCost(recipeDraft(sauce.recipe), model().costs)?.cost.pesos).toBe(10_000)
+    expect(draftCost(recipeDraft(sauce.recipe), model().costs)?.cost?.pesos).toBe(10_000)
   })
 
   it('a size starts from its product’s recipe without its id', () => {
@@ -284,5 +460,50 @@ describe('recipes', () => {
     const copy = { ...newRecipe('variant', ID.glass), ...copiedFrom(recipe) }
     expect(copy.id).not.toBe(recipe.id)
     expect(recipeData(copy, name).data?.items).toEqual(recipe.items)
+  })
+})
+
+describe('reading quantities and values', () => {
+  const flour = { unit: 'g' as const, factor: 1_000_000, purchaseUnit: 'Kilo' }
+
+  it.each([
+    [12_500_000, '12.500 g (12,5 kilos)'],
+    [1_000_000, '1.000 g (1 kilo)'],
+    [-2_500_000, '−2.500 g (−2,5 kilos)'],
+    // A tie at the third decimal goes away from zero, once: 1,005 → 1,01.
+    [1_005_000, '1.005 g (1,01 kilos)'],
+    [-1_005_000, '−1.005 g (−1,01 kilos)'],
+    [1_004_999, '1.004,999 g (1 kilo)'],
+    [2_000, '2 g'],
+    [0, '0 g'],
+  ])('%s thousandths: %s', (quantity, text) => {
+    expect(bothUnits(quantity, flour)).toBe(text)
+  })
+
+  it('names the purchase unit as it was typed if it is not a usual one', () => {
+    expect(purchaseText(3_000, 'Bulto de 50 kilos')).toBe('3 de «Bulto de 50 kilos»')
+    expect(purchaseText(2_000, 'Botella 750 ml')).toBe('2 botellas de 750 ml')
+    expect(bothUnits(5_000, { unit: 'unit', factor: 1_000, purchaseUnit: 'Unidad' })).toBe(
+      '5 unidades',
+    )
+  })
+
+  it('an average is read per purchase unit, rounded once', () => {
+    expect(averageText({ n: 2n, d: 5n }, flour)).toBe('$4.000 por kilo')
+    // A third of a peso per thousandth of a gram: 333.333,33… a kilo.
+    expect(averageText({ n: 100n, d: 3n }, flour)).toBe('$333.333 por kilo')
+    expect(averageText(null, flour)).toBe('Sin costo')
+  })
+
+  it('what a warehouse holds is added in hundredths and rounded once', () => {
+    const holding = (...values: number[]) => ({
+      ingredients: values.map((value) => ({ stocks: [{ warehouseId: 'w', value }] })) as never,
+    })
+    // 0,30 + 0,20 is exactly half a peso; rounding each one first it would be nothing.
+    expect(warehouseValue(holding(30, 20), 'w')).toBe(1)
+    expect(warehouseValue(holding(-30, -20), 'w')).toBe(-1)
+    expect(warehouseValue(holding(149), 'w')).toBe(1)
+    expect(warehouseValue(holding(100), 'other')).toBe(0)
+    expect(warehouseValue({ ingredients: [] }, 'w')).toBe(0)
   })
 })

@@ -325,7 +325,7 @@ export function panelSources(
       try {
         listener()
       } catch {
-        // The editor still gets its «Esto cambió…».
+        // The editor still gets its «Otra persona guardó antes…».
       }
   }
   /**
