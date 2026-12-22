@@ -64,6 +64,8 @@ Orden aprobado por el dueño el 24-oct-2026.
 
 **Publicado el 22-dic-2026:** el bucket `faro-photos`, las migraciones 5, 8, 9, 10 y 12 en Neon, el Worker `faro-api` con el panel (versión c8ef9a3c) y los resúmenes de los reportes. El hub va en `Faro-PC-de-caja-0.15.exe`.
 
+**Corregido al subir la primera copia real (22-dic-2026):** la nube guardaba la carta registro por registro, tardaba más de los 15 segundos que espera el PC de caja y la petición cortada deshacía todo, una y otra vez. Ahora guarda por lotes (`saveRecords` en `apps/cloud/src/records.ts`). Por mejorar: una edición desde los editores (hasta 200 cambios de una vez) todavía guarda uno por uno; las normales son de pocos cambios.
+
 Las pruebas necesitan el Mac conectado y sin el modo de bajo consumo: en ese modo, las del hub se pasan de su tiempo límite sin que haya un error.
 
 Los **avisos en el celular** (anulaciones grandes, cierre Z, cocina con demora) quedan para una tarea posterior, sin fecha.

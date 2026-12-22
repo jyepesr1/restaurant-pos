@@ -237,54 +237,81 @@ export async function lockCounter(tx: Sql, restaurantId: string): Promise<number
   return Number(row?.version ?? 0)
 }
 
-/** Saves one record with the next version and its history. Returns the version. */
-export async function saveRecord(
+/** A record to save, with what it had before (its history). */
+export interface RecordChange {
+  entity: RecordEntity
+  id: string
+  locationId: string | null
+  content: RecordRow
+  before: RecordRow | null
+  userId: string | null
+  origin: Origin
+  hubId: string | null
+  now: string
+}
+
+/** Records per statement: a whole menu goes in a few trips to the database. */
+export const SAVE_BATCH = 500
+
+/**
+ * Saves records with the next versions, in order, and their history. In batches: one trip per
+ * record made a location's copy (hundreds of them) take longer than the register PC waits, and the
+ * cut-off request undid everything. Returns the last version (the counter's if there is nothing).
+ */
+export async function saveRecords(
   tx: Sql,
   restaurantId: string,
-  r: {
-    entity: RecordEntity
-    id: string
-    locationId: string | null
-    content: RecordRow
-    before: RecordRow | null
-    userId: string | null
-    origin: Origin
-    hubId: string | null
-    now: string
-  },
+  changes: readonly RecordChange[],
 ): Promise<number> {
+  if (changes.length === 0) return counterOf(tx, restaurantId)
   const [counter] = await tx.query<{ version: string }>(
-    `UPDATE record_counters SET version = version + 1 WHERE restaurant_id = $1
+    `UPDATE record_counters SET version = version + $2::bigint WHERE restaurant_id = $1
      RETURNING version::text`,
-    [restaurantId],
+    [restaurantId, changes.length],
   )
-  const version = Number(counter?.version)
-  await tx.query(
-    `INSERT INTO records (restaurant_id, entity, id, location_id, version, content, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
-     ON CONFLICT (restaurant_id, entity, id) DO UPDATE
-       SET version = EXCLUDED.version, content = EXCLUDED.content, updated_at = EXCLUDED.updated_at`,
-    [restaurantId, r.entity, r.id, r.locationId, version, r.content, r.now],
-  )
-  await tx.query(
-    `INSERT INTO record_changes (restaurant_id, version, entity, id, location_id, before, after,
-                                 user_id, origin, hub_id, done_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-    [
-      restaurantId,
-      version,
-      r.entity,
-      r.id,
-      r.locationId,
-      r.before,
-      r.content,
-      r.userId,
-      r.origin,
-      r.hubId,
-      r.now,
-    ],
-  )
-  return version
+  const last = Number(counter?.version)
+  const first = last - changes.length + 1
+  for (let from = 0; from < changes.length; from += SAVE_BATCH) {
+    const rows = changes.slice(from, from + SAVE_BATCH).map((r, i) => ({
+      version: first + from + i,
+      entity: r.entity,
+      id: r.id,
+      location_id: r.locationId,
+      before: r.before,
+      content: r.content,
+      user_id: r.userId,
+      origin: r.origin,
+      hub_id: r.hubId,
+      now: r.now,
+    }))
+    // One statement cannot update a row twice: of a repeated record, the last one stays.
+    const latest = [...new Map(rows.map((r) => [`${r.entity}:${r.id}`, r])).values()]
+    await tx.query(
+      `INSERT INTO records (restaurant_id, entity, id, location_id, version, content, updated_at)
+       SELECT $1, r.entity, r.id, r.location_id, r.version, r.content, r.now
+       FROM jsonb_to_recordset($2::jsonb) AS r (entity text, id text, location_id text,
+         version bigint, content jsonb, now timestamptz)
+       ON CONFLICT (restaurant_id, entity, id) DO UPDATE
+         SET version = EXCLUDED.version, content = EXCLUDED.content, updated_at = EXCLUDED.updated_at`,
+      [restaurantId, JSON.stringify(latest)],
+    )
+    await tx.query(
+      `INSERT INTO record_changes (restaurant_id, version, entity, id, location_id, before, after,
+                                   user_id, origin, hub_id, done_at)
+       SELECT $1, r.version, r.entity, r.id, r.location_id, r.before, r.content, r.user_id,
+              r.origin, r.hub_id, r.now
+       FROM jsonb_to_recordset($2::jsonb) AS r (version bigint, entity text, id text,
+         location_id text, before jsonb, content jsonb, user_id text, origin text, hub_id text,
+         now timestamptz)`,
+      [restaurantId, JSON.stringify(rows)],
+    )
+  }
+  return last
+}
+
+/** Saves one record with the next version and its history. Returns the version. */
+export async function saveRecord(tx: Sql, restaurantId: string, r: RecordChange): Promise<number> {
+  return saveRecords(tx, restaurantId, [r])
 }
 
 /** The permissions of a person of the restaurant, from its records (none if archived). */

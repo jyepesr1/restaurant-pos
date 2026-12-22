@@ -22,9 +22,10 @@ import {
   counterOf,
   forHubs,
   lockCounter,
+  type RecordChange,
   readRecords,
   type StoredRecord,
-  saveRecord,
+  saveRecords,
   setOf,
 } from './records'
 import { readSnapshot } from './snapshots'
@@ -142,18 +143,19 @@ export async function importCopy(
   now: string,
   options: { validate?: boolean } = {},
 ): Promise<CopyImport> {
-  await lockCounter(tx, restaurantId)
+  const counter = await lockCounter(tx, restaurantId)
   const existing = new Map(
     (await readRecords(tx, restaurantId, null)).map((r) => [`${r.entity}:${r.id}`, r]),
   )
   const origins = await lastOrigins(tx, restaurantId)
   const restaurant = (copy.tables.restaurants ?? []).find((r) => r.id === restaurantId)
   const locationConfig = splitConfig(restaurant?.config).location
-  let changed = 0
+  // Saved together at the end: one trip per record would outlast the register PC's wait.
+  const changes: RecordChange[] = []
   const skipped: string[] = []
   const collisions: string[] = []
 
-  const bring = async (
+  const bring = (
     entity: RecordEntity,
     id: string,
     content: RecordRow,
@@ -186,7 +188,7 @@ export async function importCopy(
             )
       if (!wins) return
     }
-    const version = await saveRecord(tx, restaurantId, {
+    changes.push({
       entity,
       id,
       locationId: current?.location_id ?? recordLocation,
@@ -201,12 +203,11 @@ export async function importCopy(
       entity,
       id,
       location_id: current?.location_id ?? recordLocation,
-      version,
+      version: counter + changes.length,
       content,
     }
     existing.set(key, saved)
     origins.set(key, { origin: 'copy', hubId })
-    changed++
   }
 
   const rows = TABLES.flatMap((entity) =>
@@ -235,15 +236,16 @@ export async function importCopy(
       skipped.push(`${r.entity} ${r.id}: ${problem}`)
       continue
     }
-    await bring(r.entity, r.id, r.content, r.recordLocation)
+    bring(r.entity, r.id, r.content, r.recordLocation)
   }
   for (const c of copy.credentials) {
     const content = contentOf('user_credentials', c)
     // An account that had not gone up from that PC stays `pending`: its PC (or a new one of the
     // location) uploads it with the members (ADR-019).
-    await bring('user_credentials', c.user_id, content, null)
+    bring('user_credentials', c.user_id, content, null)
   }
-  return { changed, skipped, collisions }
+  await saveRecords(tx, restaurantId, changes)
+  return { changed: changes.length, skipped, collisions }
 }
 
 /**
@@ -261,10 +263,11 @@ export async function repairMenu(
   const records = await readRecords(tx, restaurantId, null)
   const stored = new Map(records.map((r) => [`${r.entity}:${r.id}`, r]))
   const { fixes, problems } = reviewMenu(setOf(restaurantId, records))
+  const changes: RecordChange[] = []
   for (const f of fixes) {
     const current = stored.get(`${f.entity}:${f.id}`)
     if (!current) continue
-    await saveRecord(tx, restaurantId, {
+    changes.push({
       entity: f.entity,
       id: f.id,
       locationId: current.location_id,
@@ -276,6 +279,7 @@ export async function repairMenu(
       now,
     })
   }
+  await saveRecords(tx, restaurantId, changes)
   return { fixed: fixes.length, problems }
 }
 
@@ -326,7 +330,7 @@ export async function grantCashierPermissions(
 ): Promise<number> {
   const all = await readRecords(tx, restaurantId, null)
   const cashiers = all.filter((r) => r.entity === 'roles' && r.content.system_key === 'cashier')
-  let added = 0
+  const changes: RecordChange[] = []
   for (const role of cashiers) {
     const had = new Set(
       all
@@ -335,7 +339,7 @@ export async function grantCashierPermissions(
     )
     for (const permission of DEFAULT_ROLES.cashier.permissions) {
       if (had.has(permission)) continue
-      await saveRecord(tx, restaurantId, {
+      changes.push({
         entity: 'role_permissions',
         id: newId(),
         locationId: null,
@@ -354,10 +358,10 @@ export async function grantCashierPermissions(
         hubId: null,
         now,
       })
-      added++
     }
   }
-  return added
+  await saveRecords(tx, restaurantId, changes)
+  return changes.length
 }
 
 /**
