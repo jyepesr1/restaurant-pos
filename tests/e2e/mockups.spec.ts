@@ -45,6 +45,8 @@ async function smallSizes(page: Page): Promise<string[]> {
       const style = getComputedStyle(measured)
       if (style.display === 'none' || style.visibility === 'hidden') continue
       if (el.closest('[hidden], [aria-hidden="true"]')) continue
+      // Visually hidden until it has the focus («Saltar al contenido»): nothing to tap.
+      if (style.clipPath === 'inset(50%)') continue
       const r = measured.getBoundingClientRect()
       if (r.width === 0 && r.height === 0) continue
       if (r.width < MINIMUM - 0.5 || r.height < MINIMUM - 0.5)
@@ -253,7 +255,8 @@ test.describe('48×48 px touch size', () => {
 
   test('app start (sign in): everything is at least 48×48', async ({ page }) => {
     await page.goto('/')
-    await expect(page.getByRole('heading', { name: 'Escribe tu PIN' })).toBeVisible()
+    // The PIN pad's title is the name of its counter, not a heading (the heading says «Entrar»).
+    await expect(page.getByRole('status', { name: 'Escribe tu PIN' })).toBeVisible()
     expect(await smallSizes(page)).toEqual([])
   })
 
@@ -1278,9 +1281,10 @@ test.describe('undo and notices', () => {
     await card.hover()
     await page.clock.runFor(30_000)
     await page.mouse.move(5, 5)
-    await page.clock.runFor(1_900)
-    await expect(card).toBeVisible() // it had 2 s left
-    await page.clock.runFor(200)
+    // It had 2 s left, less what really passed (the clock also runs on its own): 500 ms of room.
+    await page.clock.runFor(1_500)
+    await expect(card).toBeVisible()
+    await page.clock.runFor(600)
     await expect(card).toHaveCount(0)
   })
 
@@ -2045,9 +2049,12 @@ test.describe('KDS (kitchen and bar)', () => {
     await expect(ticketEl(page, 12, 'cocina')).toHaveCount(0)
     await expect(ticketEl(page, 2, 'barra')).toHaveCount(0)
 
-    const numbers = (await page.locator('main ul > li p.font-heading').allInnerTexts()).map(
-      numberOf,
-    )
+    const numbers = (
+      await page
+        .locator('main ul > li')
+        .getByText(/^Mesa \d+$/)
+        .allInnerTexts()
+    ).map(numberOf)
     expect(numbers.filter((n, i) => n !== numbers[i - 1])).toEqual([7, 4, 21])
   })
 

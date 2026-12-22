@@ -109,7 +109,7 @@ function ToastCard({ alert, onFinish }: { alert: Toast; onFinish: () => void }) 
       {alert.action && (
         <button
           type="button"
-          className="inline-flex min-h-12 items-center gap-2 rounded-lg px-3 font-semibold hover:bg-white/10 focus-visible:outline-3 focus-visible:outline-focus"
+          className="inline-flex min-h-12 items-center gap-2 rounded-lg px-3 font-semibold hover:bg-white/10 focus-visible:outline-3 focus-visible:outline-surface"
           onClick={() => {
             alert.action?.run()
             onFinish()
@@ -122,7 +122,7 @@ function ToastCard({ alert, onFinish }: { alert: Toast; onFinish: () => void }) 
       {alert.undo && (
         <button
           type="button"
-          className="inline-flex min-h-12 items-center gap-2 rounded-lg px-3 font-semibold hover:bg-white/10 focus-visible:outline-3 focus-visible:outline-focus"
+          className="inline-flex min-h-12 items-center gap-2 rounded-lg px-3 font-semibold hover:bg-white/10 focus-visible:outline-3 focus-visible:outline-surface"
           onClick={() => {
             alert.undo?.()
             onFinish()

@@ -141,10 +141,9 @@ test.describe('diagnostics screen', () => {
     await expect(row(page, 'Tiempo de respuesta')).not.toContainText('Midiendo')
   })
 
-  test('the home screen links to /diagnostics', async ({ page }) => {
-    await page.goto('/')
-    await page.getByRole('link', { name: 'Diagnóstico del equipo' }).click()
-    await expect(page).toHaveURL(/\/diagnostics$/)
+  // The sign-in screen has no link to it: the installer types the address.
+  test('its address opens it on a device that never signed in', async ({ page }) => {
+    await page.goto('/diagnostics')
     await expect(page.getByRole('heading', { name: 'Diagnóstico del dispositivo' })).toBeVisible()
   })
 

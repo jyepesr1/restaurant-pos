@@ -7,7 +7,14 @@ import { Group, Option } from '../ui/Options'
 import { SidePanel } from '../ui/SidePanel'
 import { useNotify } from '../ui/toasts'
 import { useFloor } from './context'
-import { type CatalogProduct, COURSES, type Course, missingSelection, selectedPrice } from './order'
+import {
+  type CatalogProduct,
+  COURSES,
+  type Course,
+  courseName,
+  missingSelection,
+  selectedPrice,
+} from './order'
 import {
   guestLabel,
   guestName,
@@ -561,6 +568,8 @@ export function TakeOnePanel({
                   {[
                     i.guest === null ? 'Mesa' : guestName(i.guest),
                     ...i.modifiers.map((m) => m.name),
+                    ...(i.course ? [courseName(i.course)] : []),
+                    ...(i.status === 'held' ? ['en espera'] : []),
                     ...(i.notes ? [`«${i.notes}»`] : []),
                   ].join(' · ')}
                 </span>

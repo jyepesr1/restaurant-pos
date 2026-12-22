@@ -74,7 +74,9 @@ describe('failed sign-ins to the cloud', () => {
         user_id: null,
         device_name: 'Celular de Ana',
       })
-      expect(JSON.stringify(p.failure)).not.toContain('0000')
+      // Without the ids: a ULID can hold «0000» by chance, and the PIN typed was that.
+      const told = { ...p.failure, id: undefined, device_id: undefined }
+      expect(JSON.stringify(told)).not.toContain('0000')
     }
   })
 

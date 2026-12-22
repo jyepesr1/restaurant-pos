@@ -228,6 +228,10 @@ export function ProductGrid({
                   </span>
                 </span>
               )}
+              {/* Without the − and + the units already in the order still count in its total. */}
+              {(outOfStock || marking) && quantity > 0 && (
+                <span aria-hidden="true" className="figures font-semibold">{`×${quantity}`}</span>
+              )}
             </button>
             {!outOfStock && !marking && (
               <span className="flex items-center pr-1 sm:pr-0 sm:pb-2">
