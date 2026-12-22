@@ -41,9 +41,9 @@ Orden aprobado por el dueño el 24-oct-2026.
 | 1.11 | Subida hub → nube: cola, reintentos y «cambios por subir» en la caja | ✅ (publicada el 29-oct-2026) |
 | 1.11c-1 | Panel del dueño ([ADR-017](DECISIONES.md#adr-017--panel-del-dueño-en-la-nube-en-vivo-y-con-acciones-a-distancia), [PANEL](PANEL.md)): entrar con los usuarios del local (permiso «Entrar desde fuera del local»); tablero del día y todos los reportes ([KPIS](KPIS.md)) de hasta 14 días, actualizados cada 15 s | ✅ (publicada el 2-nov-2026) |
 | 1.11c-2 | Panel en vivo: aviso al instante (Durable Object), salón, cocina, caja, alertas y «sin noticias del local desde…» | ✅ (publicada el 3-nov-2026) |
-| 1.11c-3 | Panel: reportes de cualquier período (resúmenes por día operativo en la nube), demora en el Salón, «Cajas abiertas» en Hoy; la caja pide a la nube los días de antes de instalarse. Las fotos de los productos van con la 1.11b | ✅ (falta publicar: migración 9, Worker y hub) |
-| 1.11d | Acciones a distancia desde el panel ([ADR-020](DECISIONES.md#adr-020--acciones-a-distancia-desde-el-panel-el-camino-nube--hub)): agotar un producto, autorizar anulaciones, descuentos y cortesías, y cerrar sesiones o bloquear un usuario | ✅ (falta publicar: nube, Worker y hub) |
-| 1.11b | Carta, configuración y personal editados en la nube (también desde el panel) y bajando al hub ([ADR-021](DECISIONES.md#adr-021--la-nube-es-la-dueña-de-la-carta-la-configuración-el-personal-y-el-plano)); fotos de la carta en R2 | ✅ (falta publicar: bucket, nube, Worker y hub) |
+| 1.11c-3 | Panel: reportes de cualquier período (resúmenes por día operativo en la nube), demora en el Salón, «Cajas abiertas» en Hoy; la caja pide a la nube los días de antes de instalarse. Las fotos de los productos van con la 1.11b | ✅ (nube publicada el 22-dic-2026; falta actualizar el hub) |
+| 1.11d | Acciones a distancia desde el panel ([ADR-020](DECISIONES.md#adr-020--acciones-a-distancia-desde-el-panel-el-camino-nube--hub)): agotar un producto, autorizar anulaciones, descuentos y cortesías, y cerrar sesiones o bloquear un usuario | ✅ (nube publicada el 22-dic-2026; falta actualizar el hub) |
+| 1.11b | Carta, configuración y personal editados en la nube (también desde el panel) y bajando al hub ([ADR-021](DECISIONES.md#adr-021--la-nube-es-la-dueña-de-la-carta-la-configuración-el-personal-y-el-plano)); fotos de la carta en R2 | ✅ (nube publicada el 22-dic-2026; falta actualizar el hub) |
 | 1.7b | Dinero de eventos guardados como conflicto: aviso al cajero, renglón aparte en el cierre, alerta en el panel y veredicto guardado por el hub | ✅ (nube publicada el 4-nov-2026; falta actualizar el hub) |
 | 1.12 | PC de caja desde la nube ([ADR-018](DECISIONES.md#adr-018--los-datos-de-cada-restaurante-viven-en-la-nube-un-pc-de-caja-nuevo-se-instala-entrando-con-la-cuenta)): todos los datos del restaurante en la nube (carta, plano, configuración, impresoras, datáfonos, personal, roles y PIN protegidos); quien administra entra con su correo; al instalar el hub e iniciar sesión baja todo, incluidos pedidos y caja abiertos. **Va antes de instalar el piloto** | ✅ |
 | 1.15 | Una sola forma de entrar ([ADR-019](DECISIONES.md#adr-019--una-sola-forma-de-entrar-correo-para-todos-menos-los-meseros)): correo para todos menos meseros en la caja, el panel y la instalación; Supervisor con PIN que autoriza; Administrador del sistema sin PIN | ✅ |
@@ -58,9 +58,11 @@ Orden aprobado por el dueño el 24-oct-2026.
 - **1.11b**, la carta: editar la carta y los precios.
 
 **Estado de la Fase 1 (22-dic-2026):** el código está completo y `pnpm check` pasa entero (core 1128, db 447, printing 165, sync 565, app 2265, hub 2892 y nube 974 pruebas). Falta:
-- publicar, con los pasos de [Publicar la Fase 1 completa](PUESTA_EN_MARCHA.md#publicar-la-fase-1-completa-diciembre-de-2026);
+- actualizar el PC de caja y los equipos, con los pasos 5 a 7 de [Publicar la Fase 1 completa](PUESTA_EN_MARCHA.md#publicar-la-fase-1-completa-diciembre-de-2026). La caja del piloto es hoy el Faro del Mac: tiene que subir su copia a la nube antes de instalar el PC de Windows;
 - probar el instalador en el PC piloto (1.13);
 - la prueba de aceptación, con las pruebas Playwright (1.14).
+
+**Publicado el 22-dic-2026:** el bucket `faro-photos`, las migraciones 5, 8, 9, 10 y 12 en Neon, el Worker `faro-api` con el panel (versión c8ef9a3c) y los resúmenes de los reportes. El hub va en `Faro-PC-de-caja-0.15.exe`.
 
 Las pruebas necesitan el Mac conectado y sin el modo de bajo consumo: en ese modo, las del hub se pasan de su tiempo límite sin que haya un error.
 

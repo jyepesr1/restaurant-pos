@@ -6,7 +6,7 @@ Pasos para dejar Faro funcionando en el local, en orden, con lo que se debe ver 
 
 **Lo que no cubre todavía:**
 - **Otro restaurante:** se instala igual, con su cuenta (paso 1.2), y empieza vacío: su carta y su plano se arman a mano en la caja; cargarlos de un archivo necesita una tarea propia.
-- **Desde el panel todavía no se editan** el personal y los roles, las impresoras ni los datáfonos: eso se hace en la caja (con internet). La carta, los precios, el plano, la marca, la propina y el cierre de caja sí se editan desde el panel (paso 8).
+- **Desde el panel no se hace** lo siguiente, que sigue en la caja: bloquear personas desde el editor, dar contraseñas temporales y administrar los equipos y las pantallas de cocina. La carta, los precios, el plano, las impresoras, los datáfonos, el personal, los roles, la marca, la propina y el cierre de caja sí se editan desde el panel (paso 8).
 
 ## Qué se necesita
 
@@ -41,7 +41,7 @@ pnpm install
 pnpm --filter @pos/app build && pnpm --filter @pos/hub start
 ```
 
-   Debes ver «Database updated to version 5.» y «Hub running.».
+   Debes ver «Database updated to version 11.» y «Hub running.».
 4. En la caja del Mac, entra como administrador y abre **Copia en la nube**. Debes ver:
    - **«Nube al día»** y «Por subir: 0 cambios»;
    - **Datos para un PC nuevo: «Sí: puedes instalar otro PC de caja con tu cuenta de Faro»**. Si dice «Todavía no…», espera unos minutos con internet y vuelve a abrir la pantalla.
@@ -305,6 +305,8 @@ pnpm --filter @pos/hub test-register seed
 
 ## Publicar la Fase 1 completa (diciembre de 2026)
 
+**Pasos 1 a 4 hechos el 22-dic-2026.** Faltan los del local (5 a 7).
+
 Lleva de una vez todo lo que estaba sin publicar: las acciones desde el panel (1.11d), la carta en la nube (1.11b), los reportes de cualquier período (1.11c-3) y el cierre de pendientes. Se hace **una sola vez**, con la caja cerrada y **en este orden**. Cada comando va en una terminal en la carpeta `restaurant-pos`, con `nvm use 24` primero. Si un paso falla, no sigas con el siguiente.
 
 1. **Crear el lugar de las fotos en Cloudflare** (un bucket privado de R2):
@@ -320,7 +322,7 @@ cd apps/cloud && npx wrangler@4.149.0 r2 bucket create faro-photos && cd ../..
 pnpm --filter @pos/cloud migrate
 ```
 
-   Pide la cadena de conexión del rol dueño sin mostrarla. Debes ver «Done: applied migrations 5, 8, 9, 10, 12. The database is at version 12.» (la 6, la 7 y la 11 no existen).
+   Pide la cadena de conexión del rol dueño sin mostrarla. Debes ver «Done: applied migrations 5, 8, 9, 10, 12. The database is at version 12.» (la 6, la 7 y la 11 no existen). Tarda unos 5 minutos: pasa la carta y su historial fila por fila.
 3. **Publicar el Worker**, con el panel:
 
 ```bash
@@ -335,7 +337,9 @@ CLOUD_URL=https://faro-api.johanyepes.workers.dev pnpm --filter @pos/cloud admin
 ```
 
    Pide el token de administración sin mostrarlo. Debes ver «Done: the reports of every period are up to date.».
-5. **Actualizar el PC de caja** con el instalador nuevo, `Faro-PC-de-caja-0.15.exe` (sección «Cada día → Cuando haya una versión nueva»). Al arrancar, sube una vez sus fotos y queda igual a la nube. En los registros de Faro debes ver «Database updated to version 11.».
+5. **Solo el piloto, antes de instalar el PC de Windows:** la caja de La Spritzzería es hoy el Faro del Mac y su copia todavía no está en la nube. Haz primero el [paso 1.1](#11-solo-el-piloto-subir-a-la-nube-los-datos-del-mac) y sigue solo cuando diga que ya puedes instalar otro PC de caja. Después instala el PC de Windows con el paso 1.3.
+
+   **En un PC de caja que ya tiene Faro**, actualízalo con el instalador nuevo, `Faro-PC-de-caja-0.15.exe` (sección «Cada día → Cuando haya una versión nueva»). Al arrancar, sube una vez sus fotos y queda igual a la nube. En los registros de Faro debes ver «Database updated to version 11.».
 6. **Recargar todos los equipos a la vez** (F5, o deslizar hacia abajo en el celular). Un equipo con la app vieja no conoce los cambios nuevos y puede sumar mal.
 7. **Revisar:** en el panel, **Más → Editar → Carta y precios** debe mostrar la carta del restaurante con sus fotos.
 
