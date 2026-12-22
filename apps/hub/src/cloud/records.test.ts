@@ -7,7 +7,7 @@ import { handle } from '@pos/cloud/api'
 import { CloudRecords } from '@pos/cloud/records'
 import { createWorld, type World } from '@pos/cloud/testing'
 import { MemoryBucket } from '@pos/cloud/testing/records'
-import { CATALOG_OPERATIONS, EditConflict, newId } from '@pos/core'
+import { CATALOG_OPERATIONS, EditConflict, newId, STAFF_OPERATIONS } from '@pos/core'
 import { applyMigrations, type SqliteDatabase } from '@pos/db'
 import { openDatabase } from '@pos/db/node'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -74,8 +74,14 @@ async function oldHub(w: CloudWorld) {
   })
   ensureAdmin(db, access, roles.admin, false)
   seed(db, access, { restaurantId, roles, menu: MENU }, NOW)
-  // Two products with names the tests use.
-  const [first, second] = db.prepare('SELECT id FROM products ORDER BY id LIMIT 2').all()
+  // Two products with names the tests use. Without variants: the cloud sets the price of one that
+  // has them to its cheapest variant's.
+  const [first, second] = db
+    .prepare(
+      `SELECT id FROM products WHERE id NOT IN (SELECT product_id FROM variants)
+       ORDER BY id LIMIT 2`,
+    )
+    .all()
   db.prepare("UPDATE products SET name = 'Pizza', price = 30000 WHERE id = ?").run(
     String(first?.id),
   )
@@ -471,5 +477,94 @@ describe('photos', () => {
     expect(b.failures).toEqual([])
     expect(readFileSync(join(b.photosDir, name))).toEqual(bytes)
     expect(w.bucket.puts).toBe(1)
+  })
+})
+
+describe('the inventory stays in the cloud (tasks 2.1 and 2.2, ADR-022)', () => {
+  const permissionsOfAdmin = (db: SqliteDatabase) =>
+    db
+      .prepare(
+        `SELECT rp.permission FROM role_permissions rp JOIN roles r ON r.id = rp.role_id
+         WHERE r.system_key = 'admin' AND rp.active = 1`,
+      )
+      .all()
+      .map((r) => String(r.permission))
+
+  it('nothing of it comes down, the cursor goes past it and the next menu change arrives', async () => {
+    const w = await cloudWorld()
+    const a = await oldHub(w)
+    await a.sync.sync()
+    const edit = async (operation: string, data: unknown) => {
+      const r = await panelEdit(w.cloud, a, operation, data)
+      if (!r.ok) throw new Error(r.message)
+      return r.version
+    }
+    await edit('inventory.activation', { enabled: true })
+    const version = await edit('inventory.ingredient', {
+      id: newId(),
+      name: 'Harina',
+      unit: 'g',
+      purchase_unit: 'Kilo',
+      purchase_factor: 1_000_000,
+      minimum_stock: 0,
+      active: true,
+    })
+    a.applied.length = 0
+    await a.sync.sync()
+    expect([a.failures, a.applied]).toEqual([[], []])
+    expect([a.sync.cursor(), a.sync.inStep()]).toEqual([version, true])
+    await edit('catalog.changes', {
+      changes: [{ entity: 'products', id: productId(a.db, 'Pizza'), data: { price: 33000 } }],
+    })
+    await a.sync.sync()
+    expect(priceOf(a.db, 'Pizza')).toBe(33000)
+  })
+
+  it('if a cloud ever sent them, this PC ignores what it does not know', async () => {
+    const w = await cloudWorld()
+    const a = await oldHub(w)
+    await a.sync.sync()
+    const record = { id: newId(), version: 9000, location_id: null, content: { name: 'Harina' } }
+    const r = applyCloudRecords(
+      a.db,
+      a.restaurantId,
+      [
+        { ...record, entity: 'ingredients' },
+        { ...record, id: newId(), entity: 'from_the_future' as never },
+      ],
+      { cursor: 9000 },
+    )
+    expect(r).toMatchObject({ changed: 0, deferred: 0 })
+    expect(a.sync.cursor()).toBe(9000)
+  })
+
+  it('a register that does not know a permission saves the role without taking it away', async () => {
+    const w = await cloudWorld()
+    const a = await oldHub(w)
+    await a.sync.sync()
+    const role = a.db.prepare("SELECT id, name FROM roles WHERE system_key = 'admin'").get()
+    const op = STAFF_OPERATIONS['staff.role']
+    if (!op) throw new Error('no operation')
+    const save = (known?: string[]) =>
+      editRecords(
+        { db: a.db, restaurantId: a.restaurantId, secrets: NO_SECRETS, cloud: a.sync },
+        'staff.role',
+        op,
+        {
+          id: String(role?.id),
+          name: String(role?.name),
+          permissions: ['manage_users', 'manage_devices'],
+          ...(known ? { known } : {}),
+        },
+        { userId: adminOf(a.db), deviceId: null },
+      )
+    await save()
+    expect(permissionsOfAdmin(a.db).sort()).toEqual([
+      'manage_devices',
+      'manage_inventory',
+      'manage_users',
+    ])
+    await save(['manage_inventory'])
+    expect(permissionsOfAdmin(a.db)).not.toContain('manage_inventory')
   })
 })

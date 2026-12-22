@@ -8,9 +8,11 @@ import {
   menuRecordProblem,
   menuReferences,
   newId,
+  type Permission,
   RECORD_ENTITIES,
   type RecordEntity,
   type RecordRow,
+  type RoleKey,
   reviewMenu,
   sameContent,
   splitConfig,
@@ -319,25 +321,26 @@ function logReview(
 }
 
 /**
- * The factory Cashier (`system_key = 'cashier'`) gets the permissions a new installation gives it
- * (owner's decision): only those its role never had. One the restaurant removed by hand (its row
- * archived) stays removed.
+ * Gives a factory role (`system_key`) those permissions, only the ones its role never had: one the
+ * restaurant removed by hand (its row archived) stays removed. Returns how many it gave.
  */
-export async function grantCashierPermissions(
+async function grantToFactoryRole(
   tx: Sql,
   restaurantId: string,
+  key: RoleKey,
+  permissions: readonly Permission[],
   now: string,
 ): Promise<number> {
-  const all = await readRecords(tx, restaurantId, null)
-  const cashiers = all.filter((r) => r.entity === 'roles' && r.content.system_key === 'cashier')
+  const all = await readRecords(tx, restaurantId, null, ['roles', 'role_permissions'])
   const changes: RecordChange[] = []
-  for (const role of cashiers) {
+  for (const role of all) {
+    if (role.entity !== 'roles' || role.content.system_key !== key) continue
     const had = new Set(
       all
         .filter((r) => r.entity === 'role_permissions' && r.content.role_id === role.id)
         .map((r) => String(r.content.permission)),
     )
-    for (const permission of DEFAULT_ROLES.cashier.permissions) {
+    for (const permission of permissions) {
       if (had.has(permission)) continue
       changes.push({
         entity: 'role_permissions',
@@ -362,6 +365,26 @@ export async function grantCashierPermissions(
   }
   await saveRecords(tx, restaurantId, changes)
   return changes.length
+}
+
+/** The factory Cashier gets the permissions a new installation gives it (owner's decision). */
+export const grantCashierPermissions = (tx: Sql, restaurantId: string, now: string) =>
+  grantToFactoryRole(tx, restaurantId, 'cashier', DEFAULT_ROLES.cashier.permissions, now)
+
+/**
+ * The system administrator gets «Administrar inventario» (ADR-022): their role was created by a
+ * hub from before that permission.
+ */
+export const grantInventoryPermission = (tx: Sql, restaurantId: string, now: string) =>
+  grantToFactoryRole(tx, restaurantId, 'admin', ['manage_inventory'], now)
+
+/** Migration 13: every restaurant with its data in the cloud. */
+export async function grantInventoryToAdmins(tx: Sql): Promise<void> {
+  const rows = await tx.query<{ restaurant_id: string }>(
+    'SELECT restaurant_id FROM record_counters ORDER BY restaurant_id',
+  )
+  const now = new Date().toISOString()
+  for (const r of rows) await grantInventoryPermission(tx, r.restaurant_id, now)
 }
 
 /**
@@ -422,9 +445,11 @@ export async function importHubCopy(
       validate: true,
     })
     const review = imported.changed > 0 ? await repairMenu(tx, hub.restaurantId, at) : null
+    // The roles of a hub from before phase 2 come without it.
+    const granted = await grantInventoryPermission(tx, hub.restaurantId, at)
     logReview('Copy from a hub', hub.restaurantId, { ...imported, ...review })
     return {
-      changed: imported.changed + (review?.fixed ?? 0),
+      changed: imported.changed + (review?.fixed ?? 0) + granted,
       version: await counterOf(tx, hub.restaurantId),
     }
   })

@@ -3,16 +3,19 @@ import { randomInt, scryptSync } from 'node:crypto'
 import {
   EditConflict,
   EditError,
+  INVENTORY_ENTITIES,
+  inventoryOperationNamed,
   isPermission,
-  isRecordEntity,
   LOCATION_ENTITIES,
   operationNamed,
   type Permission,
+  RECORD_ENTITIES,
   type RecordEntity,
   type RecordRow,
   RecordSet,
   type RecordWrite,
   type Secrets,
+  type StockFacts,
   sameContent,
   withoutSecrets,
 } from '@pos/core'
@@ -112,14 +115,18 @@ export function cloudSecrets(
 const newPinSalt = () =>
   Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64url')
 
-/** The records of the restaurant: all, or those of one location (with the restaurant's). */
+/**
+ * The records of the restaurant: all, or those of one location (with the restaurant's). By
+ * default, only what the hubs also have: whoever wants the inventory asks for it.
+ */
 export async function readRecords(
   tx: Sql,
   restaurantId: string,
   locationId: string | null,
+  entities: readonly RecordEntity[] = RECORD_ENTITIES,
 ): Promise<StoredRecord[]> {
   const rows = await tx.query<{
-    entity: string
+    entity: RecordEntity
     id: string
     location_id: string | null
     version: string
@@ -127,18 +134,11 @@ export async function readRecords(
   }>(
     `SELECT entity, id, location_id, version::text, content FROM records
      WHERE restaurant_id = $1 AND ($2::text IS NULL OR location_id IS NULL OR location_id = $2)
+       AND entity = ANY($3::text[])
      ORDER BY records.version`,
-    [restaurantId, locationId],
+    [restaurantId, locationId, entities],
   )
-  return rows
-    .filter((r) => isRecordEntity(r.entity))
-    .map((r) => ({
-      entity: r.entity as RecordEntity,
-      id: r.id,
-      location_id: r.location_id,
-      version: Number(r.version),
-      content: r.content,
-    }))
+  return rows.map((r) => ({ ...r, version: Number(r.version) }))
 }
 
 /** The records as the editing rules see them: each row with its id and its version. */
@@ -309,11 +309,6 @@ export async function saveRecords(
   return last
 }
 
-/** Saves one record with the next version and its history. Returns the version. */
-export async function saveRecord(tx: Sql, restaurantId: string, r: RecordChange): Promise<number> {
-  return saveRecords(tx, restaurantId, [r])
-}
-
 /** The permissions of a person of the restaurant, from its records (none if archived). */
 export function permissionsIn(set: RecordSet, userId: string): Set<Permission> {
   const user = set.get('users', userId)
@@ -327,6 +322,29 @@ export function permissionsIn(set: RecordSet, userId: string): Set<Permission> {
       .map((p) => String(p.permission))
       .filter(isPermission),
   )
+}
+
+/**
+ * Whether a person may manage the inventory, from the restaurant's records. Their hub says the
+ * rest of what they may do in the panel (`restaurant_members`), but one from before phase 2 does
+ * not know this permission and never reports it.
+ */
+export async function managesInventory(
+  tx: Sql,
+  restaurantId: string,
+  userId: string,
+): Promise<boolean> {
+  const rows = await tx.query(
+    `SELECT 1 FROM records u
+     JOIN records r ON r.restaurant_id = u.restaurant_id AND r.entity = 'roles'
+       AND r.id = u.content->>'role_id' AND r.content->>'active' = '1'
+     JOIN records p ON p.restaurant_id = u.restaurant_id AND p.entity = 'role_permissions'
+       AND p.content->>'role_id' = r.id AND p.content->>'permission' = 'manage_inventory'
+       AND p.content->>'active' = '1'
+     WHERE u.restaurant_id = $1 AND u.entity = 'users' AND u.id = $2 AND u.content->>'active' = '1'`,
+    [restaurantId, userId],
+  )
+  return rows.length > 0
 }
 
 /** The tables with an open order at the location (an occupied table is not archived). */
@@ -376,6 +394,21 @@ export interface EditRequest {
 /** A new email's Faro account in an edit: linked, or left to confirm with its temporary verifier. */
 type Link = { status: 'linked' | 'needs_confirmation'; verifier: string }
 
+/** Everything an inventory edit reads: its own records, and the menu, the stations and the staff. */
+const WITH_INVENTORY: readonly RecordEntity[] = [...RECORD_ENTITIES, ...INVENTORY_ENTITIES]
+
+/** What the stock movements say, for the rules of the inventory's edits: one query for all. */
+async function stockFacts(tx: Sql, restaurantId: string): Promise<StockFacts> {
+  const rows = await tx.query<{ warehouse_id: string; ingredient_id: string; any: boolean }>(
+    `SELECT warehouse_id, ingredient_id, quantity <> 0 AS any FROM stock_balances
+     WHERE restaurant_id = $1`,
+    [restaurantId],
+  )
+  const moved = new Set(rows.map((r) => r.ingredient_id))
+  const left = new Set(rows.filter((r) => r.any).flatMap((r) => [r.warehouse_id, r.ingredient_id]))
+  return { hasMoved: (id) => moved.has(id), hasStock: (id) => left.has(id) }
+}
+
 const COMMON = ['created_at', 'updated_at', 'user_id', 'device_id'] as const
 
 export class CloudRecords {
@@ -400,7 +433,9 @@ export class CloudRecords {
    * their role must have the operation's permission (the same rules as at the register).
    */
   async edit(req: EditRequest): Promise<EditAnswer> {
-    const op = operationNamed(req.operation)
+    // The inventory is only edited from the panel: a hub neither has it nor forwards it.
+    const inventory = req.origin === 'panel' ? inventoryOperationNamed(req.operation) : undefined
+    const op = inventory ?? operationNamed(req.operation)
     if (!op) return { ok: false, status: 404, code: 'not_found', message: 'Esa edición no existe' }
     const parsed = op.schema.safeParse(req.data)
     if (!parsed.success)
@@ -414,7 +449,12 @@ export class CloudRecords {
     try {
       return await inRestaurant(this.sql, req.restaurantId, async (tx) => {
         await lockCounter(tx, req.restaurantId)
-        const stored = await readRecords(tx, req.restaurantId, req.locationId)
+        const stored = await readRecords(
+          tx,
+          req.restaurantId,
+          req.locationId,
+          inventory ? WITH_INVENTORY : RECORD_ENTITIES,
+        )
         const byKey = new Map(stored.map((r) => [`${r.entity}:${r.id}`, r]))
         const set = setOf(req.restaurantId, stored)
         const needs = op.permission(parsed.data)
@@ -458,6 +498,7 @@ export class CloudRecords {
           now,
           userId: req.userId,
           occupiedTable: (id) => occupied.has(id),
+          ...(inventory ? { stock: await stockFacts(tx, req.restaurantId) } : {}),
           secrets: {
             ...secrets,
             pinVerifier: (pin) => {
@@ -495,43 +536,46 @@ export class CloudRecords {
           )
           links.set(a.userId, { status: answer.status, verifier: a.verifier })
         }
-        const saved: StoredRecord[] = []
-        for (const w of writes) {
+        const changes = writes.map((w): RecordChange => {
           const previous = byKey.get(`${w.entity}:${w.id}`)
-          const content = contentAfter(w, previous, req, now, links)
-          const locationId = previous
-            ? previous.location_id
-            : LOCATION_ENTITIES.has(w.entity)
-              ? req.locationId
-              : null
-          const version = await saveRecord(tx, req.restaurantId, {
+          return {
             entity: w.entity,
             id: w.id,
-            locationId,
-            content,
+            locationId: previous
+              ? previous.location_id
+              : LOCATION_ENTITIES.has(w.entity)
+                ? req.locationId
+                : null,
+            content: contentAfter(w, previous, req, now, links),
             before: previous?.content ?? null,
             userId: req.userId,
             origin: req.origin,
             hubId: req.hubId,
             now,
-          })
-          saved.push({ entity: w.entity, id: w.id, location_id: locationId, version, content })
-        }
+          }
+        })
+        const version = await saveRecords(tx, req.restaurantId, changes)
         return {
           ok: true,
           result: outcome.result,
-          version: await counterOf(tx, req.restaurantId),
-          records: saved,
+          version,
+          records: changes.map((c, i) => ({
+            entity: c.entity,
+            id: c.id,
+            location_id: c.locationId,
+            version: version - changes.length + 1 + i,
+            content: c.content,
+          })),
         } as const
       })
     } catch (e) {
-      if (e instanceof ConflictWith)
+      if (e instanceof ConflictWith || e instanceof EditConflict)
         return {
           ok: false,
           status: 409,
           code: 'conflict',
           message: new EditConflict().message,
-          records: e.records,
+          records: e instanceof ConflictWith ? e.records : [],
         }
       if (e instanceof EditError)
         return { ok: false, status: 400, code: 'invalid_data', message: e.message }
@@ -542,7 +586,7 @@ export class CloudRecords {
   /**
    * What a hub downloads: its location's records and the restaurant's, after `after`, in order.
    * `next` is where it goes on from (the counter, if nothing is left: the versions of other
-   * locations are skipped).
+   * locations, and those of the inventory, which no hub has, are skipped).
    */
   async pull(
     hub: { restaurantId: string; locationId: string },
@@ -562,8 +606,9 @@ export class CloudRecords {
         }>(
           `SELECT entity, id, location_id, version::text, content FROM records
            WHERE restaurant_id = $1 AND (location_id IS NULL OR location_id = $2) AND version > $3
+             AND entity = ANY($5::text[])
            ORDER BY records.version LIMIT $4`,
-          [hub.restaurantId, hub.locationId, after, limit + 1],
+          [hub.restaurantId, hub.locationId, after, limit + 1, RECORD_ENTITIES],
         )
         const more = rows.length > limit
         const records = rows.slice(0, limit).map((r) => ({

@@ -1,4 +1,11 @@
-import { COMMAND_TTL_MS, newId, SignInFailure } from '@pos/core'
+import {
+  COMMAND_TTL_MS,
+  inventoryOperationNamed,
+  isValidId,
+  newId,
+  SignInFailure,
+  StockMovementData,
+} from '@pos/core'
 import { z } from 'zod'
 import { Accounts, Claim, Email, type SignInResult } from './accounts'
 import { bootstrapEvents } from './bootstrap'
@@ -16,6 +23,7 @@ import {
 import { MAX_COPY_BYTES, readCopy, saveCopy } from './copies'
 import { copyFromRecords, importHubCopy, reviewRestaurantMenu } from './copy-import'
 import { HUB_HEADER, type HubChannels } from './hub-channel-protocol'
+import { Inventory } from './inventory'
 import {
   EXPIRES_HEADER,
   type LiveReason,
@@ -921,6 +929,10 @@ const PANEL_ROUTES = {
   'GET /v1/panel/records': REMOTE_ACCESS,
   'POST /v1/panel/edits': REMOTE_ACCESS,
   'POST /v1/panel/photos': REMOTE_ACCESS,
+  // The inventory (tasks 2.1 and 2.2): each one also asks for `manage_inventory` (`inventory.ts`).
+  'GET /v1/panel/inventory': REMOTE_ACCESS,
+  'GET /v1/panel/inventory/movements': REMOTE_ACCESS,
+  'POST /v1/panel/inventory/movements': REMOTE_ACCESS,
   // Closing the register or reading the reports: checked in the route (either one).
   'GET /v1/panel/sign-in-failures': null,
 } as const satisfies Record<string, string | null>
@@ -1105,6 +1117,12 @@ async function panelRoute(req: Request, route: string, environment: ApiEnv): Pro
     route === 'POST /v1/panel/photos'
   )
     return await panelRecordsRoute(req, route, session, environment)
+  if (
+    route === 'GET /v1/panel/inventory' ||
+    route === 'GET /v1/panel/inventory/movements' ||
+    route === 'POST /v1/panel/inventory/movements'
+  )
+    return await inventoryRoute(req, route, session, environment)
   if (
     route === 'GET /v1/panel/actions' ||
     route === 'POST /v1/panel/commands' ||
@@ -1457,8 +1475,57 @@ async function panelRecordsRoute(
     hubId: null,
     ...(data.data.after !== undefined ? { after: data.data.after } : {}),
   })
-  if (r.ok) await tellHubs(environment, session.restaurant.id, r.version, session.user.id)
+  // No hub has the inventory: there is nothing for them to download.
+  if (r.ok && !inventoryOperationNamed(data.data.operation))
+    await tellHubs(environment, session.restaurant.id, r.version, session.user.id)
   return editResponse(r, sees)
+}
+
+const MovementBody = z.strictObject({
+  movement: StockMovementData,
+  /** The last movement of that stock the screen had; null: it had none. */
+  after: z.int().min(0).nullable(),
+})
+
+/** The panel's «Inventario» (tasks 2.1 and 2.2, docs/PANEL.md). Its edits go through `edits`. */
+async function inventoryRoute(
+  req: Request,
+  route: string,
+  session: PanelSession,
+  environment: ApiEnv,
+): Promise<Response> {
+  const inventory = new Inventory(environment.sql, environment.clock)
+  const scope = {
+    restaurantId: session.restaurant.id,
+    locationId: session.locationId,
+    userId: session.user.id,
+  }
+  const notAllowed = () => error(403, 'no_permission', 'Tu rol no puede administrar el inventario')
+  if (route === 'GET /v1/panel/inventory') {
+    const view = await inventory.read(scope)
+    return view ? json(200, view) : notAllowed()
+  }
+  if (route === 'GET /v1/panel/inventory/movements') {
+    const query = new URL(req.url).searchParams
+    const ingredient = query.get('ingredient')
+    const before = query.get('before')
+    if (
+      !ingredient ||
+      !isValidId(ingredient) ||
+      (before !== null && !/^[1-9]\d{0,14}$/.test(before))
+    )
+      return error(400, 'invalid_data', 'Falta de qué insumo')
+    const page = await inventory.history(scope, ingredient, before === null ? null : Number(before))
+    return page ? json(200, page) : notAllowed()
+  }
+  const body = await jsonBody(req, 8 * 1024)
+  if (body === TOO_LARGE) return tooLarge()
+  const data = MovementBody.safeParse(body)
+  if (!data.success || !isValidText(data.data))
+    return error(400, 'invalid_data', 'Movimiento con formato inesperado')
+  const r = await inventory.move(scope, data.data.movement, data.data.after)
+  if (!r.ok) return error(r.status, r.code, r.message)
+  return json(200, { balance: r.balance, repeated: r.repeated })
 }
 
 /** Reads a raw body (a photo) without going over the limit. */

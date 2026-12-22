@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { handle } from '@pos/cloud/api'
-import { CloudRecords, saveRecord } from '@pos/cloud/records'
+import { CloudRecords, saveRecords } from '@pos/cloud/records'
 import { createWorld } from '@pos/cloud/testing'
 import { MemoryBucket } from '@pos/cloud/testing/records'
 import { CATALOG_OPERATIONS, EditConflict, newId, OPERATIONS } from '@pos/core'
@@ -94,7 +94,13 @@ async function oldHub(w: CloudWorld, options: { passwordCost?: number } = {}) {
   })
   ensureAdmin(db, access, roles.admin, false)
   seed(db, access, { restaurantId, roles, menu: MENU }, NOW)
-  const [first, second] = db.prepare('SELECT id FROM products ORDER BY id LIMIT 2').all()
+  // Without variants: the cloud sets the price of one that has them to its cheapest variant's.
+  const [first, second] = db
+    .prepare(
+      `SELECT id FROM products WHERE id NOT IN (SELECT product_id FROM variants)
+       ORDER BY id LIMIT 2`,
+    )
+    .all()
   db.prepare("UPDATE products SET name = 'Pizza', price = 30000 WHERE id = ?").run(
     String(first?.id),
   )
@@ -299,25 +305,27 @@ describe('a record this PC cannot apply', () => {
     const existing = a.db
       .prepare('SELECT role_id, permission FROM role_permissions WHERE active = 1 LIMIT 1')
       .get()
-    await saveRecord(w.cloud.owner, a.restaurantId, {
-      entity: 'role_permissions',
-      id: newId(),
-      locationId: null,
-      content: {
-        created_at: NOW,
-        updated_at: NOW,
-        user_id: null,
-        device_id: null,
-        active: 1,
-        role_id: String(existing?.role_id),
-        permission: String(existing?.permission),
+    await saveRecords(w.cloud.owner, a.restaurantId, [
+      {
+        entity: 'role_permissions',
+        id: newId(),
+        locationId: null,
+        content: {
+          created_at: NOW,
+          updated_at: NOW,
+          user_id: null,
+          device_id: null,
+          active: 1,
+          role_id: String(existing?.role_id),
+          permission: String(existing?.permission),
+        },
+        before: null,
+        userId: null,
+        origin: 'system',
+        hubId: null,
+        now: NOW,
       },
-      before: null,
-      userId: null,
-      origin: 'system',
-      hubId: null,
-      now: NOW,
-    })
+    ])
     await panelEdit(w, a, 'catalog.changes', {
       changes: [{ entity: 'products', id: productId(a.db, 'Pizza'), data: { price: 33333 } }],
     })

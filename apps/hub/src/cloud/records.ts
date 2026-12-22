@@ -5,10 +5,10 @@ import {
   CREDENTIAL_FIELDS,
   EditConflict,
   EditError,
+  type HubRecordEntity,
   isRecordEntity,
   lenientConfig,
   RECORD_ENTITIES,
-  type RecordEntity,
   type RecordRow,
   type RecordWrite,
   sameContent,
@@ -209,7 +209,7 @@ function closesSessions(w: RecordWrite): string | null {
   return null
 }
 
-const order = (entity: string) => RECORD_ENTITIES.indexOf(entity as RecordEntity)
+const order = (entity: HubRecordEntity) => RECORD_ENTITIES.indexOf(entity)
 
 /**
  * A person's credentials go before that person's own change when it is not new: reactivating
@@ -263,8 +263,8 @@ export function applyCloudRecords(
        ON CONFLICT (restaurant_id, entity, id) DO UPDATE SET version = excluded.version`,
     )
     const byKey = new Map<string, CloudRecord>()
-    const sorted = [...records]
-      .filter((r) => isRecordEntity(r.entity))
+    const sorted = records
+      .filter((r): r is CloudRecord & { entity: HubRecordEntity } => isRecordEntity(r.entity))
       .sort((a, b) => order(a.entity) - order(b.entity) || a.version - b.version)
     // The lowest version left for later (a table archived in the cloud while it has an open order
     // here, which the cloud could not see without internet): downloaded again until it applies.

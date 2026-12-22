@@ -1,0 +1,471 @@
+import {
+  correctCost,
+  EditConflict,
+  EMPTY_STOCK,
+  INVENTORY_ENTITIES,
+  initialStock,
+  lenientConfig,
+  moveStock,
+  type RecordEntity,
+  type RoundingMode,
+  type Stock,
+  type StockChange,
+  StockLimitError,
+  type StockMovementData,
+  unitCost,
+} from '@pos/core'
+import { inRestaurant } from './cloud'
+import {
+  counterOf,
+  lockCounter,
+  managesInventory,
+  panelRecord,
+  readRecords,
+  type StoredRecord,
+} from './records'
+import type { Sql } from './sql'
+
+// The inventory in the cloud (tasks 2.1 and 2.2, ADR-022): what each warehouse has, from its
+// movements. A movement is only added; next to it, in the same transaction, `stock_balances` keeps
+// how the stock ended up, so reading what there is never walks the history. The ingredients,
+// warehouses and recipes are records (`records.ts`); no hub knows any of this.
+
+/** The menu as the recipes need it: what a dish is called, what it costs and its tax. */
+const MENU: readonly RecordEntity[] = [
+  'taxes',
+  'stations',
+  'categories',
+  'products',
+  'variants',
+  'modifier_groups',
+  'product_modifier_groups',
+  'modifiers',
+]
+
+/** What a warehouse has of an ingredient, as the panel gets it. Fractions travel as text. */
+export interface StockBalance {
+  warehouse_id: string
+  ingredient_id: string
+  quantity: number
+  value: number
+  average: { n: string; d: string } | null
+  /** Its last movement: what the screen had when it asked for another one (`after`). */
+  sequence: number
+}
+
+export interface InventoryView {
+  /** Off, nothing else is edited; `records` has what there was. */
+  enabled: boolean
+  version: number
+  location_id: string
+  rounding_mode: RoundingMode
+  records: StoredRecord[]
+  balances: StockBalance[]
+}
+
+export interface MovementView {
+  sequence: number
+  warehouse_id: string
+  type: string
+  quantity: number
+  value: number
+  quantity_after: number
+  value_after: number
+  average: { n: string; d: string } | null
+  reason: string | null
+  /** Who did it, or null: the system. */
+  user: string | null
+  at: string
+}
+
+/** Movements per page of an ingredient's history. */
+export const HISTORY_PAGE = 50
+
+export type MovementAnswer =
+  | { ok: true; balance: StockBalance; repeated: boolean }
+  | { ok: false; status: 400 | 403 | 409; code: string; message: string }
+
+interface Scope {
+  restaurantId: string
+  locationId: string
+  userId: string
+}
+
+/** A movement to write: which stock, where it comes from and what it does to it. */
+export interface NewMovement {
+  type: StockMovementData['type']
+  warehouseId: string
+  ingredientId: string
+  source: string
+  sourceId: string
+  reason: string | null
+  /** Hundredths of a peso a purchase really cost, if it is not its value; null in the rest. */
+  cost: number | null
+  at: string
+  change: (before: Stock) => StockChange
+}
+
+type BalanceRow = {
+  warehouse_id: string
+  ingredient_id: string
+  quantity: string
+  value: string
+  average_n: string | null
+  average_d: string | null
+  sequence: string
+}
+
+const BALANCE_COLUMNS = `warehouse_id, ingredient_id, quantity::text, value::text, average_n::text,
+  average_d::text, sequence::text`
+
+const averageOf = (r: { average_n: string | null; average_d: string | null }) =>
+  r.average_n === null || r.average_d === null ? null : { n: r.average_n, d: r.average_d }
+
+const balanceOf = (r: BalanceRow): StockBalance => ({
+  warehouse_id: r.warehouse_id,
+  ingredient_id: r.ingredient_id,
+  quantity: Number(r.quantity),
+  value: Number(r.value),
+  average: averageOf(r),
+  sequence: Number(r.sequence),
+})
+
+const stockOf = (r: StockBalance): Stock => ({
+  quantity: r.quantity,
+  value: r.value,
+  average: r.average && { n: BigInt(r.average.n), d: BigInt(r.average.d) },
+})
+
+const keyOf = (r: { warehouse_id: string; ingredient_id: string }) =>
+  `${r.warehouse_id}:${r.ingredient_id}`
+
+/** Those stocks, locked until the transaction ends: always in the same order, so two never wait
+ * for each other. */
+async function lockBalances(
+  tx: Sql,
+  restaurantId: string,
+  stocks: readonly { warehouseId: string; ingredientId: string }[],
+): Promise<Map<string, StockBalance>> {
+  const rows = await tx.query<BalanceRow>(
+    `SELECT ${BALANCE_COLUMNS} FROM stock_balances
+     WHERE restaurant_id = $1 AND (warehouse_id, ingredient_id) IN (
+       SELECT * FROM unnest($2::text[], $3::text[]))
+     ORDER BY warehouse_id, ingredient_id FOR UPDATE`,
+    [restaurantId, stocks.map((s) => s.warehouseId), stocks.map((s) => s.ingredientId)],
+  )
+  return new Map(rows.map((r) => [keyOf(r), balanceOf(r)]))
+}
+
+/**
+ * Writes movements in order, each one over what the previous left, and how each stock ended up:
+ * three trips to the database, however many there are. The caller has the restaurant's lock
+ * (`lockCounter`) and has checked that none is repeated.
+ */
+export async function saveMovements(
+  tx: Sql,
+  scope: { restaurantId: string; locationId: string; userId: string | null },
+  movements: readonly NewMovement[],
+  now: string,
+): Promise<Map<string, StockBalance>> {
+  const balances = await lockBalances(tx, scope.restaurantId, movements)
+  if (movements.length === 0) return balances
+  const rows = movements.map((m, i) => {
+    const stock = { warehouse_id: m.warehouseId, ingredient_id: m.ingredientId }
+    const before = balances.get(keyOf(stock))
+    const { after, quantity, value } = m.change(before ? stockOf(before) : EMPTY_STOCK)
+    const average = after.average && { n: String(after.average.n), d: String(after.average.d) }
+    balances.set(keyOf(stock), {
+      ...stock,
+      quantity: after.quantity,
+      value: after.value,
+      average,
+      sequence: 0,
+    })
+    return {
+      ...stock,
+      line: i,
+      type: m.type,
+      quantity,
+      value,
+      cost: m.cost,
+      quantity_after: after.quantity,
+      value_after: after.value,
+      average_n: average?.n ?? null,
+      average_d: average?.d ?? null,
+      reason: m.reason,
+      source: m.source,
+      source_id: m.sourceId,
+      at: m.at,
+    }
+  })
+  const saved = await tx.query<{ warehouse_id: string; ingredient_id: string; sequence: string }>(
+    `INSERT INTO stock_movements (restaurant_id, location_id, warehouse_id, ingredient_id, type,
+       quantity, value, cost, quantity_after, value_after, average_n, average_d, reason, source,
+       source_id, user_id, at, saved_at)
+     SELECT $1, $2, m.warehouse_id, m.ingredient_id, m.type, m.quantity, m.value, m.cost,
+       m.quantity_after, m.value_after, m.average_n, m.average_d, m.reason, m.source, m.source_id,
+       $3, m.at, $4
+     FROM jsonb_to_recordset($5::jsonb) AS m (line integer, warehouse_id text, ingredient_id text,
+       type text, quantity bigint, value bigint, cost bigint, quantity_after bigint,
+       value_after bigint, average_n bigint, average_d bigint, reason text, source text,
+       source_id text, at timestamptz)
+     ORDER BY m.line
+     RETURNING warehouse_id, ingredient_id, sequence::text`,
+    [scope.restaurantId, scope.locationId, scope.userId, now, JSON.stringify(rows)],
+  )
+  for (const s of saved) {
+    const b = balances.get(keyOf(s)) as StockBalance
+    b.sequence = Math.max(b.sequence, Number(s.sequence))
+  }
+  const touched = [...new Set(rows.map(keyOf))].map((k) => {
+    const b = balances.get(k) as StockBalance
+    return { ...b, average_n: b.average?.n ?? null, average_d: b.average?.d ?? null }
+  })
+  await tx.query(
+    `INSERT INTO stock_balances (restaurant_id, location_id, warehouse_id, ingredient_id, quantity,
+       value, average_n, average_d, sequence, updated_at)
+     SELECT $1, $2, b.warehouse_id, b.ingredient_id, b.quantity, b.value, b.average_n, b.average_d,
+       b.sequence, $3
+     FROM jsonb_to_recordset($4::jsonb) AS b (warehouse_id text, ingredient_id text,
+       quantity bigint, value bigint, average_n bigint, average_d bigint, sequence bigint)
+     ON CONFLICT (restaurant_id, warehouse_id, ingredient_id) DO UPDATE
+       SET quantity = EXCLUDED.quantity, value = EXCLUDED.value, average_n = EXCLUDED.average_n,
+           average_d = EXCLUDED.average_d, sequence = EXCLUDED.sequence,
+           updated_at = EXCLUDED.updated_at`,
+    [scope.restaurantId, scope.locationId, now, JSON.stringify(touched)],
+  )
+  return balances
+}
+
+/** Movements someone makes on the panel, among all the sources. */
+const PANEL_SOURCE = 'panel'
+
+const refused = (
+  status: 400 | 403 | 409,
+  code: string,
+  message: string,
+): Extract<MovementAnswer, { ok: false }> => ({ ok: false, status, code, message })
+
+/** What a movement by hand does to its stock (docs/DINERO.md, «Existencia, valor y promedio»). */
+function changeOf(d: StockMovementData): (before: Stock) => StockChange {
+  if (d.type === 'adjustment') return (before) => moveStock(before, d.quantity)
+  const cost = d.cost && unitCost(d.cost.pesos, d.cost.factor)
+  if (d.type === 'cost_adjustment')
+    return (before) => correctCost(before, cost as NonNullable<typeof cost>)
+  return () => initialStock(d.quantity, cost)
+}
+
+export class Inventory {
+  private readonly sql: Sql
+  private readonly clock: () => Date
+
+  constructor(sql: Sql, clock: () => Date = () => new Date()) {
+    this.sql = sql
+    this.clock = clock
+  }
+
+  /** Everything the panel's «Inventario» shows of a location, or null without the permission. */
+  read(scope: Scope): Promise<InventoryView | null> {
+    return inRestaurant(
+      this.sql,
+      scope.restaurantId,
+      async (tx) => {
+        if (!(await managesInventory(tx, scope.restaurantId, scope.userId))) return null
+        const all = await readRecords(tx, scope.restaurantId, scope.locationId, [
+          'restaurants',
+          ...MENU,
+          ...INVENTORY_ENTITIES,
+        ])
+        const balances = await tx.query<BalanceRow>(
+          `SELECT ${BALANCE_COLUMNS} FROM stock_balances
+           WHERE restaurant_id = $1 AND location_id = $2`,
+          [scope.restaurantId, scope.locationId],
+        )
+        const restaurant = all.find((r) => r.entity === 'restaurants')
+        return {
+          enabled: all.some((r) => r.entity === 'inventory_settings' && r.content.enabled === 1),
+          version: await counterOf(tx, scope.restaurantId),
+          location_id: scope.locationId,
+          rounding_mode: roundingModeOf(restaurant),
+          records: all.filter((r) => r !== restaurant).map(panelRecord),
+          balances: balances.map(balanceOf),
+        }
+      },
+      { readOnly: true },
+    )
+  }
+
+  /**
+   * Records an initial stock, an adjustment or a cost correction. The screen makes its id: sent
+   * twice, it counts once. `after` is the last movement the screen had of that stock (null: none);
+   * if someone moved it by hand since, it is a conflict: both may be fixing the same thing.
+   */
+  async move(scope: Scope, d: StockMovementData, after: number | null): Promise<MovementAnswer> {
+    const now = this.clock().toISOString()
+    try {
+      return await inRestaurant(this.sql, scope.restaurantId, async (tx) => {
+        await lockCounter(tx, scope.restaurantId)
+        if (!(await managesInventory(tx, scope.restaurantId, scope.userId)))
+          return refused(403, 'no_permission', 'Tu rol no puede administrar el inventario')
+        const repeated = await this.repeated(tx, scope, d)
+        if (repeated) return repeated
+        const problem = await this.problem(tx, scope, d)
+        if (problem) return refused(400, 'invalid_data', problem)
+        const [moved] = await tx.query(
+          // An initial stock is only the first movement, whatever made the others.
+          `SELECT 1 FROM stock_movements
+           WHERE restaurant_id = $1 AND location_id = $2 AND ingredient_id = $3 AND warehouse_id = $4
+             AND sequence > $5 AND (source = $6 OR $7) LIMIT 1`,
+          [
+            scope.restaurantId,
+            scope.locationId,
+            d.ingredient_id,
+            d.warehouse_id,
+            d.type === 'initial' ? 0 : (after ?? 0),
+            PANEL_SOURCE,
+            d.type === 'initial',
+          ],
+        )
+        if (moved) return refused(409, 'conflict', new EditConflict().message)
+        const balances = await saveMovements(
+          tx,
+          scope,
+          [
+            {
+              type: d.type,
+              warehouseId: d.warehouse_id,
+              ingredientId: d.ingredient_id,
+              source: PANEL_SOURCE,
+              sourceId: d.id,
+              reason: d.type === 'initial' ? null : d.reason,
+              cost: null,
+              at: now,
+              change: changeOf(d),
+            },
+          ],
+          now,
+        )
+        return { ok: true, balance: balances.get(keyOf(d)) as StockBalance, repeated: false }
+      })
+    } catch (e) {
+      if (e instanceof StockLimitError) return refused(400, 'invalid_data', e.message)
+      throw e
+    }
+  }
+
+  /** The answer to a movement that was already recorded, or null if it is new. */
+  private async repeated(
+    tx: Sql,
+    scope: Scope,
+    d: StockMovementData,
+  ): Promise<MovementAnswer | null> {
+    const cost = d.type === 'adjustment' ? null : d.cost && unitCost(d.cost.pesos, d.cost.factor)
+    const [row] = await tx.query<{ same: boolean }>(
+      `SELECT warehouse_id = $4 AND ingredient_id = $5 AND type = $6 AND quantity = $7
+              AND (type = 'adjustment' OR (average_n IS NOT DISTINCT FROM $8::bigint
+                                           AND average_d IS NOT DISTINCT FROM $9::bigint)) AS same
+       FROM stock_movements WHERE restaurant_id = $1 AND source = $2 AND source_id = $3`,
+      [
+        scope.restaurantId,
+        PANEL_SOURCE,
+        d.id,
+        d.warehouse_id,
+        d.ingredient_id,
+        d.type,
+        d.type === 'cost_adjustment' ? 0 : d.quantity,
+        cost ? String(cost.n) : null,
+        cost ? String(cost.d) : null,
+      ],
+    )
+    if (!row) return null
+    if (!row.same) return refused(409, 'conflict', new EditConflict().message)
+    const balance = (
+      await lockBalances(tx, scope.restaurantId, [
+        { warehouseId: d.warehouse_id, ingredientId: d.ingredient_id },
+      ])
+    ).get(keyOf(d))
+    return { ok: true, balance: balance as StockBalance, repeated: true }
+  }
+
+  /** Why the movement cannot be recorded, in the person's words. */
+  private async problem(tx: Sql, scope: Scope, d: StockMovementData): Promise<string | null> {
+    const rows = await tx.query<{ entity: string; active: string | null; enabled: string | null }>(
+      `SELECT entity, content->>'active' AS active, content->>'enabled' AS enabled FROM records
+       WHERE restaurant_id = $1 AND (entity = 'inventory_settings'
+         OR (entity = 'ingredients' AND id = $2)
+         OR (entity = 'warehouses' AND id = $3 AND location_id = $4))`,
+      [scope.restaurantId, d.ingredient_id, d.warehouse_id, scope.locationId],
+    )
+    if (!rows.some((r) => r.entity === 'inventory_settings' && r.enabled === '1'))
+      return 'El inventario está apagado: actívalo antes de editarlo'
+    if (!rows.some((r) => r.entity === 'ingredients' && r.active === '1'))
+      return 'Ese insumo no existe o está archivado'
+    if (!rows.some((r) => r.entity === 'warehouses' && r.active === '1'))
+      return 'Esa bodega no existe o está archivada'
+    return null
+  }
+
+  /** The latest movements of an ingredient in the location, newest first; null without permission. */
+  history(
+    scope: Scope,
+    ingredientId: string,
+    before: number | null,
+  ): Promise<{ movements: MovementView[]; more: boolean } | null> {
+    return inRestaurant(
+      this.sql,
+      scope.restaurantId,
+      async (tx) => {
+        if (!(await managesInventory(tx, scope.restaurantId, scope.userId))) return null
+        const rows = await tx.query<
+          BalanceRow & {
+            type: string
+            quantity_after: string
+            value_after: string
+            reason: string | null
+            user_name: string | null
+            at: unknown
+          }
+        >(
+          `SELECT m.sequence::text, m.warehouse_id, m.ingredient_id, m.type, m.quantity::text,
+                  m.value::text, m.quantity_after::text, m.value_after::text, m.average_n::text,
+                  m.average_d::text, m.reason, m.at, u.content->>'name' AS user_name
+           FROM stock_movements m
+           LEFT JOIN records u ON u.restaurant_id = m.restaurant_id AND u.entity = 'users'
+             AND u.id = m.user_id
+           WHERE m.restaurant_id = $1 AND m.location_id = $2 AND m.ingredient_id = $3
+             AND ($4::bigint IS NULL OR m.sequence < $4)
+           ORDER BY m.sequence DESC LIMIT $5`,
+          [scope.restaurantId, scope.locationId, ingredientId, before, HISTORY_PAGE + 1],
+        )
+        return {
+          movements: rows.slice(0, HISTORY_PAGE).map((r) => ({
+            sequence: Number(r.sequence),
+            warehouse_id: r.warehouse_id,
+            type: r.type,
+            quantity: Number(r.quantity),
+            value: Number(r.value),
+            quantity_after: Number(r.quantity_after),
+            value_after: Number(r.value_after),
+            average: averageOf(r),
+            reason: r.reason,
+            user: r.user_name,
+            at: new Date(r.at as string).toISOString(),
+          })),
+          more: rows.length > HISTORY_PAGE,
+        }
+      },
+      { readOnly: true },
+    )
+  }
+}
+
+/** How the restaurant rounds its prices without tax (`config.rounding_mode`). */
+function roundingModeOf(restaurant: StoredRecord | undefined): RoundingMode {
+  let config: unknown
+  try {
+    config = JSON.parse(String(restaurant?.content.config ?? '{}'))
+  } catch {
+    config = {}
+  }
+  return lenientConfig(config).config.rounding_mode
+}

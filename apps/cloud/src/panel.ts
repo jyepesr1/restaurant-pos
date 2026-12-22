@@ -28,6 +28,7 @@ import {
   passwordMatches,
   samePassword,
 } from './password'
+import { managesInventory } from './records'
 import { type OpenRegister, registersNow } from './register'
 import { type Budget, MAX_DETAIL_DAYS, saveDays, summarizePeriod } from './report-days'
 import {
@@ -376,7 +377,11 @@ export class Panel {
       )
       // The location where the person was found: the session stays there (point 14).
       return {
-        user: { id: user.user_id, name: user.name, permissions: [...user.permissions] },
+        user: await this.userInfo(tx, restaurant.id, {
+          id: user.user_id,
+          name: user.name,
+          permissions: user.permissions,
+        }),
         restaurant: await this.restaurantInfo(tx, restaurant, attempt.locationId),
         account: null,
       }
@@ -437,7 +442,7 @@ export class Panel {
   async me(s: PanelSession): Promise<Me> {
     const account = s.accountId ? await this.accountInfo(s.accountId) : null
     return this.read(s, async (tx) => ({
-      user: s.user,
+      user: await this.userInfo(tx, s.restaurant.id, s.user),
       restaurant: await this.restaurantInfo(tx, s.restaurant, s.locationId),
       account,
     }))
@@ -615,7 +620,11 @@ export class Panel {
         ],
       )
       return {
-        user: { id: place.userId, name: place.name, permissions: [...place.permissions] },
+        user: await this.userInfo(tx, place.restaurant.id, {
+          id: place.userId,
+          name: place.name,
+          permissions: place.permissions,
+        }),
         restaurant: await this.restaurantInfo(tx, place.restaurant, place.locationId),
         account: {
           email: row?.email ?? '',
@@ -674,6 +683,13 @@ export class Panel {
       if (place) out.push(place)
     }
     return out
+  }
+
+  /** Who they are, with the inventory's permission as the cloud has it (`managesInventory`). */
+  private async userInfo(tx: Sql, restaurantId: string, user: Me['user']): Promise<Me['user']> {
+    const others = user.permissions.filter((p) => p !== 'manage_inventory')
+    const manages = await managesInventory(tx, restaurantId, user.id)
+    return { ...user, permissions: manages ? [...others, 'manage_inventory'] : others }
   }
 
   /** Only the catalog fields it needs are read (the catalog can weigh up to 2 MB). */

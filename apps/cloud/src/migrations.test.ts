@@ -68,6 +68,8 @@ describe('apply', () => {
         'authorization_requests',
         'report_days',
         'sign_in_failures',
+        'stock_movements',
+        'stock_balances',
       ]),
     )
   })
@@ -280,6 +282,12 @@ describe('apply', () => {
       'snapshots.fingerprint',
       'snapshots.hub_id',
       'snapshots.uploaded_at',
+      'stock_balances.average_d',
+      'stock_balances.average_n',
+      'stock_balances.quantity',
+      'stock_balances.sequence',
+      'stock_balances.updated_at',
+      'stock_balances.value',
     ])
   })
 })

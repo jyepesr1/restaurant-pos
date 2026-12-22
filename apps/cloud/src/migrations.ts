@@ -1,4 +1,4 @@
-import { importAllCopies } from './copy-import'
+import { grantInventoryToAdmins, importAllCopies } from './copy-import'
 import type { Sql } from './sql'
 
 // Cloud database migrations (Postgres on Neon, ADR-016). Same as in the hub (ADR-012):
@@ -651,6 +651,89 @@ CREATE TABLE faro_settings (
 GRANT SELECT, INSERT, UPDATE (value, updated_at) ON faro_settings TO faro_data;
 `
 
+const inventory = `
+-- The inventory's records (tasks 2.1 and 2.2, ADR-022) live next to the others, but no hub
+-- downloads them. Only the list grows: the Worker from before goes on writing what it wrote.
+ALTER TABLE records DROP CONSTRAINT records_entity_check;
+ALTER TABLE records ADD CONSTRAINT records_entity_check CHECK (entity IN ('restaurants',
+  'locations', 'zones', 'dining_tables', 'floor_plan_elements', 'roles', 'role_permissions',
+  'users', 'user_credentials', 'taxes', 'stations', 'categories', 'products', 'variants',
+  'modifier_groups', 'product_modifier_groups', 'modifiers', 'product_stations', 'printers',
+  'card_terminals', 'inventory_settings', 'ingredients', 'warehouses', 'station_warehouses',
+  'recipes'));
+
+-- What moved each ingredient of each warehouse, only added: a mistake is another movement.
+-- Quantities in thousandths of the ingredient's unit; money in hundredths of a peso; the average
+-- as an exact fraction (docs/DINERO.md, «Inventario»). Each row keeps how the stock ended up.
+CREATE TABLE stock_movements (
+  restaurant_id text NOT NULL REFERENCES restaurants (id),
+  sequence bigint GENERATED ALWAYS AS IDENTITY,
+  location_id text NOT NULL CHECK (length(location_id) = 26),
+  warehouse_id text NOT NULL CHECK (length(warehouse_id) = 26),
+  ingredient_id text NOT NULL CHECK (length(ingredient_id) = 26),
+  -- Tasks 2.1 and 2.2 write the first three; the rest are for 2.3 and 2.4.
+  type text NOT NULL CHECK (type IN ('initial', 'adjustment', 'cost_adjustment', 'consumption',
+    'return', 'waste', 'purchase', 'transfer', 'internal_use', 'count')),
+  quantity bigint NOT NULL,
+  value bigint NOT NULL,
+  -- What a purchase (2.4) really cost: not its value when it covers a negative stock.
+  cost bigint CHECK (cost IS NULL OR cost >= 0),
+  quantity_after bigint NOT NULL,
+  value_after bigint NOT NULL,
+  average_n bigint CHECK (average_n IS NULL OR average_n >= 0),
+  average_d bigint CHECK (average_d IS NULL OR average_d > 0),
+  reason text CHECK (reason IS NULL OR length(reason) BETWEEN 1 AND 500),
+  -- Where it came from: something done on the panel (its id is made by the screen), an order's
+  -- event, a purchase… The same source never moves the same stock twice.
+  source text NOT NULL CHECK (length(source) BETWEEN 1 AND 40),
+  source_id text NOT NULL CHECK (length(source_id) = 26),
+  user_id text CHECK (user_id IS NULL OR length(user_id) = 26),
+  at timestamptz NOT NULL,
+  saved_at timestamptz NOT NULL,
+  PRIMARY KEY (restaurant_id, sequence),
+  UNIQUE (restaurant_id, source, source_id, type, warehouse_id, ingredient_id),
+  CHECK ((average_n IS NULL) = (average_d IS NULL)),
+  CHECK (type NOT IN ('adjustment', 'cost_adjustment') OR reason IS NOT NULL)
+);
+CREATE UNIQUE INDEX stock_movements_one_initial
+  ON stock_movements (restaurant_id, warehouse_id, ingredient_id) WHERE type = 'initial';
+CREATE INDEX stock_movements_of_ingredient
+  ON stock_movements (restaurant_id, location_id, ingredient_id, sequence DESC);
+CREATE TRIGGER stock_movements_append_only BEFORE UPDATE OR DELETE ON stock_movements
+  FOR EACH ROW EXECUTE FUNCTION append_only();
+
+-- What there is now, so that reading it does not walk the movements: the last movement's result,
+-- written in the same transaction.
+CREATE TABLE stock_balances (
+  restaurant_id text NOT NULL REFERENCES restaurants (id),
+  warehouse_id text NOT NULL CHECK (length(warehouse_id) = 26),
+  ingredient_id text NOT NULL CHECK (length(ingredient_id) = 26),
+  location_id text NOT NULL CHECK (length(location_id) = 26),
+  quantity bigint NOT NULL,
+  value bigint NOT NULL,
+  average_n bigint CHECK (average_n IS NULL OR average_n >= 0),
+  average_d bigint CHECK (average_d IS NULL OR average_d > 0),
+  -- The movement it comes from.
+  sequence bigint NOT NULL,
+  updated_at timestamptz NOT NULL,
+  PRIMARY KEY (restaurant_id, warehouse_id, ingredient_id),
+  CHECK ((average_n IS NULL) = (average_d IS NULL))
+);
+
+GRANT SELECT, INSERT ON stock_movements TO faro_data;
+GRANT SELECT, INSERT, UPDATE (quantity, value, average_n, average_d, sequence, updated_at)
+  ON stock_balances TO faro_data;
+
+ALTER TABLE stock_movements ENABLE ROW LEVEL SECURITY;
+CREATE POLICY stock_movements_of_restaurant ON stock_movements TO faro_data
+  USING (restaurant_id = current_setting('faro.restaurant_id', true))
+  WITH CHECK (restaurant_id = current_setting('faro.restaurant_id', true));
+ALTER TABLE stock_balances ENABLE ROW LEVEL SECURITY;
+CREATE POLICY stock_balances_of_restaurant ON stock_balances TO faro_data
+  USING (restaurant_id = current_setting('faro.restaurant_id', true))
+  WITH CHECK (restaurant_id = current_setting('faro.restaurant_id', true));
+`
+
 export const CLOUD_MIGRATIONS: readonly CloudMigration[] = [
   { version: 1, name: 'initial', sql: initial },
   { version: 2, name: 'panel', sql: panel },
@@ -663,6 +746,7 @@ export const CLOUD_MIGRATIONS: readonly CloudMigration[] = [
   { version: 10, name: 'sign_in_failures', sql: signInFailures },
   // 11 is another branch's (the runner accepts the gap).
   { version: 12, name: 'faro_settings', sql: faroSettings },
+  { version: 13, name: 'inventory', sql: inventory, data: grantInventoryToAdmins },
 ]
 
 /** 64-bit FNV-1a fingerprint of the SQL (the same idea as in `@pos/db`). */

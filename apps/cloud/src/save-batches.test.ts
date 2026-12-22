@@ -4,27 +4,13 @@ import { inRestaurant } from './cloud'
 import { importHubCopy } from './copy-import'
 import { CLOUD_MIGRATIONS, migrate } from './migrations'
 import { lockCounter, type RecordChange, readRecords, SAVE_BATCH, saveRecords } from './records'
-import type { Sql } from './sql'
 import { apiSql, emptyDatabase, testDatabase } from './testing/pglite'
+import { counted } from './testing/queries'
 import { copyIds, copyOf, putCopy, T0 } from './testing/records'
 import { count, createWorld, type TestHub, type World } from './testing/world'
 
 // The pilot's first copy (22-dic-2026): with one trip to the database per record, a normal menu
 // took longer than the 15 s the register PC waits, the request was cut off and nothing was saved.
-
-/** Counts the queries that reach the database, inside transactions too. */
-function counted(sql: Sql): { sql: Sql; queries: () => number } {
-  let n = 0
-  const wrap = (s: Sql): Sql => ({
-    query: (text, params) => {
-      n++
-      return s.query(text, params)
-    },
-    execute: (script) => s.execute(script),
-    transaction: (job) => s.transaction((tx) => job(wrap(tx))),
-  })
-  return { sql: wrap(sql), queries: () => n }
-}
 
 const change = (id: string, name: string, extra: Partial<RecordChange> = {}): RecordChange => ({
   entity: 'categories',
