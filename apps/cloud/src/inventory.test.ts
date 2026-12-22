@@ -344,6 +344,20 @@ describe('stock movements', () => {
     )
     expect(all[0]?.user).toBeNull()
   })
+
+  it('a movement of the panel is found by its id, however many came after', async () => {
+    const m = await createWorld()
+    const w = await stocked(m)
+    const start = initial(w.warehouse, w.flour, KG, 4000)
+    await w.move(start)
+    await consume(m, w, ...Array.from({ length: HISTORY_PAGE + 5 }, (_, i) => i + 1))
+    expect((await w.history(w.flour)).movements.some((x) => x.id === start.id)).toBe(false)
+    const byId = (id: string) => w.history(w.flour, undefined, id)
+    expect(await byId(start.id)).toMatchObject({ movements: [{ id: start.id }], more: false })
+    expect(await byId(newId())).toEqual({ movements: [], more: false })
+    const wrong = await w.send('GET', `/v1/panel/inventory/movements?ingredient=${w.flour}&id=x`)
+    expect(wrong.status).toBe(400)
+  })
 })
 
 /** Exits as the automatic consumption will write them (task 2.3): one event, many lines. */

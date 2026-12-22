@@ -13,18 +13,19 @@ import type { StockMovement } from './api'
 import {
   averageText,
   bothUnits,
+  expire,
   type IngredientView,
   type InventoryModel,
   ingredientData,
   ingredientDraft,
   isTyped,
+  lostNotice,
   type MovementDraft,
   movedQuantity,
   movementData,
   movementName,
   newIngredient,
   newMovement,
-  outdated,
   PURCHASE_UNITS,
   presentationOf,
   previewText,
@@ -77,7 +78,12 @@ export function IngredientSheet({
   const saved = useMemo(() => ingredient && ingredientDraft(ingredient), [ingredient])
   const [initial] = useState(() => saved ?? newIngredient())
   const { draft, patch, noChanges, changed, accept } = useDraft(initial, saved)
-  const [movement, setMovement] = useState<MovementDraft | null>(null)
+  const [kept, setMovement] = useState<MovementDraft | null>(null)
+  // What was typed for another way to measure or buy it is out from the first render that knows.
+  const movement = kept && ingredient ? expire(kept, ingredient) : kept
+  useEffect(() => {
+    if (movement !== kept) setMovement(movement)
+  }, [movement, kept])
   const [error, setError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   /** One of this sheet's whose answer was lost, found among the saved ones. */
@@ -222,7 +228,7 @@ type News = 'checking' | 'other' | 'unknown' | null
 
 /**
  * Whether the stock moved since the form opened, and who did it. If its answer was lost, it may
- * have been this very form's: it is looked for by its id among the latest movements, so that nobody
+ * have been this very form's: it is looked for by its id, however many came after, so that nobody
  * is told that someone else did it and records it twice.
  */
 function useNews(
@@ -244,7 +250,7 @@ function useNews(
     if (!moved || !ingredientId) return
     let open = true
     api
-      .stockMovements(ingredientId)
+      .stockMovements(ingredientId, undefined, id)
       .then(({ movements }) => {
         if (!open) return
         const mine = movements.find((m) => m.id === id)
@@ -554,8 +560,8 @@ export function MovementForm({
 }) {
   const stock = i.stocks.find((s) => s.warehouseId === d.warehouseId)
   const warehouse = model.warehouses.find((w) => w.id === d.warehouseId)?.name ?? ''
-  const old = outdated(d, i)
-  const quantity = old?.quantity ? null : movedQuantity(d, i.factor)
+  const lost = lostNotice(d, i)
+  const quantity = movedQuantity(d, i.factor)
   const before = stock?.quantity ?? 0
   const after =
     d.type === 'initial'
@@ -563,7 +569,7 @@ export function MovementForm({
       : quantity === null
         ? null
         : before + (d.takes ? -quantity : quantity)
-  const doubt = d.type === 'cost_adjustment' || old?.quantity ? null : quantityDoubt(d, i)
+  const doubt = d.type === 'cost_adjustment' ? null : quantityDoubt(d, i)
   const buys = purchaseWord(i.purchaseUnit)
   // On a phone the question would come out under the footer: it scrolls into sight.
   const question = useRef<HTMLDivElement>(null)
@@ -588,9 +594,9 @@ export function MovementForm({
             : `${news === 'other' ? 'Otra persona registró un movimiento' : 'Cambió cuánto hay'} mientras escribías: ahora hay ${bothUnits(before, i)}. Revisa antes de guardar.`}
         </p>
       )}
-      {old && (
+      {lost && (
         <p role="status" className="mb-4 rounded-xl bg-progress-soft p-3 text-progress-text">
-          {old.why}
+          {lost}
         </p>
       )}
       {d.type === 'cost_adjustment' && (
@@ -626,9 +632,10 @@ export function MovementForm({
             label={d.type === 'initial' ? 'Cuánto hay' : d.takes ? 'Cuánto menos' : 'Cuánto más'}
           >
             <QuantityInput
-              // Empty, so that typing the same number again counts.
-              value={old?.quantity ? '' : d.quantity}
-              onChange={(text) => patch({ quantity: text, quantityAs: presentationOf(i) })}
+              value={d.quantity}
+              onChange={(text) =>
+                patch({ quantity: text, quantityAs: presentationOf(i), lostQuantity: null })
+              }
             />
           </Field>
           {doubt && (
@@ -668,9 +675,11 @@ export function MovementForm({
           <input
             inputMode="numeric"
             className={`${fieldClass} figures text-right`}
-            value={old?.cost ? '' : d.cost}
+            value={d.cost}
             placeholder="$"
-            onChange={(e) => patch({ cost: e.target.value, costAs: presentationOf(i) })}
+            onChange={(e) =>
+              patch({ cost: e.target.value, costAs: presentationOf(i), lostCost: null })
+            }
           />
         </Field>
       )}

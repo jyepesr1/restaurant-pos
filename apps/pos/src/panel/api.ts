@@ -466,7 +466,8 @@ export interface PanelApi {
   /** What the location has, what each dish takes and what it costs (task 2.1). */
   inventory(): Promise<InventoryAnswer>
   /** An ingredient's movements, newest first; `before`, the ones before that sequence. */
-  stockMovements(ingredientId: string, before?: number): Promise<MovementsAnswer>
+  /** With `id`, only the one a screen sent with it, wherever it is in the history. */
+  stockMovements(ingredientId: string, before?: number, id?: string): Promise<MovementsAnswer>
   /** `after`: the stock's last movement on screen, or null if it had none. */
   moveStock(movement: StockMovementData, after: number | null): Promise<{ repeated: boolean }>
   /** Uploads a product's photo (a data URL); returns its file name. */
@@ -641,12 +642,13 @@ export function panelApi({
         kind: 'action',
       }),
     inventory: () => call<InventoryAnswer>('GET', '/v1/panel/inventory'),
-    stockMovements: (ingredientId, before) =>
+    stockMovements: (ingredientId, before, id) =>
       call<MovementsAnswer>(
         'GET',
         `/v1/panel/inventory/movements?${new URLSearchParams({
           ingredient: ingredientId,
           ...(before === undefined ? {} : { before: String(before) }),
+          ...(id === undefined ? {} : { id }),
         })}`,
       ),
     moveStock: (movement, after) =>

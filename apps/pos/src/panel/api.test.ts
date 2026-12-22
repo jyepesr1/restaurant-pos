@@ -300,13 +300,16 @@ describe('the wait', () => {
 
 describe('the inventory (tasks 2.1 and 2.2)', () => {
   it('asks for a page of movements and the ones before', async () => {
-    const address = async (before?: number) => {
+    const address = async (before?: number, id?: string) => {
       const e = withAnswer(json(200, { movements: [], more: false }))
-      await e.api.stockMovements('01A', before)
+      await e.api.stockMovements('01A', before, id)
       return e.fetch.mock.lastCall?.[0]
     }
     expect(await address()).toBe('/v1/panel/inventory/movements?ingredient=01A')
     expect(await address(12)).toBe('/v1/panel/inventory/movements?ingredient=01A&before=12')
+    expect(await address(undefined, '01B')).toBe(
+      '/v1/panel/inventory/movements?ingredient=01A&id=01B',
+    )
   })
 
   it('a stock someone else moved is a conflict, in the cloud’s words', async () => {

@@ -53,6 +53,34 @@ describe('the name and the quantity', () => {
   })
 })
 
+describe('an exact name among others with the same words', () => {
+  const picks = [
+    of('Avena en harina', 'g', ['Kilo', 1_000_000]),
+    of('Harina', 'g', ['Libra', 500_000]),
+  ]
+
+  it('goes first, and its doubts are asked', () => {
+    expect(read('harina', picks).found[0]).toBe('Harina: gramos')
+    expect(read('harina 250', picks)).toMatchObject({ quantity: '250', asks: null })
+    expect(read('harina 250', picks).found[0]).toBe('Harina: 250 gramos')
+    expect(read('harina 1.250', picks)).toEqual({
+      found: [
+        'Harina: 1.250 gramos',
+        'Harina: 1,25 libras (625 gramos)',
+        'Avena en harina: 1.250 gramos (1,25 kilos)',
+      ],
+      quantity: '1250',
+      asks: '¿1.250 gramos o 1,25 libras?',
+      problem: null,
+    })
+  })
+
+  it('also after more matches than the list shows', () => {
+    const many = Array.from({ length: 9 }, (_, i) => of(`Avena en harina ${'abcdefghi'[i]}`))
+    expect(read('harina 250', [...many, of('Harina')]).found[0]).toBe('Harina: 250 gramos')
+  })
+})
+
 describe('the written unit', () => {
   it.each([
     ['harina 250 g', '250'],

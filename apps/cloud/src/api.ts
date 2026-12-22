@@ -1509,13 +1509,20 @@ async function inventoryRoute(
     const query = new URL(req.url).searchParams
     const ingredient = query.get('ingredient')
     const before = query.get('before')
+    const id = query.get('id')
     if (
       !ingredient ||
       !isValidId(ingredient) ||
+      (id !== null && !isValidId(id)) ||
       (before !== null && !/^[1-9]\d{0,14}$/.test(before))
     )
       return error(400, 'invalid_data', 'Falta de qué insumo')
-    const page = await inventory.history(scope, ingredient, before === null ? null : Number(before))
+    const page = await inventory.history(
+      scope,
+      ingredient,
+      before === null ? null : Number(before),
+      id,
+    )
     return page ? json(200, page) : notAllowed()
   }
   const body = await jsonBody(req, 8 * 1024)

@@ -118,8 +118,12 @@ export function findChoices(
     problem,
   })
   if (!typed) return answer([], null, null)
-  const find = <T extends { name: string }>(among: readonly T[], words: string) =>
-    normalize(words) ? search(among, words, (p) => p.name) : []
+  // An exact name goes first: the search ranks it like any other that has the same words.
+  const find = <T extends { name: string }>(among: readonly T[], words: string) => {
+    const all = normalize(words) ? search(among, words, (p) => p.name) : []
+    const exact = exactly(words)
+    return [...all.filter(exact), ...all.filter((p) => !exact(p))]
+  }
   const asName = (list: readonly Choice[]) =>
     list.map(
       (p): Found => ({

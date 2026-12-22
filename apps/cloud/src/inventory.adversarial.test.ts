@@ -59,7 +59,8 @@ describe('the id of another location’s warehouse', () => {
   it('is not accepted for a station, a movement or a history', async () => {
     const m = await createWorld()
     const { north, south, southWarehouse } = await twoLocations(m)
-    await north.move(initial(north.warehouse, north.flour, KG, 4000))
+    const start = initial(north.warehouse, north.flour, KG, 4000)
+    await north.move(start)
     const link = await south.tryEdit('inventory.station_warehouse', {
       station_id: south.ids.station,
       warehouse_id: north.warehouse,
@@ -67,6 +68,7 @@ describe('the id of another location’s warehouse', () => {
     expect(link.status).toBe(400)
     expect((await south.tryMove(adjustment(north.warehouse, north.flour, 5))).status).toBe(400)
     expect((await south.history(north.flour)).movements).toEqual([])
+    expect((await south.history(north.flour, undefined, start.id)).movements).toEqual([])
     await south.move(initial(southWarehouse, north.flour, 2 * KG, 5000))
     expect((await north.read()).balances.map((b) => b.quantity)).toEqual([KG])
     expect((await south.read()).balances.map((b) => b.quantity)).toEqual([2 * KG])

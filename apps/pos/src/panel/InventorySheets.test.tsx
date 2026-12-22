@@ -149,6 +149,48 @@ describe('an ingredient', () => {
   })
 })
 
+describe('a movement half typed when the way it is bought changes', () => {
+  const sack = { purchase_unit: 'Bulto', purchase_factor: 50_000_000 }
+  async function typing(id: string, type: string, typed: object) {
+    const s = openIngredient(id)
+    await s.m.act(() =>
+      (find(s.m.tree, (p) => 'onMove' in p).onMove as (...a: string[]) => void)(type, ID.warehouse),
+    )
+    const form = () => find(s.m.tree, (p) => 'onBack' in p)
+    const type_ = (p: object) => s.m.act(() => (form().patch as (p: object) => void)(p))
+    await type_(typed)
+    s.reads(inventoryOf(changed(id, sack)))
+    await s.m.act(() => {})
+    return { ...s, form, type: type_ }
+  }
+
+  it('the old quantity does not come back by choosing grams', async () => {
+    const s = await typing(ID.flour, 'adjustment', { quantity: '2', reason: 'Conteo' })
+    await s.type({ inPurchase: false })
+    expect(s.form().draft).toMatchObject({ quantity: '', lostQuantity: { text: '2' } })
+    expect(footerOf(s.m.tree).issues).toEqual(['Escribe de nuevo la cantidad'])
+    // Nor when it goes back to be bought by the kilo.
+    s.reads(inventoryOf(inventoryAnswerOf()))
+    await s.m.act(() => {})
+    await s.type({ inPurchase: true })
+    await s.m.act(() => footerOf(s.m.tree).onSave())
+    expect(s.actions.move).not.toHaveBeenCalled()
+  })
+
+  it('an initial stock is saved without its old cost, by leaving it empty', async () => {
+    const s = await typing(ID.salt, 'initial', { quantity: '2', cost: '4000' })
+    const inner = mount(() => MovementForm(s.form() as never))
+    const [quantity] = [...walk(inner.tree)].filter(
+      (e) => 'value' in e.props && 'onChange' in e.props,
+    )
+    if (!quantity) throw new Error('no quantity')
+    await s.m.act(() => (quantity.props.onChange as (t: string) => void)('1'))
+    expect(footerOf(s.m.tree).issues).toEqual([])
+    await s.m.act(() => footerOf(s.m.tree).onSave())
+    expect(s.actions.move.mock.calls[0]?.[0]).toMatchObject({ quantity: 50_000_000, cost: null })
+  })
+})
+
 describe('a stock that moved while a movement was being typed', () => {
   const moved = (over: object = {}) => {
     const answer = inventoryAnswerOf()
@@ -198,7 +240,7 @@ describe('a stock that moved while a movement was being typed', () => {
     await s.m.act(() => {})
     expect(s.form().news).toBe('checking')
     await s.m.flush()
-    expect(lookUp).toHaveBeenCalledExactlyOnceWith(ID.flour)
+    expect(lookUp).toHaveBeenCalledExactlyOnceWith(ID.flour, undefined, id)
     expect(s.form()).toEqual({})
     expect(textOf(s.m.tree)).toContain(
       'Lo que enviaste ya había quedado guardado: Ajuste, −2.000 g. No lo registres otra vez.',
@@ -298,7 +340,10 @@ describe('a movement', () => {
   it('bought another way since, its fields are empty and it says why', () => {
     const before = { unit: 'g', factor: 500_000, purchaseUnit: 'Libra' }
     const { m, patch } = form(
-      { quantity: '2', cost: '4000', quantityAs: before, costAs: before },
+      {
+        lostQuantity: { text: '2', as: before },
+        lostCost: { text: '4000', as: before },
+      },
       'initial',
     )
     expect(textOf(m.tree)).toContain(
@@ -314,6 +359,7 @@ describe('a movement', () => {
     expect(patch).toHaveBeenLastCalledWith({
       quantity: '2',
       quantityAs: { unit: 'g', factor: 1_000_000, purchaseUnit: 'Kilo' },
+      lostQuantity: null,
     })
   })
 
@@ -425,6 +471,17 @@ describe('a recipe open while someone else changes it', () => {
     await s.m.act(() => footerOf(s.m.tree).onSave())
     const sent = s.actions.edit.mock.calls[0]?.[1] as { items: object[] }
     expect(sent.items).toMatchObject([{ id: ID.salt, unit: 'unit', quantity: 2_000 }])
+  })
+
+  it('300 grams typed here are not 300 units, if they took it out and put it back in units', async () => {
+    const s = openRecipe(ID.pizza)
+    await s.m.act(() => s.lines()[0]?.onChange({ quantity: '300' }))
+    s.reads(changed(ID.flour, { unit: 'unit' }))
+    await s.m.act(() => {})
+    const [first] = s.lines()
+    expect([first?.outdated, first?.line]).toMatchObject([true, { quantity: '300', unit: 'g' }])
+    await s.m.act(() => footerOf(s.m.tree).onSave())
+    expect(s.actions.edit).not.toHaveBeenCalled()
   })
 
   it('taken away by them, saving does not put it back until it is asked for', async () => {

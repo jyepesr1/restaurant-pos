@@ -450,6 +450,8 @@ export class Inventory {
     scope: Scope,
     ingredientId: string,
     before: number | null,
+    /** Only the one the panel sent with this id. */
+    id: string | null = null,
   ): Promise<{ movements: MovementView[]; more: boolean } | null> {
     return inRestaurant(
       this.sql,
@@ -476,6 +478,7 @@ export class Inventory {
              AND u.id = m.user_id
            WHERE m.restaurant_id = $1 AND m.location_id = $2 AND m.ingredient_id = $3
              AND ($4::bigint IS NULL OR m.sequence < $4)
+             AND ($7::text IS NULL OR (m.source = $6 AND m.source_id = $7))
            ORDER BY m.sequence DESC LIMIT $5`,
           [
             scope.restaurantId,
@@ -484,6 +487,7 @@ export class Inventory {
             before,
             HISTORY_PAGE + 1,
             PANEL_SOURCE,
+            id,
           ],
         )
         return {

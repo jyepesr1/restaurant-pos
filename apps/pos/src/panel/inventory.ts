@@ -28,7 +28,7 @@ import {
   THOUSANDTHS,
   WASTE_LIMIT,
 } from '@pos/core'
-import { readPesos } from '../floor/drafts'
+import { readPesos, rebase } from '../floor/drafts'
 import { pesos } from '../ui/format'
 import type { FractionText, InventoryAnswer, PanelRecord } from './api'
 
@@ -560,6 +560,12 @@ export const presentationOf = ({ unit, factor, purchaseUnit }: IngredientView): 
   purchaseUnit,
 })
 
+/** Something typed that does not hold any more, and what it was typed for. */
+interface Lost {
+  text: string
+  as: Presentation
+}
+
 export interface MovementDraft {
   /** Made when the form opens: sent twice, it counts once. */
   id: string
@@ -576,6 +582,9 @@ export interface MovementDraft {
   /** What the quantity and the cost were typed for: with another one they mean something else. */
   quantityAs: Presentation
   costAs: Presentation
+  /** What `expire` took out, until it is typed again. */
+  lostQuantity: Lost | null
+  lostCost: Lost | null
   /** The stock's last movement when the form opened: if there is a newer one, the form says it. */
   seen: number | null
 }
@@ -596,25 +605,29 @@ export const newMovement = (
   reason: '',
   quantityAs: presentationOf(i),
   costAs: presentationOf(i),
+  lostQuantity: null,
+  lostCost: null,
   seen: i.stocks.find((s) => s.warehouseId === warehouseId)?.sequence ?? null,
 })
 
 /** Whether something was typed: what would be lost by closing. */
 export const isTyped = (d: MovementDraft | null): boolean =>
-  d !== null && (d.quantity.trim() !== '' || d.cost.trim() !== '' || d.reason.trim() !== '')
+  d !== null &&
+  (d.quantity.trim() !== '' ||
+    d.cost.trim() !== '' ||
+    d.reason.trim() !== '' ||
+    d.lostQuantity !== null ||
+    d.lostCost !== null)
 
 /** Several things in a sentence: «Harina, Queso y Sal». */
 export const listed = new Intl.ListFormat('es-CO', { type: 'conjunction' })
 
 /**
- * What was typed before the ingredient changed how it is measured or bought («Datos», or someone
- * else): 2 kilos would be saved as 2 sacks. Its fields show empty and nothing is saved until they
- * are typed again; `why` says what changed and what there was. Null if everything still holds.
+ * Takes out of the draft what was typed before the ingredient changed how it is measured or bought
+ * («Datos», or someone else): 2 kilos would be saved as 2 sacks. It is kept aside only to say what
+ * it was. The same draft if everything still holds.
  */
-export function outdated(
-  d: Pick<MovementDraft, 'quantity' | 'inPurchase' | 'cost' | 'quantityAs' | 'costAs'>,
-  i: IngredientView,
-): { quantity: boolean; cost: boolean; issue: string; why: string } | null {
+export function expire(d: MovementDraft, i: IngredientView): MovementDraft {
   const bought = (as: Presentation) =>
     as.unit === i.unit && as.factor === i.factor && as.purchaseUnit === i.purchaseUnit
   const quantity =
@@ -622,8 +635,19 @@ export function outdated(
     // Typed in grams, how it is bought does not change it.
     (d.inPurchase ? !bought(d.quantityAs) : d.quantityAs.unit !== i.unit)
   const cost = d.cost.trim() !== '' && !bought(d.costAs)
-  if (!quantity && !cost) return null
-  const as = quantity ? d.quantityAs : d.costAs
+  if (!quantity && !cost) return d
+  return {
+    ...d,
+    ...(quantity ? { quantity: '', lostQuantity: { text: d.quantity, as: d.quantityAs } } : {}),
+    ...(cost ? { cost: '', lostCost: { text: d.cost, as: d.costAs } } : {}),
+  }
+}
+
+/** What `expire` took out and was not typed again: what changed and what there was, or null. */
+export function lostNotice(d: MovementDraft, i: IngredientView): string | null {
+  const { lostQuantity: quantity, lostCost: cost } = d
+  const as = (quantity ?? cost)?.as
+  if (!as) return null
   const [before, now] = [as, i].map((x) =>
     as.unit === i.unit
       ? `por ${purchaseWord(x.purchaseUnit)} de ${quantityWords(x.factor, x.unit)}`
@@ -635,15 +659,17 @@ export function outdated(
     ...(cost ? ['el costo'] : []),
   ])
   const typed = listed.format([
-    ...(quantity ? [d.quantity] : []),
-    ...(cost ? [`$${d.cost.replace(/^\s*\$\s*/, '')}`] : []),
+    ...(quantity ? [quantity.text] : []),
+    ...(cost ? [`$${cost.text.replace(/^\s*\$\s*/, '')}`] : []),
   ])
-  return {
-    quantity,
-    cost,
-    issue: `${changed}: escribe de nuevo ${fields}`,
-    why: `${changed}: antes ${before}, ahora ${now}. Habías escrito ${typed}: escribe de nuevo ${fields}.`,
-  }
+  return [
+    // It may have gone back to how it was.
+    before === now
+      ? `${changed} mientras escribías.`
+      : `${changed}: antes ${before}, ahora ${now}.`,
+    `Habías escrito ${typed}: escribe de nuevo ${fields}.`,
+    ...(cost && d.type === 'initial' ? ['Si no sabes el costo, déjalo vacío.'] : []),
+  ].join(' ')
 }
 
 /**
@@ -677,16 +703,15 @@ export function movedQuantity(
   return n <= BigInt(STOCK_LIMIT) ? Number(n) : null
 }
 
+/** `d` as `expire` leaves it: what is typed in it is for how the ingredient is now. */
 export function movementData(d: MovementDraft, i: IngredientView): Ready<StockMovementData> {
   const base = { id: d.id, warehouse_id: d.warehouseId, ingredient_id: i.id, unit: i.unit }
-  const old = outdated(d, i)
-  if (old) return missing(old.issue)
   const typed = d.cost.trim() === '' ? null : readPesos(d.cost)
   const reason = d.reason.trim()
   if (d.cost.trim() !== '' && typed === null) return missing(BAD_COST)
   const cost = typed === null ? null : { pesos: typed, factor: i.factor }
   if (d.type === 'cost_adjustment') {
-    if (!cost) return missing(BAD_COST)
+    if (!cost) return missing(d.lostCost ? 'Escribe de nuevo el costo' : BAD_COST)
     if (reason.length < 3) return missing(reason === '' ? NO_REASON : BAD_REASON)
     return { data: { ...base, type: 'cost_adjustment', cost, reason }, issue: null }
   }
@@ -694,6 +719,7 @@ export function movementData(d: MovementDraft, i: IngredientView): Ready<StockMo
   if (doubt) return missing(`Escoge cuál es: ${doubt.map((x) => x.text).join(' o ')}`)
   const quantity = movedQuantity(d, i.factor)
   if (quantity === null) {
+    if (d.lostQuantity) return missing('Escribe de nuevo la cantidad')
     const read = readQuantity(d.quantity)
     return missing(read === null || read < 0 ? BAD_QUANTITY : TOO_MUCH)
   }
@@ -790,6 +816,28 @@ export const newRecipe = (target: RecipeTarget, targetId: string | null): Recipe
   items: [],
   active: true,
 })
+
+/**
+ * A recipe's draft brought up to what someone else saved meanwhile. A line's quantity goes with the
+ * unit it was typed for: with the other person's unit, 250 grams would be saved as 250 units.
+ */
+export function rebaseRecipe(
+  base: RecipeDraft,
+  mine: RecipeDraft,
+  theirs: RecipeDraft,
+): RecipeDraft {
+  const out = rebase(base, mine, theirs)
+  return {
+    ...out,
+    items: out.items.map((x) => {
+      const before = base.items.find((l) => l.id === x.id)
+      const typed = mine.items.find((l) => l.id === x.id)
+      return before && typed && (typed.quantity !== before.quantity || typed.unit !== before.unit)
+        ? { ...x, quantity: typed.quantity, unit: typed.unit }
+        : x
+    }),
+  }
+}
 
 /** The lines and the yield of another recipe, to start from (a size from its product's). */
 export const copiedFrom = (recipe: Recipe, known: Known) => ({

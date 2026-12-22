@@ -78,10 +78,10 @@ export function panelOf(m: World, cookie: string, environment: Partial<ApiEnv> =
     if (r.status !== 200) throw new Error(`movement refused: ${JSON.stringify(r)}`)
     return r.body
   }
-  const history = async (ingredient: string, before?: number) => {
+  const history = async (ingredient: string, before?: number, id?: string) => {
     const r = await send(
       'GET',
-      `/v1/panel/inventory/movements?ingredient=${ingredient}${before ? `&before=${before}` : ''}`,
+      `/v1/panel/inventory/movements?ingredient=${ingredient}${before ? `&before=${before}` : ''}${id ? `&id=${id}` : ''}`,
     )
     return (await r.json()) as { movements: MovementView[]; more: boolean }
   }

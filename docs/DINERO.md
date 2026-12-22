@@ -291,7 +291,7 @@ Se pregunta solo en unidades de compra porque ahí casi siempre se quiere decir 
 
 Mientras hay una pregunta, Enter no agrega nada: hay que tocar una de las opciones.
 
-**Una cantidad vale para la unidad con que se escribió.** Si mientras tanto cambia la unidad del insumo o cómo se compra, 2 kilos no pasan a ser 2 bultos: el campo queda vacío, se dice qué cambió y hay que escribirlo de nuevo. En una receta, la nube también lo comprueba línea por línea.
+**Una cantidad vale para la unidad con que se escribió.** Si mientras tanto cambia la unidad del insumo o cómo se compra, 2 kilos no pasan a ser 2 bultos: lo escrito se borra, se dice qué cambió y hay que escribirlo de nuevo. El costo de una existencia inicial, que es opcional, puede quedar vacío. En una receta, la nube también lo comprueba línea por línea.
 
 ### Existencia, valor y promedio
 

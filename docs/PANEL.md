@@ -163,7 +163,7 @@ Las migraciones 6, 7 y 8 vienen con tareas que se hacen al mismo tiempo; el núm
 | `POST /v1/panel/commands` `{ kind, data }` | `remote_access` y el permiso del `kind` | 201 `{ id, expires_at }`; 409 `hub_offline` sin el canal (no guarda ni manda nada); 403; 400 |
 | `GET /v1/panel/menu` | `remote_access` | La carta de la instantánea con lo agotado ahora en la sede |
 | `GET /v1/panel/inventory` | `remote_access` y `manage_inventory` | El inventario de la sede ([Inventario](#inventario-21-y-22)) |
-| `GET /v1/panel/inventory/movements?ingredient=&before=` | `remote_access` y `manage_inventory` | Los movimientos de un insumo en la sede, del más nuevo al más viejo, de a 50: `{ movements, more }`. `before` es la `sequence` del último que ya se tiene |
+| `GET /v1/panel/inventory/movements?ingredient=&before=&id=` | `remote_access` y `manage_inventory` | Los movimientos de un insumo en la sede, del más nuevo al más viejo, de a 50: `{ movements, more }`. `before` es la `sequence` del último que ya se tiene. Con `id`, solo el movimiento que una pantalla envió con ese `id`, esté donde esté en el historial |
 | `POST /v1/panel/inventory/movements` `{ movement, after }` | `remote_access` y `manage_inventory` | 200 `{ balance, repeated }`; 409 `conflict`; 400 con las palabras de la regla |
 | `GET /v1/panel/staff` | `manage_users` | El personal con quién está bloqueado, por quién, cuándo y por qué |
 

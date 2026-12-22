@@ -5,9 +5,14 @@ import { rebase, same } from '../floor/drafts'
  * The draft of a sheet over what is saved now. When that changes while the sheet is open (someone
  * saved first), what this person changed stays and the rest takes what is saved: saving again does
  * not undo the other person's work. `changed` says it happened over something already typed, so the
- * sheet can tell: it is never joined in silence.
+ * sheet can tell: it is never joined in silence. `join` (always the same function) is how both are
+ * put together, if some fields must not be mixed.
  */
-export function useDraft<T>(initial: T, saved: T | null) {
+export function useDraft<T>(
+  initial: T,
+  saved: T | null,
+  join: (base: T, mine: T, theirs: T) => T = rebase,
+) {
   const [mine, setMine] = useState(initial)
   const [base, setBase] = useState(initial)
   const [changed, setChanged] = useState(false)
@@ -29,8 +34,8 @@ export function useDraft<T>(initial: T, saved: T | null) {
     // What is saved now may be this very draft: nobody else changed anything.
     if (!same(typed.current, before) && !same(typed.current, saved)) setChanged(true)
     setBase(saved)
-    setMine((m) => rebase(before, m, saved))
-  }, [saved])
+    setMine((m) => join(before, m, saved))
+  }, [saved, join])
   return {
     draft: mine,
     patch: (partial: Partial<T> | ((now: T) => Partial<T>)) => {

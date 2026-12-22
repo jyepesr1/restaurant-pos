@@ -6,22 +6,25 @@ import {
   bothUnits,
   copiedFrom,
   draftCost,
+  expire,
   ingredientData,
   ingredientDraft,
   inventoryOf,
   isTyped,
   knownOf,
+  lostNotice,
   type MovementDraft,
   movedQuantity,
   movementData,
   newIngredient,
   newMovement,
   newRecipe,
-  outdated,
   percentText,
+  presentationOf,
   previewText,
   purchaseText,
   quantityDoubt,
+  rebaseRecipe,
   recipeData,
   recipeDraft,
   typedQuantity,
@@ -404,42 +407,63 @@ describe('movements', () => {
   describe('typed before the ingredient changed', () => {
     const sack = () => ({ ...flour(), purchaseUnit: 'Bulto', factor: 50_000_000 })
 
-    it('how it is bought: the quantity and the cost are typed again, and it says why', () => {
+    it('how it is bought: the quantity and the cost leave the draft, and it says why', () => {
       const d = draft('initial', { quantity: '2', cost: '4.000' })
-      expect(outdated(d, flour())).toBeNull()
-      expect(outdated(d, sack())).toEqual({
-        quantity: true,
-        cost: true,
-        issue: 'Cambió cómo se compra: escribe de nuevo la cantidad y el costo',
-        why: 'Cambió cómo se compra: antes por kilo de 1.000 gramos, ahora por Bulto de 50.000 gramos. Habías escrito 2 y $4.000: escribe de nuevo la cantidad y el costo.',
-      })
-      expect(movementData(d, sack())).toEqual({
-        data: null,
-        issue: 'Cambió cómo se compra: escribe de nuevo la cantidad y el costo',
-      })
-      const { unit, factor, purchaseUnit } = sack()
-      const again = { unit, factor, purchaseUnit }
-      expect(movementData({ ...d, quantityAs: again }, sack()).issue).toBe(
-        'Cambió cómo se compra: escribe de nuevo el costo',
+      expect(expire(d, flour())).toBe(d)
+      expect(lostNotice(d, flour())).toBeNull()
+      const left = expire(d, sack())
+      expect(left).toMatchObject({ id: d.id, quantity: '', cost: '' })
+      expect(expire(left, sack())).toBe(left)
+      expect(lostNotice(left, sack())).toBe(
+        'Cambió cómo se compra: antes por kilo de 1.000 gramos, ahora por Bulto de 50.000 gramos. Habías escrito 2 y $4.000: escribe de nuevo la cantidad y el costo. Si no sabes el costo, déjalo vacío.',
       )
-      expect(movementData({ ...d, quantityAs: again, costAs: again }, sack()).data).toMatchObject({
-        quantity: 100_000_000,
-        cost: { pesos: 4000, factor: 50_000_000 },
-      })
+      expect(movementData(left, sack()).issue).toBe('Escribe de nuevo la cantidad')
+      expect(isTyped(left)).toBe(true)
+      // Back to how it was, it does not come back by itself either.
+      expect(expire(left, flour())).toBe(left)
+      expect(lostNotice(left, flour())).toContain('Cambió cómo se compra mientras escribías.')
       // Only its name: «Bulto» of a kilo is not what was on the screen either.
-      expect(outdated(d, { ...flour(), purchaseUnit: 'Bulto' })).not.toBeNull()
+      expect(expire(d, { ...flour(), purchaseUnit: 'Bulto' }).quantity).toBe('')
+    })
+
+    it('with the quantity typed again, the initial cost can stay empty: it is optional', () => {
+      const left = expire(draft('initial', { quantity: '2', cost: '4.000' }), sack())
+      const again = {
+        ...left,
+        quantity: '1',
+        quantityAs: presentationOf(sack()),
+        lostQuantity: null,
+      }
+      expect(movementData(again, sack())).toMatchObject({
+        issue: null,
+        data: { quantity: 50_000_000, cost: null },
+      })
+      expect(lostNotice(again, sack())).toContain('escribe de nuevo el costo. Si no sabes')
+    })
+
+    it('a correction of the cost does need it', () => {
+      const left = expire(draft('cost_adjustment', { cost: '4.000', reason: 'Mal' }), sack())
+      expect(movementData(left, sack()).issue).toBe('Escribe de nuevo el costo')
+      expect(lostNotice(left, sack())).not.toContain('déjalo vacío')
+    })
+
+    it('2 kilos are not 2 grams either, by changing how it is typed', () => {
+      const left = expire(draft('adjustment', { quantity: '2', reason: 'Conteo' }), sack())
+      const inGrams = expire({ ...left, inPurchase: false }, sack())
+      expect(movementData(inGrams, sack()).issue).toBe('Escribe de nuevo la cantidad')
     })
 
     it('a quantity in grams is still what it was, however it is bought', () => {
       const d = draft('adjustment', { quantity: '500', inPurchase: false, reason: 'Conteo' })
+      expect(expire(d, sack())).toBe(d)
       expect(movementData(d, sack()).data).toMatchObject({ quantity: -500_000 })
     })
 
     it('how it is measured: grams are not sent as millilitres', () => {
-      const d = draft('initial', { quantity: '5', inPurchase: false })
-      expect(movementData(d, { ...flour(), unit: 'ml' }).issue).toBe(
-        'Cambió cómo se mide: escribe de nuevo la cantidad',
-      )
+      const oil = { ...flour(), unit: 'ml' as const }
+      const left = expire(draft('initial', { quantity: '5', inPurchase: false }), oil)
+      expect(left.quantity).toBe('')
+      expect(lostNotice(left, oil)).toContain('Cambió cómo se mide: antes en gramos, ahora en')
     })
   })
 })
@@ -482,6 +506,30 @@ describe('recipes', () => {
     expect(draftCost(d, model().costs, units)).toMatchObject({ cost: null, waiting: [ID.flour] })
     const again = { ...d, items: [line({ unit: 'unit', quantity: '2' })] }
     expect(recipeData(again, units).data?.items[0]).toMatchObject({ unit: 'unit', quantity: 2000 })
+  })
+
+  it('joined with what someone else saved, a quantity keeps the unit it was typed for', () => {
+    const of = (...items: object[]) => ({
+      ...newRecipe('product', ID.pizza),
+      items: items as never,
+    })
+    const base = of(line(), line({ id: ID.salt }))
+    // They took the flour out, measured it in units and put it back; and the salt too.
+    const theirs = of(
+      line({ unit: 'unit', quantity: '3', waste: '5' }),
+      line({ id: ID.salt, unit: 'unit', quantity: '1' }),
+    )
+    const mine = of(line({ quantity: '250' }), line({ id: ID.salt }))
+    expect(rebaseRecipe(base, mine, theirs).items).toEqual([
+      line({ quantity: '250', waste: '5' }),
+      line({ id: ID.salt, unit: 'unit', quantity: '1' }),
+    ])
+    // Typed again here for the new unit, with the same number as before.
+    const again = of(line({ unit: 'unit' }), line({ id: ID.salt }))
+    expect(rebaseRecipe(base, again, theirs).items[0]).toMatchObject({
+      unit: 'unit',
+      quantity: '100',
+    })
   })
 
   it('an option can take away', () => {

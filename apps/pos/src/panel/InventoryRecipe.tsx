@@ -22,6 +22,7 @@ import {
   percentText,
   type RecipeDraft,
   type RecipeLineDraft,
+  rebaseRecipe,
   recipeData,
   recipeDraft,
   type TaxUnknown,
@@ -84,7 +85,7 @@ export function RecipeSheet({
   const [initial] = useState(
     () => saved ?? (dish ? newRecipe(dish.target, dish.id) : newRecipe('sub_recipe', null)),
   )
-  const { draft: d, patch, noChanges, changed } = useDraft(initial, saved)
+  const { draft: d, patch, noChanges, changed } = useDraft(initial, saved, rebaseRecipe)
   const [error, setError] = useState<string | null>(null)
   const [added, setAdded] = useState<string | null>(null)
   const notify = useNotify()
