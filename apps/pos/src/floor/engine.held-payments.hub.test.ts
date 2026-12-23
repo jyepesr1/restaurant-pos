@@ -27,6 +27,8 @@ function world() {
   const t = setupPrinting()
   const floorSync = new FloorSync(t.hub, t.access.authenticate)
   const net = {
+    /** The hub the next connections reach; a restore replaces it. */
+    sync: floorSync,
     /** Sees every message of a device before the hub; it may answer for the network. */
     intercept: null as
       | ((m: Message, link: { forward(m: Message): void; cut(): void }) => boolean)
@@ -43,7 +45,7 @@ function world() {
         }
         setTimeout(() => {
           if (closed) return
-          link = floorSync.connect((msg) => {
+          link = net.sync.connect((msg) => {
             const copy = JSON.parse(JSON.stringify(msg))
             setTimeout(() => {
               if (!closed) handlers.onMessage(copy)
@@ -689,5 +691,70 @@ describe('products that the hub does not let move to a free table', () => {
     expect(await reasonOf(late.later())).toBe('money_held')
     expect((await x.ana.floor.sync?.order(x.target))?.status).toBe('open')
     expect(Object.keys(stateOf(w, x.order).items)).toHaveLength(1)
+  })
+})
+
+describe('the real hub restored from a copy while the register keeps working', () => {
+  /** Takes the hub back to what it had at `sequence`, as restoring a copy of that moment does. */
+  function restore(w: World, sequence: number) {
+    // The hub's log and its index, which the database does not let delete.
+    w.t.db.exec('PRAGMA foreign_keys = OFF')
+    for (const table of ['event_aggregates', 'events']) {
+      const triggers = w.t.db
+        .prepare("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = ?")
+        .all(table)
+      for (const { name } of triggers) w.t.db.exec(`DROP TRIGGER ${String(name)}`)
+      w.t.db.prepare(`DELETE FROM ${table} WHERE sequence > ?`).run(sequence)
+    }
+    w.t.db.exec('PRAGMA foreign_keys = ON')
+    w.t.db.exec('UPDATE quarantined_events SET resolved_at = NULL')
+    const hub = w.t.createHub(newId())
+    w.net.sync = new FloorSync(hub, w.t.access.authenticate)
+    return hub
+  }
+
+  it('the confirmed payment goes back once, and what is recorded before `welcome` waits', async () => {
+    const w = world()
+    const r = await register(w)
+    const shift = await r.floor.openShift(0)
+    const order = await orderOf(r.floor)
+    const floor = await setAside(w, r, order, nequi(shift, 30_000))
+    // The copy: the payment is still set aside, neither discarded nor charged again.
+    const copied = Number(w.t.db.prepare('SELECT max(sequence) AS n FROM events').get()?.n)
+    const [held] = await heldOf(floor, shift, order)
+    await resolve(floor, shift, one(held), 'discard')
+    const payment = nequi(shift, 100_000)
+    await floor.recordConfirmed('PaymentRecorded', order, payment)
+    await settled(floor)
+
+    floor.simulateOffline(true)
+    const hub = restore(w, copied)
+    expect(orderTotals(one(hub.order(order) ?? undefined)).paid).toBe(0)
+    let greet: (() => void) | null = null
+    const sent: string[] = []
+    // The greeting is held on its way: the channel is open and the hub has not answered.
+    w.net.intercept = (m, link) => {
+      sent.push(m.type)
+      if (m.type !== 'hello' || greet) return false
+      greet = () => link.forward(m)
+      return true
+    }
+    floor.simulateOffline(false)
+    await until(() => greet)
+    await floor.record('ItemAdded', order, itemData({ unit_price: 10_000 }))
+    await floor.sync?.ready()
+    expect(sent).toEqual(['hello'])
+    one((greet as (() => void) | null) ?? undefined)()
+    await until(async () => (await floor.sync?.pendingList()) === 0)
+
+    const after = one(hub.order(order) ?? undefined)
+    expect(Object.keys(after.payments)).toEqual([payment.payment_id])
+    expect(orderTotals(after).paid).toBe(100_000)
+    expect(Object.keys(after.items)).toHaveLength(2)
+    expect((await locals(floor)).filter((l) => l.status === 'rejected')).toEqual([])
+    // The one discarded before the copy was taken is all the hub has turned down.
+    expect(w.t.db.prepare('SELECT reason FROM rejected_events').all()).toMatchObject([
+      { reason: 'discarded' },
+    ])
   })
 })

@@ -808,6 +808,7 @@ describe('the device and the printers message', () => {
       await c.client.receive({ type: 'printers', printers: list })
     // A new hub event afterward is still processed normally.
     const m = setup('memory')
+    await c.client.receive({ ...m.hub.welcomeMessage(), max_sequence: 0 })
     const { order } = withDishes(m, 0)
     const e = m.hub.pull(0, 'waiter').events[0]
     await c.client.receive({

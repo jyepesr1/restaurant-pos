@@ -210,10 +210,10 @@ describe('tableStatus', () => {
       tickets: [{ ticket_id: newId(), station_id: newId(), item_ids: ids }],
     })
 
-  it('without orders, or with orders without items, it is free', () => {
+  it('without orders it is free; with one just opened, without products, it is open', () => {
     expect(tableStatus([])).toBe('free')
     const p = newId()
-    expect(tableStatus(openOrders([local('OrderOpened', p, opening)]))).toBe('free')
+    expect(tableStatus(openOrders([local('OrderOpened', p, opening)]))).toBe('open')
   })
 
   it('with something unsent it is taking', () => {
@@ -242,11 +242,11 @@ describe('tableStatus', () => {
     expect(tableStatus(table)).toBe('taking')
   })
 
-  it('voided items do not count', () => {
+  it('with its only item removed before sending, the table is still open', () => {
     const p = newId()
     const item = local('ItemAdded', p, itemData())
     expect(tableStatus(visible(item, local('ItemRemoved', p, { item_id: itemId(item) })))).toBe(
-      'free',
+      'open',
     )
   })
 

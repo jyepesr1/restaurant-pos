@@ -11,7 +11,7 @@ Pasos para dejar Faro funcionando en el local, en orden, con lo que se debe ver 
 ## Qué se necesita
 
 - **El PC de caja:** Windows 10 u 11 de 64 bits, prendido todo el servicio.
-- **El instalador de Faro:** un archivo como `Faro-PC-de-caja-0.15.exe`, que te doy yo (por ejemplo en una memoria USB).
+- **El instalador de Faro:** un archivo como `Faro-PC-de-caja-0.16.exe`, que te doy yo (por ejemplo en una memoria USB).
 - **El router del local,** con un **Wi-Fi solo para el personal**. La app viaja sin cifrar dentro del local ([ADR-001](DECISIONES.md#adr-001--los-dispositivos-abren-la-app-por-la-ip-del-hub-con-http-y-sin-instalar-nada)), así que los clientes no deben estar en esa red.
 - **Las impresoras** (Jaltech de 80 mm), conectadas por cable de red al router: una para cocina y otra para barra. La de precuentas puede ser una de esas o una tercera.
 - **Los celulares de los meseros:** Android con Chrome o iPhone con Safari. No se instala nada.
@@ -75,10 +75,10 @@ CLOUD_URL=https://faro-api.johanyepes.workers.dev pnpm --filter @pos/cloud admin
 
 ### 1.3 Instalar el PC de caja
 
-1. Copia el instalador (`Faro-PC-de-caja-0.15.exe`) al escritorio del PC de Windows y ábrelo con doble clic.
+1. Copia el instalador (`Faro-PC-de-caja-0.16.exe`) al escritorio del PC de Windows y ábrelo con doble clic.
 2. Windows dice **«Windows protegió su PC»**: toca **Más información** y luego **Ejecutar de todas formas**. Sale porque el instalador aún no tiene firma digital; es normal.
 3. Windows pregunta **«¿Quieres permitir que esta aplicación haga cambios en el dispositivo?»**: toca **Sí**.
-4. En **«Faro 0.15 para el PC de caja»**, toca **Siguiente**.
+4. En **«Faro 0.16 para el PC de caja»**, toca **Siguiente**.
 5. En los componentes, deja todo marcado y toca **Instalar**:
    - **Que el PC no se duerma:** si el PC se duerme, los celulares pierden la caja y la cocina deja de imprimir;
    - **Abrir Faro al iniciar sesión:** la caja aparece sola al entrar a Windows.
@@ -338,7 +338,7 @@ CLOUD_URL=https://faro-api.johanyepes.workers.dev pnpm --filter @pos/cloud admin
    Pide el token de administración sin mostrarlo. Debes ver «Done: the reports of every period are up to date.».
 5. **Solo el piloto, antes de instalar el PC de Windows:** los datos del Mac ya están en la nube (paso 1.1, hecho el 22-dic-2026): no vuelvas a abrir Faro en el Mac. La cuenta del dueño también está creada (paso 1.2). Instala el PC de Windows con el paso 1.3.
 
-   **En un PC de caja que ya tiene Faro**, actualízalo con el instalador nuevo, `Faro-PC-de-caja-0.15.exe` (sección «Cada día → Cuando haya una versión nueva»). Al arrancar, sube una vez sus fotos y queda igual a la nube. En los registros de Faro debes ver «Database updated to version 11.».
+   **En un PC de caja que ya tiene Faro**, actualízalo con el instalador nuevo, `Faro-PC-de-caja-0.16.exe` (sección «Cada día → Cuando haya una versión nueva»). Al arrancar, sube una vez sus fotos y queda igual a la nube. En los registros de Faro debes ver «Database updated to version 11.».
 6. **Recargar todos los equipos a la vez** (F5, o deslizar hacia abajo en el celular). Un equipo con la app vieja no conoce los cambios nuevos y puede sumar mal.
 7. **Revisar:** en el panel, **Más → Editar → Carta y precios** debe mostrar la carta del restaurante con sus fotos.
 

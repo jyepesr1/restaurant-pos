@@ -2,9 +2,9 @@ import { type OrderItem, orderTotals, pricePerUnit } from '@pos/core'
 import { currentItems, type Delay, delay, tableStatus, type VisibleOrder } from '@pos/sync/views'
 import { useMemo, useState } from 'react'
 import {
-  DOT,
   type FloorPlace,
   lateOf,
+  legendDot,
   orderName,
   STATUSES,
   TABLE_DELAYS,
@@ -114,7 +114,6 @@ export function FloorView({
           selected={selected}
           place={place}
           orders={orders}
-          summaries={summaries}
           users={data.users}
           time={time}
           timeZone={timeZone}
@@ -249,16 +248,15 @@ function Floor({
             {currentZone ? `En ${currentZone.name}:` : 'En todas las zonas:'}
           </li>
         )}
-        {(['free', 'taking', 'ready', 'check', 'in_kitchen', 'served'] as const).map((status) => (
-          <li key={status} className="flex items-center gap-2">
-            <span
-              aria-hidden="true"
-              className={`size-3 rounded-full ${DOT[STATUSES[status].tone]}`}
-            />
-            <span className="font-medium">{STATUSES[status].text}</span>
-            <span className="figures text-muted">{inZone(status)}</span>
-          </li>
-        ))}
+        {(['free', 'open', 'taking', 'ready', 'check', 'in_kitchen', 'served'] as const)
+          .filter((status) => status !== 'open' || inZone(status) > 0)
+          .map((status) => (
+            <li key={status} className="flex items-center gap-2">
+              <span aria-hidden="true" className={`size-3 rounded-full ${legendDot(status)}`} />
+              <span className="font-medium">{STATUSES[status].text}</span>
+              <span className="figures text-muted">{inZone(status)}</span>
+            </li>
+          ))}
         {(['late', 'very_late'] as const).map(
           (level) =>
             delayed(level) > 0 && (
@@ -433,7 +431,6 @@ function OrderPanel({
   selected,
   place,
   orders,
-  summaries,
   users,
   time,
   timeZone,
@@ -442,7 +439,6 @@ function OrderPanel({
   selected: Selected
   place: FloorPlace
   orders: VisibleOrder[]
-  summaries: Map<string, TableSummary>
   users: Record<string, string>
   time: LiveTime
   timeZone: string
@@ -450,9 +446,13 @@ function OrderPanel({
 }) {
   const table =
     selected && 'table' in selected ? place.tables.find((m) => m.id === selected.table) : null
+  // All of the table's open orders, also one with everything voided, which no longer takes it.
   const shown =
     selected && 'table' in selected
-      ? (summaries.get(selected.table)?.orders ?? [])
+      ? orders.filter(
+          (p) =>
+            p.status.tableId === selected.table || p.status.mergedTables.includes(selected.table),
+        )
       : orders.filter((p) => selected && 'order' in selected && p.status.id === selected.order)
   const title = table ? `Mesa ${table.name}` : shown[0] ? orderName(place, shown[0]) : 'Pedido'
   return (

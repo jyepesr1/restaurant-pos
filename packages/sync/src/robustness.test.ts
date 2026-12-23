@@ -353,6 +353,84 @@ describe('client: reconnections and clock', () => {
     },
   )
 
+  it('nothing recorded while reconnecting goes out before the hub says hello back', async () => {
+    const { client, sentList, store } = lone()
+    const node = { userId: newId(), deviceId: newId() } as NetNode
+    const paid = open(node, newId())
+    await client.onConnect()
+    await client.receive(welcome())
+    await client.recordAll([paid] as never)
+    const first = sentList.at(-1) as Extract<DeviceMessage, { type: 'push' }>
+    await client.receive({
+      type: 'result',
+      batch_id: first.batch_id,
+      results: [
+        {
+          id: paid.id,
+          status: 'confirmed',
+          acceptance: {
+            sequence: 1,
+            received_at: NOW,
+            business_day: '2026-10-24',
+            assignments: {},
+            affects: [],
+            authorized_by_id: null,
+          },
+          conflict: null,
+        },
+      ],
+    } as never)
+
+    client.onDisconnect()
+    sentList.length = 0
+    await client.onConnect()
+    const during = open(node, newId())
+    await client.recordAll([during] as never)
+    expect(sentList.map((m) => m.type)).toEqual(['hello'])
+    expect((await store.get(during.id))?.status).toBe('pending')
+
+    // The hub turns out to be a restored one: what was confirmed goes with its mark.
+    await client.receive({ ...welcome(), hub_instance: 'hub-2', takes_resent: true } as never)
+    const pushes = sentList.filter((m) => m.type === 'push')
+    expect(pushes).toHaveLength(1)
+    expect(pushes[0]?.events.map((e) => (e as { id: string }).id).sort()).toEqual(
+      [paid.id, during.id].sort(),
+    )
+    expect(pushes[0]?.resent).toEqual([paid.id])
+  })
+
+  it('a welcome that could not be saved is asked for again at the next heartbeat', async () => {
+    const { client, sentList, store } = lone()
+    const failing = vi.spyOn(store, 'saveCursor').mockRejectedValueOnce(new Error('disk'))
+    await client.onConnect()
+    await client.receive(welcome())
+    expect(failing).toHaveBeenCalledOnce()
+    const node = { userId: newId(), deviceId: newId() } as NetNode
+    await client.recordAll([open(node, newId())] as never)
+    expect(sentList.map((m) => m.type)).toEqual(['hello'])
+
+    await client.receive({ type: 'heartbeat' })
+    expect(sentList.map((m) => m.type)).toEqual(['hello', 'hello'])
+    await client.receive(welcome())
+    await client.receive({ type: 'heartbeat' })
+    expect(sentList.map((m) => m.type)).toEqual(['hello', 'hello', 'pull', 'push'])
+  })
+
+  it('what a restored hub broadcasts before its welcome is saved does not skip the rest', async () => {
+    const { client, sentList, store } = lone()
+    await store.saveCursor({ instance: 'hub-1', until: 10 })
+    await client.onConnect()
+    const restored = { ...welcome(), hub_instance: 'hub-2', max_sequence: 20 } as HubMessage
+    vi.spyOn(store, 'saveCursor').mockRejectedValueOnce(new Error('disk'))
+    await client.receive(restored)
+    await client.receive({ type: 'heartbeat' })
+    await client.receive({ type: 'new', event: {}, previous_until: 20, until: 21 } as never)
+    expect(sentList.map((m) => m.type)).toEqual(['hello', 'hello'])
+    await client.receive(restored)
+    expect(sentList.at(-1)).toEqual({ type: 'pull', from: 0 })
+    expect((await store.cursor()).until).toBe(0)
+  })
+
   it('an event recorded twice is saved only once', async () => {
     const m = setup()
     const ana = m.network.device('ana')

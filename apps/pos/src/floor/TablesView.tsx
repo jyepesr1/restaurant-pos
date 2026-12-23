@@ -5,7 +5,13 @@ import { Label, SOFT_TONES, STRONG_TONES, type Tone } from '../ui/Label'
 import { Canvas, ElementShape, placement, Seats, useScale } from './FloorPlanCanvas'
 import { bounds } from './floor-plan'
 import { CHANNELS } from './order'
-import { type DemoTableStatus, type TableMark, tableStatus, type VisibleOrder } from './projection'
+import {
+  type DemoTableStatus,
+  occupiesTable,
+  type TableMark,
+  tableStatus,
+  type VisibleOrder,
+} from './projection'
 import { type Delay, delay, type KitchenTicket } from './tickets'
 
 // The floor plan's pieces that do not depend on the device's engine (task 1.11c-2): the waiter's
@@ -20,6 +26,7 @@ export type ShownStatus = DemoTableStatus | 'dirty' | 'reserved'
 
 export const STATUSES: Record<ShownStatus, { tone: Tone; icon: IconName; text: string }> = {
   free: { tone: 'free', icon: 'circle', text: 'Libre' },
+  open: { tone: 'neutral', icon: 'seat', text: 'Sin productos' },
   dirty: { tone: 'neutral', icon: 'broom', text: 'Sucia' },
   reserved: { tone: 'action', icon: 'calendar', text: 'Reservada' },
   taking: { tone: 'progress', icon: 'pencil', text: 'Tomando pedido' },
@@ -174,7 +181,7 @@ export const describeTable = (table: Table, r: TableSummary) =>
     kitchenLate(r) ? DELAY_TEXT[r.delay] : '',
     r.guests && !r.mergedIntoTable ? `${r.guests} ${r.guests === 1 ? 'persona' : 'personas'}` : '',
     !isFree(r) && !r.mergedIntoTable && r.minutes !== null ? minutes(r.minutes) : '',
-    !isFree(r) && !r.mergedIntoTable ? pesos(r.total) : '',
+    !isFree(r) && r.status !== 'open' && !r.mergedIntoTable ? pesos(r.total) : '',
     r.mergedIntoTable ? '' : (r.waiter ?? ''),
     r.orders.length > 1 ? `${r.orders.length} pedidos` : '',
     r.mergedWith ? `unida con ${r.mergedWith}` : '',
@@ -197,8 +204,9 @@ export function tableSummaries(
   extras: FloorExtras = {},
 ): Map<string, TableSummary> {
   const byTable = new Map<string, VisibleOrder[]>()
-  // A group of merged tables (task 1.5) takes all of them: each one shows the same order.
-  for (const p of orders)
+  // A group of merged tables (task 1.5) takes all of them: each one shows the same order. One left
+  // empty no longer takes its table: neither its waiter nor its time are the table's.
+  for (const p of orders.filter((o) => occupiesTable(o.status)))
     for (const m of p.status.tableId ? [p.status.tableId, ...p.status.mergedTables] : [])
       byTable.set(m, [...(byTable.get(m) ?? []), p])
   // A table of the group in another zone is not visible on this plan: it is named with its zone.
@@ -394,8 +402,15 @@ function crossesBox(
   return true
 }
 
+/** Someone has it but there is nothing on it: a dashed edge, so it is not taken for a gray one. */
 const tableClass = (r: TableSummary) =>
-  `${BORDER[STATUSES[r.status].tone]} ${SOFT_TONES[STATUSES[r.status].tone]}`
+  r.status === 'open'
+    ? 'border-2 border-dashed border-neutral-strong bg-surface text-neutral-text'
+    : `${BORDER[STATUSES[r.status].tone]} ${SOFT_TONES[STATUSES[r.status].tone]}`
+
+/** The dot of the legend, drawn as the table is. */
+export const legendDot = (status: ShownStatus) =>
+  status === 'open' ? 'border-2 border-dashed border-neutral-strong' : DOT[STATUSES[status].tone]
 
 const seatClass = (r: TableSummary) => SEAT[STATUSES[r.status].tone]
 
@@ -489,8 +504,12 @@ function TableOnFloorPlan({
                   {r.guests}
                 </span>
               )}
-              <br />
-              {pesos(r.total)}
+              {/* «Sin productos» only where it fits; smaller, the dashed edge and the icon say it. */}
+              {(r.status !== 'open' || withWaiter) && (
+                <span className="block whitespace-nowrap">
+                  {r.status === 'open' ? v.text : pesos(r.total)}
+                </span>
+              )}
             </span>
           )}
           {withWaiter && r.waiter && !r.mergedIntoTable && (
@@ -595,7 +614,7 @@ export function TableInList({
           </span>
         )}
       </span>
-      {takenPath && !r.mergedIntoTable && (
+      {takenPath && r.status !== 'open' && !r.mergedIntoTable && (
         <span className="figures font-semibold">{pesos(r.total)}</span>
       )}
     </button>

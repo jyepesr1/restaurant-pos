@@ -1,7 +1,9 @@
 import { newId } from '@pos/core'
 import { describe, expect, it } from 'vitest'
+import type { LocalEvent } from './device/store'
 import type { NetNode } from './testing/network'
 import { item, NOW, type Setup, setup } from './testing/setup'
+import { openOrders, tableStatus } from './views'
 
 // `hasOpenOrder` (task 1.2): what the floor plan editor checks before archiving a
 // table. Tested with real events against the hub, without going through the client.
@@ -188,5 +190,47 @@ describe('HubSync.hasOpenOrder', () => {
     // The even ones are closed.
     for (const [i, p] of orders.entries()) if (i % 2 === 0) send(p, 'OrderClosed', {})
     for (const [i, table] of tables.entries()) expect(m.hub().hasOpenOrder(table)).toBe(i % 2 === 1)
+  })
+})
+
+describe('tableStatus and HubSync.hasOpenOrder agree on a table without products', () => {
+  const view = (m: Setup) =>
+    openOrders(
+      m.store.eventsSince(0, 1000).map((event, position): LocalEvent => {
+        return { event, status: 'confirmed', own: false, position }
+      }),
+    )
+  const at = (m: Setup, table: string) => view(m).filter((p) => p.status.tableId === table)
+
+  it('just opened it is taken; emptied by a move it is free; a new order takes it again', () => {
+    const { m, send, open } = device()
+    const [from, to] = [newId(), newId()]
+    const { order } = open(from)
+    const agree = (table: string, expected: string) => {
+      expect(tableStatus(at(m, table))).toBe(expected)
+      expect(m.hub().hasOpenOrder(table)).toBe(expected !== 'free')
+    }
+    agree(from, 'open')
+
+    const line = item()
+    send(order, 'ItemAdded', line)
+    const target = open(to).order
+    const { catalog_version: _v, price_channel_id: _c, ...copy } = line
+    const stored = view(m).find((p) => p.status.id === order)?.status.items[line.item_id]
+    const moved = {
+      item: copy,
+      status: 'pending',
+      voided_quantity: 0,
+      added_by: stored?.addedBy,
+    }
+    const data = { target_order_id: target, items: [moved] }
+    expect(send(order, 'ItemsMoved', data, { related: [target] })?.status).toBe('confirmed')
+    agree(from, 'free')
+    agree(to, 'taking')
+
+    // The emptied order is still open beside the new one, which has nothing yet.
+    open(from)
+    expect(at(m, from)).toHaveLength(2)
+    agree(from, 'open')
   })
 })

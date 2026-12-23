@@ -341,9 +341,9 @@ describe('tableStatus and merged tables', () => {
     expect(status([send, local('ItemServed', g.p, { item_ids: [g.it.item_id] })])).toBe('served')
   })
 
-  it('an empty group (just merged, no products) shows as free', () => {
+  it('an empty group (just merged, no products) shows as open', () => {
     const g = group()
-    expect(tableStatus(openOrders(g.events.slice(0, 2)))).toBe('free')
+    expect(tableStatus(openOrders(g.events.slice(0, 2)))).toBe('open')
   })
 
   it('separating the tables leaves the projection without merged ones', () => {

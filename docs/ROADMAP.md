@@ -102,7 +102,7 @@ Orden aprobado por el dueño el 22-dic-2026: facturación electrónica primero, 
 | 2.14 | Importar reportes de Bold y Redeban | ⏳ (necesita un archivo real de cada uno) |
 | 2.15 | Cargar la carta desde una foto con IA | ⏳ |
 | 2.16 | Prueba de aceptación de la Fase 2 | ⏳ |
-| 2.17b | Avisos de error, cobrar con un toque menos y «Cuenta» en el celular | ✅ (en `main`; llega a las cajas con el próximo instalador; falta que el dueño la pruebe) |
+| 2.17b | Avisos de error, cobrar con un toque menos y «Cuenta» en el celular | ✅ (en `main`; va en `Faro-PC-de-caja-0.16.exe`; falta instalarlo y que el dueño la pruebe) |
 | 2.17 | Un solo look & feel y sin marca por restaurante ([ADR-024](DECISIONES.md#adr-024--un-solo-look--feel-se-quita-la-marca-por-restaurante)) | ✅ (panel publicado el 22-dic-2026; la caja, con el próximo instalador; falta que el dueño la pruebe) |
 
 **Decisiones del dueño (22-dic-2026):**
@@ -158,10 +158,13 @@ Tres mejoras que señaló la revisión de pantallas de la 2.17. El dueño eligi�
   - Supervisores, meseros y celulares ven «La caja está revisando un pago de esta cuenta», sin datos del pago. Si la cuenta ya estaba abierta en otro equipo, se vuelve a preguntar antes de descontar o dividir.
   - Tampoco se pueden mover sus productos a otra mesa. Si la caja lo rechaza después de abrir la mesa de destino, avisa «La mesa 8 quedó abierta sin productos». Se libera a mano: ábrela y toca (en el celular, dentro de **Pedido**) **Mesa y pedido → Liberar la mesa**.
   - **Liberar la mesa** es cancelar un pedido sin productos: lo puede hacer el mesero, con el motivo y sin PIN ni autorización. Si otro equipo ya le agregó algo, la caja no la libera.
+  - Mientras tanto la mesa sale **«Sin productos»** en el plano y en la lista, con quien la tiene, en vez de «Libre».
+  - Si la caja no contesta al liberarla, dice «Guardado: la mesa 8 se libera cuando la caja conteste». Si después no la acepta, avisa «No se liberó la mesa 8» y por qué.
   - Lo de una caja retirada solo se descarta desde otra caja. Si fue en efectivo, dice que hay que pasar ese dinero a este cajón.
 - **Antes de guardar un cobro, una anulación o una devolución** la app le pregunta al PC de caja si hay algo apartado o un pago que aún no llega a este equipo. Si no contesta, no guarda nada. El PC de caja también lo rechaza, aunque dos cajas cobren a la vez, y tampoco deja juntar esa mesa con otra ni cancelar el pedido.
 - **Registrar un pago apartado o rechazado que ya se cobró otra vez:** si la cuenta tiene otro pago posterior por el mismo valor, aunque cambie la propina, pregunta «¿Son dos pagos distintos?» antes de registrarlo y dice la propina de los dos. Si la cuenta cambió y ya no cabe, dice que se descarte y se registre como abono, sin pedir el dinero otra vez.
 - **Un descuento sin respuesta a tiempo** ya no queda dos veces. Reaplicar guarda los dos cambios juntos y no devuelve el de antes mientras no haya respuesta. Si la caja rechaza el nuevo porque el pedido cambió en ese instante, lo recalcula una vez; si tampoco entra, el descuento vuelve como un valor fijo por lo que descontaba. Si lo rechaza después de la espera, avisa para darlo otra vez.
+- **Un equipo que se reconecta** no envía nada hasta que la caja lo salude. Así, tras restaurar una copia, un pago ya confirmado llega con su marca y no sale rechazado.
 - **No cambia:** ninguna fórmula ni lo que sale impreso.
 
 **Cómo probarlo**
@@ -173,12 +176,12 @@ Tres mejoras que señaló la revisión de pantallas de la 2.17. El dueño eligi�
 5. En un celular, entra con un PIN de mesero, envía un producto y vuelve a la mesa. Abajo deben salir **Cuenta** en una fila y, debajo, **Pedido** y **Entregar 1**.
 6. Toca **Entregar 1**. La barra vuelve a una fila, con **Pedido** y **Cuenta**. El aviso «Entregado» no debe tapar los botones.
 7. Marca un producto como agotado y tócalo. El aviso «… está agotado» debe salir en **rojo**, con el triángulo de advertencia.
-
-8. **Al actualizar el PC de caja, recarga la página en todos los equipos** (otras cajas, celulares y cocina): la app no se recarga sola.
+8. Abre una mesa libre, agrega un producto, quítalo y vuelve al salón. Debe salir con borde punteado y decir **Sin productos**, no «Libre». Entra otra vez y toca **Mesa y pedido → Liberar la mesa**: vuelve a **Libre**.
+9. **Al actualizar el PC de caja, recarga la página en todos los equipos** (otras cajas, celulares y cocina): la app no se recarga sola.
 
 Un pago apartado sale solo en casos raros (se restauró una copia del PC de caja, o se bloqueó a la persona o al equipo mientras cobraba), así que a mano es difícil de provocar. Se probó en el navegador con un hub temporal que olvidó la sesión de la caja: el pago quedó apartado, la cuenta no dejó cobrar, se tocó **Registrar** con el motivo y la mesa cerró con un solo pago.
 
-**Revisado por** Codex y `auditor-dinero` en tres rondas (22-dic-2026). Lo que podía duplicar o perder dinero en un servicio normal se corrigió con una prueba por caso; lo que quedó está en la lista siguiente.
+**Revisado por** Codex y `auditor-dinero` en tres rondas (22-dic-2026). Lo que podía duplicar o perder dinero en un servicio normal se corrigió con una prueba por caso; lo que quedó está en la lista siguiente. Los arreglos de la 0.16 (mesa «Sin productos», liberar sin respuesta y reconexión) los revisaron Codex, `qa-pruebas` y `revisor-ux` (23-dic-2026).
 
 **Queda pendiente** (venía de antes o no cambia lo que el dueño pidió):
 - **Dos cajas que cobran el mismo abono en el mismo instante**, sin nada apartado: si los dos caben en el saldo, el PC de caja los acepta, como antes. Evitarlo pide que cada cobro diga qué saldo vio.
@@ -186,16 +189,14 @@ Un pago apartado sale solo en casos raros (se restauró una copia del PC de caja
 - **Si se restaura otra vez el PC de caja** con una copia anterior al pago apartado, el PC deja de conocerlo y la cuenta se desbloquea. Tras restaurar una copia, revisa las cuentas abiertas antes de cobrar.
 - **El aviso de un descuento rechazado tarde** se pierde si la app se recarga o la caja tarda más de media hora. Queda en «Para revisar».
 - **Dos equipos que dan el mismo descuento a la vez:** si los dos caben, la caja acepta los dos. Se ve en la cuenta y se quita uno.
-- **El aviso de una mesa que quedó abierta** cuando la caja rechaza el cambio tarde se pierde si la app se recarga o pasa más de media hora. La mesa se libera igual, pero hay que saber cuál es (ver el punto siguiente).
-- **Una mesa abierta sin productos sale «Libre» en el plano** (`tableStatus`), aunque está ocupada y con «mesas por mesero» solo la abre su mesero. Falta mostrarla como abierta. Conviene corregirlo antes del próximo instalador.
-- **«Liberaste la mesa» sale aunque la caja no haya contestado** en 10 s. Si después no la libera, no avisa. Conviene corregirlo antes del próximo instalador.
-- **Un equipo que se está reconectando** puede enviar lo guardado antes de que la caja lo salude (`SyncClient.onConnect`). Tras restaurar una copia, un pago ya confirmado podría llegar sin su marca y quedar rechazado: no se pierde, se registra desde la caja. Conviene corregirlo antes del próximo instalador.
+- **El aviso de una mesa que quedó abierta** cuando la caja rechaza el cambio tarde se pierde si la app se recarga o pasa más de media hora. La mesa se libera igual, pero en el plano sale «Sin productos».
 - **Tras restaurar una copia, revisa también las mesas que se estaban cancelando:**
   - la caja puede rechazar una cancelación buena, y hay que repetirla;
   - puede aceptar la de una mesa que se vio vacía aunque otro equipo ya le hubiera agregado productos. Queda el rastro;
   - la que venía de una sesión que la copia no conoce sale rechazada, en vez de quedar para revisar;
   - un pago bueno puede salir rechazado si dependía de otro que se rechazó. Se registra desde la caja.
 - **La marca de «ya confirmado»** la dice el equipo y la caja no la puede comprobar. Un equipo alterado, con una sesión válida, podría usarla para cobrar con un pago apartado.
+- **Liberar una mesa vacía** pide 5 toques y un motivo pensado para anular platos («Producto dañado…»). `revisor-ux` propone el botón junto a «Mesa y pedido», con un motivo fijo y «Deshacer».
 - **Cancelar un pedido con productos** no ve lo que otro equipo le agregó en ese instante: se cancela todo.
 - **«¿Son dos pagos distintos?»** no sale si el pago se volvió a cobrar en partes ($60.000 y $40.000 en vez de $100.000).
 - **Si cambia el permiso de la persona** mientras la cuenta consulta los pagos apartados, una respuesta vieja puede esconder los botones para resolverlo. Se arregla al salir de la cuenta y volver.

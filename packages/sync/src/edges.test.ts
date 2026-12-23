@@ -198,9 +198,10 @@ describe('pull with several pages', () => {
     const m = setup()
     const ana = m.network.device('ana')
     const order = seed(m, ana, 2 * PAGE_SIZE + 203)
-    // Ana only says hello: she stays connected to send an event, without downloading the seed.
+    // Ana is only greeted: she stays connected to send an event, without downloading the seed.
     await ana.connect()
     await m.network.deliverOne(ana, 'to_hub') // hello
+    await m.network.deliverOne(ana, 'to_device') // welcome: before it nothing is sent
 
     const register = m.network.device('register')
     await register.connect()

@@ -2,6 +2,7 @@ import { newId } from '@pos/core'
 import type { LocalEvent } from '@pos/sync'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { movedFrom } from './order'
 import { openOrders, tableMarks } from './projection'
 import { describeTable, tableSummaries } from './TablesView'
 import { inOrder, itemData, local, opening, TIME, testCatalog } from './testing'
@@ -175,6 +176,134 @@ describe('dirty and reserved tables', () => {
       mark('TableReserved', t['2'].id, 'Ana'),
     ])
     expect(() => html('floorPlan')).not.toThrow()
+  })
+})
+
+describe('a table opened without products', () => {
+  it('says so instead of «Libre», with who has it and no total, and the legend counts it', () => {
+    const { t } = room()
+    const waiter = newId()
+    status.catalog = { ...status.catalog, staff: [{ id: waiter, name: 'Ana' }] as never }
+    expect(html('list')).not.toContain('Sin productos')
+    status.locals = inOrder([
+      local('OrderOpened', newId(), { ...opening, table_id: t['1'].id, guests: 0 }, 'confirmed', {
+        user_id: waiter,
+      }),
+    ])
+    const list = html('list')
+    expect(list).toMatch(/aria-label="Mesa 1, Sin productos, [^"$]*Ana"/)
+    expect(list).toContain('aria-label="Mesa 2, Libre"')
+    expect(list).toMatch(/Sin productos<\/span><span class="figures text-muted">1</)
+  })
+
+  it('opened by someone else after its products moved away, it says who has it now', () => {
+    const { t } = room()
+    const [ana, luis] = [newId(), newId()]
+    status.catalog = {
+      ...status.catalog,
+      staff: [
+        { id: ana, name: 'Ana' },
+        { id: luis, name: 'Luis' },
+      ] as never,
+    }
+    const o = sentOrder(t['1'].id, 4, ana)
+    const target = newId()
+    const moved = [
+      ...o.events,
+      local('OrderOpened', target, { ...opening, table_id: t['2'].id, guests: 0 }, 'confirmed', {
+        user_id: ana,
+      }),
+      local('ItemsMoved', o.order, {
+        target_order_id: target,
+        items: Object.values(openOrders(inOrder(o.events))[0]?.status.items ?? {}).map(movedFrom),
+      }),
+    ]
+    status.locals = inOrder(moved)
+    expect(html('list')).toContain('aria-label="Mesa 1, Libre"')
+    status.locals = inOrder([
+      ...moved,
+      local('OrderOpened', newId(), { ...opening, table_id: t['1'].id, guests: 2 }, 'confirmed', {
+        user_id: luis,
+      }),
+    ])
+    expect(html('list')).toMatch(/aria-label="Mesa 1, Sin productos, 2 personas, [^"]*, Luis"/)
+  })
+})
+
+describe('tables taken without products, merged or shared', () => {
+  const summaries = () =>
+    tableSummaries(status.catalog, openOrders(status.locals), status.now, {
+      marks: tableMarks(status.locals),
+    })
+
+  it('both merged tables are open, and a mark set on a taken table does not show', () => {
+    const { t } = room()
+    const order = newId()
+    status.locals = inOrder([
+      local('OrderOpened', order, { ...opening, table_id: t['1'].id, guests: 0 }),
+      local('TablesMerged', order, { table_ids: [t['2'].id] }),
+      // Another device had not heard of the order yet.
+      mark('TableReserved', t['1'].id, 'Familia Ruiz'),
+      mark('TableMarkedDirty', t['2'].id),
+    ])
+    const s = summaries()
+    expect(describeTable(t['1'], s.get(t['1'].id) as never)).toBe(
+      'Mesa 1, Sin productos, 0 min, unida con 2',
+    )
+    expect(describeTable(t['2'], s.get(t['2'].id) as never)).toBe(
+      'Mesa 2, Sin productos, unida a la mesa 1',
+    )
+    expect(s.get(t['3'].id)?.status).toBe('free')
+  })
+
+  it('with a second order that has products, the table shows that one and its total', () => {
+    const { t } = room()
+    const second = newId()
+    status.locals = inOrder([
+      local('OrderOpened', newId(), { ...opening, table_id: t['1'].id }),
+      local('OrderOpened', second, { ...opening, table_id: t['1'].id }),
+      local('ItemAdded', second, itemData({ unit_price: 12_000 })),
+    ])
+    const r = summaries().get(t['1'].id)
+    expect(r).toMatchObject({ status: 'taking', total: 12_000 })
+    expect(describeTable(t['1'], r as never)).toContain('2 pedidos')
+  })
+
+  it('one left with everything voided lends neither its waiter nor its count to the next', () => {
+    const { t } = room()
+    const [ana, beto, voided] = [newId(), newId(), newId()]
+    status.catalog = {
+      ...status.catalog,
+      staff: [
+        { id: ana, name: 'Ana' },
+        { id: beto, name: 'Beto' },
+      ] as never,
+    }
+    const at = { ...opening, table_id: t['1'].id, guests: 0 }
+    const item = itemData()
+    status.locals = inOrder([
+      local('OrderOpened', voided, at, 'confirmed', { user_id: ana }),
+      local('ItemAdded', voided, item),
+      local('ItemsSent', voided, {
+        tickets: [{ ticket_id: newId(), station_id: STATION, item_ids: [item.item_id] }],
+      }),
+      local('ItemVoided', voided, {
+        item_id: item.item_id,
+        quantity: item.quantity,
+        already_prepared: false,
+        ticket_id: newId(),
+      }),
+      local('OrderOpened', newId(), at, 'confirmed', { user_id: beto }),
+    ])
+    const r = summaries().get(t['1'].id)
+    expect(r).toMatchObject({ status: 'open', waiter: 'Beto' })
+    expect(r?.orders).toHaveLength(1)
+  })
+
+  it('an order without a table takes none', () => {
+    room()
+    status.locals = inOrder([local('OrderOpened', newId(), { ...opening, table_id: null })])
+    expect([...summaries().values()].map((r) => r.status)).toEqual(['free', 'free', 'free'])
   })
 })
 
