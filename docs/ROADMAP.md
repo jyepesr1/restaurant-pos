@@ -275,6 +275,10 @@ Construida, revisada (Codex, pruebas, dinero y pantallas) y corregida; falta pub
 - **Lo que vuelve a un insumo archivado** queda en ese insumo.
 - **Mientras un pedido lleve menos de 5 intentos de descontarse, no se puede contar** en esa sede (unos 15 minutos): el conteo quedaría mal. Después sí: el formulario dice antes de guardar «Hay 1 pedido sin descontar…» y que, si se descuenta después, se restará de lo contado. **Hay menos o hay más** se puede usar siempre.
 - **Un plato sin receta que solo gasta por una opción**, cobrado, reabierto y enviado con la estación en otra bodega, si el cobro llega de último: al anularlo, ese insumo vuelve a la bodega del cobro y no a la del envío. El total es correcto; el reparto entre las dos bodegas, no. Se arregla con un ajuste en cada una.
+- **Apagar y prender el inventario con cuentas abiertas** deja tres casos sin cubrir (última revisión de Codex, 22-dic-2026). Todos exigen, además, que algo llegue tarde a la nube. No se corrigen porque piden seguir cada unidad de un período al otro, y la salida es sencilla: apagarlo y prenderlo con las cuentas cerradas y contar después.
+  - Una línea dividida en tres, con una de las divisiones de última: lo ya descontado se le puede asignar a la parte equivocada y queda sin descontar una unidad.
+  - El aviso de «pedidos que no se descontaron» puede salir por una venta que sí se descontó, si su cobro llega de último.
+  - Ese aviso puede quedarse hasta 7 días después de que el plato se movió a otro pedido y se descontó allí. La cantidad de insumos está bien.
 
 **Para la 2.4:**
 - Si se cuenta mientras hay ventas sin subir, esas ventas se restan al llegar. El conteo debe guardar su hora y compararse con lo que había en ese momento.
