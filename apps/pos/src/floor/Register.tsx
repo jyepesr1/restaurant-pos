@@ -360,13 +360,14 @@ export function Register() {
                 orderLabel(catalog, p.status.tableId, p.status.mergedTables),
               ]),
             ])}
-            onResolveHeld={async (h, action, reason) => {
+            onResolveHeld={async (h, action, reason, distinct) => {
               const r = await floor.resolveHeldPayment(
                 reconciliation.shiftId,
                 h.event_id,
                 action,
                 reason,
                 h.content_hash,
+                ...(distinct ? [distinct] : []),
               )
               setStatusTry((n) => n + 1)
               tellResolved(notify, h, r)

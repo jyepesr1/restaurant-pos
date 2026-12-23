@@ -11,7 +11,7 @@ import { pesos } from '../ui/format'
 import { navigate } from '../ui/route'
 import type { useNotify } from '../ui/toasts'
 import { floor } from './context'
-import { NotConfirmedError, type Session } from './engine'
+import { NotConfirmedError, reasonInWords, type Session } from './engine'
 import { type MoveSelection, theTable } from './OrderActions'
 import {
   asksForOptions,
@@ -566,6 +566,13 @@ export function orderCommands(ctx: OrderCommandsContext) {
           `Esa mesa es de ${who ?? 'otro mesero'}: solo ${who ?? 'ese mesero'} la cambia. Pídele a caja que te la pase.`,
         )
       }
+      // Asked before opening anything there: with a payment set aside the hub refuses the move. If it
+      // cannot say it, the hub decides, and an order left empty is canceled (`freeUnusedTables`).
+      if (online)
+        for (const id of destination ? [status.id, destination.id] : [status.id]) {
+          const money = await floor.orderMoney(id).catch(() => null)
+          if (money?.stopped) throw new Error(reasonInWords('money_held'))
+        }
       let target = destination?.id
       if (!target) {
         target = newId()

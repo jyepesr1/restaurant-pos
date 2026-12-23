@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { isValidId, type NewEvent, ORDER_TOTAL_LIMIT, type OrderEvent } from '@pos/core'
+import { isValidId, type NewEvent, ORDER_TOTAL_LIMIT, type OrderEvent, rebuild } from '@pos/core'
 import type { SqliteDatabase } from '@pos/db'
 import { ordersOf } from '@pos/sync'
 import { SqliteStore } from '@pos/sync/sqlite'
@@ -65,15 +65,17 @@ export interface HeldPayment {
 }
 
 /**
- * What waits while an order has money set aside: other money (it could count twice) and what an
- * order with payments refuses too. Nothing that is done offline with the order still going on, such
- * as a discount: refusing it would take with it the products added after it.
+ * What waits while an order has money set aside: other money (it could count twice), what an order
+ * with payments refuses too, and taking its products to another check, where they would be charged
+ * again. Nothing that is done offline with the order still going on, such as a discount: refusing it
+ * would take with it the products added after it.
  */
-const STOPPED: ReadonlySet<string> = new Set([...MONEY_TYPES, 'OrdersMerged', 'OrderCanceled'])
-
-/** When it was made, as the device estimated the hub's time. */
-const madeAt = (content: string) =>
-  Date.parse(String((JSON.parse(content) as { hub_estimated_time?: unknown }).hub_estimated_time))
+const STOPPED: ReadonlySet<string> = new Set([
+  ...MONEY_TYPES,
+  'OrdersMerged',
+  'OrderCanceled',
+  'ItemsMoved',
+])
 
 export function heldMoney(db: SqliteDatabase, restaurantId: string) {
   const store = () => new SqliteStore(db, restaurantId)
@@ -228,29 +230,53 @@ export function heldMoney(db: SqliteDatabase, restaurantId: string) {
       .sort((a, b) => (a.received_at < b.received_at ? 1 : a.received_at > b.received_at ? -1 : 0))
   }
 
+  /** What an order has in quarantine that may still be recorded: its shift is open. */
+  const blocking = (orderId: string) =>
+    heldPayments({ orderId }).filter((h) => h.kind === 'quarantined' && shiftOf(h.shift_id).open)
+
   /**
    * Whether the event has to wait because its order has money in quarantine on an open shift: that
    * money may still be recorded, and then it would count twice. The held event itself passes (sent
-   * again once its session is valid), and so do its rescue and what was made before it, which a
-   * restored hub receives again: that is not the same money charged once more.
+   * again once its session is valid), and so do its rescue and what a restored hub receives
+   * again (`resent`): the hub it was made on had already taken it, with this one resolved.
    */
-  const isStopped = (event: NewEvent): boolean => {
-    if (!STOPPED.has(event.type)) return false
+  const isStopped = (event: NewEvent, resent = false): boolean => {
+    if (resent || !STOPPED.has(event.type)) return false
     const some = db
       .prepare(
         'SELECT 1 FROM quarantined_events WHERE restaurant_id = ? AND resolved_at IS NULL LIMIT 1',
       )
       .get(restaurantId)
     if (!some) return false
-    const held = ordersOf(event)
-      .flatMap((orderId) => heldPayments({ orderId }))
-      .filter((h) => h.kind === 'quarantined' && shiftOf(h.shift_id).open)
-      .filter((h) => !(Date.parse(event.hub_estimated_time) < madeAt(h.content)))
+    const held = ordersOf(event).flatMap(blocking)
     return (
       held.length > 0 &&
       !held.some((h) => h.event_id === event.id || rescueIdOf(h.event_id, h.content) === event.id)
     )
   }
 
-  return { heldPayments, shiftOf, registerInUse, isStopped }
+  /**
+   * A later payment the check still has for the same as the held one (amount and tip): most likely
+   * it was charged again, and recording this one too would leave it twice.
+   */
+  const chargedAgain = (h: HeldPayment & { content: string }): boolean => {
+    if (h.type !== 'PaymentRecorded') return false
+    const data = (JSON.parse(h.content) as { data?: { amount?: unknown; payment_id?: unknown } })
+      .data
+    const events = store().aggregateEvents(h.order_id)
+    const order = rebuild(events, h.order_id)
+    return events.some((e) => {
+      if (e.type !== 'PaymentRecorded' || e.received_at < h.received_at) return false
+      const now = order?.payments[e.data.payment_id]
+      return (
+        now !== undefined &&
+        !now.voided &&
+        now.id !== data?.payment_id &&
+        now.amount === data?.amount &&
+        now.tip === h.tip
+      )
+    })
+  }
+
+  return { heldPayments, blocking, chargedAgain, shiftOf, registerInUse, isStopped }
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { ApiError } from './api'
 import type { HeldPayment } from './engine'
 import { byText, hooks, mount, textOf, walk } from './hook-runtime'
 
@@ -27,7 +28,12 @@ const held: HeldPayment = {
 }
 
 function list(
-  onResolve?: (h: HeldPayment, a: 'record' | 'discard', r: string) => Promise<void>,
+  onResolve?: (
+    h: HeldPayment,
+    a: 'record' | 'discard',
+    r: string,
+    distinct?: boolean,
+  ) => Promise<void>,
   names?: Record<string, string>,
 ) {
   const m = mount(() => HeldPayments({ list: [held], onResolve, names }))
@@ -77,6 +83,29 @@ describe('a held payment rescued at the close', () => {
     expect(byText(l.m.tree, 'Sí, descartar')).toBeDefined()
     await l.tap('Volver')
     expect(byText(l.m.tree, 'Registrar')).toBeDefined()
+  })
+
+  it('the check has a later one for the same: it asks before recording a second', async () => {
+    const calls: unknown[] = []
+    const l = list(async (_h, a, _r, distinct) => {
+      calls.push([a, distinct])
+      if (!distinct) throw new ApiError('same_payment', 'Ya tiene otro pago por el mismo valor.')
+    })
+    await l.tap('Registrar')
+    await l.type('El cliente sí pagó')
+    await l.tap('Registrar $44.000')
+    expect(l.text()).toContain('¿Son dos pagos distintos?')
+    expect(l.text()).toContain('Ya tiene otro pago por el mismo valor.')
+    await l.tap('No, es el mismo')
+    expect(calls).toHaveLength(1)
+    expect(byText(l.m.tree, 'Descartar')).toBeDefined()
+
+    await l.tap('Registrar')
+    await l.type('El cliente sí pagó')
+    await l.tap('Registrar $44.000')
+    await l.tap('Sí, registrar $44.000')
+    expect(calls.at(-1)).toEqual(['record', true])
+    expect(byText(l.m.tree, 'Descartar')).toBeDefined()
   })
 
   it('each one says which order it is of and when it arrived, to tell two alike apart', () => {

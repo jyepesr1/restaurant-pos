@@ -172,4 +172,14 @@ describe('permissions', () => {
     expect(permissionFor(change([5000]), order)).toBe('take_order')
     expect(permissionFor(change([]), null)).toBe('take_order')
   })
+
+  it('whoever takes orders frees a table whose order has no products; with any, even voided, it asks', () => {
+    const cancel = { type: 'OrderCanceled', data: {} } as unknown as Parameters<
+      typeof permissionFor
+    >[0]
+    const order = (items: object) => ({ items }) as unknown as Parameters<typeof permissionFor>[1]
+    expect(permissionFor(cancel, order({}))).toBe('take_order')
+    expect(permissionFor(cancel, order({ x: { status: 'voided' } }))).toBe('cancel_order')
+    expect(permissionFor(cancel, null)).toBe('cancel_order')
+  })
 })

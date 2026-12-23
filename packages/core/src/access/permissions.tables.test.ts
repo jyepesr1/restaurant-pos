@@ -52,8 +52,8 @@ describe('permission to void and cancel', () => {
     expect(permissionFor(asNew(cancel))).toBe('cancel_order')
   })
 
-  it('they do not depend on the order state', () => {
-    const something = { items: {} } as unknown as OrderState
+  it('they do not depend on what the order has (an empty one only frees its table)', () => {
+    const something = { items: { [newId()]: {} } } as unknown as OrderState
     expect(permissionFor(asNew(voidItem), something)).toBe('void_sent_item')
     expect(permissionFor(asNew(cancel), something)).toBe('cancel_order')
   })

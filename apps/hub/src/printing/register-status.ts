@@ -41,6 +41,17 @@ const ORDER_MONEY_PERMISSIONS: Permission[] = [
   'close_register_shift',
 ]
 
+/** Who can change a check in some other way (also with a supervisor's PIN): only a yes or no. */
+const CHECK_PERMISSIONS: Permission[] = [
+  ...ORDER_MONEY_PERMISSIONS,
+  'take_order',
+  'apply_discount',
+  'comp',
+  'split_check',
+  'void_sent_item',
+  'cancel_order',
+]
+
 /** Who sees the failed sign-ins: whoever closes the register or reads the reports. */
 const FAILURE_PERMISSIONS: Permission[] = ['close_register_shift', 'view_reports']
 
@@ -58,7 +69,13 @@ const Rescue = z.strictObject({
   reason: z.string().trim().min(3).max(200),
   /** The `content_hash` of the row shown: if the held copy changed since, it is refused. */
   content_hash: z.string().max(64).optional(),
+  /** Said by a person: the check has a later payment for the same, and they are two. */
+  distinct: z.boolean().optional(),
 })
+
+/** What was charged no longer fits the check: the money is already in, only its record changes. */
+const CHECK_CHANGED =
+  'La cuenta cambió desde ese cobro: descártalo y regístralo como abono por ese monto, sin pedir el dinero otra vez.'
 
 /** Why the hub did not take the rescued event, in words for the cashier. */
 const RESCUE_REFUSED: Record<string, string> = {
@@ -71,6 +88,10 @@ const RESCUE_REFUSED: Record<string, string> = {
   payment_already_exists: 'Ese pago ya está registrado: descártalo.',
   payment_not_found: 'El pago que anula o devuelve no está en la cuenta: descártalo.',
   payment_already_voided: 'Ese pago ya está anulado: descártalo.',
+  invalid_adjustment: CHECK_CHANGED,
+  rounding_mismatch: CHECK_CHANGED,
+  // It was one part of a split that was undone.
+  check_not_found: CHECK_CHANGED,
   payment_exceeds_balance: 'Es más de lo que falta por cobrar en la cuenta: descártalo.',
 }
 
@@ -91,7 +112,10 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
   const clock = o.clock ?? (() => new Date().toISOString())
   const { connectionOf, withDevice, invalidData, who } = deviceGuards(access)
   const store = () => new SqliteStore(db, restaurantId)
-  const { heldPayments, shiftOf, registerInUse } = heldMoney(db, restaurantId)
+  const { heldPayments, blocking, chargedAgain, shiftOf, registerInUse } = heldMoney(
+    db,
+    restaurantId,
+  )
 
   /** The tip pool's days now: from the hub in memory, or (without it) from the stored events. */
   const tipPool = () => o.tipPoolDays?.() ?? tipPoolDays(store())
@@ -130,19 +154,28 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
     const shift = shiftOf(d.shift_id)
     if (!shift.open)
       return reply.code(409).send({ error: 'no_shift', message: RESCUE_REFUSED.no_shift })
-    if (
-      shift.register !== connection.deviceId &&
-      !(d.action === 'discard' && !registerInUse(shift.register))
-    )
-      return reply
-        .code(409)
-        .send({ error: 'other_register_shift', message: RESCUE_REFUSED.other_register_shift })
+    if (shift.register !== connection.deviceId) {
+      if (d.action !== 'discard' || registerInUse(shift.register))
+        return reply
+          .code(409)
+          .send({ error: 'other_register_shift', message: RESCUE_REFUSED.other_register_shift })
+      if (connection.type !== 'register')
+        return reply
+          .code(403)
+          .send({ error: 'register_only', message: RESCUE_REFUSED.register_only })
+    }
     // A rescue cut short after its payment was saved: it can only be finished, not discarded.
     const saved = store().byId(rescueIdOf(held.event_id, held.content))
     if (saved && d.action === 'discard')
       return reply.code(409).send({
         error: 'already_recorded',
         message: 'Ese pago ya quedó registrado en la caja: tócalo en «Registrar» para terminar.',
+      })
+    if (d.action === 'record' && !saved && !d.distinct && chargedAgain(held))
+      return reply.code(409).send({
+        error: 'same_payment',
+        message:
+          'Esta cuenta ya tiene otro pago por el mismo valor, registrado después. Si es el mismo dinero, descártalo.',
       })
     if (!o.audit || (d.action === 'record' && !o.submit))
       return reply
@@ -247,18 +280,29 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
   /**
    * What an order's check needs to know before its money moves: what is in quarantine, from any
    * shift (another register may have charged it), and the money the hub already has for it, so a
-   * device that is behind does not charge again what is about to arrive.
+   * device that is behind does not charge again what is about to arrive. The payment itself is told
+   * only at a register to whoever moves its money or resolves it; to the rest, only whether the
+   * check has to wait (`stopped`).
    */
   app.post('/api/register/order-money', withDevice, async (req, reply) => {
     const body = Session.extend({ order_id: z.string().length(26) }).safeParse(req.body)
     if (!body.success) return invalidData(reply)
-    if (!who(req, reply, body.data, ORDER_MONEY_PERMISSIONS)) return reply
+    if (!who(req, reply, body.data, CHECK_PERMISSIONS)) return reply
     const orderId = body.data.order_id
+    const stopped = blocking(orderId).length > 0
+    const connection = connectionOf(req) as Connection
+    const session = { sessionId: body.data.session_id, secret: body.data.secret }
+    if (
+      connection.type !== 'register' ||
+      !ORDER_MONEY_PERMISSIONS.some((p) => access.userWithPermission(connection, session, p).ok)
+    )
+      return { stopped }
     // As the devices see it: what an order did not apply never shows there either.
     const payments = Object.values(
       rebuild(store().aggregateEvents(orderId), orderId)?.payments ?? {},
     )
     return {
+      stopped,
       held: heldPayments({ orderId })
         .filter((h) => h.kind === 'quarantined')
         // Of a closed shift it can no longer be recorded: it was explained at that close.

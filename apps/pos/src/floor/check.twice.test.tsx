@@ -15,10 +15,13 @@ const state = {
   connection: 'connected',
   setAside: [] as SetAsideHere[],
   permissions: [] as string[],
+  device: 'register',
+  events: [] as ReturnType<typeof local>[],
 }
 const floor = {
   recordConfirmed: vi.fn(),
   replaceDiscount: vi.fn(),
+  giveDiscountAgain: vi.fn(),
   registerStatus: vi.fn(),
   orderMoney: vi.fn(),
   resolveHeldPayment: vi.fn(),
@@ -33,7 +36,7 @@ vi.mock('./context', () => ({
   useFloor: () => ({
     catalog: state.catalog,
     session: { permissions: state.permissions, user: { id: 'u', name: 'Carla' } },
-    device: { type: 'register' },
+    device: { type: state.device },
     connection: state.connection,
   }),
   useLocalView: () => ({
@@ -74,6 +77,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   state.connection = 'connected'
   state.setAside = []
+  state.device = 'register'
   state.permissions = [
     'record_payment',
     'close_table',
@@ -100,24 +104,18 @@ beforeEach(() => {
     },
   }
   const first = itemData({ unit_price: 100_000 })
-  state.orders = openOrders(
-    inOrder([
-      local(
-        'OrderOpened',
-        orderId,
-        { ...opening, channel: 'takeout', table_id: null },
-        'confirmed',
-      ),
-      local('ItemAdded', orderId, first, 'confirmed'),
-      local(
-        'DiscountApplied',
-        orderId,
-        { ...discount, amounts: [{ item_id: first.item_id as string, amount: 10_000 }] },
-        'confirmed',
-      ),
-      local('ItemAdded', orderId, itemData({ unit_price: 50_000 }), 'confirmed'),
-    ]),
-  )
+  state.events = [
+    local('OrderOpened', orderId, { ...opening, channel: 'takeout', table_id: null }, 'confirmed'),
+    local('ItemAdded', orderId, first, 'confirmed'),
+    local(
+      'DiscountApplied',
+      orderId,
+      { ...discount, amounts: [{ item_id: first.item_id as string, amount: 10_000 }] },
+      'confirmed',
+    ),
+    local('ItemAdded', orderId, itemData({ unit_price: 50_000 }), 'confirmed'),
+  ]
+  state.orders = openOrders(inOrder(state.events))
 })
 
 const held = (over: Partial<HeldPayment> = {}): HeldPayment => ({
@@ -137,6 +135,7 @@ const held = (over: Partial<HeldPayment> = {}): HeldPayment => ({
 const heldAtHub = (...list: HeldPayment[]) =>
   floor.orderMoney.mockResolvedValue({
     held: list.map((h) => ({ shift_open: true, register_retired: false, ...h })),
+    stopped: list.some((h) => (h as { shift_open?: boolean }).shift_open !== false),
     behind: false,
   })
 
@@ -162,6 +161,7 @@ async function screen() {
   const chargeButton = () => all().find((e) => e.props.icon === 'bill')
   return {
     m,
+    all,
     find,
     call,
     chargeButton,
@@ -175,10 +175,12 @@ async function screen() {
     charging: () => find(CheckoutPanel)?.props.charging ?? null,
     async press(label: string) {
       const button = all().find(
-        (e) => typeof e.props.onClick === 'function' && textOf(e.props.children).trim() === label,
+        (e) =>
+          typeof (e.props.onClick ?? e.props.onChoose) === 'function' &&
+          textOf(e.props.children).trim() === label,
       )
       if (!button) throw new Error(`No button «${label}»`)
-      await m.act(() => (button.props.onClick as () => void)())
+      await m.act(() => ((button.props.onClick ?? button.props.onChoose) as () => void)())
       await m.flush()
     },
   }
@@ -384,14 +386,14 @@ describe('a payment the hub set aside', () => {
     floor.orderMoney.mockImplementation(async () => {
       state.connection = 'offline'
       await s.m.act(() => {})
-      return { held: [], behind: false }
+      return { held: [], stopped: false, behind: false }
     })
     await s.call(CheckoutPanel, 'onCharge', pay)
     expect(floor.recordConfirmed).not.toHaveBeenCalled()
   })
 
   it('the hub has a payment that did not arrive here: nothing is charged until it does', async () => {
-    floor.orderMoney.mockResolvedValue({ held: [], behind: true })
+    floor.orderMoney.mockResolvedValue({ held: [], stopped: false, behind: true })
     const s = await screen()
     expect(s.said()).toContain('Está llegando un pago')
     expect(s.chargeButton()?.props.disabled).toBe(true)
@@ -405,7 +407,7 @@ describe('a payment the hub set aside', () => {
     heldAtHub(h)
     floor.resolveHeldPayment.mockRejectedValue(new Error('No hay conexión'))
     const s = await screen()
-    floor.orderMoney.mockResolvedValue({ held: [], behind: true })
+    floor.orderMoney.mockResolvedValue({ held: [], stopped: false, behind: true })
     await s.call(HeldPayments, 'onResolve', h, 'record', 'Sí pagó')
     expect(notify.error.mock.lastCall?.[0]).toBe('No hay conexión')
     expect(s.chargeButton()?.props.disabled).toBe(true)
@@ -417,6 +419,95 @@ describe('a payment the hub set aside', () => {
     await s.open()
     await s.call(CheckoutPanel, 'onCharge', pay)
     expect(floor.orderMoney.mock.calls[1]).toEqual([orderId])
+  })
+})
+
+describe('whoever changes the check without moving its money', () => {
+  const told = () => floor.orderMoney.mockResolvedValue({ held: [], stopped: true, behind: false })
+  const discountOf = {
+    spec: { scope: 'order', rule: 'value', pesos: 5_000 },
+    reason: 'Promo',
+    pin: null,
+  }
+
+  it.each([
+    ['a supervisor at the register', 'register', ['take_order', 'apply_discount', 'split_check']],
+    ['a waiter on a phone', 'waiter', ['take_order']],
+    ['a cashier on a phone', 'waiter', ['record_payment', 'apply_discount', 'split_check']],
+  ])('%s: told that it waits, without the payment, and nothing to tap', async (_, type, can) => {
+    state.device = type
+    state.permissions = can
+    told()
+    const s = await screen()
+    expect(s.said()).toContain('La caja está revisando un pago de esta cuenta')
+    expect(s.find(HeldPayments)).toBeUndefined()
+    expect(s.find(DiscountList)?.props.canChange).toBe(false)
+    expect(s.said()).not.toContain('Descuento o cortesía')
+    expect(s.said()).not.toContain('Partes iguales')
+    // Asked again by hand once the register has resolved it.
+    heldAtHub()
+    await s.press('Volver a consultar')
+    expect(s.said()).toContain('Descuento o cortesía')
+  })
+
+  it('with the check already open, it is asked again before a discount or the split', async () => {
+    state.permissions = [...state.permissions, 'split_check']
+    const s = await screen()
+    await s.press('Descuento o cortesía')
+    told()
+    const failure = await s.call(DiscountPanel, 'onApply', discountOf)
+    expect(String(failure)).toContain('no se puede descontar ni dividir')
+    expect(floor.recordConfirmed).not.toHaveBeenCalled()
+
+    heldAtHub()
+    const t = await screen()
+    await t.press('Partes iguales')
+    told()
+    await t.press('Dividir en 2')
+    expect(floor.record).not.toHaveBeenCalled()
+    expect(notify.error.mock.lastCall?.[0]).toContain('no se puede descontar ni dividir')
+  })
+
+  it('without the network the discount is saved as always', async () => {
+    state.connection = 'offline'
+    const s = await screen()
+    await s.press('Descuento o cortesía')
+    floor.orderMoney.mockRejectedValue(new Error('No hay conexión'))
+    expect(await s.call(DiscountPanel, 'onApply', discountOf)).toBeNull()
+    expect(floor.recordConfirmed).toHaveBeenCalledOnce()
+  })
+
+  it('a split can be undone with a payment set aside', async () => {
+    state.permissions = [...state.permissions, 'split_check']
+    const checks = [70_000, 70_000].map((amount, i) => ({
+      check_id: newId(),
+      name: `Cuenta ${i + 1}`,
+      amount,
+      suggested_tip: 0,
+      items: [],
+    }))
+    state.orders = openOrders(
+      inOrder([...state.events, local('CheckSplit', orderId, { checks }, 'confirmed')]),
+    )
+    heldAtHub(held())
+    const s = await screen()
+    const split = s.all().find((e) => 'canUndo' in e.props)
+    expect(split?.props).toMatchObject({ canUndo: true, canCharge: false })
+  })
+
+  it('of a register no longer in use, cash has to be passed to this drawer', async () => {
+    const other = { shift_id: 's2', register_retired: true, shift_open: true }
+    const why = async () => {
+      const s = await screen()
+      const f = s.find(HeldPayments)?.props.elsewhere as (h: HeldPayment) => { why: string }
+      return (h: HeldPayment) => f(h).why
+    }
+    const inCash = held({ ...other })
+    heldAtHub(inCash)
+    expect((await why())(inCash)).toContain('pasa ese dinero del cajón viejo a este')
+    const byNequi = held({ ...other, method: 'nequi' })
+    heldAtHub(byNequi)
+    expect((await why())(byNequi)).not.toContain('cajón')
   })
 })
 
@@ -469,20 +560,34 @@ describe('a discount without an answer in time', () => {
     expect(notify.error.mock.lastCall?.[0]).toContain('sigue como estaba')
   })
 
-  it('reapplied, and only the new one refused: the original is given back once', async () => {
-    await reapply(null, new RejectedError('negative_balance'))
-    expect(events()).toEqual(['DiscountApplied'])
-    expect(floor.recordConfirmed.mock.lastCall?.[2]).toMatchObject({
-      value: 1000,
-      amounts: [{ amount: 10_000 }],
-    })
+  it('reapplied, and only the new one refused: it is given again on the order as it is now', async () => {
+    floor.giveDiscountAgain.mockResolvedValue({ amount: 17_000, fixed: false })
+    await reapply(null, new RejectedError('discount_mismatch'))
+    expect(floor.giveDiscountAgain).toHaveBeenCalledExactlyOnceWith(
+      orderId,
+      expect.objectContaining({ id: discount.discount_id, rule: 'percent', value: 1000 }),
+      'half_up',
+    )
+    expect(notify.mock.lastCall?.[0]).toMatch(/Descuento reaplicado: \$\s?17\.000/)
   })
 
-  it('the original given back without an answer: it says it is saved, not that it was lost', async () => {
-    floor.recordConfirmed.mockRejectedValue(late())
+  it('left as a fixed value: it says so', async () => {
+    floor.giveDiscountAgain.mockResolvedValue({ amount: 10_000, fixed: true })
+    await reapply(null, new RejectedError('discount_mismatch'))
+    expect(notify.error.mock.lastCall?.[0]).toMatch(/valor fijo de \$\s?10\.000/)
+  })
+
+  it('given again without an answer: it says it is saved, not that it was lost', async () => {
+    floor.giveDiscountAgain.mockRejectedValue(late())
     await reapply(null, new RejectedError('negative_balance'))
-    expect(notify.error.mock.lastCall?.[0]).toContain('el descuento de antes vuelve')
+    expect(notify.error.mock.lastCall?.[0]).toContain('no lo repitas')
     expect(notify.error.mock.lastCall?.[0]).not.toContain('dalo otra vez')
+  })
+
+  it('refused every time: it says the discount is gone and why', async () => {
+    floor.giveDiscountAgain.mockRejectedValue(new RejectedError('order_closed'))
+    await reapply(null, new RejectedError('discount_mismatch'))
+    expect(notify.error.mock.lastCall?.[0]).toMatch(/dalo otra vez.*ya estaba cerrado/)
   })
 
   it('reapplied well: it says how much', async () => {

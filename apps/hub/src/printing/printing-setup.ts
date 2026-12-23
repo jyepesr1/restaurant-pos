@@ -155,12 +155,13 @@ export function setupPrinting(options: SetupOptions = {}) {
 
   const ticketOptions = { db: m.db, restaurantId: m.restaurantId, timeZone }
   const saveFailures: { error: unknown; id: string }[] = []
-  const createHub = () =>
+  /** `instance`: a new one is what a restored hub has. */
+  const createHub = (instance = 'hub-1') =>
     new HubSync(new SqliteStore(m.db, m.restaurantId), {
       restaurantId: m.restaurantId,
       timeZone,
       businessDayStart: '06:00',
-      instance: 'hub-1',
+      instance,
       clock: m.clock,
       access: m.access,
       heldMoney: heldMoney(m.db, m.restaurantId).isStopped,

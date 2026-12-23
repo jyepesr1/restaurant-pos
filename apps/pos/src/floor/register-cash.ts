@@ -283,6 +283,8 @@ const HELD_REASON: Record<string, string> = {
   payment_exceeds_balance: 'superaba lo que faltaba',
   money_held: 'la cuenta tenía otro pago apartado',
   method_not_enabled: 'el medio no estaba habilitado',
+  invalid_adjustment: 'la cuenta cambió mientras se cobraba',
+  rounding_mismatch: 'había cambiado el redondeo del efectivo',
 }
 
 /** «las 6:30 p. m.» today; «ayer a las…» or the date if earlier. */

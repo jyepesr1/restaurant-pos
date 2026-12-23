@@ -1,4 +1,4 @@
-import { monotonicFactory } from 'ulidx'
+import { decodeTime, monotonicFactory } from 'ulidx'
 
 // Monotonic: two IDs created in the same millisecond on this device
 // keep their creation order.
@@ -11,6 +11,11 @@ const CANONICAL_ULID = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/
 /** ULID generated on the device; works offline and without collisions. */
 export function newId(): string {
   return generate()
+}
+
+/** When the id was made (milliseconds), or `NaN` if it is not a ULID. */
+export function idTime(id: string): number {
+  return isValidId(id) ? decodeTime(id) : Number.NaN
 }
 
 export function isValidId(value: string): boolean {

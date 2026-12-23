@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
 import { pesos } from '../ui/format'
 import type { Notify } from '../ui/toasts'
+import { ApiError } from './api'
 import { floor } from './context'
 import type { HeldPayment, OrderMoney } from './engine'
 import { heldPaymentText, heldSigned, when } from './register-cash'
@@ -17,11 +18,15 @@ const arrived = (iso: string) => {
   return `llegó ${at.startsWith('las ') ? `a ${at}` : at}`
 }
 
-/** Records again (`record`) or discards a held payment, with the reason; throws the hub's words. */
+/**
+ * Records again (`record`) or discards a held payment, with the reason; throws the hub's words.
+ * `distinct`: the check has a later payment for the same, and the person said they are two.
+ */
 export type ResolveHeld = (
   held: HeldPayment,
   action: 'record' | 'discard',
   reason: string,
+  distinct?: boolean,
 ) => Promise<void>
 
 /**
@@ -51,20 +56,26 @@ export function HeldPayments({
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // The check already has another payment for the same: it asks before recording a second one.
+  const [again, setAgain] = useState<string | null>(null)
   if (list.length === 0) return null
   const choose = (id: string, action: 'record' | 'discard') => {
     setOpen({ id, action })
     setReason('')
     setError(null)
+    setAgain(null)
   }
-  const confirm = async (h: HeldPayment, action: 'record' | 'discard') => {
+  const confirm = async (h: HeldPayment, action: 'record' | 'discard', distinct = false) => {
     if (!onResolve) return
     setBusy(true)
     setError(null)
     try {
-      await onResolve(h, action, reason.trim())
+      await (distinct
+        ? onResolve(h, action, reason.trim(), true)
+        : onResolve(h, action, reason.trim()))
       setOpen(null)
     } catch (e) {
+      if (e instanceof ApiError && e.code === 'same_payment') return setAgain(e.message)
       setError(e instanceof Error ? e.message : 'No se pudo: vuelve a intentarlo.')
     } finally {
       setBusy(false)
@@ -102,7 +113,25 @@ export function HeldPayments({
                   <Button onClick={() => choose(h.event_id, 'discard')}>Descartar</Button>
                 </div>
               )}
-              {onResolve && here && (
+              {onResolve && here && again && (
+                <div
+                  role="alert"
+                  className="flex flex-col gap-2 rounded-lg bg-surface p-3 text-foreground"
+                >
+                  <p className="font-semibold">¿Son dos pagos distintos?</p>
+                  <p>{again}</p>
+                  {error && <p className="text-alert-text">{error}</p>}
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button variant="main" disabled={busy} onClick={() => setOpen(null)}>
+                      No, es el mismo
+                    </Button>
+                    <Button disabled={busy} onClick={() => confirm(h, 'record', true)}>
+                      {busy ? 'Guardando…' : `Sí, registrar ${pesos(heldSigned(h))}`}
+                    </Button>
+                  </div>
+                </div>
+              )}
+              {onResolve && here && !again && (
                 <div className="flex flex-col gap-2 rounded-lg bg-surface p-3 text-foreground">
                   <label>
                     <span className="font-semibold">
@@ -170,12 +199,15 @@ export function tellResolved(
  * hub is who knows it (it may have been resolved at the close, or have come from another device);
  * until it answers, what it said before and what this device saw set aside count, without a way to
  * resolve it from here. `seen` changes with the money the order has here: it is asked again then.
+ * `details`: whoever moves the order's money at a register sees what it is; the rest, only that the
+ * check has to wait.
  */
 export function useHeldMoney(
   orderId: string | null,
   online: boolean,
   seenHere: readonly HeldPayment[],
   seen: string,
+  details = true,
 ) {
   const mine = seenHere.filter((h) => h.order_id === orderId)
   // Asked again when one more is set aside here, when the network is back, and on `refresh`.
@@ -210,11 +242,13 @@ export function useHeldMoney(
   const before = answer && answer.orderId === orderId ? answer.money : null
   const blocking = (money: OrderMoney) => money.held.filter((h) => h.shift_open)
   const said = before ? blocking(before) : []
-  const list = known
-    ? said
-    : [...said, ...mine.filter((h) => !said.some((x) => x.event_id === h.event_id))]
+  const list = (
+    known ? said : [...said, ...mine.filter((h) => !said.some((x) => x.event_id === h.event_id))]
+  ).filter((h) => !gone.includes(h.event_id))
   return {
-    list: list.filter((h) => !gone.includes(h.event_id)),
+    list: details ? list : [],
+    /** Its money, discounts and split wait. */
+    stopped: details ? list.length > 0 : (before?.stopped ?? false) || (!known && mine.length > 0),
     /** Set aside on a shift already closed: it was explained there and can only be told. */
     past: before?.held.filter((h) => !h.shift_open) ?? [],
     /** The hub has money of this order that is still on its way here. */
@@ -228,11 +262,11 @@ export function useHeldMoney(
     refresh: useCallback(() => setRound((n) => n + 1), []),
     /** Already resolved: gone at once, without waiting for the hub to say it again. */
     drop: useCallback((eventId: string) => setGone((g) => [...g, eventId]), []),
-    /** Asks right before money moves; throws if the hub cannot say it. */
+    /** Asks right before money or what is owed changes; throws if the hub cannot say it. */
     ask: async (order: string) => {
       const money = await floor.orderMoney(order)
       setAnswer({ key: now.current, orderId: order, money })
-      return { held: blocking(money), behind: money.behind }
+      return { stopped: money.stopped || blocking(money).length > 0, behind: money.behind }
     },
   }
 }

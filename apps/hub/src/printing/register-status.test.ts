@@ -1,6 +1,7 @@
 import { isValidId, newId, otherMethodsReconciliation } from '@pos/core'
 import { describe, expect, it, vi } from 'vitest'
 import { item } from '../access/hub-setup'
+import { buildZReport } from '../reports/z-report'
 import { rescueEventId, rescueTarget } from './held-money'
 import { type Device, setupPrinting } from './printing-setup'
 
@@ -756,6 +757,134 @@ describe('POST /api/register/held-payments/resolve', () => {
     ).toBe(404)
     expect((await w.status()).json().held_payments).toHaveLength(1)
   })
+
+  const rounded = (w: ReturnType<typeof world>, balance: number, tip = 0) => {
+    const charged = Math.round(balance / 100) * 100
+    return {
+      ...w.payment('cash', balance, tip),
+      tendered: charged + tip,
+      rounding_adjustment: charged - balance,
+      rounding: { multiple: 100, mode: 'nearest_half_down' },
+    }
+  }
+  const rejectOnOther = (w: ReturnType<typeof world>, data: unknown) =>
+    (w.register2.submit(w.order, 'PaymentRecorded', data).result as { id: string }).id
+
+  it('a rejected payment the check already has again asks if they are two', async () => {
+    const w = world()
+    // Refused (from another register), and charged again by hand with another method.
+    const id = rejectOnOther(w, w.payment('cash', 5_000, 500))
+    w.t.advance(60_000)
+    expect(
+      w.register.submit(w.order, 'PaymentRecorded', w.payment('nequi', 5_000, 500)).status,
+    ).toBe('confirmed')
+    const r = await resolve(w, id, 'record')
+    expect(r.statusCode).toBe(409)
+    expect(r.json()).toMatchObject({ error: 'same_payment' })
+    expect(paymentsOf(w)).toHaveLength(1)
+    // They are: the customer did pay twice the same.
+    const sure = await w.t.post(
+      '/api/register/held-payments/resolve',
+      {
+        ...w.register.sessionBody,
+        shift_id: w.shift,
+        event_id: id,
+        action: 'record',
+        reason: 'Son dos abonos iguales',
+        distinct: true,
+      },
+      w.register.token,
+    )
+    expect(sure.json()).toMatchObject({ status: 'recorded' })
+    expect(paymentsOf(w)).toHaveLength(2)
+  })
+
+  it('it does not ask for one of before, a voided one or another amount or tip', async () => {
+    const w = world()
+    w.register.submit(w.order, 'PaymentRecorded', w.payment('nequi', 5_000, 500))
+    w.t.advance(60_000)
+    const id = rejectOnOther(w, w.payment('cash', 5_000, 500))
+    w.t.advance(60_000)
+    const voided = w.payment('nequi', 5_000, 500)
+    w.register.submit(w.order, 'PaymentRecorded', voided)
+    w.register.submit(w.order, 'PaymentRecorded', w.payment('nequi', 5_000))
+    w.register.submit(w.order, 'PaymentRecorded', w.payment('nequi', 4_000, 500))
+    // The cashier cannot void: the manager does it from the other register.
+    const shift2 = newId()
+    const { register2 } = w
+    register2.submit(
+      shift2,
+      'ShiftOpened',
+      { register_id: register2.connection.deviceId, base: 0 },
+      asShift,
+    )
+    expect(
+      register2.submit(
+        w.order,
+        'PaymentVoided',
+        { payment_id: voided.payment_id, register_shift_id: shift2 },
+        { reason: 'Repetido' },
+      ).status,
+    ).toBe('confirmed')
+    expect((await resolve(w, id, 'record')).json()).toMatchObject({ status: 'recorded' })
+  })
+
+  it('one whose rounding no longer fits says what to do, without asking for the money again', async () => {
+    const w = world()
+    w.waiter.submit(w.order, 'ItemAdded', { ...item(), unit_price: 6_810 })
+    const id = rejectOnOther(w, rounded(w, 46_810, 3_000))
+    // Something else was ordered: what was charged is no longer the whole balance.
+    w.waiter.submit(w.order, 'ItemAdded', { ...item(), unit_price: 10_000 })
+    const r = await resolve(w, id, 'record')
+    expect(r.statusCode).toBe(409)
+    expect(r.json().error).toBe('invalid_adjustment')
+    expect(r.json().message).toMatch(
+      /cuenta cambió.*descártalo.*abono.*sin pedir el dinero otra vez/i,
+    )
+  })
+
+  it('recorded in cash with its tip and rounding, the drawer and the Z report count it once', async () => {
+    const w = world()
+    w.waiter.submit(w.order, 'ItemAdded', { ...item(), unit_price: 6_810 })
+    const id = rejectOnOther(w, rounded(w, 46_810, 3_000))
+    expect((await resolve(w, id, 'record')).statusCode).toBe(200)
+    // 100.000 of base + 46.810 − 10 of rounding + 3.000 of tip.
+    expect(w.t.hub.reconciliation(w.shift)).toMatchObject({ cash: { expected: 149_800 } })
+    const cashCount = newId()
+    w.register.submit(
+      w.shift,
+      'CashCountRecorded',
+      {
+        cash_count_id: cashCount,
+        tally: [{ value: 100, quantity: 1_498 }],
+        counted_cash: 149_800,
+      },
+      asShift,
+    )
+    const closed = w.register.submit(
+      w.shift,
+      'ShiftClosed',
+      {
+        cash_count_id: cashCount,
+        expected_cash: 149_800,
+        counted_cash: 149_800,
+        variance: 0,
+        justification: null,
+        other_methods: [],
+      },
+      asShift,
+    )
+    expect(closed.status, JSON.stringify(closed.result)).toBe('confirmed')
+    const z = buildZReport(
+      { db: w.t.db, restaurantId: w.t.restaurantId, timeZone: w.t.timeZone },
+      w.shift,
+      null,
+    )
+    expect(z).toMatchObject({
+      cash: { base: 100_000, charged: 49_800, refunds: 0, expected: 149_800, variance: 0 },
+      charged: [{ name: 'Efectivo', sale: 46_800, tip: 3_000 }],
+    })
+  })
 })
 
 describe('POST /api/register/order-money', () => {
@@ -852,17 +981,82 @@ describe('POST /api/register/order-money', () => {
     expect(pay(1_000).status).toBe('confirmed')
   })
 
-  it('what was made before it passes: a restored hub receives it again', async () => {
-    const w = world()
+  /** The same held payment, made `ms` after now by its device's clock. */
+  const heldMadeAt = (w: ReturnType<typeof world>, ms: number) => {
     const event = held(w)
-    const content = JSON.stringify({ ...event, hub_estimated_time: '2126-01-01T00:00:00.000Z' })
-    w.t.db.exec('DROP TRIGGER IF EXISTS quarantined_events_no_update')
+    const content = JSON.stringify({
+      ...event,
+      hub_estimated_time: new Date(w.t.clock() + ms).toISOString(),
+    })
     w.t.db
       .prepare('UPDATE quarantined_events SET content = ? WHERE event_id = ?')
       .run(content, event.id)
-    expect(w.register.submit(w.order, 'PaymentRecorded', w.payment('nequi', 1_000)).status).toBe(
-      'confirmed',
-    )
+    return event
+  }
+
+  it('another register whose clock is a bit behind does not get around it', async () => {
+    const w = world()
+    heldMadeAt(w, 2_000)
+    const late = w.register2
+    const shift2 = newId()
+    late.submit(shift2, 'ShiftOpened', { register_id: late.connection.deviceId, base: 0 }, asShift)
+    expect(
+      late.submit(w.order, 'PaymentRecorded', w.payment('nequi', 7_000, 0, shift2)).result,
+    ).toMatchObject({ status: 'rejected', reason: 'money_held' })
+    // Not even saying it knew nothing: the hub was not restored after it was made.
+    expect(
+      late.submit(w.order, 'PaymentRecorded', w.payment('nequi', 7_000, 0, shift2), {
+        base_sequence: 0,
+      }).result,
+    ).toMatchObject({ status: 'rejected', reason: 'money_held' })
+  })
+
+  it('a restored hub takes again the good payment made after the one set aside', async () => {
+    const w = world()
+    heldMadeAt(w, -60_000)
+    // The copy it was restored from has the held one, and not that it was resolved, nor this one.
+    const restored = w.t.createHub(newId())
+    const paid = w.payment('nequi', 5_000)
+    const resent = (base: number) =>
+      w.register.submit(w.order, 'PaymentRecorded', paid, { base_sequence: base }, restored)
+    expect(resent(0).status).toBe('confirmed')
+    expect((await ask(w)).json().taken.recorded).toEqual([paid.payment_id])
+    // What is charged now, with the hub already restored, still waits.
+    const now = new Date(Date.now() + 60_000).toISOString()
+    expect(
+      w.register.submit(
+        w.order,
+        'PaymentRecorded',
+        w.payment('nequi', 1_000),
+        { base_sequence: 0, hub_estimated_time: now },
+        restored,
+      ).result,
+    ).toMatchObject({ status: 'rejected', reason: 'money_held' })
+  })
+
+  it('its products do not go to another table, nor others come to it', async () => {
+    const w = world()
+    held(w)
+    const other = w.t.open(w.waiter)
+    const line = item()
+    w.waiter.submit(other, 'ItemAdded', line)
+    const here = Object.keys(w.t.hub.order(w.order)?.items ?? {})[0] as string
+    const move = (from: string, to: string, id: string) => {
+      const { catalog_version: _v, price_channel_id: _c, ...copy } = line as Record<string, unknown>
+      const moved = {
+        item: { ...copy, item_id: id, unit_price: w.t.hub.order(from)?.items[id]?.unitPrice },
+        status: 'pending',
+        voided_quantity: 0,
+        added_by: w.waiter.session.user.id,
+      }
+      const data = { target_order_id: to, items: [moved] }
+      return w.waiter.submit(from, 'ItemsMoved', data, { related: [to] })
+    }
+    for (const r of [move(w.order, other, here), move(other, w.order, line.item_id)])
+      expect(r.result).toMatchObject({ status: 'rejected', reason: 'money_held' })
+    // Between others it goes on as always.
+    const third = w.t.open(w.waiter)
+    expect(move(other, third, line.item_id).status).toBe('confirmed')
   })
 
   it('a discount is not refused: the products added after it would go with it', async () => {
@@ -875,17 +1069,17 @@ describe('POST /api/register/order-money', () => {
       {
         discount_id: newId(),
         scope: 'order',
-        rule: 'amount',
+        rule: 'value',
         value: 1_000,
         unit_count: null,
         amounts: [{ item_id: line, amount: 1_000 }],
       },
       { reason: 'Demora' },
     )
-    expect(r.result).not.toMatchObject({ reason: 'money_held' })
+    expect(r.status, JSON.stringify(r.result)).toBe('confirmed')
   })
 
-  it('with two set aside, each one can still be recorded', async () => {
+  it('with two set aside, each one can still be recorded (the same twice, said on purpose)', async () => {
     const w = world()
     const events = [held(w), held(w)]
     for (const e of events) {
@@ -897,6 +1091,7 @@ describe('POST /api/register/order-money', () => {
           event_id: e.id,
           action: 'record',
           reason: 'Sí pagó',
+          distinct: true,
         },
         w.register.token,
       )
@@ -966,6 +1161,7 @@ describe('POST /api/register/order-money', () => {
     )
     expect(rescue.statusCode).toBe(200)
     expect((await ask(w)).json()).toEqual({
+      stopped: false,
       held: [],
       taken: {
         recorded: expect.arrayContaining([paid.payment_id, event.data.payment_id]),
@@ -975,9 +1171,52 @@ describe('POST /api/register/order-money', () => {
     })
   })
 
-  it('a waiter gets 403, without a session 401 and with a bad order 400', async () => {
+  /** Someone who closes the register, on a device that is not one (a role without charging). */
+  const onPhone = (w: ReturnType<typeof world>) => {
+    const phone = w.t.device('cashier', 'waiter')
+    w.t.db.prepare("UPDATE devices SET type = 'waiter' WHERE id = ?").run(phone.connection.deviceId)
+    return phone
+  }
+
+  it('whoever can change the check is told yes or no, without the payment', async () => {
     const w = world()
-    expect((await ask(w, w.waiter)).statusCode).toBe(403)
+    const supervisor = w.t.device('supervisor', 'register')
+    const phone = w.t.device('waiter2')
+    const cashierPhone = onPhone(w)
+    const all = [supervisor, phone, w.waiter, cashierPhone]
+    for (const e of all) expect((await ask(w, e)).json()).toEqual({ stopped: false })
+    held(w)
+    for (const e of all) expect((await ask(w, e)).json()).toEqual({ stopped: true })
+    expect((await ask(w)).json()).toMatchObject({ stopped: true, held: [{ amount: 7_000 }] })
+  })
+
+  it('of a register no longer in use, only another register discards it', async () => {
+    const w = world()
+    const event = held(w)
+    const phone = onPhone(w)
+    w.t.db
+      .prepare('UPDATE devices SET revoked_at = ? WHERE id = ?')
+      .run(w.t.clock(), w.register.connection.deviceId)
+    const discard = (e: Device) =>
+      w.t.post(
+        '/api/register/held-payments/resolve',
+        {
+          ...e.sessionBody,
+          shift_id: w.shift,
+          event_id: event.id,
+          action: 'discard',
+          reason: 'Caja retirada',
+        },
+        e.token,
+      )
+    const r = await discard(phone)
+    expect(r.statusCode).toBe(403)
+    expect(r.json().error).toBe('register_only')
+    expect((await discard(w.register2)).json().status).toBe('discarded')
+  })
+
+  it('without a session 401 and with a bad order 400', async () => {
+    const w = world()
     expect(
       (
         await w.t.post('/api/register/order-money', {

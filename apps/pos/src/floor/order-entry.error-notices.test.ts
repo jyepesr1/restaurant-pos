@@ -9,8 +9,15 @@ import { inOrder, itemData, local, opening, testCatalog } from './testing'
 
 const record = vi.fn()
 const saved = vi.fn()
+const orderMoney = vi.fn()
+const recordConfirmed = vi.fn()
 vi.mock('./context', () => ({
-  floor: { record: (...a: unknown[]) => record(...a), sync: { order: () => saved() } },
+  floor: {
+    record: (...a: unknown[]) => record(...a),
+    recordConfirmed: (...a: unknown[]) => recordConfirmed(...a),
+    orderMoney: (id: string) => orderMoney(id),
+    sync: { order: () => saved() },
+  },
 }))
 
 const notify = Object.assign(vi.fn(), { error: vi.fn() })
@@ -90,5 +97,50 @@ describe('what cannot be done', () => {
     await c.done()
     expect(notify.error).toHaveBeenCalledExactlyOnceWith('No se pudo guardar en este equipo')
     expect(notify).not.toHaveBeenCalled()
+  })
+})
+
+describe('moving products with a payment set aside', () => {
+  const table = newId()
+  const moving = (more: Partial<OrderCommandsContext> = {}) => {
+    const id = newId()
+    const data = itemData()
+    const orders = openOrders(
+      inOrder([local('OrderOpened', id, opening), local('ItemAdded', id, data)]),
+    )
+    saved.mockResolvedValue(orders[0]?.status)
+    const c = commands({ selectedId: id, orders, setAction: vi.fn(), ...more } as never)
+    return { id, move: () => c.run.moveTo([{ itemId: data.item_id, units: 1 }], table) }
+  }
+
+  it('asked before opening the other table: nothing is opened there', async () => {
+    orderMoney.mockResolvedValue({ held: [], stopped: true, behind: false })
+    const { id, move } = moving()
+    await expect(move()).rejects.toThrow('para revisar')
+    expect(orderMoney).toHaveBeenCalledExactlyOnceWith(id)
+    expect(record).not.toHaveBeenCalled()
+  })
+
+  it('the order that receives them is asked for too', async () => {
+    const target = newId()
+    const there = openOrders(
+      inOrder([
+        local('OrderOpened', target, { ...opening, table_id: table }),
+        local('ItemAdded', target, itemData()),
+      ]),
+    )
+    orderMoney.mockImplementation(async (id) => ({ stopped: id === target }))
+    const { move } = moving({ orders: there })
+    await expect(move()).rejects.toThrow('para revisar')
+    expect(record).not.toHaveBeenCalled()
+  })
+
+  it('without the network, or if the hub cannot say it, the hub decides', async () => {
+    recordConfirmed.mockRejectedValue(new Error('enviado'))
+    await expect(moving({ online: false }).move()).rejects.toThrow('enviado')
+    expect(orderMoney).not.toHaveBeenCalled()
+    orderMoney.mockRejectedValue(new Error('Sin red'))
+    await expect(moving().move()).rejects.toThrow('enviado')
+    expect(recordConfirmed).toHaveBeenCalledTimes(2)
   })
 })

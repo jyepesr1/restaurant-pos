@@ -35,6 +35,8 @@ export interface ClientOptions {
    * event, with what was stored, after storing it.
    */
   onUnapplied?: (local: LocalEvent) => void
+  /** The hub refused own events, now or long after they were made (and what depended on them). */
+  onRejected?: () => void
 }
 
 /** Whether an own event comes out of this store confirmed as not applied, and was not before. */
@@ -62,6 +64,7 @@ export class SyncClient {
   private readonly onFailure: ClientOptions['onFailure']
   private readonly onChange: ClientOptions['onChange']
   private readonly onUnapplied: ClientOptions['onUnapplied']
+  private readonly onRejected: ClientOptions['onRejected']
 
   private connected = false
   private generation = 0
@@ -83,6 +86,7 @@ export class SyncClient {
     this.onFailure = o.onFailure
     this.onChange = o.onChange
     this.onUnapplied = o.onUnapplied
+    this.onRejected = o.onRejected
   }
 
   /**
@@ -324,7 +328,10 @@ export class SyncClient {
             await this.store.save([{ ...local, status: 'quarantine' }])
           }
         }
-        if (rejectedList.length > 0) await this.rejectDependents(rejectedList)
+        if (rejectedList.length > 0) {
+          await this.rejectDependents(rejectedList)
+          this.onRejected?.()
+        }
         if (generation !== this.generation) return
         this.inFlightBatch = null
         await this.sendBatch(generation)

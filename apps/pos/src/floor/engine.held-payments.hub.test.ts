@@ -1,10 +1,11 @@
 import 'fake-indexeddb/auto'
-import { newId, orderTotals } from '@pos/core'
+import { newId, orderTotals, reapplyDiscount } from '@pos/core'
 import { type Channel, type DeviceMessage, FloorSync, type Handlers } from '@pos/sync'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { setupPrinting } from '../../../hub/src/printing/printing-setup'
 import { cashPayment, setAsideHere } from './checks'
 import { type Device, Floor, RejectedError, type Session, SetAsideError } from './engine'
+import { movedFrom } from './order'
 import { DeviceDatabase } from './store'
 import { itemData, testCatalog } from './testing'
 
@@ -92,7 +93,7 @@ function world() {
       })
     }),
   )
-  return { t, net }
+  return { t, net, floorSync }
 }
 type World = ReturnType<typeof world>
 
@@ -109,15 +110,20 @@ const until = (condition: () => unknown) =>
   vi.waitFor(async () => expect(await condition()).toBeTruthy(), { timeout: 10_000, interval: 20 })
 
 /** A register with the cashier signed in; `reload` opens the app again with a new session. */
-async function register(w: World, name = 'Caja 1') {
-  const { token, connection } = w.t.pair('register', name)
+async function register(
+  w: World,
+  name = 'Caja 1',
+  who: 'cashier' | 'waiter' = 'cashier',
+  type: 'register' | 'waiter' = 'register',
+) {
+  const { token, connection } = w.t.pair(type, name)
   const db = new DeviceDatabase(`held-${newId()}`)
   databases.push(db)
-  const device: Device = { deviceId: connection.deviceId, token, name, type: 'register' }
+  const device: Device = { deviceId: connection.deviceId, token, name, type }
   await db.saveSetting('device', device)
   await db.saveSetting('catalog', testCatalog())
   const signIn = async () => {
-    const r = w.t.signIn(connection, 'cashier') as unknown as Session
+    const r = w.t.signIn(connection, who) as unknown as Session
     const session: Session = {
       sessionId: r.sessionId,
       secret: r.secret,
@@ -407,7 +413,7 @@ describe('what the real hub says of an order before its money moves', () => {
     const [held] = await heldOf(floor, shift, order)
     await resolve(floor, shift, one(held))
     await until(async () => paidHere(await other.floor.sync?.order(order)) === 100_000)
-    expect(await other.floor.orderMoney(order)).toEqual({ held: [], behind: false })
+    expect(await other.floor.orderMoney(order)).toEqual({ held: [], stopped: false, behind: false })
   })
 
   it('money the hub has and this device does not yet is said to be on its way', async () => {
@@ -428,9 +434,9 @@ describe('what the real hub says of an order before its money moves', () => {
     }
     await other.floor.recordConfirmed('PaymentRecorded', order, nequi(shift2, 40_000))
     await until(() => late.length > 0)
-    expect(await r.floor.orderMoney(order)).toEqual({ held: [], behind: true })
+    expect(await r.floor.orderMoney(order)).toEqual({ held: [], stopped: false, behind: true })
     for (const m of late) await receive(m)
-    expect(await r.floor.orderMoney(order)).toEqual({ held: [], behind: false })
+    expect(await r.floor.orderMoney(order)).toEqual({ held: [], stopped: false, behind: false })
     expect(shift).not.toBe(shift2)
   })
 })
@@ -512,5 +518,152 @@ describe('a reapplied discount with the network or the hub cut around its two ev
     await settled(d.r.floor)
     await until(() => d.there()[0] === d.next.discount_id)
     expect(d.there()).toEqual([d.next.discount_id])
+  })
+})
+
+describe('a percentage reapplied while another device changes the order', () => {
+  async function tenPercent(w: World) {
+    const r = await register(w)
+    const other = await register(w, 'Ana', 'waiter', 'waiter')
+    const order = await orderOf(r.floor)
+    const itemId = Object.keys(stateOf(w, order).items)[0] as string
+    const first = {
+      discount_id: newId(),
+      scope: 'order' as const,
+      rule: 'percent' as const,
+      value: 1000,
+      unit_count: null,
+      amounts: [{ item_id: itemId, amount: 10_000 }],
+    }
+    await r.floor.recordConfirmed('DiscountApplied', order, first, { reason: 'Promo' })
+    await r.floor.recordConfirmed('ItemAdded', order, itemData({ unit_price: 50_000 }))
+    await until(async () => Object.keys((await other.floor.sync?.order(order))?.items ?? {})[1])
+    /** Each time the discount goes out, the other device adds one more of these first. */
+    const meanwhile = (...prices: number[]) => {
+      w.net.intercept = (m, link) => {
+        const goes = m.type === 'push' && m.events?.some((e) => e.type === 'DiscountApplied')
+        const price = goes ? prices.shift() : undefined
+        if (price === undefined) return false
+        void other.floor
+          .recordConfirmed('ItemAdded', order, itemData({ unit_price: price }))
+          .then(() => link.forward(m))
+        return true
+      }
+    }
+    const d = one((await r.floor.sync?.order(order))?.discounts[first.discount_id])
+    /** As the check does it, with what this device sees. */
+    const reapply = async () => {
+      const here = one((await r.floor.sync?.order(order)) ?? undefined)
+      const again = reapplyDiscount(here, d.id, newId())
+      if (!again.ok) throw new Error(again.reason)
+      return r.floor.replaceDiscount(
+        order,
+        { discountId: d.id, reason: 'Reaplicar sobre todo' },
+        { data: again.data, reason: 'Promo' },
+      )
+    }
+    const there = () => Object.values(stateOf(w, order).discounts)
+    return { r, order, first, d, meanwhile, reapply, there }
+  }
+
+  it('is given on the order as it ended up: 10 % of 170.000', async () => {
+    const w = world()
+    const x = await tenPercent(w)
+    x.meanwhile(20_000)
+    const { removed, given } = await x.reapply()
+    expect(removed.status).toBe('fulfilled')
+    expect(
+      await reasonOf(
+        given.status === 'rejected' ? Promise.reject(given.reason) : Promise.resolve(),
+      ),
+    ).toBe('discount_mismatch')
+    // The original as it was is refused too: its amounts are not 10 % of what there is now.
+    expect(
+      await reasonOf(
+        x.r.floor.recordConfirmed(
+          'DiscountApplied',
+          x.order,
+          { ...x.first, discount_id: newId() },
+          { reason: 'Promo' },
+        ),
+      ),
+    ).toBe('discount_mismatch')
+    expect(x.there()).toEqual([])
+
+    expect(await x.r.floor.giveDiscountAgain(x.order, x.d)).toEqual({
+      amount: 17_000,
+      fixed: false,
+    })
+    expect(x.there()).toMatchObject([{ rule: 'percent', value: 1000 }])
+    expect(orderTotals(stateOf(w, x.order)).net).toBe(153_000)
+  })
+
+  it('changed once more, it stays as a fixed value for what it took off', async () => {
+    const w = world()
+    const x = await tenPercent(w)
+    x.meanwhile(20_000, 30_000)
+    await x.reapply()
+    expect(await x.r.floor.giveDiscountAgain(x.order, x.d)).toEqual({ amount: 10_000, fixed: true })
+    expect(x.there()).toMatchObject([{ rule: 'value', value: 10_000 }])
+    expect(orderTotals(stateOf(w, x.order)).net).toBe(190_000)
+  })
+})
+
+describe('products that the hub does not let move to a free table', () => {
+  async function moving(w: World) {
+    const r = await register(w)
+    const shift = await r.floor.openShift(0)
+    const order = await orderOf(r.floor)
+    await setAside(w, r, order, nequi(shift, 100_000))
+    // A waiter: without the permission to cancel an order.
+    const ana = await register(w, 'Ana', 'waiter', 'waiter')
+    await until(() => ana.floor.sync?.order(order))
+    const table = newId()
+    const target = newId()
+    const move = async () => {
+      const here = one((await ana.floor.sync?.order(order)) ?? undefined)
+      await ana.floor.record('OrderOpened', target, {
+        channel: 'dine_in',
+        table_id: table,
+        guests: 0,
+      })
+      return ana.floor.recordConfirmed(
+        'ItemsMoved',
+        order,
+        { target_order_id: target, items: Object.values(here.items).map(movedFrom) },
+        { related: [target] },
+        1_000,
+      )
+    }
+    return { ana, order, table, target, move }
+  }
+
+  it('the waiter is told only that the check waits', async () => {
+    const w = world()
+    const x = await moving(w)
+    expect(await x.ana.floor.orderMoney(x.order)).toEqual({
+      held: [],
+      stopped: true,
+      behind: false,
+    })
+  })
+
+  it('the table is free again at once', async () => {
+    const w = world()
+    const x = await moving(w)
+    expect(await reasonOf(x.move())).toBe('money_held')
+    await until(() => w.t.hub.order(x.target)?.status === 'canceled')
+    expect(w.floorSync.hasOpenOrder(x.table)).toBe(false)
+  })
+
+  it('also when it was done without the network and the app was reloaded', async () => {
+    const w = world()
+    const x = await moving(w)
+    x.ana.floor.simulateOffline(true)
+    await expect(x.move()).rejects.toThrow('no confirmó a tiempo')
+    await x.ana.reload()
+    await until(() => w.t.hub.order(x.target)?.status === 'canceled')
+    expect(w.floorSync.hasOpenOrder(x.table)).toBe(false)
+    expect(Object.keys(stateOf(w, x.order).items)).toHaveLength(1)
   })
 })

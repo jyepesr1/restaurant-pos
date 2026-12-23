@@ -3,6 +3,7 @@ import {
   businessDay,
   fullConfig,
   type IssueType,
+  idTime,
   isLargeVariance,
   type NewEvent,
   newId,
@@ -80,9 +81,10 @@ export interface ConfigHub {
   registerInUse?: (deviceId: string) => boolean
   /**
    * Whether the event waits because its order has money in quarantine that may still be recorded
-   * (docs/DINERO.md): taking it could leave the same money twice. Without it, nothing is checked.
+   * (docs/DINERO.md): taking it could leave the same money twice. `resent`: this hub was restored
+   * after the event was made, and its device sends it again. Without it, nothing is checked.
    */
-  heldMoney?: (event: NewEvent) => boolean
+  heldMoney?: (event: NewEvent, resent: boolean) => boolean
   /**
    * Whether a table is on the floor plan (`active`), was archived or never existed (`null`). Opening
    * on a table that does not exist is rejected; moving or merging also needs it active. Without
@@ -907,7 +909,7 @@ export class HubSync {
     // 5b. Register: open shift and the restaurant's rounding.
     const fromRegister = this.registerIssue(event)
     if (fromRegister) return this.reject(connection, data, fromRegister, receivedAt)
-    if (this.config.heldMoney?.(event))
+    if (this.config.heldMoney?.(event, this.isResent(event)))
       return this.reject(connection, data, 'money_held', receivedAt)
 
     // 6. Apply to each order and decide. A product event (sold out) does not touch orders.
@@ -1000,6 +1002,18 @@ export class HubSync {
       }
     }
     return { result: this.confirmed(candidate), accepted: candidate }
+  }
+
+  /**
+   * Whether the event was made before this hub was restored or reinstalled (its `instance` is new
+   * then) and its device sends it again, saying it knows nothing of what this hub has
+   * (`resendAll`). What is made now carries what its device has seen.
+   */
+  private isResent(event: NewEvent): boolean {
+    return (
+      event.base_sequence === 0 &&
+      Date.parse(event.hub_estimated_time) < idTime(this.config.instance)
+    )
   }
 
   /**

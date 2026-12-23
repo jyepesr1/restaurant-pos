@@ -3,15 +3,21 @@ import {
   aggregateOf,
   authorizableFingerprint,
   type ChargedByMethod,
+  type DiscountSpec,
+  discountAmount,
+  discountData,
   type NewEvent,
   newId,
+  type OrderDiscount,
   type OrderEventType,
   type PaymentMethod,
   type PrintLogo,
   type Report,
+  type RoundingMode,
   type ShiftReconciliation,
   sessionCloseProof,
   signEvent,
+  withoutDiscount,
 } from '@pos/core'
 import {
   type Catalog,
@@ -24,6 +30,7 @@ import {
   type ErrorCode,
   type Handlers,
   type LocalEvent,
+  ordersOf,
   type PrinterStatus,
   parseHubMessage,
   SyncClient,
@@ -323,6 +330,8 @@ export interface OrderMoney {
    * use it can only be discarded, from any other one.
    */
   held: (HeldPayment & { shift_open: boolean; register_retired: boolean })[]
+  /** The order has to wait until that is resolved. Without the payments' permission, only this. */
+  stopped: boolean
   /** The hub has money of the order that has not arrived here: what is owed here is not true yet. */
   behind: boolean
 }
@@ -1384,13 +1393,16 @@ export class Floor {
    */
   async orderMoney(orderId: string, options: { touch?: boolean } = {}): Promise<OrderMoney> {
     const r = await this.withSession<{
-      held: OrderMoney['held']
-      taken: { recorded: string[]; voided: string[]; refunded: string[] }
+      stopped: boolean
+      held?: OrderMoney['held']
+      taken?: { recorded: string[]; voided: string[]; refunded: string[] }
     }>('/api/register/order-money', { order_id: orderId }, options)
+    if (!r.taken) return { held: [], stopped: r.stopped, behind: false }
     const payments = (await this.sync?.order(orderId))?.payments ?? {}
     const refunds = new Set(Object.values(payments).flatMap((p) => p.refundIds))
     return {
-      held: r.held,
+      held: r.held ?? [],
+      stopped: r.stopped,
       behind:
         r.taken.recorded.some((id) => !payments[id]) ||
         r.taken.voided.some((id) => !payments[id]?.voided) ||
@@ -1409,6 +1421,8 @@ export class Floor {
     action: 'record' | 'discard',
     reason: string,
     contentHash?: string,
+    /** The check has a later payment for the same, and whoever records this one said they are two. */
+    distinct = false,
   ): Promise<{
     status: 'recorded' | 'discarded'
     event_id: string | null
@@ -1424,6 +1438,7 @@ export class Floor {
       action,
       reason,
       ...(contentHash ? { content_hash: contentHash } : {}),
+      ...(distinct ? { distinct } : {}),
     })
     // It arrives over the WebSocket: until then the order here still owes that money, and it could
     // be charged again.
@@ -1696,6 +1711,7 @@ export class Floor {
       onFailure: (error) => console.error('Sync:', error),
       // The hub confirmed one of ours without applying it: the notice shows at once.
       onUnapplied: (local) => void this.noticeUnapplied(local).catch(notifyFailure),
+      onRejected: () => void this.freeUnusedTables().catch(notifyFailure),
     })
     const connectionManager = new ConnectionManager({
       open: this.open,
@@ -1708,6 +1724,7 @@ export class Floor {
         this.checkSessionIfAny()
         // And the other way around: what was closed here offline is closed in the hub now.
         void this.closePending().catch(notifyFailure)
+        void this.freeUnusedTables().catch(notifyFailure)
       },
       onDisconnect: () => {
         this.channel = null
@@ -2118,6 +2135,76 @@ export class Floor {
   }
 
   /**
+   * The hub took the original discount away and refused the new one (another device changed the order
+   * in between, and the amounts were no longer those of its rule): it is given once more on the order
+   * as it is now. Refused again, it comes back as a fixed value, for what it took off.
+   */
+  async giveDiscountAgain(
+    orderId: string,
+    d: OrderDiscount,
+    mode?: RoundingMode,
+    waitMs = 10_000,
+  ): Promise<{ amount: number; fixed: boolean }> {
+    const amount = discountAmount(d)
+    const give = async (spec: DiscountSpec) => {
+      const order = await this.sync?.order(orderId)
+      if (!order) throw new Error('El pedido ya no está en este equipo')
+      const r = discountData(withoutDiscount(order, d.id), spec, newId(), mode)
+      if (!r.ok) throw new Error(r.reason)
+      const reason = d.reason ?? 'Reaplicado sobre todo'
+      await this.recordConfirmed('DiscountApplied', orderId, r.data, { reason }, waitMs)
+      return r.data.amounts.reduce((a, m) => a + m.amount, 0)
+    }
+    if (d.rule === 'percent')
+      try {
+        return {
+          amount: await give({ scope: 'order', rule: 'percent', points: d.value }),
+          fixed: false,
+        }
+      } catch (e) {
+        // No answer in time: it is saved and may still go in. Another one would leave it twice.
+        if (e instanceof NotConfirmedError || e instanceof SetAsideError) throw e
+      }
+    return { amount: await give({ scope: 'order', rule: 'value', pesos: amount }), fixed: true }
+  }
+
+  /** One at a time: each pass looks at everything the hub refused. */
+  private freeing: Promise<void> = Promise.resolve()
+
+  /**
+   * Moving products to a free table opens its order first. If the hub then refuses the move (at once,
+   * or when the network is back), that order has nothing and would keep the table: it is canceled.
+   */
+  private freeUnusedTables(): Promise<void> {
+    const pass = this.freeing.then(async () => {
+      if (!this.status.session) return
+      const locals = (await this.sync?.locals()) ?? []
+      const opened = new Set(
+        locals
+          .filter((l) => l.own && l.event.type === 'OrderOpened')
+          .map((l) => l.event.aggregate_id),
+      )
+      const targets = new Set(
+        locals.flatMap((l) =>
+          l.own && l.status === 'rejected' && l.event.type === 'ItemsMoved'
+            ? [l.event.data.target_order_id]
+            : [],
+        ),
+      )
+      for (const id of targets) {
+        if (!opened.has(id)) continue
+        const order = await this.sync?.order(id)
+        if (order?.status !== 'open' || Object.keys(order.items).length > 0) continue
+        // Products still on their way there: it is not empty for long.
+        if (locals.some((l) => l.status === 'pending' && ordersOf(l.event).includes(id))) continue
+        await this.record('OrderCanceled', id, {}, { reason: 'No se pudieron mover los productos' })
+      }
+    })
+    this.freeing = pass.catch(() => {})
+    return pass
+  }
+
+  /**
    * Saves the event a remote authorization approved and waits for the hub's verdict, as
    * `recordConfirmed` does: money is shown as done only once the hub took it (the order may have
    * changed since the request, and then the hub refuses it).
@@ -2188,6 +2275,10 @@ export class SetAsideError extends Error {
     )
   }
 }
+
+/** The hub said no for good (an answer that did not come, or could not be read, is not that). */
+export const isRefusal = (e: unknown) =>
+  e instanceof RejectedError || e instanceof UnappliedError || e instanceof SetAsideError
 
 /** Why the hub rejected a money event, phrased for the register. */
 /** `recordConfirmed` fails with this when the hub rejected the event: `reason` is its code. */

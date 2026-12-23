@@ -355,6 +355,10 @@ export function permissionFor(event: NewEvent, order: OrderState | null = null):
     const after = sumExtras(event.data.modifiers.map((m) => m.extra_price))
     if (item && after < before) return 'void_sent_item'
   }
+  // An order with nothing in it (opened to receive products that in the end were not moved) only
+  // keeps a table: whoever could open it frees it.
+  if (event.type === 'OrderCanceled' && order && Object.keys(order.items).length === 0)
+    return 'take_order'
   return PERMISSION_BY_TYPE[event.type]
 }
 
