@@ -15,6 +15,12 @@ const SCREENS: { route: string; title: string; audience: string; icon: IconName 
     audience: 'Mesero y caja',
     icon: 'floorPlan',
   },
+  {
+    route: '/mockups/floor-plan-3d',
+    title: 'Salón en 3D',
+    audience: 'Mesero, caja y panel',
+    icon: 'table',
+  },
   { route: '/mockups/order?table=2', title: 'Toma de pedido', audience: 'Mesero', icon: 'pencil' },
   {
     route: '/mockups/kds',

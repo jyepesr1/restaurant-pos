@@ -1,6 +1,7 @@
 import { Checkout } from './Checkout'
 import { Components } from './Components'
 import { FloorPlan } from './FloorPlan'
+import { FloorPlan3D } from './FloorPlan3D'
 import { Index } from './Index'
 import { Kds } from './Kds'
 import { Order } from './Order'
@@ -11,6 +12,8 @@ export default function Mockups({ route }: { route: string }) {
   switch (route) {
     case '/mockups/floor-plan':
       return <FloorPlan />
+    case '/mockups/floor-plan-3d':
+      return <FloorPlan3D />
     case '/mockups/order':
       return <Order />
     case '/mockups/kds':
