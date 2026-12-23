@@ -102,7 +102,7 @@ Orden aprobado por el dueño el 22-dic-2026: facturación electrónica primero, 
 | 2.14 | Importar reportes de Bold y Redeban | ⏳ (necesita un archivo real de cada uno) |
 | 2.15 | Cargar la carta desde una foto con IA | ⏳ |
 | 2.16 | Prueba de aceptación de la Fase 2 | ⏳ |
-| 2.17b | Avisos de error, cobrar con un toque menos y «Cuenta» en el celular | ✅ (en `main`; llega a las cajas con el próximo instalador; falta que el dueño la pruebe) |
+| 2.17b | Avisos de error, cobrar con un toque menos y «Cuenta» en el celular | ✅ (en `main`; va en `Faro-PC-de-caja-0.16.exe`; falta instalarlo y que el dueño la pruebe) |
 | 2.17 | Un solo look & feel y sin marca por restaurante ([ADR-024](DECISIONES.md#adr-024--un-solo-look--feel-se-quita-la-marca-por-restaurante)) | ✅ (panel publicado el 22-dic-2026; la caja, con el próximo instalador; falta que el dueño la pruebe) |
 
 **Decisiones del dueño (22-dic-2026):**
@@ -181,7 +181,7 @@ Tres mejoras que señaló la revisión de pantallas de la 2.17. El dueño eligi�
 
 Un pago apartado sale solo en casos raros (se restauró una copia del PC de caja, o se bloqueó a la persona o al equipo mientras cobraba), así que a mano es difícil de provocar. Se probó en el navegador con un hub temporal que olvidó la sesión de la caja: el pago quedó apartado, la cuenta no dejó cobrar, se tocó **Registrar** con el motivo y la mesa cerró con un solo pago.
 
-**Revisado por** Codex y `auditor-dinero` en tres rondas (22-dic-2026). Lo que podía duplicar o perder dinero en un servicio normal se corrigió con una prueba por caso; lo que quedó está en la lista siguiente.
+**Revisado por** Codex y `auditor-dinero` en tres rondas (22-dic-2026). Lo que podía duplicar o perder dinero en un servicio normal se corrigió con una prueba por caso; lo que quedó está en la lista siguiente. Los arreglos de la 0.16 (mesa «Sin productos», liberar sin respuesta y reconexión) los revisaron Codex, `qa-pruebas` y `revisor-ux` (23-dic-2026).
 
 **Queda pendiente** (venía de antes o no cambia lo que el dueño pidió):
 - **Dos cajas que cobran el mismo abono en el mismo instante**, sin nada apartado: si los dos caben en el saldo, el PC de caja los acepta, como antes. Evitarlo pide que cada cobro diga qué saldo vio.

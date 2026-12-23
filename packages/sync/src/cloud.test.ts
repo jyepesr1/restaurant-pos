@@ -254,6 +254,7 @@ describe('the device receives it', () => {
       max_sequence: 0,
       hub_time: '2026-10-29T15:00:00.000Z',
     })
+    await c.client.receive({ type: 'events', events: [], until: 0, has_more: false })
     await c.client.receive({ type: 'new', event: event(1), previous_until: 0, until: 1 })
     await c.client.receive({ type: 'cloud', cloud: STATUS })
     await c.client.receive({ type: 'new', event: event(2), previous_until: 1, until: 2 })
