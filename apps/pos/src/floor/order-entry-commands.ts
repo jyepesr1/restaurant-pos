@@ -498,18 +498,20 @@ export function orderCommands(ctx: OrderCommandsContext) {
         } catch (e) {
           // Without the network it is saved, as any other: the hub decides when it is back.
           if (!(e instanceof NotConfirmedError)) throw e
+          setAction(null)
+          const dismiss = notify(
+            `Guardado: ${what} se ${status.tableId ? 'libera' : 'cancela'} cuando la caja conteste. No lo repitas.`,
+          )
           // Refused then: said, if the app is still open. One saved without applying it already has
           // its own notice (somebody closed or canceled it before).
           void e.later?.().catch((late) => {
-            if (isRefusal(late) && !(late instanceof UnappliedError))
-              notify.error(
-                `${status.tableId ? `No se liberó ${what}` : 'No se canceló el pedido'}. ${late.message}`,
-              )
+            if (!isRefusal(late)) return
+            dismiss()
+            if (late instanceof UnappliedError) return
+            notify.error(
+              `${status.tableId ? `No se liberó ${what}` : 'No se canceló el pedido'}. ${(late as Error).message}`,
+            )
           })
-          setAction(null)
-          notify(
-            `Guardado: ${what} se ${status.tableId ? 'libera' : 'cancela'} cuando la caja conteste. No lo repitas.`,
-          )
           navigate('/')
           return
         }

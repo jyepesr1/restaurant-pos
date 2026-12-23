@@ -248,13 +248,19 @@ describe('the device receives it', () => {
         affects: [],
         authorized_by_id: null,
       }) as unknown as OrderEvent
+    await c.client.receive({
+      type: 'welcome',
+      hub_instance: 'hub-1',
+      max_sequence: 0,
+      hub_time: '2026-10-29T15:00:00.000Z',
+    })
     await c.client.receive({ type: 'new', event: event(1), previous_until: 0, until: 1 })
     await c.client.receive({ type: 'cloud', cloud: STATUS })
     await c.client.receive({ type: 'new', event: event(2), previous_until: 1, until: 2 })
     await c.client.ready()
     expect((await c.client.locals()).map((l) => l.event.sequence)).toEqual([1, 2])
     expect(c.failures).toEqual([])
-    // No request to catch up was needed.
-    expect(c.sent.filter((m) => (m as { type: string }).type === 'pull')).toHaveLength(0)
+    // No request to catch up was needed, besides the one after the welcome.
+    expect(c.sent.filter((m) => (m as { type: string }).type === 'pull')).toHaveLength(1)
   })
 })

@@ -218,13 +218,15 @@ describe('a free table that got no products', () => {
   it('no answer in time: it says it is saved, and later only if the hub refuses it', async () => {
     let answer: (e: unknown) => void = () => {}
     const waiting = () => new Promise<never>((_, reject) => (answer = reject))
-    for (const [late, told] of [
-      [new RejectedError('order_not_empty'), true],
-      [new NotConfirmedError('tarde'), false],
+    for (const [late, told, dismissed] of [
+      [new RejectedError('order_not_empty'), true, 1],
+      [new NotConfirmedError('tarde'), false, 0],
       // The engine already shows its own notice, and the table is free: somebody closed it.
-      [new UnappliedError('ya estaba cerrada'), false],
+      [new UnappliedError('ya estaba cerrada'), false, 1],
     ] as const) {
       vi.clearAllMocks()
+      const dismiss = vi.fn()
+      notify.mockReturnValue(dismiss)
       recordConfirmed.mockRejectedValue(new NotConfirmedError('tarde', waiting))
       await freeing({ catalog: { ...testCatalog(), tables: [{ id: 'x', name: '8' }] } })
       expect(notify).toHaveBeenCalledOnce()
@@ -235,6 +237,8 @@ describe('a free table that got no products', () => {
       expect(notify.error.mock.calls.map((x) => x[0])).toEqual(
         told ? [expect.stringMatching(/No se liberó la mesa 8\. .*ya le agregó productos/)] : [],
       )
+      // «Guardado… No lo repitas» does not stay beside what says otherwise.
+      expect(dismiss).toHaveBeenCalledTimes(dismissed)
     }
   })
 

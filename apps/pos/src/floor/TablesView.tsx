@@ -504,10 +504,12 @@ function TableOnFloorPlan({
                   {r.guests}
                 </span>
               )}
-              <br />
-              <span className="whitespace-nowrap">
-                {r.status === 'open' ? v.text : pesos(r.total)}
-              </span>
+              {/* «Sin productos» only where it fits; smaller, the dashed edge and the icon say it. */}
+              {(r.status !== 'open' || withWaiter) && (
+                <span className="block whitespace-nowrap">
+                  {r.status === 'open' ? v.text : pesos(r.total)}
+                </span>
+              )}
             </span>
           )}
           {withWaiter && r.waiter && !r.mergedIntoTable && (

@@ -416,6 +416,21 @@ describe('client: reconnections and clock', () => {
     expect(sentList.map((m) => m.type)).toEqual(['hello', 'hello', 'pull', 'push'])
   })
 
+  it('what a restored hub broadcasts before its welcome is saved does not skip the rest', async () => {
+    const { client, sentList, store } = lone()
+    await store.saveCursor({ instance: 'hub-1', until: 10 })
+    await client.onConnect()
+    const restored = { ...welcome(), hub_instance: 'hub-2', max_sequence: 20 } as HubMessage
+    vi.spyOn(store, 'saveCursor').mockRejectedValueOnce(new Error('disk'))
+    await client.receive(restored)
+    await client.receive({ type: 'heartbeat' })
+    await client.receive({ type: 'new', event: {}, previous_until: 20, until: 21 } as never)
+    expect(sentList.map((m) => m.type)).toEqual(['hello', 'hello'])
+    await client.receive(restored)
+    expect(sentList.at(-1)).toEqual({ type: 'pull', from: 0 })
+    expect((await store.cursor()).until).toBe(0)
+  })
+
   it('an event recorded twice is saved only once', async () => {
     const m = setup()
     const ana = m.network.device('ana')

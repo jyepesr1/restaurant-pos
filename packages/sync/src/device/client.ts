@@ -292,6 +292,9 @@ export class SyncClient {
       }
 
       case 'new': {
+        // Before the `welcome` is processed the cursor may be another hub's: the pull that follows it
+        // brings this event too.
+        if (!this.greeted) return
         const cursor = await this.store.cursor()
         if (m.until <= cursor.until) return
         // Between `previous_until` and this event there is nothing for this device (what its type
