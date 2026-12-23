@@ -87,7 +87,7 @@ Orden aprobado por el dueño el 22-dic-2026: facturación electrónica primero, 
 |---|---|---|
 | 2.1 | Inventario: insumos con unidades de compra y de uso, bodegas y existencias ([ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-descuenta-de-los-eventos-del-pedido)) | ✅ (publicada el 22-dic-2026; falta probarla a mano) |
 | 2.2 | Recetas y sub-recetas; costo y margen por plato | ✅ (publicada el 22-dic-2026; falta probarla a mano) |
-| 2.3 | [Descuento automático al enviar a cocina](#23--descuento-automático-al-enviar-a-cocina-), con anulaciones y cambios | 🚧 (construida y revisada; falta publicarla) |
+| 2.3 | [Descuento automático al enviar a cocina](#23--descuento-automático-al-enviar-a-cocina-), con anulaciones y cambios | ✅ (publicada el 22-dic-2026; falta probarla a mano) |
 | 2.4 | Compras, mermas, traslados y conteo físico; alertas de existencias mínimas ([lo que dejó anotado la 2.1](#21-y-22--inventario-insumos-bodegas-existencias-recetas-y-margen-)) | ⏳ |
 | 2.5 | Entradas desde la factura XML del proveedor | ⏳ |
 | 2.6 | Reportes de inventario y costos | ⏳ |
@@ -102,7 +102,7 @@ Orden aprobado por el dueño el 22-dic-2026: facturación electrónica primero, 
 | 2.14 | Importar reportes de Bold y Redeban | ⏳ (necesita un archivo real de cada uno) |
 | 2.15 | Cargar la carta desde una foto con IA | ⏳ |
 | 2.16 | Prueba de aceptación de la Fase 2 | ⏳ |
-| 2.17 | Un solo look & feel y sin marca por restaurante ([ADR-024](DECISIONES.md#adr-024--un-solo-look--feel-se-quita-la-marca-por-restaurante)) | ✅ (sin publicar; falta que el dueño la pruebe) |
+| 2.17 | Un solo look & feel y sin marca por restaurante ([ADR-024](DECISIONES.md#adr-024--un-solo-look--feel-se-quita-la-marca-por-restaurante)) | ✅ (panel publicado el 22-dic-2026; la caja, con el próximo instalador; falta que el dueño la pruebe) |
 
 **Decisiones del dueño (22-dic-2026):**
 - **Faro contrata un solo proveedor de facturación** para todos los restaurantes, si el proveedor lo permite.
@@ -204,7 +204,7 @@ Construidas, revisadas (código, pruebas, dinero y pantallas) y publicadas el 22
 1. Entra al panel con tu correo de administrador. En el celular toca **Más → Inventario**; en el computador, **Inventario** arriba. Debes ver «El inventario está apagado».
 2. Toca **Activar el inventario**. Debes ver las pestañas Insumos, Recetas y Bodegas, y en Bodegas una «Bodega principal».
 3. En **Insumos → Nuevo insumo**, escribe «Harina de prueba», deja **Gramos** y **Kilo**, pon 5000 en «Avisar cuando queden menos de» y guarda. Debes verla en la lista con «Sin contar».
-4. Ábrela, toca **Contar lo que hay** (hasta publicar la 2.3 dice **Escribir cuánto hay**), pon 4 kilos a $4.000 y guarda. En la lista debes ver «4.000 g», «Cuesta $4.000 por kilo» y el aviso «Bajo el mínimo».
+4. Ábrela, toca **Contar lo que hay**, pon 4 kilos a $4.000 y guarda. En la lista debes ver «4.000 g», «Cuesta $4.000 por kilo» y el aviso «Bajo el mínimo».
 5. Ábrela otra vez, toca **Hay menos o hay más**, pon 1 kilo menos y toca un motivo, por ejemplo **Se dañó**: sin motivo no deja guardar. Antes debes ver «Queda en 3 kilos (3.000 gramos)». Guarda: debe quedar en 3.000 g y el costo no cambia. En **Movimientos** deben estar los dos, con tu nombre. Haz otro ajuste y escribe «1.250» en kilos: debe preguntar «¿1.250 kilos o 1,25 kilos?» y no dejar guardar hasta que escojas.
 6. En **Recetas**, abre un plato que diga «Sin receta», escribe «harina de prueba 250»: la lista debe decir «250 gramos». Toca Siguiente en el teclado (Enter) y guarda. Prueba también «harina de prueba 0,25 kg», que es lo mismo, y «harina de prueba 1 litro», que debe decir que se mide en gramos. La porción debe costar $1.000. «Te deja» es el precio sin impuesto menos $1.000: a un plato de $21.600 con impuesto del 8 % le quedan $19.000 y se va en insumos el 5 %.
 7. Crea una sub-receta «Masa» con 1.000 g de harina que rinda 1.600 g, y agrégala a otro plato. Luego intenta agregar «Masa» a su propia receta: no debe salir en la búsqueda.
@@ -214,7 +214,7 @@ Construidas, revisadas (código, pruebas, dinero y pantallas) y publicadas el 22
 11. En **Recetas**, abre un plato con receta, toca **Quitar esta receta** y guarda. En el aviso toca **Deshacer**: la receta debe volver.
 12. Archiva ese plato en **Editar → Carta y precios**. En **Inventario → Recetas → Archivados** debe salir, y desde ahí se puede quitar su receta.
 13. Con la receta abierta, apaga el Wi-Fi del celular. Debe decir que sin internet no se puede guardar y que lo que escribiste sigue ahí. Al volver la conexión, debe dejar guardar.
-14. En un insumo toca **Contar lo que hay** (llega con la 2.3) y escribe 2 kilos. Sin guardar, pasa a **Datos**, cambia cómo se compra a otra presentación y guarda. Al volver a **Cuánto hay**, la cantidad debe estar vacía, con un aviso que dice qué cambió y qué habías escrito.
+14. En un insumo toca **Contar lo que hay** y escribe 2 kilos. Sin guardar, pasa a **Datos**, cambia cómo se compra a otra presentación y guarda. Al volver a **Cuánto hay**, la cantidad debe estar vacía, con un aviso que dice qué cambió y qué habías escrito.
 15. En **Recetas → Sub-recetas**, abre «Masa», sácala antes de los platos que la usan y archívala. Ábrela en **Archivados**: no debe dejar cambiar nada hasta tocar **Volver a usarla**.
 
 **Falla que ya estaba publicada, corregida aquí:** con dos sedes, una sesión o un PC de caja de una sede podía sobrescribir una **zona, una mesa o un elemento del plano** de la otra si enviaba su `id`. Las impresoras y los datáfonos no la tenían. Llega a producción al publicar esta rama. También se corrigió que **Editar** se saliera de la pantalla en el celular.
@@ -224,9 +224,9 @@ Construidas, revisadas (código, pruebas, dinero y pantallas) y publicadas el 22
 - **El margen de una opción que ofrecen platos con impuestos distintos** no se muestra: tendría dos respuestas.
 - **«Deshacer» no existe en conteos, ajustes ni costos:** el libro solo agrega. Se corrige con otro movimiento, y la pantalla lo avisa antes de guardar.
 
-### 2.3 — Descuento automático al enviar a cocina 🚧
+### 2.3 — Descuento automático al enviar a cocina ✅
 
-Construida, revisada (Codex, pruebas, dinero y pantallas) y corregida; falta publicarla. Diseño en el [ADR-022](DECISIONES.md#lo-que-se-precisó-al-construir-la-23), fórmulas y casos en [DINERO.md](DINERO.md#consumo-devolución-y-merma-de-un-pedido) y qué hace cada evento en [MODELO_DATOS.md](MODELO_DATOS.md#qué-hace-cada-evento-con-las-existencias).
+Construida, revisada (Codex, pruebas, dinero y pantallas) y corregida. Publicada el 22-dic-2026: la migración 14 se aplicó con el conector de Neon en una sola transacción, después de comprobar en una base local que daba el mismo resultado que `migrate`, y luego el Worker. Diseño en el [ADR-022](DECISIONES.md#lo-que-se-precisó-al-construir-la-23), fórmulas y casos en [DINERO.md](DINERO.md#consumo-devolución-y-merma-de-un-pedido) y qué hace cada evento en [MODELO_DATOS.md](MODELO_DATOS.md#qué-hace-cada-evento-con-las-existencias).
 
 **Qué trae:**
 - Al enviar un plato a cocina, la nube descuenta los insumos de su receta de la bodega de su estación.
@@ -240,7 +240,7 @@ Construida, revisada (Codex, pruebas, dinero y pantallas) y corregida; falta pub
 
 **La caja no cambia ni espera.** El descuento se calcula después de recibir la venta. Si falla, la venta queda igual y la nube lo intenta otra vez.
 
-**Para publicarla, en este orden:**
+**Cómo se publica en otra base, en este orden:**
 
 1. Corre `pnpm --filter @pos/cloud migrate` y pega la cadena de conexión cuando la pida. Debes ver `Done: applied migrations 14. The database is at version 14.` **Este paso va antes que el 2:** el Worker nuevo necesita la tabla `stock_queue` para recibir ventas.
 2. Corre `pnpm --filter @pos/cloud run deploy`. Debes ver la dirección del Worker publicado. El PC de caja no se actualiza.
