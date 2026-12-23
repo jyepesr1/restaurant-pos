@@ -19,7 +19,7 @@ import {
 import type { Recipe, RecipeItem, RecipeTarget } from './costs'
 import { EMPTY_STOCK, enterStock, initialStock, moveStock, type Stock, unitCost } from './stock'
 
-// The cases of docs/DINERO.md#consumo-devolución-y-merma-de-un-pedido (C1 to C28).
+// The cases of docs/DINERO.md#consumo-devolución-y-merma-de-un-pedido (C1 to C30).
 
 const KG = 1_000_000
 const item = (id: string, units: number, waste = 0): RecipeItem => ({
@@ -528,8 +528,7 @@ describe('charged before the inventory was turned on (again)', () => {
     const all = orderMovements(stored(events, '2026-07-18T23:00:00.000Z'), {
       ...EVERYTHING,
       enabledAt,
-      takenEarlier: (eventId) =>
-        eventId === null ? recorded.length > 0 : recorded.includes(eventId),
+      takenEarlier: (eventId) => (recorded.includes(eventId) ? 2 : 0),
     }).filter((m) => m.ingredientId === 'flour')
     return all.map((m) => [m.type, m.quantity, m.units])
   }
@@ -567,8 +566,7 @@ describe('charged before the inventory was turned on (again)', () => {
       const all = orderMovements(stored(events, '2026-07-18T23:00:00.000Z'), {
         ...EVERYTHING,
         enabledAt,
-        takenEarlier: (eventId, item) =>
-          item === o.item && did !== null && (eventId ?? did) === did,
+        takenEarlier: (eventId, item) => (item === o.item && eventId === did ? 2 : 0),
         onEarlier: (e) => earlier.push(e.event.type),
       })
       expect(all).toEqual([])
@@ -582,6 +580,61 @@ describe('charged before the inventory was turned on (again)', () => {
     const charged = [...ordered, o.charge, reopening, sending]
     expect(told(charged, sending.id)).toEqual([])
     expect(told(charged, null)).toEqual(['OrderClosed', 'ItemsSent'])
+  })
+
+  it('C29: a late charge of a divided line knows which half had been taken', () => {
+    const o = start()
+    const half = newId()
+    const split = own(
+      event(o.id, 'ItemSplit', { item_id: o.item, new_item_id: half, quantity: 1 }),
+      before,
+    )
+    for (const [first, second] of [
+      [o.item, half],
+      [half, o.item],
+    ] as const) {
+      const sending = sent(o.id, [first], KITCHEN, before)
+      const earlier: string[] = []
+      const all = orderMovements(
+        stored(
+          [
+            ...[...o.events, reopen(o.id, before), split, sending],
+            sent(o.id, [second], KITCHEN, after),
+          ],
+          '2026-07-18T23:00:00.000Z',
+        ),
+        {
+          ...EVERYTHING,
+          enabledAt,
+          takenEarlier: (eventId, item) => (eventId === sending.id && item === first ? 1 : 0),
+          onEarlier: (e) => earlier.push(e.event.type),
+        },
+      ).filter((m) => m.ingredientId === 'flour')
+      expect(all.map((m) => [m.itemId, m.quantity])).toEqual([[second, -250_000]])
+      expect(earlier).toEqual([])
+    }
+  })
+
+  it('C30: of 5 units sent before, 3 were not taken: they are told, also if they are voided', () => {
+    const o = start()
+    const sending = sent(o.id, [o.item], KITCHEN, before)
+    const five = [...o.events, reopen(o.id, before), units(o.id, o.item, 5, before)]
+    const told = (events: OrderEvent[]) => {
+      const earlier: string[] = []
+      const all = orderMovements(stored(events, '2026-07-18T23:00:00.000Z'), {
+        ...EVERYTHING,
+        enabledAt,
+        takenEarlier: (eventId) => (eventId === o.charge.id ? 2 : 0),
+        onEarlier: (e) => earlier.push(e.event.type),
+      })
+      expect(all).toEqual([])
+      return earlier
+    }
+    expect(told([...five, sending])).toEqual(['ItemsSent'])
+    expect(told([...five, sending, voided(o.id, o.item, 5)])).toEqual(['ItemsSent'])
+    // Not sent yet, or taken out before: nobody made them.
+    expect(told(five)).toEqual([])
+    expect(told([...five, units(o.id, o.item, 2, before), sending])).toEqual([])
   })
 
   it('C28: from 2 to 5 units, only the 3 new ones are taken', () => {

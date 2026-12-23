@@ -188,10 +188,10 @@ export interface ConsumptionContext {
   /** Told of each event that took nothing for being before `enabledAt`. */
   onEarlier?: (event: StoredEvent) => void
   /**
-   * Whether that event took that line in an earlier time with the inventory on, before it was turned
-   * off and on; with null, whether any event did. What was taken is not taken again.
+   * How many units of that line that event took in an earlier time with the inventory on, before it
+   * was turned off and on. What was taken is not taken again.
    */
-  takenEarlier?: (eventId: string | null, itemId: string) => boolean
+  takenEarlier?: (eventId: string, itemId: string) => number
   recipesAt: (at: string) => RecipeBook
   /** The warehouse of a line, or null if the location has none. */
   warehouseFor: (line: TakenLine) => string | null
@@ -216,20 +216,24 @@ interface Line {
 }
 
 /**
- * Units of a line charged without sending them before the inventory was on: closing their order
- * again is not a sale. The rest of its units, if it has more now, are new.
+ * Units of a line sent or charged before the inventory was on: closing their order again is not a
+ * sale. The rest of its units, if it has more now, are new.
  */
 interface EarlierUnits {
   /** Taken from the stock back then: never again, and nothing of them comes back. */
   taken: number
   /** Never taken: if they are sent now, the kitchen makes them now. */
   untaken: number
+  /** The never taken ones, and those of them voided after being sent: they have to be told. */
+  missing: number
+  /** The events that left them out. */
+  told: StoredEvent[]
 }
 
 const isUnsent = (status: ItemStatus) => status === 'pending' || status === 'held'
 const live = (item: OrderItem) => item.quantity - item.voidedQuantity
 /** Takes so many units out of the earlier ones: the last that came are the first to go. */
-function splitEarlier(from: EarlierUnits, units: number): EarlierUnits {
+function splitEarlier(from: EarlierUnits, units: number) {
   const untaken = Math.min(units, from.untaken)
   const taken = Math.min(units - untaken, from.taken)
   from.untaken -= untaken
@@ -276,6 +280,16 @@ export function orderMovements(
   /** Lines taken with the inventory on, by item: the id stays when the dish moves. */
   const lines = new Map<string, Line>()
   const earlier = new Map<string, EarlierUnits>()
+  const earlierOf = (item: OrderItem) => {
+    const known = earlier.get(item.id)
+    if (known) return known
+    const fresh: EarlierUnits = { taken: 0, untaken: 0, missing: 0, told: [] }
+    earlier.set(item.id, fresh)
+    return fresh
+  }
+  /** The line each one was divided from in the first place. */
+  const origins = new Map<string, string>()
+  const originOf = (item: OrderItem) => origins.get(item.id) ?? item.id
   /** The units of a line that count: all of them but the ones charged before it was on. */
   const counted = (item: OrderItem) => {
     const e = earlier.get(item.id)
@@ -385,12 +399,57 @@ export function orderMovements(
       lines.set(item.id, line)
       settle(item, line, counted(item), exact, exact.keys())
     }
+    /**
+     * Marks those units as taken back then: the ones that count or else the ones left out. Returns
+     * how many the line does not have.
+     */
+    const credit = (item: OrderItem, units: number): number => {
+      const e = earlierOf(item)
+      const own = Math.min(units, Math.max(0, counted(item)))
+      const rest = Math.min(units - own, e.untaken)
+      const found = Math.min(units - own, e.missing)
+      e.taken += own + rest
+      e.untaken -= rest
+      e.missing -= found
+      return units - own - found
+    }
+    /**
+     * What this event took in an earlier time, unit by unit. If a line has fewer than it took, it was
+     * divided since by something that arrived late: the rest are of its other parts.
+     */
+    const creditEarlier = (items: readonly OrderItem[]) => {
+      const spare = new Map<string, number>()
+      for (const item of items) {
+        const units = context.takenEarlier?.(event.id, item.id) ?? 0
+        if (units > 0)
+          spare.set(originOf(item), (spare.get(originOf(item)) ?? 0) + credit(item, units))
+      }
+      for (const item of items) {
+        const units = spare.get(originOf(item)) ?? 0
+        if (units > 0) spare.set(originOf(item), credit(item, units))
+      }
+    }
+    /** What is sold before the inventory was on and nobody took: it is left out, and told. */
+    const leaveOut = (items: Iterable<OrderItem>) => {
+      for (const item of items) {
+        const units = lines.has(item.id) ? 0 : Math.max(0, counted(item))
+        if (units === 0 && !earlier.get(item.id)?.untaken) continue
+        const e = earlierOf(item)
+        e.untaken += units
+        e.missing += units
+        e.told.push(entry)
+      }
+    }
     /** Units that will not be sold: first the ones that count. */
     const drop = (item: OrderItem, units: number, made: boolean) => {
       const own = counted(item)
       const mine = Math.min(units, own)
       const e = earlier.get(item.id)
-      if (e) splitEarlier(e, units - mine)
+      if (e) {
+        const { untaken } = splitEarlier(e, units - mine)
+        // Never sent, nobody made them: nothing is missing.
+        if (isUnsent(item.status)) e.missing -= untaken
+      }
       const line = lines.get(item.id)
       if (!line || mine === 0) return
       for (const [id, quantity] of takeOut(line, mine, own))
@@ -409,22 +468,19 @@ export function orderMovements(
             if (!lines.has(itemId) || earlier.get(itemId)?.untaken)
               sent.set(item, ticket.station_id)
           }
-        if (sent.size === 0) return
+        creditEarlier(Object.values(before.items))
         if (Date.parse(at) < enabledAt) {
-          // Nothing is missing if they had been taken, by this event or when they were charged.
-          const missed = [...sent.keys()].some(
-            (item) =>
-              !context.takenEarlier?.(null, item.id) &&
-              (counted(item) > 0 || earlier.get(item.id)?.untaken),
-          )
-          if (missed) context.onEarlier?.(entry)
+          leaveOut(sent.keys())
           return
         }
         for (const [item, stationId] of sent) {
           const before = counted(item)
           const e = earlier.get(item.id)
           // Charged before it was on and never taken: they are made now.
-          if (e) e.untaken = 0
+          if (e) {
+            e.missing -= e.untaken
+            e.untaken = 0
+          }
           const line = lines.get(item.id)
           if (line) settle(item, line, counted(item) - before, line.exact, line.exact.keys())
           else if (counted(item) > 0) take(item, stationId)
@@ -432,28 +488,12 @@ export function orderMovements(
         return
       }
       case 'OrderClosed': {
+        creditEarlier(Object.values(before.items))
         const unsent = Object.values(before.items).filter(
           (i) => isUnsent(i.status) && !lines.has(i.id) && counted(i) > 0,
         )
-        if (Date.parse(at) >= enabledAt) {
-          for (const item of unsent) take(item, null)
-          return
-        }
-        let missed = false
-        for (const item of unsent) {
-          const known = earlier.get(item.id)
-          const e = known ?? { taken: 0, untaken: 0 }
-          const units = counted(item)
-          earlier.set(item.id, e)
-          // Its first charge, arriving after another event took the line, is that same sale.
-          const late = !known && Date.parse(savedAt) >= enabledAt
-          if (context.takenEarlier?.(late ? null : event.id, item.id)) e.taken += units
-          else {
-            e.untaken += units
-            missed = true
-          }
-        }
-        if (missed) context.onEarlier?.(entry)
+        if (Date.parse(at) < enabledAt) leaveOut(unsent)
+        else for (const item of unsent) take(item, null)
         return
       }
       case 'ItemChanged': {
@@ -461,11 +501,8 @@ export function orderMovements(
         if (!was || !item || event.data.quantity === undefined) return
         const units = counted(was)
         const e = earlier.get(item.id)
-        if (e) {
-          if (counted(item) < 0) splitEarlier(e, -counted(item))
-          else if (Date.parse(at) < enabledAt && context.takenEarlier?.(event.id, item.id))
-            e.taken += live(item) - live(was)
-        }
+        if (e && counted(item) < 0) e.missing -= splitEarlier(e, -counted(item)).untaken
+        creditEarlier([item])
         const line = lines.get(item.id)
         if (line && counted(item) !== units)
           settle(item, line, Math.abs(counted(item) - units), line.exact, line.exact.keys())
@@ -504,7 +541,12 @@ export function orderMovements(
         const own = counted(item)
         const mine = Math.min(quantity, own)
         const e = earlier.get(item_id)
-        if (e) earlier.set(new_item_id, splitEarlier(e, quantity - mine))
+        origins.set(new_item_id, originOf(item))
+        if (e) {
+          const part = splitEarlier(e, quantity - mine)
+          e.missing -= part.untaken
+          earlier.set(new_item_id, { ...part, missing: part.untaken, told: [...e.told] })
+        }
         if (line)
           lines.set(new_item_id, {
             ...line,
@@ -514,5 +556,7 @@ export function orderMovements(
       }
     }
   })
+  const left = new Set([...earlier.values()].flatMap((e) => (e.missing > 0 ? e.told : [])))
+  for (const entry of events) if (left.has(entry)) context.onEarlier?.(entry)
   return out
 }

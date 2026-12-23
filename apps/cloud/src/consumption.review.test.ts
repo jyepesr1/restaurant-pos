@@ -5,7 +5,7 @@ import { adjustment, counting, initial, KG, recipeData } from './testing/invento
 import { kitchenWorld, later, ledgerMatches, type Register } from './testing/kitchen'
 import { count, createWorld, type World } from './testing/world'
 
-// What the second round of reviews of task 2.3 found (docs/DINERO.md, C26 to C28, and the ADR-022).
+// What the last rounds of reviews of task 2.3 found (docs/DINERO.md, C26 to C30, and the ADR-022).
 
 type Kitchen = Awaited<ReturnType<typeof kitchenWorld>>
 const reason = { reason: 'Faltaba algo' }
@@ -648,6 +648,85 @@ describe('a line taken in an earlier time', () => {
     later(m)
     await r.upload(sending)
     expect((await w.left()).flour).toBe(9_750_000)
+    expect((await w.read()).pending).toMatchObject({ orders: 0, before_activation: 0 })
+  })
+})
+
+describe('units taken in an earlier time, and units that were not', () => {
+  const offAndOn = async (m: World, w: Kitchen) => {
+    for (const enabled of [false, true]) {
+      later(m)
+      await w.edit('inventory.activation', { enabled })
+    }
+    later(m)
+  }
+  /** Two pizzas charged and open again. */
+  const charged = async () => {
+    const m = await createWorld()
+    const w = await kitchenWorld(m)
+    later(m)
+    const r = w.register
+    const order = r.open()
+    const item = r.order(order, w.pizza, { quantity: 2, unit_price: 0 })
+    const charge = r.add(order, 'OrderClosed', {})
+    reopen(r, order)
+    return { m, w, r, order, item, charge }
+  }
+
+  it.each([
+    ['the first half', 0],
+    ['the other half', 1],
+  ])(
+    'a late charge of a divided line, with %s sent before: each one is taken once',
+    async (_, n) => {
+      const { m, w, r, order, item, charge } = await charged()
+      const half = newId()
+      r.add(order, 'ItemSplit', { item_id: item, new_item_id: half, quantity: 1 })
+      const parts = n === 0 ? [item, half] : [half, item]
+      r.send(order, [parts[0] as string], w.ids.station)
+      await r.upload(r.events.filter((e) => e !== charge))
+      const known = r.events.length
+      await offAndOn(m, w)
+      r.send(order, [parts[1] as string], w.ids.station)
+      await r.upload(r.events.slice(known))
+      expect((await w.left()).flour).toBe(9_500_000)
+      await r.upload([charge])
+      expect((await w.left()).flour).toBe(9_500_000)
+      expect((await w.read()).pending).toMatchObject({ orders: 0, before_activation: 0 })
+      expect(await ledgerMatches(m)).toBe(true)
+    },
+  )
+
+  it('more units than were taken, sent before and uploaded after: it says they are missing', async () => {
+    const { m, w, r, order, item } = await charged()
+    await r.upload()
+    expect((await w.left()).flour).toBe(9_500_000)
+    r.add(order, 'ItemChanged', { item_id: item, quantity: 5 })
+    r.send(order, [item], w.ids.station)
+    await offAndOn(m, w)
+    await r.upload()
+    expect((await w.left()).flour).toBe(9_500_000)
+    expect((await w.read()).pending).toMatchObject({ orders: 0, before_activation: 1 })
+  })
+
+  it('a division that arrives late: both halves had been taken, as the whole', async () => {
+    const m = await createWorld()
+    const w = await kitchenWorld(m)
+    later(m)
+    const r = w.register
+    const order = r.open()
+    const item = r.order(order, w.pizza, { quantity: 2, unit_price: 0 })
+    const half = newId()
+    const split = r.add(order, 'ItemSplit', { item_id: item, new_item_id: half, quantity: 1 })
+    r.add(order, 'OrderClosed', {})
+    await r.upload(r.events.filter((e) => e !== split))
+    expect((await w.left()).flour).toBe(9_500_000)
+    const known = r.events.length
+    await offAndOn(m, w)
+    reopen(r, order)
+    r.send(order, [item, half], w.ids.station)
+    await r.upload([split, ...r.events.slice(known)])
+    expect((await w.left()).flour).toBe(9_500_000)
     expect((await w.read()).pending).toMatchObject({ orders: 0, before_activation: 0 })
   })
 })

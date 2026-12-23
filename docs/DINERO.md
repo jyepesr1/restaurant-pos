@@ -465,8 +465,8 @@ Es la misma regla de la cancelación (decisión del dueño, 22-dic-2026). La mer
 cuentan = vivas − ya descontadas en un período anterior − cobradas antes sin descontar
 ```
 
-- **Las que ya se descontaron** en un período anterior no se vuelven a tomar nunca, ni vuelven a la bodega. Se sabe porque el libro tiene su consumo.
-- **Las que nunca se descontaron** no salen al volver a cobrar, pero sí si se envían después de activar: ahí la cocina las hace (C25).
+- **Las que ya se descontaron** en un período anterior no se vuelven a tomar nunca, ni vuelven a la bodega. Se sabe porque el libro tiene su consumo, y se cuentan **unidad por unidad**: cada evento descontó las que dice su movimiento, y al dividir la línea cada parte se queda con las suyas.
+- **Las que nunca se descontaron** no salen al volver a cobrar, pero sí si se envían después de activar: ahí la cocina las hace (C25). Si no se envían después, el panel dice que ese pedido no se descontó, aunque otras unidades de la misma línea sí se hubieran descontado. Las que se quitan sin enviarse no se avisan.
 - **Solo salen las nuevas:** de 2 a 5, tres. Al quitar unidades se van primero las que cuentan.
 
 **Al dividir una línea** no hay movimiento: lo usado se reparte entre las dos con la misma cuenta de la anulación (la nueva se lleva `sale`), y suman lo mismo que antes.
@@ -510,6 +510,8 @@ Casos de prueba. La pizza es la R2: 250 g de harina, 120 g de queso con 10 % de 
 | C26 | A una pizza enviada le quitan el queso, según su estado en cocina | enviada, en preparación o devuelta a la fila: devolución de 133,333 g. Lista o servida: consumo +133,333 g y merma −133,333 g; las existencias no cambian. Anularla después no mueve ese queso otra vez. Con 1 pizza lista: quitarlo y volver a agregarlo da consumo −133,333 g y merma −133,333 g; si además se cancela, consumo 0 y merma −266,666 g |
 | C27 | C21; se apaga y se prende el inventario; se reabre y se envían, se vuelven a cobrar, se quitan o se separan | nada: ya se habían descontado. Tampoco se avisa, aunque el evento que llega tarde no sea el que las descontó |
 | C28 | Se cobran 2 antes de activar; después se reabre, pasan a 5 y se vuelve a cobrar | consumo de 3 (`units` 3), se hubieran descontado o no las 2 primeras. Si luego baja a 4, vuelve 1 de las nuevas |
+| C29 | Se cobran 2 y ese cobro no ha llegado; se reabre, se separan y se envía una; se apaga y se prende; se envía la otra, y por fin llega el cobro | una se descontó antes y la otra después: 2 en total. El cobro no mueve ni avisa nada |
+| C30 | C21; se reabre, pasan a 5 y se envían, pero eso llega después de apagar y prender | nada: tiene hora de antes. Faltan las 3 nuevas, y el panel lo dice |
 
 Propiedades: la suma del libro es la existencia y su valor; enviar y anular todo sin preparar, en las partes que sea y aunque la línea se divida o cambie de opciones, deja las cantidades como estaban; anular lo preparado no cambia las existencias; el orden en que llegan los eventos no cambia las cantidades; cobrar, reabrir y volver a cobrar las veces que sea descuenta una sola vez, también si el inventario se apaga y se prende en medio.
 

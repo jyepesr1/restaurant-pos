@@ -12,11 +12,11 @@ import { shuffle } from '../../../packages/core/src/testing/freeze'
 import { inRestaurant } from './cloud'
 import { settleStock } from './consumption'
 import { lockCounter, saveRecords } from './records'
-import { inventoryWorld } from './testing/inventory'
-import { later, ledgerMatches, Register } from './testing/kitchen'
+import { inventoryWorld, KG } from './testing/inventory'
+import { kitchenWorld, later, ledgerMatches, Register } from './testing/kitchen'
 import { createWorld, SEED, type World } from './testing/world'
 
-// An independent count of what a service takes from the stock (docs/DINERO.md, C1 to C28), written
+// An independent count of what a service takes from the stock (docs/DINERO.md, C1 to C30), written
 // without `orderMovements`: the test keeps its own lines, recipes and stock while it makes the
 // register PC's events, and the cloud has to end with the same, per warehouse, ingredient and type.
 // The recipes and the station's warehouse change in the middle of the service, and the inventory is
@@ -667,3 +667,176 @@ describe('an independent count of a whole service', () => {
       expect(await ledgerMatches(m)).toBe(true)
     }, 600_000)
 })
+
+// ── Turned off and on, unit by unit ────────────────────────────────────────────────────────────
+
+/** One pizza: whether it came out of the stock, and when. */
+interface Unit {
+  /** Taken before the inventory was turned off, or since it is on again. */
+  taken: 'before' | 'now' | null
+  /** Sold before it was on again: only sending it now takes it. */
+  sold: boolean
+  /** Sold and never taken: the panel has to say it. */
+  missing: boolean
+}
+
+/**
+ * One order, whose dish is charged, open again, divided, changed, sent and voided: some of it before
+ * turning the inventory off, some while it is off and some after it is on again. Everything from
+ * while it was off, and one of the first charges, only arrives at the end. Each unit is followed on
+ * its own, so what is taken and what is missing is known without counting by lines.
+ */
+async function offAndOn(ops: readonly Op[], times: readonly number[], held: number) {
+  const w = await kitchenWorld(m)
+  const r = w.register
+  later(m)
+  const order = r.open()
+  const fresh = (): Unit => ({ taken: null, sold: false, missing: false })
+  type Dish = { id: string; sent: boolean; follows: boolean; voided: number; units: Unit[] }
+  const dishes: Dish[] = []
+  let open = true
+  let period: 'before' | 'off' | 'now' = 'before'
+  let charges = 0
+  let heldCharge: OrderEvent | null = null
+  /** Units voided after being sent: if they were missing, they still are. */
+  const gone: Unit[] = []
+  const add = (quantity: number) =>
+    dishes.push({
+      ...{ id: r.order(order, w.pizza, { quantity, unit_price: 0 }), sent: false, follows: false },
+      ...{ voided: 0, units: Array.from({ length: quantity }, fresh) },
+    })
+  add(2)
+  const take = (d: Dish, units: readonly Unit[]) => {
+    // While it is on, a line that was taken follows its changes.
+    if (period !== 'off' && units.some((u) => !u.taken)) d.follows = true
+    for (const u of units)
+      if (period === 'off') Object.assign(u, u.taken ? {} : { sold: true, missing: true })
+      else if (!u.taken) Object.assign(u, { taken: period, missing: false })
+  }
+  /** Taken before it was turned off and out of the order since: they do not come back. */
+  let spent = 0
+  /** The ones that leave: first what this time took or would, then what nobody took. */
+  const leave = (d: Dish, k: number): Unit[] => {
+    const rank = (u: Unit) => (u.taken === 'before' && period !== 'before' ? 2 : u.sold ? 1 : 0)
+    const out = [...d.units].sort((a, b) => rank(a) - rank(b)).slice(0, k)
+    d.units = d.units.filter((u) => !out.includes(u))
+    return out
+  }
+  const quit = (d: Dish, k: number): Unit[] => {
+    const out = leave(d, k)
+    if (period !== 'before') spent += out.filter((u) => u.taken === 'before').length
+    return out
+  }
+  for (const [i, [kind, a, b]] of ops.entries()) {
+    later(m)
+    if (i === times[0]) {
+      await m.cloud.receiveEvents(
+        w.hub.hub,
+        r.events.filter((e) => e !== heldCharge),
+      )
+      await settleStock(m.sql, w.hub.hub, () => m.clock.now)
+      await w.edit('inventory.activation', { enabled: false })
+      period = 'off'
+      for (const d of dishes) d.follows = false
+      later(m)
+    }
+    if (i === times[1]) {
+      await w.edit('inventory.activation', { enabled: true })
+      period = 'now'
+      later(m)
+    }
+    if (!open) {
+      r.add(order, 'OrderReopened', {}, { reason: 'Faltaba algo' })
+      open = true
+      later(m)
+    }
+    const pending = dishes.filter((d) => !d.sent && d.units.length > 0)
+    const d = pending[a % (pending.length || 1)]
+    if (kind % 6 === 0) {
+      const e = r.add(order, 'OrderClosed', {})
+      open = false
+      if (period === 'before' && charges++ === held) {
+        heldCharge = e
+        for (const x of pending)
+          for (const u of x.units)
+            if (!x.follows && !u.taken) Object.assign(u, { sold: true, missing: true })
+        continue
+      }
+      // What was sold before is not sold again.
+      for (const x of pending)
+        if (!x.follows)
+          take(
+            x,
+            x.units.filter((u) => !u.sold || period === 'before'),
+          )
+    } else if (kind % 6 === 1 && d) {
+      r.send(order, [d.id], w.ids.station)
+      take(d, d.units)
+      d.sent = true
+    } else if (kind % 6 === 2) {
+      const many = dishes.filter((x) => x.units.length > 1)
+      const from = many[a % (many.length || 1)]
+      if (!from) continue
+      const k = 1 + (b % (from.units.length - 1))
+      const id = newId()
+      r.add(order, 'ItemSplit', { item_id: from.id, new_item_id: id, quantity: k })
+      dishes.push({ ...from, id, voided: 0, units: leave(from, k) })
+    } else if (kind % 6 === 3 && d) {
+      const quantity = 1 + (b % 5)
+      r.add(order, 'ItemChanged', { item_id: d.id, quantity })
+      if (quantity < d.units.length) quit(d, d.units.length - quantity)
+      const more = Array.from({ length: Math.max(0, quantity - d.units.length) }, fresh)
+      d.units.push(...more)
+      if (d.follows) take(d, more)
+    } else if (kind % 6 === 4) {
+      const sent = dishes.filter((x) => x.sent && x.units.length > 0)
+      const x = sent[a % (sent.length || 1)]
+      if (!x) continue
+      const k = 1 + (b % x.units.length)
+      r.void(order, x.id, k)
+      // Not made: what this time took comes back, and what was missing is still said.
+      gone.push(...quit(x, k).filter((u) => period !== 'before' && u.missing))
+    } else if (kind % 6 === 5 && pending.length < 3) add(1 + (b % 3))
+  }
+  allApply(r.events)
+  later(m)
+  const late = r.events.filter((e) => e !== heldCharge)
+  // What went up before goes again: it changes nothing.
+  for (const some of [late, heldCharge ? [heldCharge] : []]) {
+    if (some.length > 0) await m.cloud.receiveEvents(w.hub.hub, some)
+    await settleStock(m.sql, w.hub.hub, () => m.clock.now)
+  }
+  const units = dishes.flatMap((x) => x.units)
+  const taken = spent + units.filter((u) => u.taken).length
+  const missing = [...units, ...gone].some((u) => u.missing)
+  expect({
+    flour: (await w.left()).flour,
+    told: (await w.read()).pending.before_activation,
+  }).toEqual({ flour: 10 * KG - taken * 250_000, told: missing ? 1 : 0 })
+  return { missing, held: heldCharge !== null }
+}
+
+it('turned off and on, each unit is taken once or said to be missing', async () => {
+  let missing = 0
+  let held = 0
+  await fc.assert(
+    fc.asyncProperty(
+      fc.array(fc.tuple(fc.nat(5), fc.nat(99), fc.nat(99), fc.constant(0)), {
+        minLength: 12,
+        maxLength: 24,
+        size: 'max',
+      }),
+      fc.integer({ min: 4, max: 8 }),
+      fc.nat(3),
+      fc.nat(2),
+      async (ops, off, gap, charge) => {
+        const done = await offAndOn(ops as Op[], [off, off + gap], charge)
+        missing += done.missing ? 1 : 0
+        held += done.held ? 1 : 0
+      },
+    ),
+    { seed: SEED, numRuns: Number(process.env.ORACLE_RUNS ?? 60) },
+  )
+  expect(missing).toBeGreaterThan(5)
+  expect(held).toBeGreaterThan(5)
+}, 600_000)

@@ -324,12 +324,13 @@ async function missingMovements(
     .map((e) => stockTime(e.event, e.savedAt))
     .filter((t) => Date.parse(t) >= Date.parse(enabledAt))
     .sort()[0]
-  /** What an earlier time with the inventory on took: it is not taken again. */
-  const before = new Set(
-    recorded
-      .filter((r) => r.type === 'consumption' && r.quantity !== 0 && !savedSince(r, enabledAt))
-      .flatMap((r) => [lineOf(r.eventId, r.itemId), r.itemId]),
-  )
+  /** What an earlier time with the inventory on took, in units: it is not taken again. */
+  const before = new Map<string, Recorded>()
+  for (const r of recorded) {
+    if (r.type !== 'consumption' || r.quantity === 0 || savedSince(r, enabledAt)) continue
+    const key = lineOf(r.eventId, r.itemId)
+    if (r.last > (before.get(key)?.last ?? 0)) before.set(key, r)
+  }
   const attempt = async (entities: readonly RecordEntity[]) => {
     const extra = entities === CONTEXT ? [] : await readRecords(tx, place.restaurantId, null, MENU)
     const past = new PastRecords(
@@ -339,8 +340,7 @@ async function missingMovements(
     const earlier = new Set<string>()
     const wanted = orderMovements(events, {
       ...contextOf(past, enabledAt, recorded),
-      takenEarlier: (eventId, itemId) =>
-        before.has(eventId === null ? itemId : lineOf(eventId, itemId)),
+      takenEarlier: (eventId, itemId) => before.get(lineOf(eventId, itemId))?.units ?? 0,
       // Sent before it was turned on, by the register PC's clock, but it arrived after: it was
       // offline, or its clock is behind. Nothing tells them apart, so the panel says it.
       onEarlier: ({ event, savedAt }) => {
@@ -414,6 +414,8 @@ type Recorded = Pick<
 > & {
   parts: number
   savedAt: string
+  /** The newest of its movements: its `units` are the ones the line had in the end. */
+  last: number
   /** The same quantity by warehouse: more than one only if it was corrected. */
   byWarehouse: Map<string, number>
 }
@@ -429,7 +431,8 @@ async function recordedMovements(
     `SELECT source_id, item_id, type, ingredient_id, warehouse_id, sum(quantity)::text AS quantity,
             (max(part) + 1)::int AS parts, min(at) AS at, min(saved_at) AS saved_at,
             min(order_id) AS order_id,
-            min(user_id) AS user_id, min(dish) AS dish, min(units) AS units,
+            min(user_id) AS user_id, min(dish) AS dish,
+            (array_agg(units ORDER BY sequence DESC))[1] AS units, max(sequence)::text AS last,
             min(table_id) AS table_id, min(channel) AS channel, min(order_number) AS order_number
      FROM stock_movements WHERE restaurant_id = $1 AND source = $2 AND source_id = ANY($3::text[])
      GROUP BY source_id, item_id, type, ingredient_id, warehouse_id
@@ -453,6 +456,7 @@ async function recordedMovements(
     orderNumber: r.order_number as number | null,
     parts: r.parts as number,
     savedAt: new Date(r.saved_at as string).toISOString(),
+    last: Number(r.last),
   }))
   const out = new Map<string, Recorded>()
   for (const r of each) {
@@ -460,6 +464,7 @@ async function recordedMovements(
     if (same) {
       same.quantity += r.quantity
       same.parts = Math.max(same.parts, r.parts)
+      if (r.last > same.last) Object.assign(same, { last: r.last, units: r.units })
       same.byWarehouse.set(r.warehouseId, r.quantity)
     } else out.set(keyOf(r), { ...r, byWarehouse: new Map([[r.warehouseId, r.quantity]]) })
   }
