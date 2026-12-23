@@ -23,6 +23,11 @@ export const DeviceMessage = z.discriminatedUnion('type', [
     batch_id: z.string().min(1).max(100),
     // Each event is validated one by one: an invalid event must not sink the batch.
     events: z.array(z.unknown()).min(1).max(BATCH_SIZE),
+    /**
+     * Which of them a hub had already confirmed before being restored. Only to a hub that says it
+     * understands it (`takes_resent`): an earlier one refuses the whole message.
+     */
+    resent: z.array(z.string().max(100)).max(BATCH_SIZE).optional(),
   }),
   z.strictObject({ type: z.literal('pull'), from: z.int().min(0) }),
   z.strictObject({ type: z.literal('ping'), stamp: z.string().max(100) }),
@@ -40,7 +45,14 @@ export type EventResult =
 export type ErrorCode = 'invalid_token' | 'revoked_token' | 'invalid_message' | 'outdated_app'
 
 export type HubMessage =
-  | { type: 'welcome'; hub_instance: string; max_sequence: number; hub_time: string }
+  | {
+      type: 'welcome'
+      hub_instance: string
+      max_sequence: number
+      hub_time: string
+      /** This hub understands `resent` in a `push`; an earlier one does not say it. */
+      takes_resent?: boolean
+    }
   | { type: 'error'; code: ErrorCode; message: string }
   | { type: 'result'; batch_id: string; results: EventResult[] }
   | { type: 'events'; events: OrderEvent[]; until: number; has_more: boolean }
@@ -119,6 +131,7 @@ const HubMessageSchema = z.discriminatedUnion('type', [
       hub_instance: z.string(),
       max_sequence: Sequence,
       hub_time: z.string(),
+      takes_resent: z.boolean().optional(),
     })
     .loose(),
   z.object({ type: z.literal('error'), code: z.string(), message: z.string() }).loose(),

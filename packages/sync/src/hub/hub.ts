@@ -3,7 +3,6 @@ import {
   businessDay,
   fullConfig,
   type IssueType,
-  idTime,
   isLargeVariance,
   type NewEvent,
   newId,
@@ -81,8 +80,9 @@ export interface ConfigHub {
   registerInUse?: (deviceId: string) => boolean
   /**
    * Whether the event waits because its order has money in quarantine that may still be recorded
-   * (docs/DINERO.md): taking it could leave the same money twice. `resent`: this hub was restored
-   * after the event was made, and its device sends it again. Without it, nothing is checked.
+   * (docs/DINERO.md): taking it could leave the same money twice. `resent`: a hub had already
+   * confirmed it before being restored, and its device sends it again. Without it, nothing is
+   * checked.
    */
   heldMoney?: (event: NewEvent, resent: boolean) => boolean
   /**
@@ -95,7 +95,7 @@ export interface ConfigHub {
    * The table lock by waiter (`table_lock_by_waiter`, ADR-011): when it is on, only the order's
    * waiter changes it; whoever may reassign tables (`exempt`) too. Without it, there is no lock.
    */
-  tableLock?: { enabled(): boolean; exempt(userId: string): boolean }
+  tableLock?: { enabled(): boolean; exempt(userId: string, event: NewEvent): boolean }
 }
 
 /** An open register shift (tasks 1.6 and 1.7): closed with `ShiftClosed`. */
@@ -373,6 +373,7 @@ export class HubSync {
       hub_instance: this.config.instance,
       max_sequence: this.store.maxSequence(),
       hub_time: this.config.clock(),
+      takes_resent: true,
     }
   }
 
@@ -429,11 +430,13 @@ export class HubSync {
   /**
    * Processes a batch: one event per transaction, in order. If one is rejected, the following ones
    * for the same order in the batch are too (they depend on it). Returns the result of each one and
-   * the accepted ones, to broadcast them.
+   * the accepted ones, to broadcast them. `resent`: the ones its device says a hub had already
+   * confirmed before being restored.
    */
   receiveBatch(
     connection: Connection,
     events: readonly unknown[],
+    resent: ReadonlySet<string> = new Set(),
   ): { results: EventResult[]; acceptedEvents: OrderEvent[] } {
     const rejectedList = new Set<string>()
     const results: EventResult[] = []
@@ -444,7 +447,7 @@ export class HubSync {
       let processed: { result: EventResult; accepted: OrderEvent | null }
       try {
         processed = this.store.transaction(() =>
-          this.processEvent(connection, raw, data, rejectedList),
+          this.processEvent(connection, raw, data, rejectedList, resent.has(data.id)),
         )
       } catch (error) {
         // If the rejection cannot be saved either, the store is down: let the hub restart
@@ -819,6 +822,7 @@ export class HubSync {
     raw: unknown,
     data: Identified,
     rejectedInBatch: ReadonlySet<string>,
+    saidResent: boolean,
   ): { result: EventResult; accepted: OrderEvent | null } {
     const receivedAt = this.config.clock()
     const { id, fingerprint: content } = data
@@ -862,6 +866,10 @@ export class HubSync {
     // to quarantine: the event may have been legitimate.
     // A product event has no order: nothing needs rebuilding to judge it.
     const previousOrder = event.aggregate_type === 'order' ? this.order(event.aggregate_id) : null
+    // Resent after a restore, it says it knows nothing of what this hub has (`resendAll`).
+    const resent = saidResent && event.base_sequence === 0
+    if (!resent && this.meantEmpty(event, previousOrder))
+      return this.reject(connection, data, 'order_not_empty', receivedAt)
     const access = this.config.access.verify(connection, event, previousOrder)
     if (!access.ok) {
       return access.quarantine
@@ -909,7 +917,7 @@ export class HubSync {
     // 5b. Register: open shift and the restaurant's rounding.
     const fromRegister = this.registerIssue(event)
     if (fromRegister) return this.reject(connection, data, fromRegister, receivedAt)
-    if (this.config.heldMoney?.(event, this.isResent(event)))
+    if (this.config.heldMoney?.(event, resent))
       return this.reject(connection, data, 'money_held', receivedAt)
 
     // 6. Apply to each order and decide. A product event (sold out) does not touch orders.
@@ -1005,15 +1013,20 @@ export class HubSync {
   }
 
   /**
-   * Whether the event was made before this hub was restored or reinstalled (its `instance` is new
-   * then) and its device sends it again, saying it knows nothing of what this hub has
-   * (`resendAll`). What is made now carries what its device has seen.
+   * Whether it cancels an order that, as its device saw it, had no products (it freed a table) and
+   * that by now has some: another device added them. What it saw is what it did itself and what was
+   * here up to its `base_sequence`. Refused to anyone: whoever may cancel orders did not see them.
    */
-  private isResent(event: NewEvent): boolean {
-    return (
-      event.base_sequence === 0 &&
-      Date.parse(event.hub_estimated_time) < idTime(this.config.instance)
+  private meantEmpty(event: NewEvent, order: OrderState | null): boolean {
+    if (event.type !== 'OrderCanceled' || !order || Object.keys(order.items).length === 0)
+      return false
+    const seen = rebuild(
+      this.store
+        .aggregateEvents(order.id)
+        .filter((e) => e.sequence <= event.base_sequence || e.device_id === event.device_id),
+      order.id,
     )
+    return seen !== null && Object.keys(seen.items).length === 0
   }
 
   /**
@@ -1024,9 +1037,13 @@ export class HubSync {
   private lockedFor(event: NewEvent, orders: readonly (OrderState | null)[]): boolean {
     const lock = this.config.tableLock
     if (!lock?.enabled() || event.type === 'OrderOpened') return false
-    const permission = permissionFor(event)
+    // Freeing a table without products needs less than canceling an order: the lock covers it too.
+    const permission = permissionFor(
+      event,
+      event.type === 'OrderCanceled' ? (orders[0] ?? null) : null,
+    )
     if (!permission || !LOCKED_PERMISSIONS.has(permission)) return false
-    if (lock.exempt(event.user_id)) return false
+    if (lock.exempt(event.user_id, event)) return false
     return orders.some(
       (o) => o !== null && o.status === 'open' && o.assignedWaiterId !== event.user_id,
     )

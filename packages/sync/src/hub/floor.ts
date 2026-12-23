@@ -251,7 +251,11 @@ export class FloorSync {
       return
     }
 
-    const { results, acceptedEvents } = this.hub.receiveBatch(connection, message.events)
+    const { results, acceptedEvents } = this.hub.receiveBatch(
+      connection,
+      message.events,
+      new Set(message.resent),
+    )
     participant.send({ type: 'result', batch_id: message.batch_id, results })
     this.broadcast(acceptedEvents)
   }

@@ -156,10 +156,11 @@ Tres mejoras que señaló la revisión de pantallas de la 2.17. El dueño eligi�
 - **Celular:** con platos en cocina y nada por enviar, «Cuenta» sale en su propia fila, encima de «Pedido» y «Entregar N». Lo mismo con «Marchar».
 - **Un pago que la caja apartó para revisar** (cuarentena) no se puede cobrar dos veces. Se dice de una vez, sin esperar 10 s, y la cuenta lo muestra desde cualquier caja. Mientras esté ahí no deja cobrar, anular, devolver, dividir ni dar descuentos; deshacer una división sí. Quien puede cerrar la caja lo registra o lo descarta en la misma cuenta, con el motivo.
   - Supervisores, meseros y celulares ven «La caja está revisando un pago de esta cuenta», sin datos del pago. Si la cuenta ya estaba abierta en otro equipo, se vuelve a preguntar antes de descontar o dividir.
-  - Tampoco se pueden mover sus productos a otra mesa. Si la caja rechaza el cambio, la mesa de destino no queda ocupada por un pedido vacío.
+  - Tampoco se pueden mover sus productos a otra mesa. Si la caja lo rechaza después de abrir la mesa de destino, avisa «La mesa 8 quedó abierta sin productos». Se libera a mano: ábrela y toca (en el celular, dentro de **Pedido**) **Mesa y pedido → Liberar la mesa**.
+  - **Liberar la mesa** es cancelar un pedido sin productos: lo puede hacer el mesero, con el motivo y sin PIN ni autorización. Si otro equipo ya le agregó algo, la caja no la libera.
   - Lo de una caja retirada solo se descarta desde otra caja. Si fue en efectivo, dice que hay que pasar ese dinero a este cajón.
 - **Antes de guardar un cobro, una anulación o una devolución** la app le pregunta al PC de caja si hay algo apartado o un pago que aún no llega a este equipo. Si no contesta, no guarda nada. El PC de caja también lo rechaza, aunque dos cajas cobren a la vez, y tampoco deja juntar esa mesa con otra ni cancelar el pedido.
-- **Registrar un pago apartado o rechazado que ya se cobró otra vez:** si la cuenta tiene otro pago posterior por el mismo valor y propina, pregunta «¿Son dos pagos distintos?» antes de registrarlo. Si la cuenta cambió y ya no cabe, dice que se descarte y se registre como abono, sin pedir el dinero otra vez.
+- **Registrar un pago apartado o rechazado que ya se cobró otra vez:** si la cuenta tiene otro pago posterior por el mismo valor, aunque cambie la propina, pregunta «¿Son dos pagos distintos?» antes de registrarlo y dice la propina de los dos. Si la cuenta cambió y ya no cabe, dice que se descarte y se registre como abono, sin pedir el dinero otra vez.
 - **Un descuento sin respuesta a tiempo** ya no queda dos veces. Reaplicar guarda los dos cambios juntos y no devuelve el de antes mientras no haya respuesta. Si la caja rechaza el nuevo porque el pedido cambió en ese instante, lo recalcula una vez; si tampoco entra, el descuento vuelve como un valor fijo por lo que descontaba. Si lo rechaza después de la espera, avisa para darlo otra vez.
 - **No cambia:** ninguna fórmula ni lo que sale impreso.
 
@@ -183,6 +184,8 @@ Un pago apartado sale solo en casos raros (se restauró una copia del PC de caja
 - **Si se restaura otra vez el PC de caja** con una copia anterior al pago apartado, el PC deja de conocerlo y la cuenta se desbloquea. Tras restaurar una copia, revisa las cuentas abiertas antes de cobrar.
 - **El aviso de un descuento rechazado tarde** se pierde si la app se recarga o la caja tarda más de media hora. Queda en «Para revisar».
 - **Dos equipos que dan el mismo descuento a la vez:** si los dos caben, la caja acepta los dos. Se ve en la cuenta y se quita uno.
+- **El aviso de una mesa que quedó abierta** cuando la caja rechaza el cambio tarde se pierde si la app se recarga o pasa más de media hora. La mesa se ve abierta en el plano y se libera igual.
+- **Un equipo que no se recargó** después de actualizar no dice qué pagos ya estaban confirmados: si además se restaura el PC de caja y la cuenta tiene un pago apartado, sus pagos salen como rechazados y se registran al cerrar la caja.
 - **Sin red**, un descuento o una división se guardan aunque la caja tenga un pago apartado de esa cuenta: ese equipo no puede saberlo.
 - **La versión de la app** no se revisa al conectar: un equipo que no se recargó sigue con la vieja hasta que alguien lo recargue.
 - **Una propina en pesos pedida en la precuenta** se vuelve a proponer entera después de un pago parcial.

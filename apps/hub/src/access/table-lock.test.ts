@@ -17,7 +17,13 @@ function scenario(lockOn = true, variance: string | null = null) {
       id === ACTIVE || id === OTHER ? 'active' : id === ARCHIVED ? 'archived' : null,
     tableLock: {
       enabled: () => lock,
-      exempt: (userId) => s.access.permissionsOf(userId).includes('reassign_table'),
+      exempt: (userId, event) => {
+        const permissions = s.access.permissionsOf(userId)
+        return (
+          permissions.includes('reassign_table') ||
+          (event.type === 'OrderCanceled' && permissions.includes('cancel_order'))
+        )
+      },
     },
   }))
   const base = () =>
@@ -123,6 +129,63 @@ describe('table lock by waiter', () => {
         { aggregate_id: mine, related: [s.order] },
       ),
     ).toMatchObject({ status: 'rejected', reason: 'table_locked' })
+  })
+})
+
+describe('freeing a table opened without products', () => {
+  const free = { aggregate_id: '', reason: 'Se fueron' }
+
+  it('its waiter frees it, without the permission to cancel orders', () => {
+    const s = scenario()
+    expect(s.ana.send('OrderCanceled', {}, { ...free, aggregate_id: s.order })?.status).toBe(
+      'confirmed',
+    )
+  })
+
+  it('another waiter does not (table_locked); without the lock, or a supervisor, yes', () => {
+    const s = scenario()
+    const luis = s.device('waiter2')
+    const cancel = { ...free, aggregate_id: s.order }
+    expect(luis.send('OrderCanceled', {}, cancel)).toMatchObject({
+      status: 'rejected',
+      reason: 'table_locked',
+    })
+    s.setLock(false)
+    expect(luis.send('OrderCanceled', {}, cancel)?.status).toBe('confirmed')
+    const other = scenario()
+    const cancelOther = { ...free, aggregate_id: other.order }
+    expect(other.device('supervisor').send('OrderCanceled', {}, cancelOther)?.status).toBe(
+      'confirmed',
+    )
+  })
+
+  it.each(['waiter', 'supervisor'] as const)(
+    'if another device had already added products, not even with the permission (%s)',
+    (who) => {
+      const s = scenario(false)
+      const seen = s.base()
+      const line = item()
+      s.device('waiter2').send('ItemAdded', line, { aggregate_id: s.order })
+      const late = who === 'waiter' ? s.ana : s.device(who)
+      const cancel = { ...free, aggregate_id: s.order }
+      expect(late.send('OrderCanceled', {}, { ...cancel, base_sequence: seen })).toMatchObject({
+        status: 'rejected',
+        reason: 'order_not_empty',
+      })
+      expect(s.m.hub.order(s.order)?.items[line.item_id]).toBeDefined()
+    },
+  )
+
+  it('an order whose products were seen is canceled as always, also behind', () => {
+    const s = scenario(false)
+    s.ana.send('ItemAdded', item(), { aggregate_id: s.order })
+    const seen = s.base()
+    s.ana.send('ItemAdded', item(), { aggregate_id: s.order })
+    const boss = s.device('supervisor')
+    expect(
+      boss.send('OrderCanceled', {}, { ...free, aggregate_id: s.order, base_sequence: seen })
+        ?.status,
+    ).toBe('confirmed')
   })
 })
 

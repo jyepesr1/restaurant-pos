@@ -238,7 +238,7 @@ export function heldMoney(db: SqliteDatabase, restaurantId: string) {
    * Whether the event has to wait because its order has money in quarantine on an open shift: that
    * money may still be recorded, and then it would count twice. The held event itself passes (sent
    * again once its session is valid), and so do its rescue and what a restored hub receives
-   * again (`resent`): the hub it was made on had already taken it, with this one resolved.
+   * again (`resent`): the hub it was made on had already taken it.
    */
   const isStopped = (event: NewEvent, resent = false): boolean => {
     if (resent || !STOPPED.has(event.type)) return false
@@ -256,26 +256,28 @@ export function heldMoney(db: SqliteDatabase, restaurantId: string) {
   }
 
   /**
-   * A later payment the check still has for the same as the held one (amount and tip): most likely
-   * it was charged again, and recording this one too would leave it twice.
+   * A later payment the check still has for the same sale money as the held one, whatever its tip:
+   * the same as charged (with the rounding of each) or for the same part of the check. Most likely it was charged again, and recording this
+   * one too would leave it twice.
    */
-  const chargedAgain = (h: HeldPayment & { content: string }): boolean => {
-    if (h.type !== 'PaymentRecorded') return false
-    const data = (JSON.parse(h.content) as { data?: { amount?: unknown; payment_id?: unknown } })
-      .data
+  const chargedAgain = (
+    h: HeldPayment & { content: string },
+  ): { amount: number; tip: number } | null => {
+    if (h.type !== 'PaymentRecorded') return null
+    const { data } = JSON.parse(h.content) as {
+      data?: { payment_id?: unknown; amount?: unknown }
+    }
     const events = store().aggregateEvents(h.order_id)
     const order = rebuild(events, h.order_id)
-    return events.some((e) => {
-      if (e.type !== 'PaymentRecorded' || e.received_at < h.received_at) return false
+    for (const e of events) {
+      if (e.type !== 'PaymentRecorded' || e.received_at < h.received_at) continue
       const now = order?.payments[e.data.payment_id]
-      return (
-        now !== undefined &&
-        !now.voided &&
-        now.id !== data?.payment_id &&
-        now.amount === data?.amount &&
-        now.tip === h.tip
-      )
-    })
+      if (!now || now.voided || now.id === data?.payment_id) continue
+      const charged = now.amount + now.roundingAdjustment
+      if (charged === h.amount || now.amount === data?.amount)
+        return { amount: charged, tip: now.tip }
+    }
+    return null
   }
 
   return { heldPayments, blocking, chargedAgain, shiftOf, registerInUse, isStopped }

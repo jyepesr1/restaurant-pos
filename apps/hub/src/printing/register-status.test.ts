@@ -799,7 +799,7 @@ describe('POST /api/register/held-payments/resolve', () => {
     expect(paymentsOf(w)).toHaveLength(2)
   })
 
-  it('it does not ask for one of before, a voided one or another amount or tip', async () => {
+  it('it does not ask for one of before, a voided one or another amount', async () => {
     const w = world()
     w.register.submit(w.order, 'PaymentRecorded', w.payment('nequi', 5_000, 500))
     w.t.advance(60_000)
@@ -807,7 +807,6 @@ describe('POST /api/register/held-payments/resolve', () => {
     w.t.advance(60_000)
     const voided = w.payment('nequi', 5_000, 500)
     w.register.submit(w.order, 'PaymentRecorded', voided)
-    w.register.submit(w.order, 'PaymentRecorded', w.payment('nequi', 5_000))
     w.register.submit(w.order, 'PaymentRecorded', w.payment('nequi', 4_000, 500))
     // The cashier cannot void: the manager does it from the other register.
     const shift2 = newId()
@@ -827,6 +826,30 @@ describe('POST /api/register/held-payments/resolve', () => {
       ).status,
     ).toBe('confirmed')
     expect((await resolve(w, id, 'record')).json()).toMatchObject({ status: 'recorded' })
+  })
+
+  it('it also asks with another tip, and says both', async () => {
+    const w = world()
+    const id = rejectOnOther(w, w.payment('cash', 5_000, 500))
+    w.t.advance(60_000)
+    w.register.submit(w.order, 'PaymentRecorded', w.payment('nequi', 5_000))
+    const r = await resolve(w, id, 'record')
+    expect(r.json()).toMatchObject({ error: 'same_payment' })
+    expect(r.json().message).toMatch(/\$5\.000.*sin propina.*\$5\.000.*con propina de \$500/)
+  })
+
+  it.each([
+    ['charged again for what the customer handed over', 46_800],
+    ['charged again for what was owed', 46_810],
+  ])('it also asks when the cash was rounded: %s', async (_, amount) => {
+    const w = world()
+    w.waiter.submit(w.order, 'ItemAdded', { ...item(), unit_price: 6_810 })
+    const id = rejectOnOther(w, rounded(w, 46_810))
+    w.t.advance(60_000)
+    expect(w.register.submit(w.order, 'PaymentRecorded', w.payment('nequi', amount)).status).toBe(
+      'confirmed',
+    )
+    expect((await resolve(w, id, 'record')).json()).toMatchObject({ error: 'same_payment' })
   })
 
   it('one whose rounding no longer fits says what to do, without asking for the money again', async () => {
@@ -981,57 +1004,29 @@ describe('POST /api/register/order-money', () => {
     expect(pay(1_000).status).toBe('confirmed')
   })
 
-  /** The same held payment, made `ms` after now by its device's clock. */
-  const heldMadeAt = (w: ReturnType<typeof world>, ms: number) => {
-    const event = held(w)
-    const content = JSON.stringify({
-      ...event,
-      hub_estimated_time: new Date(w.t.clock() + ms).toISOString(),
-    })
-    w.t.db
-      .prepare('UPDATE quarantined_events SET content = ? WHERE event_id = ?')
-      .run(content, event.id)
-    return event
-  }
-
-  it('another register whose clock is a bit behind does not get around it', async () => {
+  it('a restored hub takes again only what a hub had already confirmed', async () => {
     const w = world()
-    heldMadeAt(w, 2_000)
-    const late = w.register2
-    const shift2 = newId()
-    late.submit(shift2, 'ShiftOpened', { register_id: late.connection.deviceId, base: 0 }, asShift)
-    expect(
-      late.submit(w.order, 'PaymentRecorded', w.payment('nequi', 7_000, 0, shift2)).result,
-    ).toMatchObject({ status: 'rejected', reason: 'money_held' })
-    // Not even saying it knew nothing: the hub was not restored after it was made.
-    expect(
-      late.submit(w.order, 'PaymentRecorded', w.payment('nequi', 7_000, 0, shift2), {
-        base_sequence: 0,
-      }).result,
-    ).toMatchObject({ status: 'rejected', reason: 'money_held' })
-  })
-
-  it('a restored hub takes again the good payment made after the one set aside', async () => {
-    const w = world()
-    heldMadeAt(w, -60_000)
+    held(w)
     // The copy it was restored from has the held one, and not that it was resolved, nor this one.
     const restored = w.t.createHub(newId())
-    const paid = w.payment('nequi', 5_000)
-    const resent = (base: number) =>
-      w.register.submit(w.order, 'PaymentRecorded', paid, { base_sequence: base }, restored)
-    expect(resent(0).status).toBe('confirmed')
-    expect((await ask(w)).json().taken.recorded).toEqual([paid.payment_id])
-    // What is charged now, with the hub already restored, still waits.
-    const now = new Date(Date.now() + 60_000).toISOString()
-    expect(
-      w.register.submit(
-        w.order,
-        'PaymentRecorded',
-        w.payment('nequi', 1_000),
-        { base_sequence: 0, hub_estimated_time: now },
-        restored,
-      ).result,
-    ).toMatchObject({ status: 'rejected', reason: 'money_held' })
+    const send = (amount: number, base: number, said: boolean) => {
+      const { connection, session } = w.register
+      const data = w.payment('nequi', amount)
+      const event = w.t.event(connection, session, 'PaymentRecorded', data, {
+        aggregate_id: w.order,
+        base_sequence: base,
+      } as never)
+      const batch = restored.receiveBatch(connection, [event], new Set(said ? [event.id] : []))
+      return { result: batch.results[0], id: data.payment_id }
+    }
+    const refused = { status: 'rejected', reason: 'money_held' }
+    // Pending when the hub was restored: its device resends it with base 0 too, and says nothing.
+    expect(send(1_000, 0, false).result).toMatchObject(refused)
+    // Said to be resent, but made knowing what this hub has: it is new.
+    expect(send(1_000, 1, true).result).toMatchObject(refused)
+    const paid = send(5_000, 0, true)
+    expect(paid.result?.status).toBe('confirmed')
+    expect((await ask(w)).json().taken.recorded).toEqual([paid.id])
   })
 
   it('its products do not go to another table, nor others come to it', async () => {

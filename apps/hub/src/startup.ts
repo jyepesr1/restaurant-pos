@@ -177,7 +177,14 @@ export function prepareSync(
         const row = db.prepare('SELECT config FROM restaurants WHERE id = ?').get(restaurantId)
         return fullConfig(JSON.parse(String(row?.config ?? '{}'))).table_lock_by_waiter
       },
-      exempt: (userId) => access.permissionsOf(userId).includes('reassign_table'),
+      // Whoever may cancel any order also frees someone else's empty table.
+      exempt: (userId, event) => {
+        const permissions = access.permissionsOf(userId)
+        return (
+          permissions.includes('reassign_table') ||
+          (event.type === 'OrderCanceled' && permissions.includes('cancel_order'))
+        )
+      },
     },
     ...extra,
   })

@@ -78,7 +78,7 @@ export {
   type ValidationResult,
   validateNewEvent,
 } from './events/order'
-export { idTime, isValidId, newId } from './id'
+export { isValidId, newId } from './id'
 export * from './inventory'
 export * from './money'
 export {

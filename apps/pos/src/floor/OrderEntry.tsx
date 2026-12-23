@@ -214,6 +214,9 @@ export function OrderEntry() {
     ? `Esta mesa es de ${lockedBy}: solo ${lockedBy} la cambia. Si la vas a atender tú, pídele a caja que te la pase.`
     : ''
 
+  // Someone opened it and ordered nothing, or the hub refused to move products to it.
+  const isEmpty = !!order && Object.keys(order.status.items).length === 0
+
   const {
     increment,
     takeOne,
@@ -694,6 +697,7 @@ export function OrderEntry() {
         <OrderActionsPanel
           withTable={order ? order.status.tableId !== null : !!tableId}
           withOrder={!!order}
+          empty={isEmpty}
           canJoin={joinOptions.length > 0}
           onClose={() => setAction(null)}
           onChoose={setAction}
@@ -756,6 +760,8 @@ export function OrderEntry() {
       {order && action === 'cancel' && (
         <CancelPanel
           table={title}
+          withTable={!!order.status.tableId}
+          empty={isEmpty}
           withPayments={Object.values(order.status.payments).some((p) => !p.voided)}
           withPermission={permissions.includes('cancel_order')}
           online={online}

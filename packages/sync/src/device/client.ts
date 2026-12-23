@@ -35,8 +35,6 @@ export interface ClientOptions {
    * event, with what was stored, after storing it.
    */
   onUnapplied?: (local: LocalEvent) => void
-  /** The hub refused own events, now or long after they were made (and what depended on them). */
-  onRejected?: () => void
 }
 
 /** Whether an own event comes out of this store confirmed as not applied, and was not before. */
@@ -64,9 +62,10 @@ export class SyncClient {
   private readonly onFailure: ClientOptions['onFailure']
   private readonly onChange: ClientOptions['onChange']
   private readonly onUnapplied: ClientOptions['onUnapplied']
-  private readonly onRejected: ClientOptions['onRejected']
 
   private connected = false
+  /** The hub understands `resent` in a batch (it says so in its `welcome`). */
+  private takesResent = false
   private generation = 0
   private inFlightBatch: { id: string; events: string[] } | null = null
   private fetching = false
@@ -86,7 +85,6 @@ export class SyncClient {
     this.onFailure = o.onFailure
     this.onChange = o.onChange
     this.onUnapplied = o.onUnapplied
-    this.onRejected = o.onRejected
   }
 
   /**
@@ -257,6 +255,7 @@ export class SyncClient {
         const restored =
           (cursor.instance !== null && cursor.instance !== m.hub_instance) ||
           cursor.until > m.max_sequence
+        this.takesResent = m.takes_resent === true
         if (restored) await this.resendAll()
         const offset = Date.parse(m.hub_time) - this.now()
         if (Number.isFinite(offset)) this.offsetMs = offset
@@ -328,10 +327,7 @@ export class SyncClient {
             await this.store.save([{ ...local, status: 'quarantine' }])
           }
         }
-        if (rejectedList.length > 0) {
-          await this.rejectDependents(rejectedList)
-          this.onRejected?.()
-        }
+        if (rejectedList.length > 0) await this.rejectDependents(rejectedList)
         if (generation !== this.generation) return
         this.inFlightBatch = null
         await this.sendBatch(generation)
@@ -416,7 +412,8 @@ export class SyncClient {
    * devices' events are forgotten; they come back with the cursor at 0. The restored hub does not
    * know what was there, so the device was not "up to date": `base_sequence` drops to 0. The hub
    * fingerprint does not include it, so what the backup already had is recognized as the same
-   * event.
+   * event. What a hub had already confirmed (and applied) is marked `resent`, beside the event: what
+   * was still pending no hub has ever judged.
    */
   private async resendAll() {
     const all = await this.store.listAll()
@@ -428,6 +425,7 @@ export class SyncClient {
           ...l,
           status: 'pending' as const,
           event: { ...withoutAcceptance(l.event), base_sequence: 0 },
+          resent: l.status === 'confirmed' ? l.event.unapplied !== true : l.resent === true,
         })),
     )
   }
@@ -445,10 +443,14 @@ export class SyncClient {
     if (!this.connected || this.inFlightBatch || generation !== this.generation) return
     if (pendingList.length === 0) return
     this.inFlightBatch = { id: newId(), events: pendingList.map((l) => l.event.id) }
+    const resent = this.takesResent
+      ? pendingList.filter((l) => l.resent).map((l) => l.event.id)
+      : []
     this.send({
       type: 'push',
       batch_id: this.inFlightBatch.id,
       events: pendingList.map((l) => withoutAcceptance(l.event as ApplicableEvent)),
+      ...(resent.length > 0 ? { resent } : {}),
     })
   }
 }

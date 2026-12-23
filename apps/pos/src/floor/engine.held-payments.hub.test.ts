@@ -1,10 +1,17 @@
 import 'fake-indexeddb/auto'
-import { newId, orderTotals, reapplyDiscount } from '@pos/core'
+import { newId, orderTaxes, orderTotals, reapplyDiscount } from '@pos/core'
 import { type Channel, type DeviceMessage, FloorSync, type Handlers } from '@pos/sync'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { setupPrinting } from '../../../hub/src/printing/printing-setup'
 import { cashPayment, setAsideHere } from './checks'
-import { type Device, Floor, RejectedError, type Session, SetAsideError } from './engine'
+import {
+  type Device,
+  Floor,
+  NotConfirmedError,
+  RejectedError,
+  type Session,
+  SetAsideError,
+} from './engine'
 import { movedFrom } from './order'
 import { DeviceDatabase } from './store'
 import { itemData, testCatalog } from './testing'
@@ -62,8 +69,8 @@ function world() {
   }
   let rescuing = false
   const { receiveBatch, recordAudit } = t.hub
-  t.hub.receiveBatch = (connection, events) => {
-    const r = receiveBatch.call(t.hub, connection, events)
+  t.hub.receiveBatch = (connection, events, resent) => {
+    const r = receiveBatch.call(t.hub, connection, events, resent)
     // biome-ignore lint/complexity/useLiteralKeys: it is private
     if (rescuing) floorSync['broadcast'](r.acceptedEvents)
     return r
@@ -606,6 +613,20 @@ describe('a percentage reapplied while another device changes the order', () => 
     expect(await x.r.floor.giveDiscountAgain(x.order, x.d)).toEqual({ amount: 10_000, fixed: true })
     expect(x.there()).toMatchObject([{ rule: 'value', value: 10_000 }])
     expect(orderTotals(stateOf(w, x.order)).net).toBe(190_000)
+    // The tax is of what is charged: 190.000 with the 8 % included.
+    expect(orderTaxes(stateOf(w, x.order))).toMatchObject([{ base: 175_926, tax: 14_074 }])
+  })
+
+  it('any other failure is thrown, and nothing else is given', async () => {
+    const w = world()
+    const x = await tenPercent(w)
+    x.meanwhile(20_000)
+    await x.reapply()
+    const failed = new Error('IndexedDB failed')
+    const save = vi.spyOn(x.r.floor, 'recordConfirmed').mockRejectedValue(failed)
+    await expect(x.r.floor.giveDiscountAgain(x.order, x.d)).rejects.toBe(failed)
+    expect(save).toHaveBeenCalledOnce()
+    expect(x.there()).toEqual([])
   })
 })
 
@@ -648,22 +669,25 @@ describe('products that the hub does not let move to a free table', () => {
     })
   })
 
-  it('the table is free again at once', async () => {
+  it('nothing is canceled by itself; the waiter frees the table', async () => {
     const w = world()
     const x = await moving(w)
     expect(await reasonOf(x.move())).toBe('money_held')
-    await until(() => w.t.hub.order(x.target)?.status === 'canceled')
+    await x.ana.reload()
+    expect(w.t.hub.order(x.target)?.status).toBe('open')
+    await x.ana.floor.recordConfirmed('OrderCanceled', x.target, {}, { reason: 'Se fueron' })
     expect(w.floorSync.hasOpenOrder(x.table)).toBe(false)
   })
 
-  it('also when it was done without the network and the app was reloaded', async () => {
+  it('refused when the network is back: whoever waited for the answer is told', async () => {
     const w = world()
     const x = await moving(w)
     x.ana.floor.simulateOffline(true)
-    await expect(x.move()).rejects.toThrow('no confirmó a tiempo')
-    await x.ana.reload()
-    await until(() => w.t.hub.order(x.target)?.status === 'canceled')
-    expect(w.floorSync.hasOpenOrder(x.table)).toBe(false)
+    const late = await x.move().catch((e) => e)
+    expect(late).toBeInstanceOf(NotConfirmedError)
+    x.ana.floor.simulateOffline(false)
+    expect(await reasonOf(late.later())).toBe('money_held')
+    expect((await x.ana.floor.sync?.order(x.target))?.status).toBe('open')
     expect(Object.keys(stateOf(w, x.order).items)).toHaveLength(1)
   })
 })

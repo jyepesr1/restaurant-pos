@@ -468,6 +468,43 @@ describe('whoever changes the check without moving its money', () => {
     expect(notify.error.mock.lastCall?.[0]).toContain('no se puede descontar ni dividir')
   })
 
+  it('losing the permission with the check open: the amounts are gone at once', async () => {
+    const past = held({ event_id: 'P', amount: 7_000 })
+    floor.orderMoney.mockResolvedValue({
+      held: [
+        { ...held(), shift_open: true, register_retired: false },
+        { ...past, shift_open: false, register_retired: false },
+      ],
+      stopped: true,
+      behind: false,
+    })
+    const s = await screen()
+    expect(s.held()?.list).toHaveLength(1)
+    // Until the hub answers whoever is there now, nothing of what it told before is shown.
+    floor.orderMoney.mockReturnValue(new Promise(() => {}))
+    const asked = floor.orderMoney.mock.calls.length
+    state.permissions = ['take_order', 'apply_discount']
+    await s.m.act(() => {})
+    await s.m.flush()
+    expect(s.find(HeldPayments)).toBeUndefined()
+    expect(s.said()).not.toMatch(/7\.000|turno/)
+    expect(s.said()).toContain('La caja está revisando un pago de esta cuenta')
+    expect(floor.orderMoney.mock.calls.length).toBe(asked + 1)
+  })
+
+  it('gaining the permission: it still waits, and it is asked again', async () => {
+    state.permissions = ['take_order', 'apply_discount']
+    told()
+    const s = await screen()
+    floor.orderMoney.mockReturnValue(new Promise(() => {}))
+    const asked = floor.orderMoney.mock.calls.length
+    state.permissions = ['record_payment', 'apply_discount']
+    await s.m.act(() => {})
+    await s.m.flush()
+    expect(floor.orderMoney.mock.calls.length).toBe(asked + 1)
+    expect(s.find(DiscountList)?.props.canChange).toBe(false)
+  })
+
   it('without the network the discount is saved as always', async () => {
     state.connection = 'offline'
     const s = await screen()
@@ -582,6 +619,13 @@ describe('a discount without an answer in time', () => {
     await reapply(null, new RejectedError('negative_balance'))
     expect(notify.error.mock.lastCall?.[0]).toContain('no lo repitas')
     expect(notify.error.mock.lastCall?.[0]).not.toContain('dalo otra vez')
+  })
+
+  it('it is not known if it was given: it does not say to give it again', async () => {
+    floor.giveDiscountAgain.mockRejectedValue(new Error('IndexedDB failed'))
+    await reapply(null, new RejectedError('discount_mismatch'))
+    expect(notify.error.mock.lastCall?.[0]).toContain('revisa la cuenta antes de darlo otra vez')
+    expect(notify.error.mock.lastCall?.[0]).not.toContain('quedó quitado')
   })
 
   it('refused every time: it says the discount is gone and why', async () => {

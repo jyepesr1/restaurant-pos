@@ -54,6 +54,7 @@ export function HeldPayments({
 }) {
   const [open, setOpen] = useState<{ id: string; action: 'record' | 'discard' } | null>(null)
   const [reason, setReason] = useState('')
+  // While an answer is on its way no other one is opened: what comes back is of this one.
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // The check already has another payment for the same: it asks before recording a second one.
@@ -106,11 +107,17 @@ export function HeldPayments({
               {onResolve && !here && (!notHere || notHere.canDiscard) && (
                 <div className="flex flex-wrap gap-2">
                   {!notHere && (
-                    <Button variant="main" onClick={() => choose(h.event_id, 'record')}>
+                    <Button
+                      variant="main"
+                      disabled={busy}
+                      onClick={() => choose(h.event_id, 'record')}
+                    >
                       Registrar
                     </Button>
                   )}
-                  <Button onClick={() => choose(h.event_id, 'discard')}>Descartar</Button>
+                  <Button disabled={busy} onClick={() => choose(h.event_id, 'discard')}>
+                    Descartar
+                  </Button>
                 </div>
               )}
               {onResolve && here && again && (
@@ -210,8 +217,8 @@ export function useHeldMoney(
   details = true,
 ) {
   const mine = seenHere.filter((h) => h.order_id === orderId)
-  // Asked again when one more is set aside here, when the network is back, and on `refresh`.
-  const key = [orderId, online, seen, ...mine.map((h) => h.event_id)].join(' ')
+  // Asked again when who asks sees more or less, when one more is set aside here, when the network is back, and on `refresh`.
+  const key = [orderId, online, details, seen, ...mine.map((h) => h.event_id)].join(' ')
   const [answer, setAnswer] = useState<{ key: string; orderId: string; money: OrderMoney } | null>(
     null,
   )
@@ -245,12 +252,17 @@ export function useHeldMoney(
   const list = (
     known ? said : [...said, ...mine.filter((h) => !said.some((x) => x.event_id === h.event_id))]
   ).filter((h) => !gone.includes(h.event_id))
+  // The hub only said that it waits: what it is has not been told to whoever asks now.
+  const untold = !!before?.stopped && before.held.length === 0
   return {
     list: details ? list : [],
     /** Its money, discounts and split wait. */
-    stopped: details ? list.length > 0 : (before?.stopped ?? false) || (!known && mine.length > 0),
+    stopped:
+      details && !untold
+        ? list.length > 0
+        : (before?.stopped ?? false) || (!known && mine.length > 0),
     /** Set aside on a shift already closed: it was explained there and can only be told. */
-    past: before?.held.filter((h) => !h.shift_open) ?? [],
+    past: details ? (before?.held.filter((h) => !h.shift_open) ?? []) : [],
     /** The hub has money of this order that is still on its way here. */
     behind: before?.behind ?? false,
     /** The hub said it: they can be resolved here. */
@@ -264,8 +276,9 @@ export function useHeldMoney(
     drop: useCallback((eventId: string) => setGone((g) => [...g, eventId]), []),
     /** Asks right before money or what is owed changes; throws if the hub cannot say it. */
     ask: async (order: string) => {
+      const asked = now.current
       const money = await floor.orderMoney(order)
-      setAnswer({ key: now.current, orderId: order, money })
+      setAnswer({ key: asked, orderId: order, money })
       return { stopped: money.stopped || blocking(money).length > 0, behind: money.behind }
     },
   }

@@ -73,6 +73,9 @@ const Rescue = z.strictObject({
   distinct: z.boolean().optional(),
 })
 
+const pesos = (n: number) => `$${n.toLocaleString('es-CO')}`
+const withTip = (tip: number) => (tip > 0 ? `con propina de ${pesos(tip)}` : 'sin propina')
+
 /** What was charged no longer fits the check: the money is already in, only its record changes. */
 const CHECK_CHANGED =
   'La cuenta cambió desde ese cobro: descártalo y regístralo como abono por ese monto, sin pedir el dinero otra vez.'
@@ -171,11 +174,11 @@ export async function registerStatusRoutes(app: FastifyInstance, o: PrintingOpti
         error: 'already_recorded',
         message: 'Ese pago ya quedó registrado en la caja: tócalo en «Registrar» para terminar.',
       })
-    if (d.action === 'record' && !saved && !d.distinct && chargedAgain(held))
+    const again = d.action === 'record' && !saved && !d.distinct ? chargedAgain(held) : null
+    if (again)
       return reply.code(409).send({
         error: 'same_payment',
-        message:
-          'Esta cuenta ya tiene otro pago por el mismo valor, registrado después. Si es el mismo dinero, descártalo.',
+        message: `Esta cuenta ya tiene otro pago de ${pesos(again.amount)}, registrado después, ${withTip(again.tip)}. Este es de ${pesos(held.amount)}, ${withTip(held.tip)}. Si es el mismo dinero, descártalo.`,
       })
     if (!o.audit || (d.action === 'record' && !o.submit))
       return reply

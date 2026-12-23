@@ -45,7 +45,7 @@ import {
   trimAssignments,
 } from './checks'
 import { floor, useFloor, useLocalView } from './context'
-import { type HeldPayment, isRefusal, NotConfirmedError, SetAsideError } from './engine'
+import { type HeldPayment, isNotGiven, isRefusal, NotConfirmedError, SetAsideError } from './engine'
 import { FloorFrame, focusUnappliedNotice } from './FloorFrame'
 import { HeldPayments, type ResolveHeld, tellResolved, useHeldMoney } from './HeldPayments'
 import { CHANNELS, unitsToSend } from './order'
@@ -624,8 +624,8 @@ export function Check() {
         // the discount.
         const again = await floor.giveDiscountAgain(order.id, d, rules.roundingMode).catch((e) => {
           throw new Error(
-            e instanceof NotConfirmedError
-              ? `La cuenta cambió mientras se reaplicaba. ${DISCOUNT_PENDING}`
+            !isNotGiven(e)
+              ? `La cuenta cambió mientras se reaplicaba. ${e instanceof NotConfirmedError ? DISCOUNT_PENDING : `No se supo si el descuento quedó: revisa la cuenta antes de darlo otra vez. ${message(e)}`}`
               : `No se pudo reaplicar y el descuento quedó quitado: dalo otra vez con «Descuento o cortesía». ${message(e)}`,
           )
         })

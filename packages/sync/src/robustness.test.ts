@@ -302,6 +302,57 @@ describe('client: reconnections and clock', () => {
     expect(sentList.map((x) => x.type)).toEqual(['hello', 'hello'])
   })
 
+  it.each([
+    ['one that understands it', true],
+    ['an earlier one', undefined],
+  ])(
+    'to a restored hub (%s), only what was confirmed and applied goes as resent',
+    async (_, takes) => {
+      const { client, sentList, store } = lone()
+      await client.onConnect()
+      await client.receive(welcome())
+      const node = { userId: newId(), deviceId: newId() } as NetNode
+      const events = [1, 2, 3].map(() => open(node, newId()))
+      await client.recordAll(events as never)
+      const [applied, unapplied, pending] = events.map((e) => e.id) as [string, string, string]
+      const accepted = (sequence: number) => ({
+        sequence,
+        received_at: NOW,
+        business_day: '2026-10-24',
+        assignments: {},
+        affects: [],
+        authorized_by_id: null,
+      })
+      const push = () => sentList.filter((m) => m.type === 'push').at(-1)
+      const results = [
+        { id: applied, status: 'confirmed', acceptance: accepted(1), conflict: null },
+        {
+          id: unapplied,
+          status: 'confirmed',
+          acceptance: { ...accepted(2), unapplied: true },
+          conflict: 'after_close',
+        },
+      ]
+      await client.receive({ type: 'result', batch_id: push()?.batch_id, results } as never)
+      const restored = {
+        ...welcome(),
+        hub_instance: 'hub-2',
+        ...(takes ? { takes_resent: takes } : {}),
+      }
+      // The cut comes before anything is answered: the mark is still there on the next connection.
+      for (let i = 0; i < 2; i++) {
+        client.onDisconnect()
+        await client.onConnect()
+        await client.receive(restored)
+        expect(push()?.events).toHaveLength(3)
+        expect(push()?.resent).toEqual(takes ? [applied] : undefined)
+      }
+      // The events themselves say nothing of it: they are the ones that were signed.
+      expect(push()?.events.some((e) => 'resent' in (e as object))).toBe(false)
+      expect((await store.get(pending))?.resent).toBe(false)
+    },
+  )
+
   it('an event recorded twice is saved only once', async () => {
     const m = setup()
     const ana = m.network.device('ana')

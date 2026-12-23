@@ -13,6 +13,8 @@ export interface LocalEvent {
   reason?: string
   /** The hub accepted it as a conflict (shows up at the register). */
   conflict?: string | null
+  /** A hub had already confirmed it before being restored: it is sent again saying so. */
+  resent?: boolean
 }
 
 export interface Cursor {

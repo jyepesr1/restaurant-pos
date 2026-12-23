@@ -1,5 +1,6 @@
 import { newId } from '@pos/core'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { NotConfirmedError, RejectedError } from './engine'
 import { type OrderCommandsContext, orderCommands } from './order-entry-commands'
 import { openOrders } from './projection'
 import { inOrder, itemData, local, opening, testCatalog } from './testing'
@@ -16,9 +17,11 @@ vi.mock('./context', () => ({
     record: (...a: unknown[]) => record(...a),
     recordConfirmed: (...a: unknown[]) => recordConfirmed(...a),
     orderMoney: (id: string) => orderMoney(id),
-    sync: { order: () => saved() },
+    sync: { order: (id: string) => saved(id) },
   },
 }))
+
+vi.mock('../ui/route', () => ({ navigate: () => {} }))
 
 const notify = Object.assign(vi.fn(), { error: vi.fn() })
 const product = { id: newId(), name: 'Gin', variants: [] }
@@ -142,5 +145,78 @@ describe('moving products with a payment set aside', () => {
     orderMoney.mockRejectedValue(new Error('Sin red'))
     await expect(moving().move()).rejects.toThrow('enviado')
     expect(recordConfirmed).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('a free table that got no products', () => {
+  const table = { id: newId(), name: '8' }
+  const catalog = { ...testCatalog(), tables: [table] }
+  const move = async (failure: unknown, target: unknown) => {
+    const id = newId()
+    const data = itemData()
+    const [order] = openOrders(
+      inOrder([local('OrderOpened', id, opening), local('ItemAdded', id, data)]),
+    )
+    saved.mockImplementation(async (x) => (x === id ? order?.status : target))
+    orderMoney.mockResolvedValue({ stopped: false })
+    recordConfirmed.mockRejectedValue(failure)
+    const c = commands({ catalog, selectedId: id, orders: [], setAction: vi.fn() } as never)
+    return c.run.moveTo([{ itemId: data.item_id, units: 1 }], table.id).catch((e) => e)
+  }
+  const open = { status: 'open', items: {} }
+  const said = `La mesa ${table.name} quedó abierta sin productos`
+
+  it('refused: it says the table was left open, and cancels nothing', async () => {
+    const e = await move(new RejectedError('money_held'), open)
+    expect(e.message).toContain('pago apartado para revisar')
+    expect(e.message).toContain(said)
+    expect(record.mock.calls.map((x) => x[0])).toEqual(['OrderOpened'])
+  })
+
+  it('it did not stay open, or somebody already uses it: it does not say so', async () => {
+    for (const target of [null, { status: 'open', items: { x: {} } }])
+      expect((await move(new RejectedError('money_held'), target)).message).not.toContain('abierta')
+  })
+
+  it('refused when the network is back: a notice says it then', async () => {
+    const later = () => Promise.reject(new RejectedError('money_held'))
+    const e = await move(new NotConfirmedError('tarde', later), open)
+    expect(e.message).toContain('no lo repitas')
+    expect(e.message).not.toContain('abierta')
+    await vi.waitFor(() => expect(notify.error).toHaveBeenCalledOnce())
+    expect(notify.error.mock.lastCall?.[0]).toContain(said)
+  })
+
+  const freeing = (more: object = {}, items: object = {}) => {
+    saved.mockResolvedValue({ id: 'T', tableId: 'x', status: 'open', items, payments: {} })
+    const c = commands({ selectedId: 'T', setAction: vi.fn(), ...more } as never)
+    return c.run.cancelOrder({ reason: 'Se fueron', pin: null, empty: true })
+  }
+
+  it('freed by a waiter, without a PIN, and said once the hub took it', async () => {
+    await freeing()
+    expect(recordConfirmed).toHaveBeenCalledExactlyOnceWith(
+      'OrderCanceled',
+      'T',
+      {},
+      { reason: 'Se fueron' },
+    )
+    expect(notify).toHaveBeenCalledExactlyOnceWith('Liberaste la mesa')
+  })
+
+  it('not if products came meanwhile, here or at the hub', async () => {
+    await expect(freeing({ permissions: ['cancel_order'] }, { x: {} })).rejects.toThrow(
+      'ya le agregó productos',
+    )
+    expect(recordConfirmed).not.toHaveBeenCalled()
+    recordConfirmed.mockRejectedValue(new RejectedError('order_not_empty'))
+    await expect(freeing()).rejects.toThrow('ya le agregó productos')
+    expect(notify).not.toHaveBeenCalled()
+  })
+
+  it("someone else's, with the lock by waiter: only who may cancel orders", async () => {
+    await expect(freeing({ lockedBy: 'Ana' })).rejects.toThrow('La atiende Ana')
+    await freeing({ lockedBy: 'Ana', permissions: ['cancel_order'] })
+    expect(recordConfirmed).toHaveBeenCalledOnce()
   })
 })

@@ -108,6 +108,33 @@ describe('a held payment rescued at the close', () => {
     expect(byText(l.m.tree, 'Descartar')).toBeDefined()
   })
 
+  it('with an answer on its way, no other payment is opened', async () => {
+    let answer: (e: unknown) => void = () => {}
+    const m = mount(() =>
+      HeldPayments({
+        list: [held, { ...held, event_id: 'H2', amount: 9_000 }],
+        onResolve: () => new Promise((_, no) => (answer = no)),
+      }),
+    )
+    const button = (label: string) => byText(m.tree, label)?.props ?? {}
+    const tap = (label: string) => m.act(() => (button(label).onClick as () => unknown)())
+    await tap('Registrar')
+    const input = [...walk(m.tree)].find((e) => e.type === 'input')
+    if (!input) throw new Error('No field for the reason')
+    const typed = { target: { value: 'Sí pagó' } }
+    await m.act(() => (input.props.onChange as (e: unknown) => void)(typed))
+    // The one left with its two buttons is the second one.
+    expect(button('Descartar').disabled).toBe(false)
+    const going = tap('Registrar $44.000')
+    await m.flush()
+    expect(button('Registrar').disabled).toBe(true)
+    expect(button('Descartar').disabled).toBe(true)
+    answer(new ApiError('same_payment', 'Ya tiene otro.'))
+    await going
+    await m.flush()
+    expect(byText(m.tree, 'Sí, registrar $44.000')).toBeDefined()
+  })
+
   it('each one says which order it is of and when it arrived, to tell two alike apart', () => {
     const at = new Intl.DateTimeFormat('es-CO', { hour: 'numeric', minute: '2-digit' }).format(
       new Date(held.received_at),

@@ -11,7 +11,7 @@ import { pesos } from '../ui/format'
 import { navigate } from '../ui/route'
 import type { useNotify } from '../ui/toasts'
 import { floor } from './context'
-import { NotConfirmedError, reasonInWords, type Session } from './engine'
+import { isRefusal, NotConfirmedError, reasonInWords, type Session } from './engine'
 import { type MoveSelection, theTable } from './OrderActions'
 import {
   asksForOptions,
@@ -480,23 +480,34 @@ export function orderCommands(ctx: OrderCommandsContext) {
   })
 
   /** Cancel the whole order; the table becomes free and the kitchen gets the void. */
-  const cancelOrder = (d: { reason: string; pin: string | null }) =>
+  const cancelOrder = (d: { reason: string; pin: string | null; empty?: boolean }) =>
     withoutBlockingQueue(async () => {
       const status = await savedOrder()
       if (!status) throw new Error('El pedido cambió: ciérralo y ábrelo de nuevo')
       if (Object.values(status.payments).some((p) => !p.voided))
         throw new Error('Este pedido ya tiene pagos: primero hay que anularlos en caja')
-      await floor.record(
-        'OrderCanceled',
-        status.id,
-        {},
-        {
-          reason: d.reason,
-          ...(d.pin ? { authorizes: { pin: d.pin, permission: 'cancel_order' } } : {}),
-        },
-      )
+      if (d.empty) {
+        if (Object.keys(status.items).length > 0) throw new Error(reasonInWords('order_not_empty'))
+        // The lock by waiter covers it; whoever may cancel any order is not held by it.
+        if (lockedBy && !permissions.includes('cancel_order')) throw new Error(lockText)
+        try {
+          await floor.recordConfirmed('OrderCanceled', status.id, {}, { reason: d.reason })
+        } catch (e) {
+          // Without the network it is saved, as any other: the hub decides when it is back.
+          if (!(e instanceof NotConfirmedError)) throw e
+        }
+      } else
+        await floor.record(
+          'OrderCanceled',
+          status.id,
+          {},
+          {
+            reason: d.reason,
+            ...(d.pin ? { authorizes: { pin: d.pin, permission: 'cancel_order' } } : {}),
+          },
+        )
       setAction(null)
-      notify('Cancelaste el pedido')
+      notify(d.empty && status.tableId ? 'Liberaste la mesa' : 'Cancelaste el pedido')
       navigate('/')
     })
 
@@ -567,13 +578,21 @@ export function orderCommands(ctx: OrderCommandsContext) {
         )
       }
       // Asked before opening anything there: with a payment set aside the hub refuses the move. If it
-      // cannot say it, the hub decides, and an order left empty is canceled (`freeUnusedTables`).
+      // cannot say it, the hub decides, and the table left open without products is told.
       if (online)
         for (const id of destination ? [status.id, destination.id] : [status.id]) {
           const money = await floor.orderMoney(id).catch(() => null)
           if (money?.stopped) throw new Error(reasonInWords('money_held'))
         }
+      const name = catalog?.tables.find((m) => m.id === targetTable)?.name
       let target = destination?.id
+      /** What was opened there and got nothing: it is said, and whoever wants to frees it. */
+      const leftOpen = async () => {
+        const left = destination || !target ? null : await floor.sync?.order(target)
+        return left?.status === 'open' && Object.keys(left.items).length === 0
+          ? ` La mesa ${name ?? ''} quedó abierta sin productos: para liberarla, ábrela y en el pedido toca «Mesa y pedido» → «Liberar la mesa».`
+          : ''
+      }
       if (!target) {
         target = newId()
         await floor.record('OrderOpened', target, {
@@ -601,9 +620,8 @@ export function orderCommands(ctx: OrderCommandsContext) {
       // A split the reducer refused (a discount arrived meanwhile) is not moved: said, not hidden.
       if (items.length < ids.length)
         throw new Error(
-          'El pedido cambió mientras tanto: ciérralo, ábrelo de nuevo y vuelve a moverlo',
+          `El pedido cambió mientras tanto: ciérralo, ábrelo de nuevo y vuelve a moverlo.${await leftOpen()}`,
         )
-      const name = catalog?.tables.find((m) => m.id === targetTable)?.name
       // The waiter is told it moved only once the register accepted it (review, closing of phase 1).
       try {
         await floor.recordConfirmed(
@@ -613,11 +631,20 @@ export function orderCommands(ctx: OrderCommandsContext) {
           { related: [target] },
         )
       } catch (e) {
-        if (e instanceof NotConfirmedError)
+        if (e instanceof NotConfirmedError) {
+          // Refused once the network is back: said then, if the app is still open.
+          void e.later?.().catch(async (late) => {
+            if (isRefusal(late))
+              notify.error(
+                `Los productos no pasaron a la mesa ${name ?? ''}. ${late.message}${await leftOpen()}`,
+              )
+          })
           throw new Error(
             `La caja no confirmó a tiempo el paso a la mesa ${name ?? ''}. Quedó guardado en este celular y se hace solo cuando la caja conteste: no lo repitas.`,
           )
-        throw e
+        }
+        const left = isRefusal(e) ? await leftOpen() : ''
+        throw left ? new Error(`${(e as Error).message}${left}`) : e
       }
       setAction(null)
       const after = await savedOrder()

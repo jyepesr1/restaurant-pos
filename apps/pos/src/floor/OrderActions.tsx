@@ -655,10 +655,15 @@ export function MovePanel({
   )
 }
 
-/** Cancel the whole order: reason and, without the permission, the PIN of whoever authorizes. */
+/**
+ * Cancel the whole order: reason and, without the permission, the PIN of whoever authorizes. One
+ * without products only keeps its table: whoever takes orders frees it, with nobody's PIN.
+ */
 export function CancelPanel({
   table,
-  withPermission,
+  withTable = true,
+  empty = false,
+  withPermission: mayCancel,
   online,
   inKitchen,
   withPayments,
@@ -668,12 +673,15 @@ export function CancelPanel({
 }: {
   /** «Mesa 5», so the button says which order. */
   table: string
+  withTable?: boolean
+  /** The order has no products, not even voided ones. */
+  empty?: boolean
   withPermission: boolean
   online: boolean
   inKitchen: number
   withPayments: boolean
   onClose: () => void
-  onCancel: (d: { reason: string; pin: string | null }) => Promise<void>
+  onCancel: (d: { reason: string; pin: string | null; empty: boolean }) => Promise<void>
   /** To ask from the panel instead of the PIN (task 1.11d), with the chosen reason. */
   remote?: (d: { reason: string }) => RemoteAsk
 }) {
@@ -683,11 +691,13 @@ export function CancelPanel({
   const [taken, setTaken] = useState(false)
   const [frozen, setFrozen] = useState(false)
   const m = finalReason(reason, other)
+  const withPermission = mayCancel || empty
+  const frees = empty && withTable
   const cancel = async (key: string | null) => {
     if (!m) return
     setTaken(true)
     try {
-      await onCancel({ reason: m, pin: key })
+      await onCancel({ reason: m, pin: key, empty })
     } catch (e) {
       setPin((p) => failure(e, p))
       setTaken(false)
@@ -696,7 +706,7 @@ export function CancelPanel({
   return (
     <SidePanel
       opened
-      title={`Cancelar el pedido de ${theTable(table)}`}
+      title={frees ? `Liberar ${theTable(table)}` : `Cancelar el pedido de ${theTable(table)}`}
       onClose={onClose}
       footer={
         <div className="flex flex-col gap-2">
@@ -717,7 +727,7 @@ export function CancelPanel({
                 disabled={taken || !m || withPayments}
                 onClick={() => cancel(null)}
               >
-                {m ? 'Sí, cancelarlo' : 'Elige el motivo'}
+                {!m ? 'Elige el motivo' : frees ? 'Sí, liberarla' : 'Sí, cancelarlo'}
               </Button>
             )}
           </div>
@@ -731,9 +741,11 @@ export function CancelPanel({
           </p>
         ) : (
           <p className="rounded-lg bg-alert-soft p-3 text-alert-text">
-            {inKitchen > 0
-              ? `Se quita todo el pedido y la cocina recibe «ANULAR» de lo que tenía (${inKitchen}). La mesa queda libre.`
-              : 'Se quita todo el pedido y la mesa queda libre.'}
+            {frees
+              ? 'No tiene productos: se cierra sin cobrar y la mesa queda libre.'
+              : inKitchen > 0
+                ? `Se quita todo el pedido y la cocina recibe «ANULAR» de lo que tenía (${inKitchen}). La mesa queda libre.`
+                : 'Se quita todo el pedido y la mesa queda libre.'}
           </p>
         )}
         {!withPayments && (
@@ -958,17 +970,21 @@ export function JoinOrdersPanel({
 export function OrderActionsPanel({
   withTable,
   withOrder,
+  empty = false,
   canJoin = true,
   onClose,
   onChoose,
 }: {
   withTable: boolean
   withOrder: boolean
+  /** The order has no products. */
+  empty?: boolean
   /** There is another occupied table: without one, «Juntar con otra mesa» does not show. */
   canJoin?: boolean
   onClose: () => void
   onChoose: (a: 'move' | 'table' | 'merge' | 'join' | 'waiter' | 'cancel') => void
 }) {
+  const frees = empty && withTable
   const options: {
     action: 'move' | 'table' | 'merge' | 'join' | 'waiter'
     icon: IconName
@@ -1049,8 +1065,14 @@ export function OrderActionsPanel({
           >
             <Icon name="erase" className="size-6 shrink-0" />
             <span className="flex flex-col">
-              <span className="font-semibold">Cancelar el pedido</span>
-              <span className="text-sm">Quita todo el pedido de la mesa, con motivo</span>
+              <span className="font-semibold">
+                {frees ? 'Liberar la mesa' : 'Cancelar el pedido'}
+              </span>
+              <span className="text-sm">
+                {frees
+                  ? 'No tiene productos: queda libre, con motivo'
+                  : 'Quita todo el pedido de la mesa, con motivo'}
+              </span>
             </span>
           </button>
         </div>

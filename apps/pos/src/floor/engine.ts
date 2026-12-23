@@ -30,7 +30,6 @@ import {
   type ErrorCode,
   type Handlers,
   type LocalEvent,
-  ordersOf,
   type PrinterStatus,
   parseHubMessage,
   SyncClient,
@@ -1711,7 +1710,6 @@ export class Floor {
       onFailure: (error) => console.error('Sync:', error),
       // The hub confirmed one of ours without applying it: the notice shows at once.
       onUnapplied: (local) => void this.noticeUnapplied(local).catch(notifyFailure),
-      onRejected: () => void this.freeUnusedTables().catch(notifyFailure),
     })
     const connectionManager = new ConnectionManager({
       open: this.open,
@@ -1724,7 +1722,6 @@ export class Floor {
         this.checkSessionIfAny()
         // And the other way around: what was closed here offline is closed in the hub now.
         void this.closePending().catch(notifyFailure)
-        void this.freeUnusedTables().catch(notifyFailure)
       },
       onDisconnect: () => {
         this.channel = null
@@ -2137,7 +2134,9 @@ export class Floor {
   /**
    * The hub took the original discount away and refused the new one (another device changed the order
    * in between, and the amounts were no longer those of its rule): it is given once more on the order
-   * as it is now. Refused again, it comes back as a fixed value, for what it took off.
+   * as it is now. Refused again, or if it no longer fits, it comes back as a fixed value, for what it
+   * took off. Any other failure is thrown as it came: the one just given may have been saved, and
+   * another would leave it twice.
    */
   async giveDiscountAgain(
     orderId: string,
@@ -2150,7 +2149,7 @@ export class Floor {
       const order = await this.sync?.order(orderId)
       if (!order) throw new Error('El pedido ya no está en este equipo')
       const r = discountData(withoutDiscount(order, d.id), spec, newId(), mode)
-      if (!r.ok) throw new Error(r.reason)
+      if (!r.ok) throw new CannotGiveError(r.reason)
       const reason = d.reason ?? 'Reaplicado sobre todo'
       await this.recordConfirmed('DiscountApplied', orderId, r.data, { reason }, waitMs)
       return r.data.amounts.reduce((a, m) => a + m.amount, 0)
@@ -2162,46 +2161,9 @@ export class Floor {
           fixed: false,
         }
       } catch (e) {
-        // No answer in time: it is saved and may still go in. Another one would leave it twice.
-        if (e instanceof NotConfirmedError || e instanceof SetAsideError) throw e
+        if (!isNotGiven(e)) throw e
       }
     return { amount: await give({ scope: 'order', rule: 'value', pesos: amount }), fixed: true }
-  }
-
-  /** One at a time: each pass looks at everything the hub refused. */
-  private freeing: Promise<void> = Promise.resolve()
-
-  /**
-   * Moving products to a free table opens its order first. If the hub then refuses the move (at once,
-   * or when the network is back), that order has nothing and would keep the table: it is canceled.
-   */
-  private freeUnusedTables(): Promise<void> {
-    const pass = this.freeing.then(async () => {
-      if (!this.status.session) return
-      const locals = (await this.sync?.locals()) ?? []
-      const opened = new Set(
-        locals
-          .filter((l) => l.own && l.event.type === 'OrderOpened')
-          .map((l) => l.event.aggregate_id),
-      )
-      const targets = new Set(
-        locals.flatMap((l) =>
-          l.own && l.status === 'rejected' && l.event.type === 'ItemsMoved'
-            ? [l.event.data.target_order_id]
-            : [],
-        ),
-      )
-      for (const id of targets) {
-        if (!opened.has(id)) continue
-        const order = await this.sync?.order(id)
-        if (order?.status !== 'open' || Object.keys(order.items).length > 0) continue
-        // Products still on their way there: it is not empty for long.
-        if (locals.some((l) => l.status === 'pending' && ordersOf(l.event).includes(id))) continue
-        await this.record('OrderCanceled', id, {}, { reason: 'No se pudieron mover los productos' })
-      }
-    })
-    this.freeing = pass.catch(() => {})
-    return pass
   }
 
   /**
@@ -2234,6 +2196,7 @@ export class Floor {
       if (Date.now() > limit)
         throw new NotConfirmedError(
           'La caja no confirmó a tiempo. Quedó pendiente: revisa la cuenta en un momento antes de cobrar otra vez.',
+          () => this.untilConfirmed(event, 30 * 60_000, 2_000),
         )
       await new Promise((r) => setTimeout(r, everyMs))
     }
@@ -2258,7 +2221,22 @@ export class Floor {
  */
 export class NotConfirmedError extends Error {
   override readonly name = 'NotConfirmedError'
+  /** Keeps waiting for the answer (half an hour), with the same errors. */
+  readonly later: (() => Promise<NewEvent>) | undefined
+  constructor(message: string, later?: () => Promise<NewEvent>) {
+    super(message)
+    this.later = later
+  }
 }
+
+/** The discount does not fit the order as it is: nothing was saved. */
+class CannotGiveError extends Error {
+  override readonly name = 'CannotGiveError'
+}
+
+/** The discount is surely not on the order, now or later: it can be given another way. */
+export const isNotGiven = (e: unknown) =>
+  e instanceof RejectedError || e instanceof UnappliedError || e instanceof CannotGiveError
 
 /**
  * `recordConfirmed` fails with this when the hub set the event aside for review (quarantine): it is
@@ -2326,6 +2304,7 @@ export function reasonInWords(reason: string | undefined): string {
     order_closed: 'El pedido ya estaba cerrado.',
     table_locked: 'Esa mesa es de otro mesero: pídele a caja que te la pase.',
     table_occupied: 'Esa mesa ya tiene otro pedido.',
+    order_not_empty: 'Otro equipo ya le agregó productos a esa mesa: sigue abierta.',
     negative_balance:
       'En la mesa quedaría menos de lo que ya se pagó: cobra o anula el abono primero.',
     unknown_table: 'Esa mesa ya no está en el plano.',

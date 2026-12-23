@@ -255,7 +255,7 @@ Cada tipo tiene su esquema Zod en `packages/core` (tarea 0.5). Los montos que sa
 | `RescueOrderCreated` | `original_order_id`, `waiter_id` (el del pedido original); lo emite el hub con un ID nuevo cuando llegan ítems a un pedido ya cerrado | — |
 | `OrderClosed` | — (solo con saldo 0) | `close_table` |
 | `OrderReopened` | — (si ya hubo documento DIAN, la diferencia va en una nota) | `reopen_check` |
-| `OrderCanceled` | — (solo sin pagos vigentes) | `cancel_order`; `take_order` si el pedido no tiene ningún producto, ni anulado (solo libera la mesa) |
+| `OrderCanceled` | — (solo sin pagos vigentes) | `cancel_order`; `take_order` si el pedido no tiene ningún producto, ni anulado (solo libera la mesa; con «mesas por mesero», la de otro no). Si quien lo cancela lo veía sin productos y otro equipo ya le agregó alguno, el hub lo rechaza (`order_not_empty`), aunque tenga `cancel_order`: lo sabe por su `base_sequence` y sus propios eventos |
 
 ### Eventos de mesa, producto y caja
 
