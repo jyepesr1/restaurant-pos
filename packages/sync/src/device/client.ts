@@ -154,17 +154,7 @@ export class SyncClient {
   onConnect(): Promise<void> {
     const generation = this.newGeneration()
     this.connected = true
-    return this.queued(async () => {
-      const cursor = await this.store.cursor()
-      if (generation !== this.generation) return
-      this.send({
-        type: 'hello',
-        token: this.token,
-        hub_instance: cursor.instance,
-        until: cursor.until,
-        version_app: this.versionApp,
-      })
-    })
+    return this.queued(() => this.sayHello(generation))
   }
 
   onDisconnect(): void {
@@ -252,6 +242,18 @@ export class SyncClient {
 
   private send(message: DeviceMessage) {
     if (this.connected) this.sendToHub(message)
+  }
+
+  private async sayHello(generation: number) {
+    const cursor = await this.store.cursor()
+    if (generation !== this.generation) return
+    this.send({
+      type: 'hello',
+      token: this.token,
+      hub_instance: cursor.instance,
+      until: cursor.until,
+      version_app: this.versionApp,
+    })
   }
 
   private async processEvent(m: HubMessage, generation: number): Promise<void> {
@@ -346,9 +348,14 @@ export class SyncClient {
         this.onHubError?.(m.code, m.message)
         return
 
+      case 'heartbeat':
+        // The hub only beats for who it greeted: that `welcome` could not be processed (the storage
+        // failed). Without it nothing would go out on this connection, so it is asked for again.
+        if (!this.greeted) await this.sayHello(generation)
+        return
+
       // The app handles these (the catalog is fetched over HTTP); here they change nothing stored.
       case 'pong':
-      case 'heartbeat':
       case 'catalog':
       case 'printers':
       case 'cloud':

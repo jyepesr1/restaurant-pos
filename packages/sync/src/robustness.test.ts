@@ -399,6 +399,23 @@ describe('client: reconnections and clock', () => {
     expect(pushes[0]?.resent).toEqual([paid.id])
   })
 
+  it('a welcome that could not be saved is asked for again at the next heartbeat', async () => {
+    const { client, sentList, store } = lone()
+    const failing = vi.spyOn(store, 'saveCursor').mockRejectedValueOnce(new Error('disk'))
+    await client.onConnect()
+    await client.receive(welcome())
+    expect(failing).toHaveBeenCalledOnce()
+    const node = { userId: newId(), deviceId: newId() } as NetNode
+    await client.recordAll([open(node, newId())] as never)
+    expect(sentList.map((m) => m.type)).toEqual(['hello'])
+
+    await client.receive({ type: 'heartbeat' })
+    expect(sentList.map((m) => m.type)).toEqual(['hello', 'hello'])
+    await client.receive(welcome())
+    await client.receive({ type: 'heartbeat' })
+    expect(sentList.map((m) => m.type)).toEqual(['hello', 'hello', 'pull', 'push'])
+  })
+
   it('an event recorded twice is saved only once', async () => {
     const m = setup()
     const ana = m.network.device('ana')

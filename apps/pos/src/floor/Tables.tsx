@@ -14,7 +14,7 @@ import { CHANNELS } from './order'
 import type { VisibleOrder } from './projection'
 import {
   CHANNEL_ICON,
-  DOT,
+  legendDot,
   type ShownStatus,
   STATUSES,
   TableInList,
@@ -172,10 +172,7 @@ export function Tables() {
               )
               .map((status) => (
                 <li key={status} className="flex items-center gap-2">
-                  <span
-                    aria-hidden="true"
-                    className={`size-3 rounded-full ${DOT[STATUSES[status].tone]}`}
-                  />
+                  <span aria-hidden="true" className={`size-3 rounded-full ${legendDot(status)}`} />
                   <span className="font-medium">{STATUSES[status].text}</span>
                   <span className="figures text-muted">{inZone(status)}</span>
                 </li>

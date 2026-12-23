@@ -5,7 +5,13 @@ import { Label, SOFT_TONES, STRONG_TONES, type Tone } from '../ui/Label'
 import { Canvas, ElementShape, placement, Seats, useScale } from './FloorPlanCanvas'
 import { bounds } from './floor-plan'
 import { CHANNELS } from './order'
-import { type DemoTableStatus, type TableMark, tableStatus, type VisibleOrder } from './projection'
+import {
+  type DemoTableStatus,
+  occupiesTable,
+  type TableMark,
+  tableStatus,
+  type VisibleOrder,
+} from './projection'
 import { type Delay, delay, type KitchenTicket } from './tickets'
 
 // The floor plan's pieces that do not depend on the device's engine (task 1.11c-2): the waiter's
@@ -198,8 +204,9 @@ export function tableSummaries(
   extras: FloorExtras = {},
 ): Map<string, TableSummary> {
   const byTable = new Map<string, VisibleOrder[]>()
-  // A group of merged tables (task 1.5) takes all of them: each one shows the same order.
-  for (const p of orders)
+  // A group of merged tables (task 1.5) takes all of them: each one shows the same order. One left
+  // empty no longer takes its table: neither its waiter nor its time are the table's.
+  for (const p of orders.filter((o) => occupiesTable(o.status)))
     for (const m of p.status.tableId ? [p.status.tableId, ...p.status.mergedTables] : [])
       byTable.set(m, [...(byTable.get(m) ?? []), p])
   // A table of the group in another zone is not visible on this plan: it is named with its zone.
@@ -395,8 +402,15 @@ function crossesBox(
   return true
 }
 
+/** Someone has it but there is nothing on it: a dashed edge, so it is not taken for a gray one. */
 const tableClass = (r: TableSummary) =>
-  `${BORDER[STATUSES[r.status].tone]} ${SOFT_TONES[STATUSES[r.status].tone]}`
+  r.status === 'open'
+    ? 'border-2 border-dashed border-neutral-strong bg-surface text-neutral-text'
+    : `${BORDER[STATUSES[r.status].tone]} ${SOFT_TONES[STATUSES[r.status].tone]}`
+
+/** The dot of the legend, drawn as the table is. */
+export const legendDot = (status: ShownStatus) =>
+  status === 'open' ? 'border-2 border-dashed border-neutral-strong' : DOT[STATUSES[status].tone]
 
 const seatClass = (r: TableSummary) => SEAT[STATUSES[r.status].tone]
 
@@ -491,7 +505,9 @@ function TableOnFloorPlan({
                 </span>
               )}
               <br />
-              {r.status === 'open' ? v.text : pesos(r.total)}
+              <span className="whitespace-nowrap">
+                {r.status === 'open' ? v.text : pesos(r.total)}
+              </span>
             </span>
           )}
           {withWaiter && r.waiter && !r.mergedIntoTable && (

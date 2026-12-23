@@ -176,7 +176,7 @@ Tres mejoras que señaló la revisión de pantallas de la 2.17. El dueño eligi�
 5. En un celular, entra con un PIN de mesero, envía un producto y vuelve a la mesa. Abajo deben salir **Cuenta** en una fila y, debajo, **Pedido** y **Entregar 1**.
 6. Toca **Entregar 1**. La barra vuelve a una fila, con **Pedido** y **Cuenta**. El aviso «Entregado» no debe tapar los botones.
 7. Marca un producto como agotado y tócalo. El aviso «… está agotado» debe salir en **rojo**, con el triángulo de advertencia.
-8. Abre una mesa libre, cambia las personas y vuelve al salón sin agregar productos. Debe decir **Sin productos**, no «Libre». Entra otra vez y toca **Mesa y pedido → Liberar la mesa**: vuelve a **Libre**.
+8. Abre una mesa libre, agrega un producto, quítalo y vuelve al salón. Debe salir con borde punteado y decir **Sin productos**, no «Libre». Entra otra vez y toca **Mesa y pedido → Liberar la mesa**: vuelve a **Libre**.
 9. **Al actualizar el PC de caja, recarga la página en todos los equipos** (otras cajas, celulares y cocina): la app no se recarga sola.
 
 Un pago apartado sale solo en casos raros (se restauró una copia del PC de caja, o se bloqueó a la persona o al equipo mientras cobraba), así que a mano es difícil de provocar. Se probó en el navegador con un hub temporal que olvidó la sesión de la caja: el pago quedó apartado, la cuenta no dejó cobrar, se tocó **Registrar** con el motivo y la mesa cerró con un solo pago.
@@ -196,6 +196,7 @@ Un pago apartado sale solo en casos raros (se restauró una copia del PC de caja
   - la que venía de una sesión que la copia no conoce sale rechazada, en vez de quedar para revisar;
   - un pago bueno puede salir rechazado si dependía de otro que se rechazó. Se registra desde la caja.
 - **La marca de «ya confirmado»** la dice el equipo y la caja no la puede comprobar. Un equipo alterado, con una sesión válida, podría usarla para cobrar con un pago apartado.
+- **Liberar una mesa vacía** pide 5 toques y un motivo pensado para anular platos («Producto dañado…»). `revisor-ux` propone el botón junto a «Mesa y pedido», con un motivo fijo y «Deshacer».
 - **Cancelar un pedido con productos** no ve lo que otro equipo le agregó en ese instante: se cancela todo.
 - **«¿Son dos pagos distintos?»** no sale si el pago se volvió a cobrar en partes ($60.000 y $40.000 en vez de $100.000).
 - **Si cambia el permiso de la persona** mientras la cuenta consulta los pagos apartados, una respuesta vieja puede esconder los botones para resolverlo. Se arregla al salir de la cuenta y volver.

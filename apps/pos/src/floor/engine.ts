@@ -2304,7 +2304,8 @@ export function reasonInWords(reason: string | undefined): string {
     order_closed: 'El pedido ya estaba cerrado.',
     table_locked: 'Esa mesa es de otro mesero: pídele a caja que te la pase.',
     table_occupied: 'Esa mesa ya tiene otro pedido.',
-    order_not_empty: 'Otro equipo ya le agregó productos a esa mesa: sigue abierta.',
+    order_not_empty:
+      'Otro equipo ya le agregó productos a esa mesa: sigue abierta. Ábrela para ver qué tiene.',
     negative_balance:
       'En la mesa quedaría menos de lo que ya se pagó: cobra o anula el abono primero.',
     unknown_table: 'Esa mesa ya no está en el plano.',
