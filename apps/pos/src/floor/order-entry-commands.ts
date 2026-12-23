@@ -44,6 +44,7 @@ import {
   type VisibleOrder,
 } from './projection'
 import type { RemoteAsk } from './RemoteAuthorization'
+import { UnappliedError } from './unapplied'
 
 // What the order screen does (OrderEntry.tsx): every tap that writes an event, in the order it was
 // made (each one is saved here before it shows, and goes to the hub when there is a connection).
@@ -490,11 +491,27 @@ export function orderCommands(ctx: OrderCommandsContext) {
         if (Object.keys(status.items).length > 0) throw new Error(reasonInWords('order_not_empty'))
         // The lock by waiter covers it; whoever may cancel any order is not held by it.
         if (lockedBy && !permissions.includes('cancel_order')) throw new Error(lockText)
+        const name = catalog?.tables.find((m) => m.id === status.tableId)?.name
+        const what = status.tableId ? `la mesa ${name ?? ''}`.trim() : 'el pedido'
         try {
           await floor.recordConfirmed('OrderCanceled', status.id, {}, { reason: d.reason })
         } catch (e) {
           // Without the network it is saved, as any other: the hub decides when it is back.
           if (!(e instanceof NotConfirmedError)) throw e
+          // Refused then: said, if the app is still open. One saved without applying it already has
+          // its own notice (somebody closed or canceled it before).
+          void e.later?.().catch((late) => {
+            if (isRefusal(late) && !(late instanceof UnappliedError))
+              notify.error(
+                `${status.tableId ? `No se liberó ${what}` : 'No se canceló el pedido'}. ${late.message}`,
+              )
+          })
+          setAction(null)
+          notify(
+            `Guardado: ${what} se ${status.tableId ? 'libera' : 'cancela'} cuando la caja conteste. No lo repitas.`,
+          )
+          navigate('/')
+          return
         }
       } else
         await floor.record(

@@ -66,7 +66,7 @@ export const currentItems = (status: OrderState): OrderItem[] =>
     .filter((i) => i.status !== 'voided')
     .sort((a, b) => a.position - b.position)
 
-export type TableStatus = 'free' | 'taking' | 'ready' | 'check' | 'in_kitchen' | 'served'
+export type TableStatus = 'free' | 'open' | 'taking' | 'ready' | 'check' | 'in_kitchen' | 'served'
 
 /** Changes after the first send still waiting for «Enviar» (`ChangesSent`). */
 export const unsentChangeCount = (order: OrderState) => pendingChangeCount(order)
@@ -77,11 +77,11 @@ export const hasUnsentChanges = (order: OrderState) => unsentChangeCount(order) 
  * State of the table on the floor plan, most to least urgent: with something unsent it is
  * `taking`; with something ready in the kitchen, `ready`; with the pre-bill requested or something
  * paid, `check` (task 1.6); with something in the kitchen, `in_kitchen`; with everything
- * delivered, `served` (ADR-015).
+ * delivered, `served` (ADR-015). Opened without products, it is `open`: somebody has it.
  */
 export function tableStatus(orders: readonly VisibleOrder[]): TableStatus {
   const items = orders.flatMap((p) => currentItems(p.status))
-  if (items.length === 0) return 'free'
+  if (items.length === 0) return orders.some((p) => occupiesTable(p.status)) ? 'open' : 'free'
   if (items.some((i) => i.status === 'pending' || i.status === 'held')) return 'taking'
   // A note or change after the first send still waiting for «Enviar» is also unsent.
   if (orders.some((p) => hasUnsentChanges(p.status))) return 'taking'

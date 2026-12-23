@@ -332,10 +332,10 @@ describe('tableStatus with changes waiting', () => {
     expect(tableStatus([k.view(k.modify(k.b, 'x'), k.voidUnits(k.b, 1))])).toBe('in_kitchen')
   })
 
-  it('an empty order stays «free»', () => {
+  it('an order without products is «open», not «free»', () => {
     const v = openOrders([
       local('OrderOpened', newId(), { channel: 'dine_in', table_id: newId(), guests: 1 }),
     ])
-    expect(tableStatus(v)).toBe('free')
+    expect(tableStatus(v)).toBe('open')
   })
 })

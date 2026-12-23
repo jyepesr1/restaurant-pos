@@ -64,6 +64,11 @@ export class SyncClient {
   private readonly onUnapplied: ClientOptions['onUnapplied']
 
   private connected = false
+  /**
+   * The hub said `welcome` on this connection. Batches wait for it: only then is it known whether the
+   * hub was restored, and so what goes as `resent`.
+   */
+  private greeted = false
   /** The hub understands `resent` in a batch (it says so in its `welcome`). */
   private takesResent = false
   private generation = 0
@@ -230,6 +235,7 @@ export class SyncClient {
 
   private newGeneration() {
     this.generation += 1
+    this.greeted = false
     this.inFlightBatch = null
     this.fetching = false
     this.missingUntil = 0
@@ -266,6 +272,7 @@ export class SyncClient {
         }
         await this.store.saveCursor(fresh)
         if (generation !== this.generation) return
+        this.greeted = true
         this.pull(fresh.until)
         await this.sendBatch(generation)
         return
@@ -437,10 +444,10 @@ export class SyncClient {
   }
 
   private async sendBatch(generation: number) {
-    if (!this.connected || this.inFlightBatch || generation !== this.generation) return
+    if (!this.greeted || this.inFlightBatch || generation !== this.generation) return
     const pendingList = await this.store.ownPending(BATCH_SIZE)
     // While reading, the connection may have dropped, or another batch may have gone out.
-    if (!this.connected || this.inFlightBatch || generation !== this.generation) return
+    if (!this.greeted || this.inFlightBatch || generation !== this.generation) return
     if (pendingList.length === 0) return
     this.inFlightBatch = { id: newId(), events: pendingList.map((l) => l.event.id) }
     const resent = this.takesResent

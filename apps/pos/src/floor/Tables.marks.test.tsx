@@ -178,6 +178,24 @@ describe('dirty and reserved tables', () => {
   })
 })
 
+describe('a table opened without products', () => {
+  it('says so instead of «Libre», with who has it and no total, and the legend counts it', () => {
+    const { t } = room()
+    const waiter = newId()
+    status.catalog = { ...status.catalog, staff: [{ id: waiter, name: 'Ana' }] as never }
+    expect(html('list')).not.toContain('Sin productos')
+    status.locals = inOrder([
+      local('OrderOpened', newId(), { ...opening, table_id: t['1'].id, guests: 0 }, 'confirmed', {
+        user_id: waiter,
+      }),
+    ])
+    const list = html('list')
+    expect(list).toMatch(/aria-label="Mesa 1, Sin productos, [^"$]*Ana"/)
+    expect(list).toContain('aria-label="Mesa 2, Libre"')
+    expect(list).toMatch(/Sin productos<\/span><span class="figures text-muted">1</)
+  })
+})
+
 describe('the delay ring', () => {
   it('on time: no ring, no text; late from the yellow timer; very late from the red one', () => {
     const { t } = room()

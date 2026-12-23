@@ -157,6 +157,7 @@ export function Tables() {
             {(
               [
                 'free',
+                'open',
                 'taking',
                 'ready',
                 'check',
@@ -166,7 +167,9 @@ export function Tables() {
                 'reserved',
               ] as const
             )
-              .filter((status) => !['dirty', 'reserved'].includes(status) || inZone(status) > 0)
+              .filter(
+                (status) => !['open', 'dirty', 'reserved'].includes(status) || inZone(status) > 0,
+              )
               .map((status) => (
                 <li key={status} className="flex items-center gap-2">
                   <span

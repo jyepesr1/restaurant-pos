@@ -20,6 +20,7 @@ export type ShownStatus = DemoTableStatus | 'dirty' | 'reserved'
 
 export const STATUSES: Record<ShownStatus, { tone: Tone; icon: IconName; text: string }> = {
   free: { tone: 'free', icon: 'circle', text: 'Libre' },
+  open: { tone: 'neutral', icon: 'seat', text: 'Sin productos' },
   dirty: { tone: 'neutral', icon: 'broom', text: 'Sucia' },
   reserved: { tone: 'action', icon: 'calendar', text: 'Reservada' },
   taking: { tone: 'progress', icon: 'pencil', text: 'Tomando pedido' },
@@ -174,7 +175,7 @@ export const describeTable = (table: Table, r: TableSummary) =>
     kitchenLate(r) ? DELAY_TEXT[r.delay] : '',
     r.guests && !r.mergedIntoTable ? `${r.guests} ${r.guests === 1 ? 'persona' : 'personas'}` : '',
     !isFree(r) && !r.mergedIntoTable && r.minutes !== null ? minutes(r.minutes) : '',
-    !isFree(r) && !r.mergedIntoTable ? pesos(r.total) : '',
+    !isFree(r) && r.status !== 'open' && !r.mergedIntoTable ? pesos(r.total) : '',
     r.mergedIntoTable ? '' : (r.waiter ?? ''),
     r.orders.length > 1 ? `${r.orders.length} pedidos` : '',
     r.mergedWith ? `unida con ${r.mergedWith}` : '',
@@ -490,7 +491,7 @@ function TableOnFloorPlan({
                 </span>
               )}
               <br />
-              {pesos(r.total)}
+              {r.status === 'open' ? v.text : pesos(r.total)}
             </span>
           )}
           {withWaiter && r.waiter && !r.mergedIntoTable && (
@@ -595,7 +596,7 @@ export function TableInList({
           </span>
         )}
       </span>
-      {takenPath && !r.mergedIntoTable && (
+      {takenPath && r.status !== 'open' && !r.mergedIntoTable && (
         <span className="figures font-semibold">{pesos(r.total)}</span>
       )}
     </button>

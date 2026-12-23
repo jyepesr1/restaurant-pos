@@ -56,7 +56,7 @@ function table(
 
 describe('tableStatus with the kitchen', () => {
   it.each<[string[], DemoTableStatus]>([
-    [[], 'free'],
+    [[], 'open'],
     [['sent'], 'in_kitchen'],
     [['in_preparation'], 'in_kitchen'],
     [['ready'], 'ready'],

@@ -249,16 +249,18 @@ function Floor({
             {currentZone ? `En ${currentZone.name}:` : 'En todas las zonas:'}
           </li>
         )}
-        {(['free', 'taking', 'ready', 'check', 'in_kitchen', 'served'] as const).map((status) => (
-          <li key={status} className="flex items-center gap-2">
-            <span
-              aria-hidden="true"
-              className={`size-3 rounded-full ${DOT[STATUSES[status].tone]}`}
-            />
-            <span className="font-medium">{STATUSES[status].text}</span>
-            <span className="figures text-muted">{inZone(status)}</span>
-          </li>
-        ))}
+        {(['free', 'open', 'taking', 'ready', 'check', 'in_kitchen', 'served'] as const)
+          .filter((status) => status !== 'open' || inZone(status) > 0)
+          .map((status) => (
+            <li key={status} className="flex items-center gap-2">
+              <span
+                aria-hidden="true"
+                className={`size-3 rounded-full ${DOT[STATUSES[status].tone]}`}
+              />
+              <span className="font-medium">{STATUSES[status].text}</span>
+              <span className="figures text-muted">{inZone(status)}</span>
+            </li>
+          ))}
         {(['late', 'very_late'] as const).map(
           (level) =>
             delayed(level) > 0 && (
