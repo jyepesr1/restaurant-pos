@@ -19,6 +19,8 @@ import { RecipeSheet, type RecipeTargetView } from './InventoryRecipe'
 import {
   averageText,
   type DishView,
+  dayName,
+  type IngredientView,
   type InventoryModel,
   inventoryOf,
   percentText,
@@ -26,7 +28,8 @@ import {
   type WarehouseView,
   warehouseValue,
 } from './inventory'
-import { type DataState, timeOf } from './summary'
+import { type DataState, NO_NEWS_MS, timeOf } from './summary'
+import { PanelSupport } from './support'
 import { useDraft } from './useDraft'
 
 // «Inventario» in the owner's panel (tasks 2.1 and 2.2, ADR-022): what the restaurant buys and
@@ -48,6 +51,8 @@ export interface InventoryActions {
   /** With `undo`, the notice has «Deshacer». */
   edit: (operation: string, data: object, done: string, undo?: Undo) => Promise<string | null>
   move: (movement: StockMovementData, after: number | null, done: string) => Promise<string | null>
+  /** Reads the inventory again: a form is opening over what there is. */
+  refresh: () => void
   /** Why nothing can be saved now (no internet), or null. */
   lock: string | null
 }
@@ -62,6 +67,10 @@ function NeedsInternet({ shown }: { shown: boolean }) {
 
 /** While there is no internet, it tries to read again this often. */
 export const RETRY_MS = 15_000
+
+/** While some sales are being taken from the stock, it reads again this often, and so many times. */
+export const SETTLING_MS = 4_000
+export const SETTLING_READS = 15
 
 interface Failure {
   message: string
@@ -152,6 +161,31 @@ export function PanelInventory({
     const again = setInterval(() => void load(), RETRY_MS)
     return () => clearInterval(again)
   }, [offline, load])
+  // Reading it is what makes the cloud take what is pending: a moment later it is there.
+  const settling =
+    !offline &&
+    answer !== null &&
+    answer.enabled &&
+    (answer.pending.orders > answer.pending.failing || answer.pending.missed)
+  const reads = useRef(0)
+  useEffect(() => {
+    if (!settling) {
+      reads.current = 0
+      return
+    }
+    const again = setInterval(() => {
+      if (reads.current++ < SETTLING_READS) void load()
+    }, SETTLING_MS)
+    return () => clearInterval(again)
+  }, [settling, load])
+  // What could not be taken is tried again at its time: then the notice goes away by itself.
+  const [retryAt, answeredAt] = [answer?.pending.retry_at ?? null, answer?.server_now ?? '']
+  useEffect(() => {
+    if (offline || settling || retryAt === null) return
+    const wait = Math.max(0, Date.parse(retryAt) - Date.parse(answeredAt)) + SETTLING_MS
+    const again = setTimeout(() => void load(), wait)
+    return () => clearTimeout(again)
+  }, [offline, settling, retryAt, answeredAt, load])
   useEffect(() => {
     if (typeof window === 'undefined') return
     const down = () => setFailure({ message: 'Sin conexión a internet.', offline: true })
@@ -198,6 +232,7 @@ export function PanelInventory({
   }
   const actions: InventoryActions = {
     lock: offline ? OFFLINE_INVENTORY : null,
+    refresh: () => void load(),
     edit: async (operation, data, done, undo) => {
       let version = 0
       const why = await run(async () => {
@@ -209,7 +244,8 @@ export function PanelInventory({
       return null
     },
     move: async (movement, after, done) => {
-      const why = await run(() => api.moveStock(movement, after))
+      const counts = movement.type === 'initial' || movement.type === 'count'
+      const why = await run(() => api.moveStock(movement, after, counts ? model?.stuck : undefined))
       if (!why) notify(done)
       return why
     },
@@ -235,6 +271,9 @@ export function PanelInventory({
         shown
         onRetry={() => void load()}
       />
+      {answer && <RegisterNotice {...answer} timeZone={timeZone} />}
+      {model.enabled && answer && <PendingNotice {...answer.pending} />}
+      {model.enabled && answer && <EarlierNotice orders={answer.pending.before_activation} />}
       {model.enabled ? (
         <InventoryTabs
           model={model}
@@ -284,8 +323,9 @@ export function Activation({
       </ol>
       <p className="text-muted">
         {before
-          ? 'Lo que ya habías registrado sigue guardado.'
-          : 'Por ahora las ventas no descuentan insumos: las existencias cambian con lo que registras.'}
+          ? 'Lo que ya habías registrado sigue guardado. Lo que vendas con el inventario apagado no se descuenta: al activarlo, cuenta lo que hay.'
+          : 'Desde que lo actives, cada plato que se envía a cocina descuenta los insumos de su receta. Lo enviado antes no se descuenta.'}{' '}
+        Si la caja está sin internet, lo que venda desde entonces se descuenta cuando vuelva.
       </p>
       {error && (
         <p role="alert" className="text-alert-text">
@@ -462,11 +502,141 @@ function Empty({ children, onFirst }: { children: ReactNode; onFirst?: () => voi
   )
 }
 
+const ingredientsText = (n: number) => (n === 1 ? '1 insumo' : `${n} insumos`)
+
+/** What being below zero means and what to do, the same everywhere it shows. */
+export const NEGATIVE_TEXT =
+  'Las ventas desde tu último conteo gastaron más de lo que tenías anotado. Cuenta lo que hay y escribe ese número. Si pasa seguido, revisa la receta del plato en la pestaña Recetas.'
+
+/** What needs a look, above the list: each one opens its own. */
+export function StockNotice({
+  negative,
+  uncounted,
+  low,
+  onSee,
+}: {
+  negative: number
+  /** Sold without anyone having said how much there was. */
+  uncounted: number
+  low: number
+  onSee: (filter: 'negative' | 'uncounted' | 'low') => void
+}) {
+  return (
+    <>
+      {negative > 0 && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-alert-soft p-3 text-alert-text">
+          <p>
+            <strong>{ingredientsText(negative)} en negativo.</strong> {NEGATIVE_TEXT}
+          </p>
+          <Button onClick={() => onSee('negative')}>Ver en negativo</Button>
+        </div>
+      )}
+      {uncounted > 0 && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-progress-soft p-3 text-progress-text">
+          <p>
+            <strong>
+              {uncounted === 1
+                ? '1 insumo vendido sin contar.'
+                : `${uncounted} insumos vendidos sin contar.`}
+            </strong>{' '}
+            Escribe lo que hay ahora; no le sumes lo vendido.
+          </p>
+          <Button onClick={() => onSee('uncounted')}>Ver sin contar</Button>
+        </div>
+      )}
+      {low > 0 && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-progress-soft p-3 text-progress-text">
+          <p>
+            <strong>{ingredientsText(low)} bajo el mínimo.</strong>
+          </p>
+          <Button onClick={() => onSee('low')}>Ver bajo el mínimo</Button>
+        </div>
+      )}
+    </>
+  )
+}
+
+/** The sales not taken from the stock yet: they are safe, only what there is is behind. */
+export function PendingNotice({
+  orders,
+  failing,
+  missed,
+}: Pick<InventoryAnswer['pending'], 'orders' | 'failing' | 'missed'>) {
+  if (orders === 0 && !missed) return null
+  const text = (n: number) => (n === 1 ? '1 pedido' : `${n} pedidos`)
+  if (failing === 0)
+    return (
+      <p role="status" className="mb-3 rounded-lg bg-progress-soft p-3 text-progress-text">
+        Descontando los insumos de {missed ? 'los últimos pedidos' : text(orders)}…
+      </p>
+    )
+  return (
+    <div className="mb-3 flex flex-col gap-2 rounded-lg bg-progress-soft p-3 text-progress-text">
+      <p role="status">
+        No se han podido descontar los insumos de {text(failing)}. Las ventas están completas; Faro
+        lo intenta otra vez solo. Si sigue así mañana, avisa a Faro.
+      </p>
+      <PanelSupport className="" />
+    </div>
+  )
+}
+
+/** The register PC says nothing: what it sells meanwhile is not taken yet, and will be. */
+export function RegisterNotice({
+  enabled,
+  local,
+  server_now: now,
+  timeZone,
+}: Pick<InventoryAnswer, 'enabled' | 'local' | 'server_now'> & { timeZone: string }) {
+  const seen = local.last_seen_at
+  if (!seen || Date.parse(now) - Date.parse(seen) <= NO_NEWS_MS) return null
+  const day = (at: string) => dayName(at, timeZone, new Date(now))
+  const time = timeOf(seen, timeZone)
+  const since = day(seen) === day(now) ? `las ${time}` : `el ${day(seen)}, ${time}`
+  return (
+    <div className="mb-3 flex flex-col gap-2 rounded-lg bg-progress-soft p-3 text-progress-text">
+      <p role="status">
+        Sin noticias de la caja desde {since}
+        {since.endsWith('.') ? '' : '.'} Revisa que el PC de caja esté encendido y con internet. Si
+        sigue igual, avisa a Faro.{' '}
+        {enabled
+          ? 'Lo que haya vendido desde entonces se descuenta solo cuando vuelva.'
+          : 'Si activas el inventario ahora, lo que venda desde este momento se descuenta cuando vuelva.'}
+      </p>
+      <PanelSupport className="" />
+    </div>
+  )
+}
+
+/** Orders from before it was turned on that arrived after: they may be the clock's fault. */
+export function EarlierNotice({ orders }: { orders: number }) {
+  if (orders === 0) return null
+  return (
+    <p role="status" className="mb-3 rounded-lg bg-progress-soft p-3 text-progress-text">
+      <strong>
+        {orders === 1 ? '1 pedido no se descontó' : `${orders} pedidos no se descontaron`}.
+      </strong>{' '}
+      {orders === 1 ? 'Tiene' : 'Tienen'} una hora de antes de activar el inventario. Si la caja
+      estuvo sin internet mientras lo activabas, no hay nada que arreglar: eso ya se había vendido.
+      Si no, revisa la hora del PC de caja y cuenta otra vez los insumos de lo que se vendió desde
+      que lo activaste. Este aviso se quita solo a los 7 días.
+    </p>
+  )
+}
+
 // ── Ingredients ────────────────────────────────────────────────────────────────────────────────
 
-type IngredientFilter = 'all' | 'low' | 'no_cost' | 'archived'
+type IngredientFilter = 'all' | 'negative' | 'uncounted' | 'low' | 'no_cost' | 'archived'
 
-function Ingredients({
+/** Under its name in the list: what it costs, or that it was sold without counting it. */
+function ingredientDetail(i: IngredientView): string {
+  const sold = i.soldUncounted > 0 && `vendidos ${quantityText(i.soldUncounted, i.unit)}`
+  if (sold && !i.counted) return `Sin contar · ${sold}`
+  const cost = i.cost ? `Cuesta ${averageText(i.cost, i)}` : averageText(null, i)
+  return sold ? `${cost} · Falta contar una bodega: ${sold}` : cost
+}
+
+export function Ingredients({
   model,
   actions,
   api,
@@ -481,15 +651,25 @@ function Ingredients({
   const [filter, setFilter] = useState<IngredientFilter>('all')
   const [open, setOpen] = useState<string | 'new' | null>(null)
   const active = model.ingredients.filter((i) => i.active)
+  const negative = active.filter((i) => i.negative)
+  const uncounted = active.filter((i) => i.soldUncounted > 0)
   const low = active.filter((i) => i.low)
   const noCost = active.filter((i) => !i.cost)
   const archived = model.ingredients.filter((i) => !i.active)
   const shown = text.trim()
     ? search(model.ingredients, text, (i) => i.name)
-    : { all: active, low, no_cost: noCost, archived }[filter]
+    : { all: active, negative, uncounted, low, no_cost: noCost, archived }[filter]
   const opened = model.ingredients.find((i) => i.id === open) ?? null
+  // The notice goes away with its button: the focus goes to the filter it chose.
+  const box = useRef<HTMLElement>(null)
+  const [seeing, setSeeing] = useState(false)
+  useEffect(() => {
+    if (!seeing) return
+    box.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus()
+    setSeeing(false)
+  }, [seeing])
   return (
-    <section aria-label="Insumos">
+    <section ref={box} aria-label="Insumos">
       <Finder label="Buscar un insumo" value={text} onChange={setText}>
         <Button variant="main" icon="more" onClick={() => setOpen('new')}>
           Nuevo insumo
@@ -502,11 +682,30 @@ function Ingredients({
           onSelect={setFilter}
           options={[
             { key: 'all', name: 'Todos' },
+            { key: 'negative', name: `En negativo (${negative.length})` },
+            // Only while there is one: with everything counted it says nothing.
+            ...(uncounted.length > 0 || filter === 'uncounted'
+              ? [{ key: 'uncounted' as const, name: `Vendidos sin contar (${uncounted.length})` }]
+              : []),
             { key: 'low', name: `Bajo el mínimo (${low.length})` },
             { key: 'no_cost', name: `Sin costo (${noCost.length})` },
             { key: 'archived', name: `Archivados (${archived.length})` },
           ]}
         />
+      )}
+      {filter === 'all' && !text.trim() && (
+        <StockNotice
+          negative={negative.length}
+          uncounted={uncounted.length}
+          low={low.length}
+          onSee={(which) => {
+            setFilter(which)
+            setSeeing(true)
+          }}
+        />
+      )}
+      {filter === 'negative' && !text.trim() && negative.length > 0 && (
+        <p className="mb-3 rounded-lg bg-alert-soft p-3 text-alert-text">{NEGATIVE_TEXT}</p>
       )}
       <ul className={listClass}>
         {shown.length === 0 &&
@@ -523,14 +722,18 @@ function Ingredients({
           <Row
             key={i.id}
             title={i.name}
-            detail={i.cost ? `Cuesta ${averageText(i.cost, i)}` : averageText(null, i)}
+            detail={ingredientDetail(i)}
             trailing={
-              i.moved ? quantityText(i.quantity, i.unit).replace(' ', '\u00a0') : 'Sin registrar'
+              i.counted
+                ? quantityText(i.quantity, i.unit).replace(' ', '\u00a0')
+                : i.soldUncounted > 0
+                  ? undefined
+                  : 'Sin contar'
             }
             mark={
-              i.low && (
-                <Label tone="warning" icon="warning">
-                  Bajo el mínimo
+              (i.negative || i.low) && (
+                <Label tone={i.negative ? 'warning' : 'progress'} icon="warning">
+                  {i.negative ? 'En negativo' : 'Bajo el mínimo'}
                 </Label>
               )
             }

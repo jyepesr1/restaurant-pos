@@ -205,7 +205,9 @@ describe('stock movements', () => {
       less.balance.sequence,
     )
     expect(fixed.balance).toMatchObject({ quantity: -250_000, value: -110_000 })
-    expect((await w.read()).balances).toEqual([fixed.balance])
+    expect((await w.read()).balances).toEqual([
+      { ...fixed.balance, by_hand: fixed.balance.sequence },
+    ])
 
     const { movements, more } = await w.history(w.flour)
     expect(more).toBe(false)

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { hooks, mount, textOf, walk } from '../floor/hook-runtime'
-import type { InventoryAnswer, StockMovement } from './api'
+import { COUNT_MOVED, type InventoryAnswer, type StockMovement } from './api'
 import { type InventoryModel, inventoryOf, newMovement } from './inventory'
 import { INVENTORY_IDS as ID, inventoryAnswerOf } from './testing-inventory'
 
@@ -43,6 +43,7 @@ const footerOf = (tree: unknown) =>
 const actionsOf = (over: object = {}) => ({
   edit: vi.fn(async (..._: unknown[]) => null as string | null),
   move: vi.fn(async (..._: unknown[]) => null as string | null),
+  refresh: vi.fn(),
   lock: null as string | null,
   ...over,
 })
@@ -197,7 +198,9 @@ describe('a stock that moved while a movement was being typed', () => {
     return {
       ...answer,
       balances: answer.balances.map((b) =>
-        b.ingredient_id === ID.flour ? { ...b, quantity: 2_000_000, sequence: 9, ...over } : b,
+        b.ingredient_id === ID.flour
+          ? { ...b, quantity: 2_000_000, sequence: 9, by_hand: 9, ...over }
+          : b,
       ),
     }
   }
@@ -214,6 +217,9 @@ describe('a stock that moved while a movement was being typed', () => {
     reason: 'Conteo',
     user: 'Ana',
     at: '2026-12-22T15:00:00.000Z',
+    order: null,
+    correction: false,
+    to_waste: false,
   })
   async function typing(stockMovements: unknown, over: object = {}) {
     const s = openIngredient(ID.flour, over, stockMovements)
@@ -259,6 +265,90 @@ describe('a stock that moved while a movement was being typed', () => {
     expect(s.form()).toMatchObject({ news, draft: { quantity: '2' } })
   })
 
+  it('by the sales: nobody else fixed anything, and there is nothing to look up', async () => {
+    const lookUp = vi.fn()
+    const move = vi.fn(async () => null)
+    const s = await typing(lookUp, { move })
+    s.reads(inventoryOf(moved({ sequence: 12, by_hand: 7 })))
+    await s.m.act(() => {})
+    expect(s.form()).toMatchObject({ news: null, draft: { quantity: '2' } })
+    await s.m.act(() => footerOf(s.m.tree).onSave())
+    // It goes with what is on screen, sales included.
+    expect(move).toHaveBeenCalledWith(expect.anything(), 12, 'Ajuste: Harina')
+    expect(lookUp).not.toHaveBeenCalled()
+  })
+
+  it('opening a form reads what there is again', async () => {
+    const refresh = vi.fn()
+    await typing(vi.fn(), { refresh })
+    expect(refresh).toHaveBeenCalledOnce()
+  })
+
+  it('a count refused because of a sale keeps what was typed and goes with the new quantity', async () => {
+    const move = vi.fn(async (_: { seen?: number }): Promise<string | null> => {
+      if (move.mock.calls.length > 1) return null
+      s.reads(inventoryOf(moved({ quantity: 3_750_000, sequence: 12, by_hand: 7 })))
+      return COUNT_MOVED
+    })
+    const s = openIngredient(ID.flour, { move })
+    await s.m.act(() =>
+      (find(s.m.tree, (p) => 'onMove' in p).onMove as (...a: string[]) => void)(
+        'count',
+        ID.warehouse,
+      ),
+    )
+    const form = () => find(s.m.tree, (p) => 'onBack' in p)
+    await s.m.act(() => (form().patch as (p: object) => void)({ quantity: '3' }))
+    await s.m.act(() => footerOf(s.m.tree).onSave())
+    // Its notice says it with the figures: the footer does not say it again.
+    expect(footerOf(s.m.tree).error).toBeNull()
+    expect(form()).toMatchObject({
+      news: null,
+      draft: { quantity: '3', seenQuantity: 4_000_000 },
+      ingredient: { quantity: 3_750_000 },
+    })
+    await s.m.act(() => footerOf(s.m.tree).onSave())
+    expect(move.mock.calls.map(([m]) => m)).toMatchObject([
+      { type: 'count', quantity: 3_000_000, seen: 4_000_000 },
+      { type: 'count', quantity: 3_000_000, seen: 3_750_000 },
+    ])
+    expect(form()).toEqual({})
+  })
+
+  it('«Volver» keeps what was typed: it says so, goes on with it and asks before closing', async () => {
+    const move = vi.fn(async () => null)
+    const s = await typing(vi.fn(), { move })
+    const back = () => s.m.act(() => (s.form().onBack as () => void)())
+    const start = (type: string) =>
+      s.m.act(() =>
+        (find(s.m.tree, (p) => 'onMove' in p).onMove as (...a: string[]) => void)(
+          type,
+          ID.warehouse,
+        ),
+      )
+    await back()
+    expect(s.form()).toEqual({})
+    expect(textOf(s.m.tree)).toContain('Dejaste sin guardar «Ajuste».')
+    // Another form in between, with nothing typed, leaves nothing behind.
+    await start('count')
+    expect(s.form().draft).toMatchObject({ type: 'count', quantity: '' })
+    await back()
+    expect(textOf(s.m.tree)).not.toContain('«Contar lo que hay»')
+    await s.m.act(() => click(s.m.tree, 'Seguir'))
+    expect(s.form().draft).toMatchObject({ id: s.id, type: 'adjustment', quantity: '2' })
+    await back()
+    // Its own button goes on with it too.
+    await start('adjustment')
+    expect(s.form().draft).toMatchObject({ id: s.id, quantity: '2' })
+    await back()
+    await s.m.act(() => (find(s.m.tree, (p) => 'lockFooter' in p).onClose as () => void)())
+    expect(footerOf(s.m.tree).confirmingClose).toBe(true)
+    await s.m.act(() => click(s.m.tree, 'Seguir'))
+    await s.m.act(() => footerOf(s.m.tree).onSave())
+    expect(move).toHaveBeenCalledOnce()
+    expect(textOf(s.m.tree)).not.toContain('Dejaste sin guardar')
+  })
+
   it('by saving it, there is nothing to look up', async () => {
     const lookUp = vi.fn()
     const s = await typing(lookUp, {
@@ -278,7 +368,7 @@ describe('a movement', () => {
   if (!flour) throw new Error('no flour')
   const form = (
     over: object,
-    type: 'initial' | 'adjustment' | 'cost_adjustment' = 'adjustment',
+    type: 'initial' | 'count' | 'adjustment' | 'cost_adjustment' = 'adjustment',
     news: 'checking' | 'other' | 'unknown' | null = null,
   ) => {
     const patch = vi.fn()
@@ -318,6 +408,83 @@ describe('a movement', () => {
       expect(said(news)).not.toContain('Otra persona')
   })
 
+  it('a count says what it will add or take away, and does not ask why', () => {
+    const { m } = form({ quantity: '3' }, 'count')
+    const text = textOf(m.tree)
+    const labels = [...walk(m.tree)].flatMap((e) => (e.props.label ? [e.props.label] : []))
+    // Neither its reason nor its cost: a count only says what there is.
+    expect(labels).toEqual(['En qué lo escribes', 'Cuánto contaste'])
+    expect(text).toContain('Hay 4 kilos y contaste 3: se resta 1 kilo.')
+    expect(text).toContain('Las ventas que la caja todavía no ha subido se restan cuando lleguen.')
+    expect(text).not.toContain('Las ventas cambiaron')
+  })
+
+  it('what was sold since it opened is said before saving an adjustment', () => {
+    expect(textOf(form({ quantity: '3', seenQuantity: 5_000_000 }).m.tree)).toContain(
+      'Las ventas cambiaron lo que hay: antes 5.000 g (5 kilos), ahora 4.000 g (4 kilos).',
+    )
+    // Someone's movement has its own notice.
+    expect(textOf(form({ seenQuantity: 5_000_000 }, 'adjustment', 'other').m.tree)).not.toContain(
+      'Las ventas cambiaron',
+    )
+  })
+
+  it('a count over what changed has one notice, with what it is going to do', () => {
+    const notices = (over: object, news: 'other' | 'unknown' | null = null) => {
+      const tree = form({ seenQuantity: 5_000_000, ...over }, 'count', news).m.tree
+      const said = [...walk(tree)].filter(
+        (e) => e.type === 'p' && String(e.props.className).includes('bg-progress-soft'),
+      )
+      expect(said).toHaveLength(1)
+      expect(textOf(tree)).not.toContain('y contaste')
+      return textOf(said[0])
+    }
+    const again = 'Si contaste antes de ese cambio, cuenta otra vez.'
+    expect(notices({ quantity: '3' })).toBe(
+      `Mientras contabas se vendió: ahora hay 4 kilos. Tu conteo es 3 kilos: se resta 1 kilo. ${again}`,
+    )
+    expect(notices({})).toBe(`Mientras contabas se vendió: ahora hay 4 kilos. ${again}`)
+    expect(notices({ quantity: '4', seenQuantity: 3_000_000 })).toBe(
+      `Mientras contabas volvió algo de un pedido: ahora hay 4 kilos. Tu conteo es 4 kilos: no cambia nada. ${again}`,
+    )
+    expect(notices({ quantity: '3' }, 'other')).toContain('otra persona registró un movimiento')
+  })
+
+  it('with orders that could not be taken, a count says it before saving; an adjustment does not', () => {
+    const said = (type: 'initial' | 'count' | 'adjustment', stuck: number) =>
+      textOf(
+        mount(() =>
+          MovementForm({
+            ingredient: flour,
+            model: { ...model, stuck },
+            draft: newMovement(type, flour, ID.warehouse),
+            patch: () => {},
+            onBack: () => {},
+          }),
+        ).tree,
+      )
+    for (const type of ['initial', 'count'] as const) {
+      expect(said(type, 0)).not.toContain('sin descontar')
+      expect(said(type, 1)).toContain(
+        'Hay 1 pedido sin descontar. Puedes guardar tu conteo, pero si se descuenta después, se restará de lo que contaste.',
+      )
+      expect(said(type, 3)).toContain('Hay 3 pedidos sin descontar.')
+      expect(said(type, 3)).toContain('se restarán de lo que contaste')
+    }
+    expect(said('adjustment', 3)).not.toContain('sin descontar')
+  })
+
+  it('counting has one name, the first time and the others, and its field is ready to type', () => {
+    for (const type of ['initial', 'count'] as const) {
+      const { m } = form({}, type)
+      expect(textOf([...walk(m.tree)].find((e) => e.type === 'h3'))).toBe('Contar lo que hay')
+      expect(find(m.tree, (p) => 'focused' in p).focused).toBe(true)
+    }
+    const { m } = form({})
+    expect(find(m.tree, (p) => 'focused' in p).focused).toBe(false)
+    expect(textOf(m.tree)).toContain('Si contaste, usa «Contar lo que hay».')
+  })
+
   it('a new price is not a correction of the cost', () => {
     const text = textOf(form({}, 'cost_adjustment').m.tree)
     expect(text).toContain('Si el proveedor subió el precio, déjalo como está')
@@ -330,10 +497,9 @@ describe('a movement', () => {
     expect(textOf(m.tree)).toContain('Queda en 2 kilos (2.000 gramos)')
     const reasons = [...walk(m.tree)].filter((e) => 'selected' in e.props && !e.props.radio)
     expect(reasons.map((e) => [e.props.children, e.props.selected])).toEqual([
-      ['Conteo', false],
-      ['Error al registrar', false],
       ['Se dañó', false],
       ['Consumo interno', false],
+      ['Error al registrar', false],
     ])
   })
 

@@ -739,6 +739,73 @@ CREATE POLICY stock_balances_of_restaurant ON stock_balances TO faro_data
   WITH CHECK (restaurant_id = current_setting('faro.restaurant_id', true));
 `
 
+const consumption = `
+-- What the orders take from the stock (task 2.3, ADR-022). The movements of an order say which
+-- line of which order they are of and, for whoever reads the history, what dish it was.
+ALTER TABLE stock_movements
+  ADD COLUMN order_id text CHECK (order_id IS NULL OR length(order_id) = 26),
+  ADD COLUMN item_id text CHECK (item_id IS NULL OR length(item_id) = 26),
+  -- 0 for what the event did as it was first known; 1, 2… for what an event that arrived late
+  -- changed of it.
+  ADD COLUMN part smallint NOT NULL DEFAULT 0 CHECK (part >= 0),
+  ADD COLUMN dish text,
+  ADD COLUMN units integer,
+  ADD COLUMN table_id text,
+  ADD COLUMN channel text,
+  ADD COLUMN order_number integer,
+  ADD CONSTRAINT stock_movements_of_line
+    CHECK (source <> 'order' OR (order_id IS NOT NULL AND item_id IS NOT NULL));
+
+-- The same source never moves the same stock twice: now an event moves it once per line. The
+-- constraint had no name of its own.
+DO $$
+DECLARE old text;
+BEGIN
+  SELECT conname INTO STRICT old FROM pg_constraint
+    WHERE conrelid = 'stock_movements'::regclass AND contype = 'u';
+  EXECUTE format('ALTER TABLE stock_movements DROP CONSTRAINT %I', old);
+END $$;
+CREATE UNIQUE INDEX stock_movements_once ON stock_movements
+  (restaurant_id, source, source_id, type, warehouse_id, ingredient_id, coalesce(item_id, ''), part);
+-- Which stocks someone has written by hand: the sales may move one before anyone says what there is.
+CREATE INDEX stock_movements_by_hand ON stock_movements
+  (restaurant_id, location_id, ingredient_id, warehouse_id, sequence) WHERE source <> 'order';
+-- The history of an ingredient shows only these if asked: few among thousands of sales.
+CREATE INDEX stock_movements_not_sold ON stock_movements
+  (restaurant_id, location_id, ingredient_id, sequence) WHERE type IN ('return', 'waste');
+
+-- The orders whose events may have moved the stock and are still to be calculated: written in the
+-- same transaction that stores the events, deleted in the one that records their movements. If the
+-- calculation fails they stay, with when to try again: receiving events never waits for it.
+CREATE TABLE stock_queue (
+  restaurant_id text NOT NULL REFERENCES restaurants (id),
+  id bigint GENERATED ALWAYS AS IDENTITY,
+  location_id text NOT NULL,
+  order_id text NOT NULL,
+  added_at timestamptz NOT NULL,
+  attempts integer NOT NULL DEFAULT 0,
+  retry_at timestamptz NOT NULL,
+  -- A code, never a row's values. 'before_activation' is not a failure: the order arrived with the
+  -- inventory on and a time from before, and took nothing. It stays, never due, for the panel to say.
+  error text CHECK (error IS NULL OR length(error) <= 100),
+  PRIMARY KEY (restaurant_id, id)
+);
+CREATE INDEX stock_queue_of_location ON stock_queue (restaurant_id, location_id, retry_at);
+-- If the notes of a batch could not be written, its events are stored anyway: from which of the
+-- hub's numbers on the orders are still to be noted.
+ALTER TABLE hubs ADD COLUMN stock_missed_from bigint;
+GRANT SELECT (stock_missed_from), UPDATE (stock_missed_from) ON hubs TO faro_data;
+
+-- The recipes as they were at some moment: the current ones, minus what changed since.
+CREATE INDEX record_changes_by_time ON record_changes (restaurant_id, done_at);
+
+GRANT SELECT, INSERT, DELETE, UPDATE (attempts, retry_at, error) ON stock_queue TO faro_data;
+ALTER TABLE stock_queue ENABLE ROW LEVEL SECURITY;
+CREATE POLICY stock_queue_of_restaurant ON stock_queue TO faro_data
+  USING (restaurant_id = current_setting('faro.restaurant_id', true))
+  WITH CHECK (restaurant_id = current_setting('faro.restaurant_id', true));
+`
+
 export const CLOUD_MIGRATIONS: readonly CloudMigration[] = [
   { version: 1, name: 'initial', sql: initial },
   { version: 2, name: 'panel', sql: panel },
@@ -752,6 +819,7 @@ export const CLOUD_MIGRATIONS: readonly CloudMigration[] = [
   // 11 is another branch's (the runner accepts the gap).
   { version: 12, name: 'faro_settings', sql: faroSettings },
   { version: 13, name: 'inventory', sql: inventory, data: grantInventoryToAdmins },
+  { version: 14, name: 'consumption', sql: consumption },
 ]
 
 /** 64-bit FNV-1a fingerprint of the SQL (the same idea as in `@pos/db`). */

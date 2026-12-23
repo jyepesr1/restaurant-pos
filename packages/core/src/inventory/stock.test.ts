@@ -16,7 +16,7 @@ import {
   unitCost,
 } from './stock'
 
-// The cases of docs/DINERO.md#inventario-existencias-costo-y-margen (E1 to E10) and the
+// The cases of docs/DINERO.md#inventario-existencias-costo-y-margen (E1 to E12) and the
 // properties that keep them true for any movement.
 
 const KG = 1_000_000
@@ -107,6 +107,13 @@ describe('stock, value and weighted average', () => {
   it('an initial stock of zero leaves only the cost; a free entry costs zero', () => {
     expect(shown(initialStock(0, perKilo(4000)).after)).toEqual([0, 0, 4000])
     expect(enterStock(EMPTY_STOCK, KG, 0).after.average).toEqual({ n: 0n, d: 1n })
+  })
+
+  it('E12: what was sold before anyone said how much there was is not taken twice', () => {
+    const sold = moveStock(EMPTY_STOCK, -250_000).after
+    const e12 = initialStock(5 * KG, perKilo(4000), sold)
+    expect(shown(e12.after)).toEqual([5 * KG, 20_000, 4000])
+    expect([e12.quantity, e12.value]).toEqual([5_250_000, 2_000_000])
   })
 
   it('E10: the location weighs its warehouses', () => {

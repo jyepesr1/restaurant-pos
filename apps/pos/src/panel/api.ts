@@ -316,6 +316,11 @@ export const MUST_CHANGE = 'Tu contraseña es temporal: pon una nueva para entra
 /** «Cambiar contraseña» with a wrong current one: the session stays open. */
 export const WRONG_CURRENT = 'La contraseña actual no es esa.'
 export const WRONG_ORIGIN = 'No se pudo entrar desde esta dirección. Avisa a Faro.'
+/** What there is changed since a count was typed: the count's own notice says how. */
+export const COUNT_MOVED = 'Cambió lo que hay mientras contabas. Revisa y guarda otra vez.'
+/** A count that would be saved without having said that some orders are still to be taken. */
+export const COUNT_STUCK =
+  'No se guardó: hay pedidos sin descontar. Lee el aviso y guarda otra vez.'
 export const SESSION_CLOSED = 'Tu sesión se cerró. Entra de nuevo.'
 
 const WAIT_MS = 10_000
@@ -378,6 +383,10 @@ function errorOf(
   // without connection, a request already decided).
   if (kind === 'action' && status === 403 && code === 'no_permission' && text)
     return new PanelError('forbidden', text, status)
+  if (status === 409 && code === 'stock_moved')
+    return new PanelError('conflict', COUNT_MOVED, status)
+  if (status === 409 && code === 'stock_stuck')
+    return new PanelError('conflict', COUNT_STUCK, status)
   if (status === 409) return new PanelError('conflict', text ?? 'No se pudo aplicar ahora.', status)
   if (status === 403 && code === 'must_change_password')
     return new PanelError('must_change', MUST_CHANGE, status)
@@ -465,9 +474,20 @@ export interface PanelApi {
   inventory(): Promise<InventoryAnswer>
   /** An ingredient's movements, newest first; `before`, the ones before that sequence. */
   /** With `id`, only the one a screen sent with it, wherever it is in the history. */
-  stockMovements(ingredientId: string, before?: number, id?: string): Promise<MovementsAnswer>
+  stockMovements(
+    ingredientId: string,
+    before?: number,
+    /** Only the one its form sent with this id. */
+    id?: string,
+    kind?: HistoryKind,
+  ): Promise<MovementsAnswer>
   /** `after`: the stock's last movement on screen, or null if it had none. */
-  moveStock(movement: StockMovementData, after: number | null): Promise<{ repeated: boolean }>
+  /** `stuck`, in a count: how many orders that cannot be taken the screen said there were. */
+  moveStock(
+    movement: StockMovementData,
+    after: number | null,
+    stuck?: number,
+  ): Promise<{ repeated: boolean }>
   /** Uploads a product's photo (a data URL); returns its file name. */
   uploadPhoto(image: string): Promise<{ photo: string }>
 }
@@ -491,6 +511,8 @@ export interface StockBalance {
   sequence: number
   /** The last movement that said what it costs. */
   cost_sequence: number | null
+  /** The last movement that is not a sale's, or null: nobody has said yet what there is. */
+  by_hand: number | null
 }
 
 /** `GET /v1/panel/inventory`: the records are the menu's and the inventory's. */
@@ -501,7 +523,28 @@ export interface InventoryAnswer {
   rounding_mode: RoundingMode
   records: PanelRecord[]
   balances: StockBalance[]
+  pending: {
+    /** Orders whose ingredients are still to be taken. */
+    orders: number
+    /** How many of them could not be, and wait for their next try. */
+    failing: number
+    /** Those that failed so many times that counting does not wait for them, once it is told. */
+    stuck: number
+    /** When that is; null if none waits. */
+    retry_at: string | null
+    /** Orders that arrived with the inventory on, from before it was: they took nothing. */
+    before_activation: number
+    /** Some orders are still to be noted (the cloud could not): how many is not known yet. */
+    missed: boolean
+  }
+  /** The cloud's time: the device's clock may be off. */
+  server_now: string
+  /** Since when there is no news of the register PC (as in «Hoy»). */
+  local: Summary['local']
 }
+
+/** What part of an ingredient's history is read. */
+export type HistoryKind = 'all' | 'by_hand' | 'sales' | 'returns'
 
 export interface StockMovement {
   sequence: number
@@ -517,6 +560,21 @@ export interface StockMovement {
   reason: string | null
   user: string | null
   at: string
+  /** What an order's movement is of (task 2.3); null in the rest. */
+  order: {
+    dish: string
+    units: number
+    /** The table's name, or null: without a table, or one that left the floor plan. */
+    table: string | null
+    channel: string
+    number: number | null
+    /** The event that did it (`ItemVoided`…), or null if it is not known. */
+    event: string | null
+  } | null
+  /** It fixes one recorded before something of the order arrived late. */
+  correction: boolean
+  /** Only among the sales: it stops being one, because it had been made and is waste. */
+  to_waste: boolean
 }
 
 /** `GET /v1/panel/inventory/movements`. */
@@ -640,18 +698,19 @@ export function panelApi({
         kind: 'action',
       }),
     inventory: () => call<InventoryAnswer>('GET', '/v1/panel/inventory'),
-    stockMovements: (ingredientId, before, id) =>
+    stockMovements: (ingredientId, before, id, kind) =>
       call<MovementsAnswer>(
         'GET',
         `/v1/panel/inventory/movements?${new URLSearchParams({
           ingredient: ingredientId,
           ...(before === undefined ? {} : { before: String(before) }),
           ...(id === undefined ? {} : { id }),
+          ...(kind === undefined || kind === 'all' ? {} : { kind }),
         })}`,
       ),
-    moveStock: (movement, after) =>
+    moveStock: (movement, after, stuck) =>
       call<{ repeated: boolean }>('POST', '/v1/panel/inventory/movements', {
-        body: { movement, after },
+        body: { movement, after, stuck },
         kind: 'action',
       }),
     uploadPhoto: (image) =>

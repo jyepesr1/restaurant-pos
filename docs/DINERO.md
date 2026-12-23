@@ -291,7 +291,7 @@ Se pregunta solo en unidades de compra porque ahí casi siempre se quiere decir 
 
 Mientras hay una pregunta, Enter no agrega nada: hay que tocar una de las opciones.
 
-**Una cantidad vale para la unidad con que se escribió.** Si mientras tanto cambia la unidad del insumo o cómo se compra, 2 kilos no pasan a ser 2 bultos: lo escrito se borra, se dice qué cambió y hay que escribirlo de nuevo. El costo de una existencia inicial, que es opcional, puede quedar vacío. En una receta, la nube también lo comprueba línea por línea.
+**Una cantidad vale para la unidad con que se escribió.** Si mientras tanto cambia la unidad del insumo o cómo se compra, 2 kilos no pasan a ser 2 bultos: lo escrito se borra, se dice qué cambió y hay que escribirlo de nuevo. El costo del primer conteo, que es opcional, puede quedar vacío. En una receta, la nube también lo comprueba línea por línea.
 
 ### Existencia, valor y promedio
 
@@ -306,16 +306,18 @@ v = 0                       si p es desconocido
 
 | Movimiento | Existencia | Promedio | Valor |
 |---|---|---|---|
-| **Existencia inicial** (`Q ≥ 0`, costo `c`) | `Q` | `c` | `redondeo±(Q × c)` |
+| **Primer conteo** (`Q ≥ 0`, costo `c`) | `Q` | `c` | `redondeo±(Q × c)` |
 | **Entrada** `Q > 0` que costó `C`, con `q > 0` y `p` conocido | `q + Q` | `(v + C) / (q + Q)` | `v + C` |
 | **Entrada** `Q > 0` que costó `C`, con `q ≤ 0` o `p` desconocido | `q + Q` | `C / Q` | `redondeo±((q + Q) × C / Q)` |
 | **Salida o ajuste** de `±Q` | `q ± Q` | no cambia | `redondeo±((q ± Q) × p)` |
+| **Conteo** de `Q ≥ 0` | `Q` | no cambia | `redondeo±(Q × p)` |
 | **Corrección del costo** a `c` | no cambia | `c` | `redondeo±(q × c)` |
 
 - **El valor de un movimiento es la diferencia** entre el valor de después y el de antes. Así la suma de los movimientos siempre es igual al valor de la bodega, sin centésimas perdidas, y al llegar a cero el valor es cero.
 - **Entrada con existencias en negativo**: lo que faltaba se había descontado a un costo viejo y se revalora al nuevo. Por eso el valor del movimiento puede ser distinto de lo que costó la compra; el movimiento guarda los dos.
 - **Un movimiento que llega tarde** usa el promedio del momento en que se registra. No recalcula lo anterior.
-- **Existencia inicial**: una sola vez por insumo y bodega, y solo si no hay ningún movimiento antes. Con `Q = 0` sirve para dejar solo el costo.
+- **Primer conteo**: una sola vez por insumo y bodega, y solo si antes nadie registró otro movimiento a mano. Con `Q = 0` sirve para dejar solo el costo. Lo que ya habían gastado las ventas no estorba: queda en `Q`, que es lo que hay en ese momento, y el movimiento guarda la diferencia.
+- **Conteo** («Contar lo que hay»): la persona escribe `Q` y la nube calcula `Q − q` con la existencia de ese momento, en la misma transacción. Si `q` ya no es la que mostraba la pantalla, no guarda nada: devuelve la nueva para que la persona la vea primero. Contar lo mismo que hay también queda registrado, con diferencia 0. **Antes de comparar se descuentan los pedidos que la nube ya recibió y tiene pendientes**, también con el primer conteo: si no, se restarían después de lo contado. Si alguno no se puede descontar, no guarda y dice cuántos faltan. Uno que ya falló **5 veces** no lo impide: se dice antes de guardar y, si se descuenta después, se resta de lo contado ([ADR-022](DECISIONES.md#lo-que-se-precisó-al-construir-la-23)). Los que tienen hora de antes de activar no cuentan. **Las ventas que la caja todavía no ha subido se restan cuando lleguen**, aunque ya no estuvieran al contar.
 
 **Costo de un insumo en la sede** (el que usan las recetas), con varias bodegas:
 
@@ -325,9 +327,9 @@ costo_sede = Σ (qᵢ × pᵢ) / Σ qᵢ      solo las bodegas con qᵢ > 0 y p�
            = desconocido              si nadie ha dicho el costo
 ```
 
-El **último costo registrado** es el promedio de la bodega donde se escribió un costo más recientemente: con una existencia inicial, una corrección del costo o una compra. Una salida o un ajuste no cuentan, aunque sean posteriores: no dicen nada del costo.
+El **último costo registrado** es el promedio de la bodega donde se escribió un costo más recientemente: con el primer conteo, una corrección del costo o una compra. Una salida, un ajuste o un conteo no cuentan, aunque sean posteriores: no dicen nada del costo.
 
-**Existencia mínima:** avisa si es mayor que 0 y lo que hay en la sede es menor. Con 0 no avisa nunca, tampoco en negativo.
+**Existencia mínima:** avisa si es mayor que 0 y lo que hay en la sede es menor. Con 0 no hay mínimo. **Lo que hay en la sede suma solo las bodegas que alguien contó:** lo vendido desde una bodega sin contar se muestra aparte, y no se resta de lo que otra tiene. Que un insumo esté **en negativo** se avisa aparte, tenga o no mínimo.
 
 Casos de prueba:
 
@@ -344,6 +346,8 @@ Casos de prueba:
 | E9 | 2 kg con costo desconocido ($0) | corrección a $3.000/kg | 2 kg · $6.000 · $3.000/kg |
 | E10 | bodega A 1 kg a $4.000, bodega B 3 kg a $5.000 | — | costo de la sede $4.750/kg |
 | E11 | bodega A en cero, con costo de $6.000/kg escrito de último; bodega B en cero, movida después | — | costo de la sede $6.000/kg |
+| E12 | −250 g con costo desconocido (se vendió antes de decir cuánto había) | inicial 5 kg a $4.000/kg | 5 kg · $20.000 · $4.000/kg (movimiento +5,25 kg y +$20.000) |
+| E13 | 10 kg a $4.400/kg ($44.000) | conteo de 7 kg | 7 kg · $30.800 · $4.400/kg (movimiento −3 kg y −$13.200) |
 
 ### Costo de un plato
 
@@ -379,7 +383,7 @@ porcentaje_costo  = redondeo±(costo exacto × 1000 / precio_neto)       (décim
 - Con precio $0 no hay porcentaje. El margen no resta propina, descuentos ni comisión de datáfono.
 - **Sin impuesto conocido no hay margen.** Si el impuesto del producto no aparece, el margen es desconocido; no se supone 0 %.
 - **Una opción que se cobra** tiene su propio margen: su precio sin impuesto menos lo que cambia el costo. Usa la tarifa de los productos que la ofrecen, si todos tienen la misma; si no, es desconocido. Una opción sin precio no tiene margen.
-- **El margen del plato no incluye opciones.** Vender el plato con una opción deja la suma de los dos.
+- **El margen del plato no incluye opciones.** Vender el plato con una opción deja la suma de los dos, **menos cuando la opción quita más de un insumo de lo que lleva el plato**: el consumo se corta en cero ([C6](#consumo-devolución-y-merma-de-un-pedido)), así que el costo real es mayor que esa suma. Con la pizza y «Sin nada de queso» (−200 g), la suma resta 200 g y la venta solo ahorra los 133,333 g que llevaba. El costo de lo vendido (2.6) sale del libro, nunca de esta suma.
 - Una variante usa su precio y la tarifa de su producto.
 
 Casos de prueba (harina $4.400/kg, queso $28.000/kg, tomate $3.000/kg, aceite $20.000/L, sal $2.000/kg):
@@ -399,6 +403,122 @@ Casos de prueba (harina $4.400/kg, queso $28.000/kg, tomate $3.000/kg, aceite $2
 | R11 | Merma del insumo y de la sub-receta a la vez ($10.000/kg, 20 % y 20 %, 80 g) | 80 → 100 → 125 g · **$1.250** |
 | R12 | $13 con impuesto del 4 % (neto exacto 12,50) | neto $13 con `half_up`, $12 con `half_even` |
 | R13 | Opción de $2.160 con INC 8 % que suma $400 en insumos | neto $2.000 · margen $1.600 |
+
+### Consumo, devolución y merma de un pedido
+
+Qué evento mueve existencias y cuál no está en la [tabla de MODELO_DATOS.md](MODELO_DATOS.md#qué-hace-cada-evento-con-las-existencias). Lo implementa `packages/core/src/inventory/consumption.ts`; el cuándo y el cómo se registra, el [ADR-022](DECISIONES.md#lo-que-se-precisó-al-construir-la-23).
+
+**Lo que gasta una unidad** del plato, por insumo, en fracción exacta de milésimas y con las recetas vigentes a la hora del envío:
+
+```
+receta del plato  = la de la variante, si tiene; si no, la del producto; si no, ninguna
+gasto(receta)     = Σ línea: bruto_línea × 1000 / R                   (bruto_línea y R, como en el costo de un plato)
+                    una sub-receta se abre en sus insumos: bruto_línea × gasto de cada uno por milésima
+gasto_unidad      = max(0, gasto(receta del plato) + Σ gasto(receta de cada opción))      por insumo
+```
+
+- **Primero se suma todo y después se corta en cero.** «Sin queso» y «Extra queso» juntos dejan solo el extra. Si las opciones quitan más de lo que lleva el plato, ese insumo queda en cero: nunca devuelve existencias.
+- Una opción elegida dos veces cuenta dos veces.
+- Un plato sin receta gasta solo lo que suman sus opciones. Sin nada que gastar no hay movimiento.
+
+**Al enviar** una línea de `u` unidades:
+
+```
+usado = redondeo±(gasto_unidad × u)        una sola vez por línea e insumo; milésimas enteras
+movimiento: consumo de −usado
+```
+
+**Lo que se cobra sin haberse enviado** se descuenta al cerrar la cuenta (`OrderClosed`), con la misma cuenta: la receta de esa hora y la bodega de la estación de su categoría (sin ella, la primera estación, como al enviar). Una sola vez: si la cuenta se reabre y la línea se envía o se vuelve a cobrar, no se descuenta de nuevo. Decisión del dueño (22-dic-2026).
+
+Desde ahí la línea recuerda lo que **de verdad se descontó** (`usado`), y todo lo que sigue sale de ese número, no de la receta de hoy.
+
+**Al anular** `k` de las `u` unidades que le quedan:
+
+```
+queda  = redondeo±(usado × (u − k) / u)
+sale   = usado − queda                     anular todo saca exactamente todo lo usado
+```
+
+- **No se preparó:** devolución de `+sale`.
+- **Se preparó:** merma de `−sale` y, con ella, un consumo de `+sale`. Las existencias no cambian, porque ya se habían descontado al enviar. El par pasa esa cantidad de «consumo» a «merma», así que la suma de cada tipo es lo que de verdad se vendió, se devolvió y se botó.
+
+**Al cancelar el pedido** se hace lo mismo con cada línea que quede viva, completa. El evento no dice si se preparó, así que decide el estado en cocina, igual que el valor inicial del interruptor al anular: **listo o servido es merma; lo demás es devolución**. Decisión del dueño (22-dic-2026).
+
+**Al cambiar las opciones** después de enviar, por insumo:
+
+```
+nuevo      = redondeo±(gasto_unidad con las opciones nuevas × u)     con las recetas de la hora del envío
+diferencia = nuevo − usado          0 si el gasto por unidad de ese insumo no cambió
+             > 0: consumo de −diferencia
+             < 0: devolución de +|diferencia|, o merma si cocina ya lo había marcado listo o servido
+```
+
+Es la misma regla de la cancelación (decisión del dueño, 22-dic-2026). La merma es el mismo par de la anulación: consumo de `+|diferencia|` y merma de `−|diferencia|`, así que las existencias no cambian. Lo que se agrega siempre es consumo. Si cocina lo devolvió a la fila, ya no está listo: vuelve.
+
+**Si la cuenta se reabre** y se corrige una línea que se cobró sin enviar, solo se mueve la diferencia: cambiar la cantidad de `u` a `u'` usa la fórmula de arriba con `u'`, y quitarla del pedido devuelve todo lo usado. Antes de cobrarla o enviarla, cambiarla o quitarla no mueve nada.
+
+**Cada movimiento dice cuántas unidades movió**, no cuántas tiene la línea: de `u` a `u'`, `|u' − u|`; al anular, `k`; al cambiar opciones, las que cuentan.
+
+**Las unidades cobradas antes de la última activación no cuentan**, y una línea las lleva aparte:
+
+```
+cuentan = vivas − ya descontadas en un período anterior − cobradas antes sin descontar
+```
+
+- **Las que ya se descontaron** en un período anterior no se vuelven a tomar nunca, ni vuelven a la bodega. Se sabe porque el libro tiene su consumo, y se cuentan **unidad por unidad**: cada evento descontó las que dice su movimiento, y al dividir la línea cada parte se queda con las suyas.
+- **Las que nunca se descontaron** no salen al volver a cobrar, pero sí si se envían después de activar: ahí la cocina las hace (C25). Si no se envían después, el panel dice que ese pedido no se descontó, aunque otras unidades de la misma línea sí se hubieran descontado. Las que se quitan sin enviarse no se avisan.
+- **Solo salen las nuevas:** de 2 a 5, tres. Al quitar unidades se van primero las que cuentan.
+
+**Al dividir una línea** no hay movimiento: lo usado se reparte entre las dos con la misma cuenta de la anulación (la nueva se lleva `sale`), y suman lo mismo que antes.
+
+**Qué hora manda.** La del equipo corregida con el reloj del PC de caja (`hub_estimated_time`), si cae entre 12 horas antes y 1 minuto después de cuando la recibió la caja; si no, la de la caja (`received_at`). Es la misma regla del [día operativo](#día-operativo-e-informes). Nunca es posterior a la hora en que la nube guardó el evento. Esa hora escoge la receta y la bodega, y decide si el envío es posterior a la activación.
+
+- **Si el reloj atrasado es el del PC de caja**, sus dos horas están mal y la nube no puede corregirlas: un pedido enviado sin internet antes de activar se ve exactamente igual. Por eso **nada con hora anterior a la activación se descuenta**, y lo que llegó después de activar con hora de antes **se cuenta y se dice en el panel** durante 7 días: «3 pedidos no se descontaron…», con qué revisar. No se adivina cuál de los dos casos fue: la salida es corregir el reloj y contar.
+- **Si está adelantado**, la hora se recorta a cuando la nube lo guardó.
+
+**A qué costo.** Todos son salidas o ajustes de la tabla de arriba: usan el promedio del momento en que **se registran**, también una devolución. Por eso devolver un plato no cambia el promedio, aunque su valor puede ser distinto del que tuvo al enviarse.
+
+Casos de prueba. La pizza es la R2: 250 g de harina, 120 g de queso con 10 % de merma (133,333… g) y 80 g de salsa (100 g de tomate y 4 ml de aceite).
+
+| # | Qué pasa | Movimientos |
+|---|---|---|
+| C1 | Se envía 1 pizza | consumo: harina −250 g, queso −133,333 g, tomate −100 g, aceite −4 ml |
+| C2 | Se envían 3 en una línea | queso −**400 g**: se redondea la línea, no cada pizza (3 × 133,333 = 399,999) |
+| C3 | La variante «Grande» tiene receta (400 g de harina) | solo harina −400 g; la del producto no suma |
+| C4 | 1 pizza con «Extra queso» (+50 g) | queso −183,333 g; lo demás, como C1 |
+| C5 | 1 pizza con «Sin queso» (−120 g, 10 % de merma) | sin movimiento de queso; lo demás, como C1 |
+| C6 | 1 pizza con «Sin nada de queso» (−200 g) | igual que C5: queda en cero, no devuelve 66,667 g |
+| C7 | 1 pizza con «Sin queso» y «Extra queso» | queso −50 g |
+| C8 | Un plato sin receta con «Extra queso» | queso −50 g |
+| C9 | De las 3 de C2 se anula 1 sin preparar, y luego las otras 2 | queso +133,333 g y después +266,667 g: suman los 400 g exactos |
+| C10 | De las 3 de C2 se anula 1 ya preparada | queso: consumo +133,333 g y merma −133,333 g; las existencias no cambian |
+| C11 | 2 pizzas enviadas pasan a «Sin queso» | queso: devolución de +266,667 g; lo demás no se mueve |
+| C12 | 2 pizzas enviadas pasan a «Extra queso» | queso: consumo de −100 g (366,667 − 266,667) |
+| C13 | Se envía 1 pizza, la receta pasa a 300 g de harina y se anula sin preparar | harina +250 g, lo que se descontó |
+| C14 | De las 3 de C2 se separa 1 en otra línea y se anula esa sin preparar | nada al separar; queso +133,333 g al anular |
+| C15 | Se cancela un pedido con una pizza lista y otra enviada | la lista, merma; la enviada, devolución |
+| C16 | Hay 100 g de harina a $4.400/kg y se envía 1 pizza | −150 g · −$660 |
+| C17 | La harina no tiene costo y se envía 1 pizza | −250 g · $0 · costo desconocido |
+| C18 | Se envía 1 pizza con la harina a $4.400/kg, una entrada deja el promedio en $4.800/kg y se anula sin preparar | harina +250 g y +$1.200; al enviar fue −$1.100. El promedio sigue en $4.800/kg |
+| C19 | Se envía, se activa el inventario y se anula | nada |
+| C20 | La sal se gasta de a 0,0004 g por plato: se envían 1 y luego 3 | sin movimiento (0,4 milésimas) y −0,001 g (1,2 milésimas) |
+| C21 | Se cobran 2 pizzas que nadie envió | al cerrar: consumo de harina −500 g, queso −266,667 g, tomate −200 g, aceite −8 ml |
+| C22 | C21, se reabre y se envían, o se vuelve a cerrar | nada más, aunque la receta haya cambiado |
+| C23 | C21, se reabre, pasan a 3 y luego a 1 | consumo de 1 pizza (`units` 1) y después devolución de 2 (`units` 2) |
+| C24 | C21, se reabre y se quitan, se cancela el pedido, o se envían y se anulan sin preparar | todo vuelve. Enviadas y anuladas ya preparadas: merma |
+| C25 | Se cobran antes de activar el inventario; después se reabre y se vuelve a cerrar | nada. Si se envían después de activar, se descuentan |
+| C26 | A una pizza enviada le quitan el queso, según su estado en cocina | enviada, en preparación o devuelta a la fila: devolución de 133,333 g. Lista o servida: consumo +133,333 g y merma −133,333 g; las existencias no cambian. Anularla después no mueve ese queso otra vez. Con 1 pizza lista: quitarlo y volver a agregarlo da consumo −133,333 g y merma −133,333 g; si además se cancela, consumo 0 y merma −266,666 g |
+| C27 | C21; se apaga y se prende el inventario; se reabre y se envían, se vuelven a cobrar, se quitan o se separan | nada: ya se habían descontado. Tampoco se avisa, aunque el evento que llega tarde no sea el que las descontó |
+| C28 | Se cobran 2 antes de activar; después se reabre, pasan a 5 y se vuelve a cobrar | consumo de 3 (`units` 3), se hubieran descontado o no las 2 primeras. Si luego baja a 4, vuelve 1 de las nuevas |
+| C29 | Se cobran 2 y ese cobro no ha llegado; se reabre, se separan y se envía una; se apaga y se prende; se envía la otra, y por fin llega el cobro | una se descontó antes y la otra después: 2 en total. El cobro no mueve ni avisa nada |
+| C30 | C21; se reabre, pasan a 5 y se envían, pero eso llega después de apagar y prender | nada: tiene hora de antes. Faltan las 3 nuevas, y el panel lo dice |
+
+Propiedades: la suma del libro es la existencia y su valor; enviar y anular todo sin preparar, en las partes que sea y aunque la línea se divida o cambie de opciones, deja las cantidades como estaban; anular lo preparado no cambia las existencias; el orden en que llegan los eventos no cambia las cantidades; cobrar, reabrir y volver a cobrar las veces que sea descuenta una sola vez, también si el inventario se apaga y se prende en medio.
+
+**Para los reportes de inventario (2.6):**
+- **Lo vendido antes de tener costo vale $0** (C17) y así se queda: escribir el costo después no lo recalcula. El reporte debe decir cuánto se vendió sin costo, no sumarlo como si fuera gratis.
+- **Las cortesías salen como consumo**, sin distinguirse de una venta: el libro sabe el pedido, no el descuento. Separarlas exige cruzar con el pedido. **(preguntar al contador)**
+- **El costo de una devolución es el promedio de hoy** (C18), que puede ser distinto del que salió al vender. **(preguntar al contador)**
 
 ## Casos de prueba de la tarea 0.5
 

@@ -205,7 +205,7 @@ const randomSecret = () =>
 
 const COOKIE_VALUE = /^([0-9A-HJKMNP-TV-Z]{26})\.([A-Za-z0-9_-]{43})$/
 
-/** Since when there is no news from the location and what is still to come (`Panel.local`). */
+/** Since when there is no news from the location and what is still to come (`localState`). */
 export interface LocalState {
   last_seen_at: string | null
   last_event_at: string | null
@@ -1019,7 +1019,7 @@ export class Panel {
           ...[now, lastWeekUntilNow, lastWeekFull].flatMap((r) => Object.keys(r.users)),
           ...registers.open.map((o) => o.opened_by),
         ]),
-        local: await this.local(tx, s),
+        local: await localState(tx, s.restaurant.id, s.locationId),
         /** «Mesas abiertas»: what is open right now and not yet in the sales (D2). */
         open: openSummary(live.orders, live.closedNet),
         /** How many alerts today has (task 1.11c-2, `GET /v1/panel/alerts`). */
@@ -1111,7 +1111,7 @@ export class Panel {
         server_now: c.now.toISOString(),
         today: c.today,
         as_of: live.asOf,
-        local: await this.local(tx, s),
+        local: await localState(tx, s.restaurant.id, s.locationId),
         plan_version: plan.version,
         plan: plan.plan,
         timers: plan.timers,
@@ -1140,7 +1140,7 @@ export class Panel {
         server_now: c.now.toISOString(),
         today: c.today,
         as_of: r.asOf,
-        local: await this.local(tx, s),
+        local: await localState(tx, s.restaurant.id, s.locationId),
         threshold: c.config.register_variance_threshold,
         open: r.open,
         closed: r.closed,
@@ -1171,7 +1171,7 @@ export class Panel {
         today: c.today,
         day: wanted,
         as_of: r.asOf,
-        local: await this.local(tx, s),
+        local: await localState(tx, s.restaurant.id, s.locationId),
         threshold: c.config.register_variance_threshold,
         alerts: r.alerts,
         users: userNames(c.names, alertPeople(r.alerts)),
@@ -1206,37 +1206,41 @@ export class Panel {
       }
     })
   }
+}
 
-  /** Since when there is no news from the location and how much is left to upload. */
-  async local(tx: Sql, s: PanelSession): Promise<LocalState> {
-    const [hub] = await tx.query<{
-      last_seen_at: unknown
-      hub_max_sequence: unknown
-      contiguous_sequence: unknown
-    }>(
-      `SELECT last_seen_at, hub_max_sequence, contiguous_sequence FROM hubs
-       WHERE restaurant_id = $1 AND location_id = $2
-       ORDER BY last_seen_at DESC NULLS LAST, created_at DESC LIMIT 1`,
-      [s.restaurant.id, s.locationId],
-    )
-    const [last] = await tx.query<{ received_at: unknown }>(
-      `SELECT max(x.received_at) AS received_at FROM hubs h
+/** Since when there is no news from the location and how much is left to upload. */
+export async function localState(
+  tx: Sql,
+  restaurantId: string,
+  locationId: string,
+): Promise<LocalState> {
+  // In one trip: the register PC heard from last, and the last event of any of the location's.
+  const [hub] = await tx.query<{
+    last_seen_at: unknown
+    hub_max_sequence: unknown
+    contiguous_sequence: unknown
+    received_at: unknown
+  }>(
+    `SELECT last_seen_at, hub_max_sequence, contiguous_sequence, (
+       SELECT max(x.received_at) FROM hubs h
        CROSS JOIN LATERAL (
          SELECT e.received_at FROM events e
          WHERE e.restaurant_id = h.restaurant_id AND e.hub_id = h.id
          ORDER BY e.hub_sequence DESC LIMIT 1
        ) x
-       WHERE h.restaurant_id = $1 AND h.location_id = $2`,
-      [s.restaurant.id, s.locationId],
-    )
-    const max = hub?.hub_max_sequence
-    return {
-      last_seen_at: iso(hub?.last_seen_at),
-      last_event_at: iso(last?.received_at),
-      pending:
-        max === null || max === undefined
-          ? null
-          : Math.max(0, Number(max) - Number(hub?.contiguous_sequence ?? 0)),
-    }
+       WHERE h.restaurant_id = $1 AND h.location_id = $2
+     ) AS received_at FROM hubs
+     WHERE restaurant_id = $1 AND location_id = $2
+     ORDER BY last_seen_at DESC NULLS LAST, created_at DESC LIMIT 1`,
+    [restaurantId, locationId],
+  )
+  const max = hub?.hub_max_sequence
+  return {
+    last_seen_at: iso(hub?.last_seen_at),
+    last_event_at: iso(hub?.received_at),
+    pending:
+      max === null || max === undefined
+        ? null
+        : Math.max(0, Number(max) - Number(hub?.contiguous_sequence ?? 0)),
   }
 }

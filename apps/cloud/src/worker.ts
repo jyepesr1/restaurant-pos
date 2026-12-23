@@ -1,4 +1,5 @@
 import { Client } from 'pg'
+import { settledWithin } from './after'
 import { handle, type RateLimiter } from './api'
 import type { HubChannel } from './hub-channel'
 import type { HubChannels } from './hub-channel-protocol'
@@ -62,6 +63,8 @@ interface ExecutionContext {
 export default {
   async fetch(req: Request, environment: Env, context: ExecutionContext): Promise<Response> {
     let client: Client | null = null
+    /** What goes on after the answer: some of it uses the connection (the stock, task 2.3). */
+    const after: Promise<unknown>[] = []
     const sql = lazySql(async () => {
       client = new Client({ connectionString: environment.HYPERDRIVE.connectionString })
       // A connection drop midway through the request must not go unhandled.
@@ -77,12 +80,21 @@ export default {
         panelOrigin: environment.PANEL_ORIGIN,
         live: environment.PANEL_LIVE ? liveRooms(environment.PANEL_LIVE) : undefined,
         channels: environment.HUB_CHANNEL ? hubChannels(environment.HUB_CHANNEL) : undefined,
-        waitUntil: (promise) => context.waitUntil(promise),
+        waitUntil: (promise) => {
+          after.push(promise)
+          context.waitUntil(promise)
+        },
         photos: environment.PHOTOS,
       })
     } finally {
       const opened = client as Client | null
-      if (opened) context.waitUntil(opened.end().catch(() => {}))
+      // Closing it cuts whatever is still running on it.
+      if (opened)
+        context.waitUntil(
+          settledWithin(after)
+            .then(() => opened.end())
+            .catch(() => {}),
+        )
     }
   },
 }

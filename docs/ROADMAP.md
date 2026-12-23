@@ -87,7 +87,7 @@ Orden aprobado por el dueño el 22-dic-2026: facturación electrónica primero, 
 |---|---|---|
 | 2.1 | Inventario: insumos con unidades de compra y de uso, bodegas y existencias ([ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-descuenta-de-los-eventos-del-pedido)) | ✅ (publicada el 22-dic-2026; falta probarla a mano) |
 | 2.2 | Recetas y sub-recetas; costo y margen por plato | ✅ (publicada el 22-dic-2026; falta probarla a mano) |
-| 2.3 | Descuento automático al enviar a cocina, con anulaciones y cambios | ⏳ |
+| 2.3 | [Descuento automático al enviar a cocina](#23--descuento-automático-al-enviar-a-cocina-), con anulaciones y cambios | ✅ (publicada el 22-dic-2026; falta probarla a mano) |
 | 2.4 | Compras, mermas, traslados y conteo físico; alertas de existencias mínimas ([lo que dejó anotado la 2.1](#21-y-22--inventario-insumos-bodegas-existencias-recetas-y-margen-)) | ⏳ |
 | 2.5 | Entradas desde la factura XML del proveedor | ⏳ |
 | 2.6 | Reportes de inventario y costos | ⏳ |
@@ -103,7 +103,7 @@ Orden aprobado por el dueño el 22-dic-2026: facturación electrónica primero, 
 | 2.15 | Cargar la carta desde una foto con IA | ⏳ |
 | 2.16 | Prueba de aceptación de la Fase 2 | ⏳ |
 | 2.17b | Avisos de error, cobrar con un toque menos y «Cuenta» en el celular | ✅ (sin publicar; falta que el dueño la pruebe) |
-| 2.17 | Un solo look & feel y sin marca por restaurante ([ADR-024](DECISIONES.md#adr-024--un-solo-look--feel-se-quita-la-marca-por-restaurante)) | ✅ (sin publicar; falta que el dueño la pruebe) |
+| 2.17 | Un solo look & feel y sin marca por restaurante ([ADR-024](DECISIONES.md#adr-024--un-solo-look--feel-se-quita-la-marca-por-restaurante)) | ✅ (panel publicado el 22-dic-2026; la caja, con el próximo instalador; falta que el dueño la pruebe) |
 
 **Decisiones del dueño (22-dic-2026):**
 - **Faro contrata un solo proveedor de facturación** para todos los restaurantes, si el proveedor lo permite.
@@ -221,15 +221,15 @@ Prepara la caja y un celular como en [Antes de probar cualquier tarea](#antes-de
 
 ### 2.1 y 2.2 — Inventario: insumos, bodegas, existencias, recetas y margen ✅
 
-Construidas, revisadas (código, pruebas, dinero y pantallas) y publicadas el 22-dic-2026: la migración 13 y el Worker. La migración se aplicó con el conector de Neon, en una sola transacción, después de comprobar en una base local que daba el mismo resultado que `migrate`. En La Spritzzería el panel se puede usar cuando el PC de caja esté instalado y el administrador entre con su correo. Diseño en el [ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-descuenta-de-los-eventos-del-pedido), fórmulas en [DINERO.md](DINERO.md#inventario-existencias-costo-y-margen), tablas en [MODELO_DATOS.md](MODELO_DATOS.md#inventario-fase-2) y rutas en [PANEL.md](PANEL.md#inventario-21-y-22).
+Construidas, revisadas (código, pruebas, dinero y pantallas) y publicadas el 22-dic-2026: la migración 13 y el Worker. La migración se aplicó con el conector de Neon, en una sola transacción, después de comprobar en una base local que daba el mismo resultado que `migrate`. En La Spritzzería el panel se puede usar cuando el PC de caja esté instalado y el administrador entre con su correo. Diseño en el [ADR-022](DECISIONES.md#adr-022--inventario-vive-en-la-nube-y-se-descuenta-de-los-eventos-del-pedido), fórmulas en [DINERO.md](DINERO.md#inventario-existencias-costo-y-margen), tablas en [MODELO_DATOS.md](MODELO_DATOS.md#inventario-fase-2) y rutas en [PANEL.md](PANEL.md#inventario-21-a-23).
 
 **Qué trae:**
 - La sección **Inventario** del panel del dueño, con Insumos, Recetas y Bodegas. Se activa por restaurante y nace apagada.
 - El permiso **«Administrar inventario»**, que al principio solo tiene el Administrador del sistema.
-- Existencia inicial, ajuste con motivo y corrección del costo, con el historial de cada insumo.
+- Primer conteo, ajuste con motivo y corrección del costo, con el historial de cada insumo.
 - Costo y margen por plato, con sub-recetas, mermas, tamaños y opciones que suman o quitan.
 
-**Qué no trae todavía:** las ventas no descuentan insumos (2.3). Compras, mermas, traslados y conteo son de la 2.4.
+**Qué no trae:** el descuento de las ventas es de la [2.3](#23--descuento-automático-al-enviar-a-cocina-). Compras, mermas, traslados y conteo son de la 2.4.
 
 **Para la 2.4:**
 - decidir si un traslado cuenta como «último costo» (`WITH_COST` y `cost_sequence`, [ADR-022](DECISIONES.md#lo-que-se-precisó-al-construir-la-21-y-la-22));
@@ -248,18 +248,18 @@ Construidas, revisadas (código, pruebas, dinero y pantallas) y publicadas el 22
 
 1. Entra al panel con tu correo de administrador. En el celular toca **Más → Inventario**; en el computador, **Inventario** arriba. Debes ver «El inventario está apagado».
 2. Toca **Activar el inventario**. Debes ver las pestañas Insumos, Recetas y Bodegas, y en Bodegas una «Bodega principal».
-3. En **Insumos → Nuevo insumo**, escribe «Harina de prueba», deja **Gramos** y **Kilo**, pon 5000 en «Avisar cuando queden menos de» y guarda. Debes verla en la lista con «Sin registrar».
-4. Ábrela, toca **Escribir cuánto hay**, pon 4 kilos a $4.000 y guarda. En la lista debes ver «4.000 g», «Cuesta $4.000 por kilo» y el aviso «Bajo el mínimo».
-5. Ábrela otra vez, toca **Ajustar cantidad**, pon 1 kilo menos y toca un motivo, por ejemplo **Conteo**: sin motivo no deja guardar. Antes debes ver «Queda en 3 kilos (3.000 gramos)». Guarda: debe quedar en 3.000 g y el costo no cambia. En **Movimientos** deben estar los dos, con tu nombre. Haz otro ajuste y escribe «1.250» en kilos: debe preguntar «¿1.250 kilos o 1,25 kilos?» y no dejar guardar hasta que escojas.
+3. En **Insumos → Nuevo insumo**, escribe «Harina de prueba», deja **Gramos** y **Kilo**, pon 5000 en «Avisar cuando queden menos de» y guarda. Debes verla en la lista con «Sin contar».
+4. Ábrela, toca **Contar lo que hay**, pon 4 kilos a $4.000 y guarda. En la lista debes ver «4.000 g», «Cuesta $4.000 por kilo» y el aviso «Bajo el mínimo».
+5. Ábrela otra vez, toca **Hay menos o hay más**, pon 1 kilo menos y toca un motivo, por ejemplo **Se dañó**: sin motivo no deja guardar. Antes debes ver «Queda en 3 kilos (3.000 gramos)». Guarda: debe quedar en 3.000 g y el costo no cambia. En **Movimientos** deben estar los dos, con tu nombre. Haz otro ajuste y escribe «1.250» en kilos: debe preguntar «¿1.250 kilos o 1,25 kilos?» y no dejar guardar hasta que escojas.
 6. En **Recetas**, abre un plato que diga «Sin receta», escribe «harina de prueba 250»: la lista debe decir «250 gramos». Toca Siguiente en el teclado (Enter) y guarda. Prueba también «harina de prueba 0,25 kg», que es lo mismo, y «harina de prueba 1 litro», que debe decir que se mide en gramos. La porción debe costar $1.000. «Te deja» es el precio sin impuesto menos $1.000: a un plato de $21.600 con impuesto del 8 % le quedan $19.000 y se va en insumos el 5 %.
 7. Crea una sub-receta «Masa» con 1.000 g de harina que rinda 1.600 g, y agrégala a otro plato. Luego intenta agregar «Masa» a su propia receta: no debe salir en la búsqueda.
 8. Abre el mismo plato en dos pestañas del navegador. Cambia la cantidad y guarda en la primera; cambia otra cosa y guarda en la segunda. Debes ver «Otra persona guardó antes. Revisa lo que cambió y toca Guardar de nuevo.», con lo de la primera ya puesto y lo tuyo sin perderse.
-9. En la caja, cambia un precio y envía un pedido. Todo debe funcionar como siempre y las existencias no cambian.
+9. En la caja, cambia un precio y envía un pedido. Todo debe funcionar como siempre. Si el plato tiene receta, sus insumos bajan (se prueba en la [2.3](#23--descuento-automático-al-enviar-a-cocina-)).
 10. En **Bodegas**, toca **Apagar el inventario** y confirma. Al activarlo de nuevo, todo debe seguir ahí.
 11. En **Recetas**, abre un plato con receta, toca **Quitar esta receta** y guarda. En el aviso toca **Deshacer**: la receta debe volver.
 12. Archiva ese plato en **Editar → Carta y precios**. En **Inventario → Recetas → Archivados** debe salir, y desde ahí se puede quitar su receta.
 13. Con la receta abierta, apaga el Wi-Fi del celular. Debe decir que sin internet no se puede guardar y que lo que escribiste sigue ahí. Al volver la conexión, debe dejar guardar.
-14. En un insumo toca **Ajustar cantidad** y escribe 2 kilos. Sin guardar, pasa a **Datos**, cambia cómo se compra a otra presentación y guarda. Al volver a **Cuánto hay**, la cantidad debe estar vacía, con un aviso que dice qué cambió y qué habías escrito.
+14. En un insumo toca **Contar lo que hay** y escribe 2 kilos. Sin guardar, pasa a **Datos**, cambia cómo se compra a otra presentación y guarda. Al volver a **Cuánto hay**, la cantidad debe estar vacía, con un aviso que dice qué cambió y qué habías escrito.
 15. En **Recetas → Sub-recetas**, abre «Masa», sácala antes de los platos que la usan y archívala. Ábrela en **Archivados**: no debe dejar cambiar nada hasta tocar **Volver a usarla**.
 
 **Falla que ya estaba publicada, corregida aquí:** con dos sedes, una sesión o un PC de caja de una sede podía sobrescribir una **zona, una mesa o un elemento del plano** de la otra si enviaba su `id`. Las impresoras y los datáfonos no la tenían. Llega a producción al publicar esta rama. También se corrigió que **Editar** se saliera de la pantalla en el celular.
@@ -267,7 +267,66 @@ Construidas, revisadas (código, pruebas, dinero y pantallas) y publicadas el 22
 **Lo que no se corrigió, y por qué:**
 - **Una sede nueva no recibe su bodega en el instante de crearse**, sino con la primera copia de su PC de caja. Antes de eso no hay carta ni estaciones que usar.
 - **El margen de una opción que ofrecen platos con impuestos distintos** no se muestra: tendría dos respuestas.
-- **«Deshacer» no existe en existencia inicial, ajustes ni costos:** el libro solo agrega. Se corrige con otro movimiento, y la pantalla lo avisa antes de guardar.
+- **«Deshacer» no existe en conteos, ajustes ni costos:** el libro solo agrega. Se corrige con otro movimiento, y la pantalla lo avisa antes de guardar.
+
+### 2.3 — Descuento automático al enviar a cocina ✅
+
+Construida, revisada (Codex, pruebas, dinero y pantallas) y corregida. Publicada el 22-dic-2026: la migración 14 se aplicó con el conector de Neon en una sola transacción, después de comprobar en una base local que daba el mismo resultado que `migrate`, y luego el Worker. Diseño en el [ADR-022](DECISIONES.md#lo-que-se-precisó-al-construir-la-23), fórmulas y casos en [DINERO.md](DINERO.md#consumo-devolución-y-merma-de-un-pedido) y qué hace cada evento en [MODELO_DATOS.md](MODELO_DATOS.md#qué-hace-cada-evento-con-las-existencias).
+
+**Qué trae:**
+- Al enviar un plato a cocina, la nube descuenta los insumos de su receta de la bodega de su estación.
+- Al anularlo, los insumos vuelven o quedan como merma, según se responda **Sí, ya se hizo** o **No, todavía no**. Al cambiar opciones, se mueve solo la diferencia; lo que se quita es merma si el plato ya estaba listo o servido.
+- Lo que se cobra sin haberse enviado a cocina se descuenta al cerrar la cuenta, una sola vez.
+- El historial del insumo dice qué plato fue, de qué mesa o pedido, a qué hora y quién, por días y con filtros.
+- **Contar lo que hay**, la primera vez y las siguientes: se escribe lo contado y Faro calcula la diferencia, también si se vendió mientras se contaba. Antes descuenta las ventas pendientes.
+- En **Insumos** hay avisos con cuántos están en negativo, vendidos sin contar y bajo el mínimo.
+- El panel avisa si la caja está sin internet (esas ventas se descuentan al volver) y si llegaron pedidos con hora de antes de activar.
+- Se puede escribir cuánto hay de un insumo aunque ya se haya vendido con él.
+
+**La caja no cambia ni espera.** El descuento se calcula después de recibir la venta. Si falla, la venta queda igual y la nube lo intenta otra vez.
+
+**Cómo se publica en otra base, en este orden:**
+
+1. Corre `pnpm --filter @pos/cloud migrate` y pega la cadena de conexión cuando la pida. Debes ver `Done: applied migrations 14. The database is at version 14.` **Este paso va antes que el 2:** el Worker nuevo necesita la tabla `stock_queue` para recibir ventas.
+2. Corre `pnpm --filter @pos/cloud run deploy`. Debes ver la dirección del Worker publicado. El PC de caja no se actualiza.
+
+**Qué no trae:** compras, mermas a mano, traslados, el conteo a ciegas de toda la bodega y alertas (2.4); reportes de inventario (2.6).
+
+**Cómo probarlo a mano** (en «Faro Pruebas», con el inventario activo y la prueba de la 2.1 y la 2.2 hecha). Usa un plato que lleve 250 g de «Harina de prueba» y anota cuánta harina hay.
+
+1. En la caja o en un celular, abre una mesa, agrega **2** de ese plato y envía a cocina.
+2. Espera unos segundos y abre **Inventario → Insumos** en el panel. La harina debe haber bajado 500 g.
+3. Abre la harina y toca **Movimientos**. Debajo de **Hoy** debe decir «Consumo», «−500 g», «2» y el nombre del plato, la mesa, la hora y quién lo envió. Toca **Ventas** y luego **Ajustes y conteos**: en el segundo no debe salir ningún plato.
+4. En la mesa, anula **1** y elige **No, todavía no**. En el panel, la harina debe subir 250 g y en **Movimientos** debe decir «Devolución» y «No se preparó: los insumos volvieron a la bodega.».
+5. Anula el otro y elige **Sí, ya se hizo**. La harina no debe cambiar, y debe salir «Merma» con «Ya se había descontado al enviarlo: lo que hay no cambia.». En **Ventas** ese plato sale con «deja de contar como venta y pasa a merma».
+6. En **Recetas**, ponle a una opción de ese plato (por ejemplo «Extra harina») 50 g de harina. Envía un plato sin la opción y luego cámbialo en la mesa para agregársela. La harina debe bajar 250 g y después 50 g.
+   Envía otro plato **con** la opción, márcalo **listo** en la pantalla de cocina y luego quítale la opción en la mesa. La harina no debe subir, y en **Movimientos** debe decir «Merma» y «Cambiaron el plato cuando ya estaba preparado…».
+7. Cambia la receta del plato a 300 g. Anula el primer plato del paso 6 con **No, todavía no**. Deben volver 300 g (los 250 y los 50 que se descontaron), no 350.
+8. Envía un plato, muévelo a otra mesa, divide la cuenta y cobra. La harina debe bajar solo al enviar.
+   Luego agrega otro plato a una mesa y **cóbralo sin enviarlo** a cocina: la harina debe bajar al cerrar la cuenta, y en **Movimientos** debe decir «Se cobró sin enviarlo a cocina…».
+9. Envía suficientes platos para que la harina quede por debajo de cero. La caja debe dejar vender. En **Insumos** debe salir «1 insumo en negativo.» y la harina con «En negativo». Toca **Ver en negativo**, abre la harina y toca **Ver qué se vendió**: deben salir solo las ventas.
+   Vuelve a **Cuánto hay**, toca **Contar lo que hay**: el cursor debe quedar en la cantidad. Escribe 3. Antes de guardar debe decir cuánto hay, que contaste 3 y cuánto se suma. Toca **Volver**: debe decir «Dejaste sin guardar «Contar lo que hay».». Toca **Seguir**: el 3 debe seguir ahí. Envía un plato desde la caja, espera unos segundos y toca **Guardar**: no debe guardar, y debe salir un solo aviso: «Mientras contabas se vendió: ahora hay… Tu conteo es 3 kilos: …». Toca **Guardar** otra vez: debe quedar en 3 kilos.
+10. Desconecta de internet el PC de caja y envía dos platos. A los 3 minutos abre **Inventario**: debe decir «Sin noticias de la caja desde…», que revises si está encendida y con internet, y que esas ventas se descuentan cuando vuelva. Conéctalo. En un minuto la harina debe bajar por los dos, y en **Movimientos** debe salir la hora en que se enviaron.
+11. Apaga el inventario en **Bodegas**, envía un plato y vuelve a activarlo. La harina no debe cambiar.
+12. Crea un insumo nuevo, agrégalo a la receta y envía un plato antes de decir cuánto hay. Debe salir «Sin contar · vendidos…» y arriba «1 insumo vendido sin contar.». Su ficha debe decir cuánto se vendió y que no lo sumes. Toca **Contar lo que hay**, pon 5 kilos y guarda: debe quedar en 5 kilos.
+
+**Lo que decidió el dueño (22-dic-2026):**
+- Lo que se cobra sin enviarlo a cocina se descuenta al cerrar la cuenta.
+- En un pedido cancelado, lo que cocina marcó listo o servido es merma; lo demás vuelve.
+- Al quitar una opción después de enviar, se usa la misma regla: merma si el plato ya estaba listo o servido; si no, vuelve.
+
+**Lo que no se corrigió, y por qué:**
+- **Un PC de caja con el reloj atrasado** no se puede distinguir de uno que estuvo sin internet antes de activar. El panel dice cuántos pedidos quedaron sin descontar; no adivina.
+- **Lo que vuelve a un insumo archivado** queda en ese insumo.
+- **Mientras un pedido lleve menos de 5 intentos de descontarse, no se puede contar** en esa sede (unos 15 minutos): el conteo quedaría mal. Después sí: el formulario dice antes de guardar «Hay 1 pedido sin descontar…» y que, si se descuenta después, se restará de lo contado. **Hay menos o hay más** se puede usar siempre.
+- **Un plato sin receta que solo gasta por una opción**, cobrado, reabierto y enviado con la estación en otra bodega, si el cobro llega de último: al anularlo, ese insumo vuelve a la bodega del cobro y no a la del envío. El total es correcto; el reparto entre las dos bodegas, no. Se arregla con un ajuste en cada una.
+- **Apagar y prender el inventario con cuentas abiertas** deja tres casos sin cubrir (última revisión de Codex, 22-dic-2026). Todos exigen, además, que algo llegue tarde a la nube. No se corrigen porque piden seguir cada unidad de un período al otro, y la salida es sencilla: apagarlo y prenderlo con las cuentas cerradas y contar después.
+  - Una línea dividida en tres, con una de las divisiones de última: lo ya descontado se le puede asignar a la parte equivocada y queda sin descontar una unidad.
+  - El aviso de «pedidos que no se descontaron» puede salir por una venta que sí se descontó, si su cobro llega de último.
+  - Ese aviso puede quedarse hasta 7 días después de que el plato se movió a otro pedido y se descontó allí. La cantidad de insumos está bien.
+
+**Para la 2.4:**
+- Si se cuenta mientras hay ventas sin subir, esas ventas se restan al llegar. El conteo debe guardar su hora y compararse con lo que había en ese momento.
 
 ### Pantallas: cierre de pendientes de la Fase 1 ✅
 

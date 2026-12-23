@@ -469,8 +469,23 @@ export async function ensureWarehouses(
   return rows.length
 }
 
+/** The ingredients that an inventory edit, alone or among several, measures in another unit. */
+function unitChanges(set: RecordSet, data: unknown): string[] {
+  const { changes } = (data ?? {}) as { changes?: { data: unknown }[] }
+  return (changes ? changes.map((c) => c.data) : [data]).flatMap((edited) => {
+    const { id, unit } = (edited ?? {}) as { id?: unknown; unit?: unknown }
+    const current = typeof id === 'string' && set.get('ingredients', id)
+    return current && current.unit !== unit ? [String(id)] : []
+  })
+}
+
 /** What the stock movements say, for the rules of the inventory's edits: one query for all. */
-async function stockFacts(tx: Sql, restaurantId: string): Promise<StockFacts> {
+async function stockFacts(
+  tx: Sql,
+  restaurantId: string,
+  /** The ingredients whose unit the edit changes: only for them is the recipes' history read. */
+  unitChanges: readonly string[],
+): Promise<StockFacts> {
   const rows = await tx.query<{ warehouse_id: string; ingredient_id: string; any: boolean }>(
     `SELECT warehouse_id, ingredient_id, quantity <> 0 AS any FROM stock_balances
      WHERE restaurant_id = $1`,
@@ -478,7 +493,21 @@ async function stockFacts(tx: Sql, restaurantId: string): Promise<StockFacts> {
   )
   const moved = new Set(rows.map((r) => r.ingredient_id))
   const left = new Set(rows.filter((r) => r.any).flatMap((r) => [r.warehouse_id, r.ingredient_id]))
-  return { hasMoved: (id) => moved.has(id), hasStock: (id) => left.has(id) }
+  const used =
+    unitChanges.length === 0
+      ? []
+      : await tx.query<{ id: string }>(
+          `SELECT i.id FROM unnest($2::text[]) AS i (id)
+           WHERE EXISTS (SELECT 1 FROM record_changes c WHERE c.restaurant_id = $1
+             AND c.entity = 'recipes' AND strpos(c.after->>'items', i.id) > 0)`,
+          [restaurantId, unitChanges],
+        )
+  const recipes = new Set(used.map((r) => r.id))
+  return {
+    hasMoved: (id) => moved.has(id),
+    hasStock: (id) => left.has(id),
+    wasInRecipe: (id) => recipes.has(id),
+  }
 }
 
 const COMMON = ['created_at', 'updated_at', 'user_id', 'device_id'] as const
@@ -570,7 +599,9 @@ export class CloudRecords {
           now,
           userId: req.userId,
           occupiedTable: (id) => occupied.has(id),
-          ...(inventory ? { stock: await stockFacts(tx, req.restaurantId) } : {}),
+          ...(inventory
+            ? { stock: await stockFacts(tx, req.restaurantId, unitChanges(set, parsed.data)) }
+            : {}),
           secrets: {
             ...secrets,
             pinVerifier: (pin) => {

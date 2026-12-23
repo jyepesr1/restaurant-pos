@@ -72,10 +72,17 @@ function change(before: Stock, quantity: bigint, average: Fraction | null): Stoc
   return { after, quantity: q - before.quantity, value: after.value - before.value }
 }
 
-/** The first movement of an ingredient in a warehouse: what there is and what it costs. */
-export function initialStock(quantity: number, cost: Fraction | null): StockChange {
+/**
+ * What someone says there is of an ingredient in a warehouse, and what it costs, for the first
+ * time. `before` is what the sales took until then (task 2.3): what is there now is what counts.
+ */
+export function initialStock(
+  quantity: number,
+  cost: Fraction | null,
+  before: Stock = EMPTY_STOCK,
+): StockChange {
   requireQuantity(quantity, 0)
-  return change(EMPTY_STOCK, BigInt(quantity), cost)
+  return change(before, BigInt(quantity), cost)
 }
 
 /**

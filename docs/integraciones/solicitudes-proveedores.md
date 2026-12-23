@@ -62,6 +62,9 @@ El mismo mensaje sirve para los dos. Con dos cotizaciones se puede comparar.
 > 13. ¿El costo promedio se lleva por bodega o uno solo por sede?
 > 14. ¿Se puede revalorar lo que ya hay al corregir un costo mal escrito? ¿Y cuando llega una compra y la existencia estaba en negativo?
 > 15. ¿Cómo se registran los insumos que se gastan en «consumo interno» y los que «se dañaron»? ¿Qué soporte hay que guardar?
+> 16. Cuando se anula un plato que no se alcanzó a preparar, los insumos vuelven al inventario. ¿A qué costo: al que tenían cuando se envió o al costo promedio de hoy? (Hoy usamos el promedio del momento.)
+> 17. Si se vende un plato antes de haber escrito cuánto cuesta uno de sus insumos, esa venta queda con costo $0. ¿Se deja así y se informa aparte, o hay que ponerle el costo cuando se conozca?
+> 18. ¿Las cortesías se deben separar de las ventas al descontar el inventario (otra cuenta u otro documento)? Hoy las dos salen como consumo.
 
 ## 4. Siigo
 

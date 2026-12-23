@@ -94,6 +94,26 @@ describe('PanelInventory', () => {
     expect(notify).not.toHaveBeenCalled()
   })
 
+  it('a count goes with the orders that could not be taken it was told about; an adjustment, no', async () => {
+    let stuck = 0
+    const e = await open(async () => {
+      const answer = inventoryAnswerOf()
+      return { ...answer, pending: { ...answer.pending, orders: stuck, failing: stuck, stuck } }
+    })
+    const save = async (type: string) => {
+      await e.props().actions.move({ type } as never, 7, 'Conteo')
+      await e.m.flush()
+      return (e.api.moveStock.mock.lastCall as unknown[])[2]
+    }
+    expect(await save('count')).toBe(0)
+    stuck = 2
+    // What it says is what was on the screen, and the answer brings what there is now.
+    expect(await save('count')).toBe(0)
+    expect(e.props().model.stuck).toBe(2)
+    expect([await save('count'), await save('initial')]).toEqual([2, 2])
+    expect(await save('adjustment')).toBeUndefined()
+  })
+
   it('a refusal stays on the sheet without reading again; without the permission, the panel learns it', async () => {
     const e = await open(async () => inventoryAnswerOf(), {
       edit: vi.fn(async () => {
@@ -380,7 +400,7 @@ describe('a warehouse open while someone else changes it', () => {
   it('takes what they saved and says so over what was typed', async () => {
     let now = { id: ID.warehouse, name: 'Bodega', active: true }
     const edit = vi.fn(async () => null)
-    const actions: Actions = { edit, move: vi.fn(), lock: null }
+    const actions: Actions = { edit, move: vi.fn(), refresh: vi.fn(), lock: null }
     const m = mount(() =>
       WarehouseSheet({
         warehouse: now,

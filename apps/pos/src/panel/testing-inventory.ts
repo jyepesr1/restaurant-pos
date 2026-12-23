@@ -110,6 +110,7 @@ export const inventoryAnswerOf = (over: Partial<InventoryAnswer> = {}): Inventor
       average: { n: '4', d: '10' },
       sequence: 7,
       cost_sequence: 7,
+      by_hand: 7,
     },
     {
       warehouse_id: ID.warehouse,
@@ -119,7 +120,18 @@ export const inventoryAnswerOf = (over: Partial<InventoryAnswer> = {}): Inventor
       average: { n: '1', d: '2' },
       sequence: 8,
       cost_sequence: 8,
+      by_hand: 8,
     },
   ],
+  pending: {
+    ...{ orders: 0, failing: 0, stuck: 0, retry_at: null },
+    ...{ before_activation: 0, missed: false },
+  },
+  server_now: '2026-12-22T20:00:00.000Z',
+  local: {
+    last_seen_at: '2026-12-22T19:59:40.000Z',
+    last_event_at: '2026-12-22T19:58:00.000Z',
+    pending: 0,
+  },
   ...over,
 })

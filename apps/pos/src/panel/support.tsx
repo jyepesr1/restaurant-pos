@@ -20,7 +20,13 @@ export async function supportNumber(
 }
 
 /** «Escribir a Faro por WhatsApp», once the cloud says the number; nothing without one. */
-export function PanelSupport({ load = supportNumber }: { load?: () => Promise<string | null> }) {
+export function PanelSupport({
+  load = supportNumber,
+  className = 'self-center',
+}: {
+  load?: () => Promise<string | null>
+  className?: string
+}) {
   const [whatsapp, setWhatsapp] = useState<string | null>(null)
   useEffect(() => {
     let live = true
@@ -29,5 +35,5 @@ export function PanelSupport({ load = supportNumber }: { load?: () => Promise<st
       live = false
     }
   }, [load])
-  return <SupportLink whatsapp={whatsapp} className="self-center" />
+  return <SupportLink whatsapp={whatsapp} className={className} />
 }
