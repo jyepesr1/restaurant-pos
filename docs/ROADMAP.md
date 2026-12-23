@@ -104,7 +104,7 @@ Orden aprobado por el dueño el 22-dic-2026: facturación electrónica primero, 
 | 2.16 | Prueba de aceptación de la Fase 2 | ⏳ |
 | 2.17b | Avisos de error, cobrar con un toque menos y «Cuenta» en el celular | ✅ (en `main`; va en `Faro-PC-de-caja-0.16.exe`; falta instalarlo y que el dueño la pruebe) |
 | 2.17 | Un solo look & feel y sin marca por restaurante ([ADR-024](DECISIONES.md#adr-024--un-solo-look--feel-se-quita-la-marca-por-restaurante)) | ✅ (panel publicado el 22-dic-2026; la caja, con el próximo instalador; falta que el dueño la pruebe) |
-| 2.18 | [Plano del salón en 3D](#218--plano-del-salón-en-3d-) en el Salón, el panel y el editor ([ADR-025](DECISIONES.md#adr-025--el-plano-del-salón-en-3d-dibujado-con-threejs-sobre-los-datos-de-siempre)) | ✅ (sin publicar; no va en el instalador 0.16; falta probarlo en un Android y en el PC de caja) |
+| 2.18 | [Plano del salón en 3D](#218--plano-del-salón-en-3d-) en el Salón, el panel y el editor ([ADR-025](DECISIONES.md#adr-025--el-plano-del-salón-en-3d-dibujado-con-threejs-sobre-los-datos-de-siempre)) | ✅ (panel publicado el 23-dic-2026; la caja, con el instalador siguiente al 0.16; falta probarlo en un Android y en el PC de caja) |
 
 **Decisiones del dueño (22-dic-2026):**
 - **Faro contrata un solo proveedor de facturación** para todos los restaurantes, si el proveedor lo permite.
@@ -150,6 +150,7 @@ El Salón y el panel tienen tres vistas: **3D**, **Plano** y **Lista** ([ADR-025
 - **Leyenda:** el Salón cuenta las mesas con la cocina demorada, como ya lo hacía el panel.
 - **Revisiones:** Codex, QA y UX. Se corrigieron sus hallazgos: mesas que podían quedar encimadas o detrás del dibujo en salones muy grandes, un nombre de mesa como «-1» que lo dañaba, personas repetidas en mesas unidas de dos zonas, la franja de unión sobre una mesa ajena, el plano cortado al girar, el foco del teclado y «Intentar de nuevo» si el 3D no carga.
 - **No se cambió, de lo que sugirió UX:** los textos de 14 px de la etiqueta (más grandes, cabrían menos datos), avisar cada giro al lector de pantalla (girar no cambia las mesas ni su orden) y la pausa de 0,35 s tras aparecer el 3D (evita tocar la mesa equivocada).
+- **Publicado:** el Worker `faro-api` con el panel en 3D, el 23-dic-2026 (versión `1d8af459`; la anterior es `78944063`). Comprobado: responde, sirve el panel nuevo y el 3D carga con sus reglas de seguridad. Falta verlo con una cuenta real.
 - **Código:** `apps/pos/src/floor/plan3d`. El boceto `/mockups/floor-plan-3d` usa los mismos componentes con mesas de ejemplo.
 
 **Queda pendiente:**
