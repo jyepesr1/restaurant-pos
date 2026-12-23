@@ -23,6 +23,7 @@ const minusLine = (n: number) => ({
 const NOTHING_PENDING = {
   orders: 0,
   failing: 0,
+  stuck: 0,
   retry_at: null,
   before_activation: 0,
   missed: false,
@@ -521,6 +522,7 @@ describe('when the calculation fails', () => {
     expect((await w.read()).pending).toEqual({
       orders: 2,
       failing: 2,
+      stuck: 0,
       retry_at: new Date(m.clock.now.getTime() + 60_000).toISOString(),
       before_activation: 0,
       missed: false,

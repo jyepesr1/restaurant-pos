@@ -1,6 +1,6 @@
 import { newId } from '@pos/core'
 import { describe, expect, it } from 'vitest'
-import { settleStock } from './consumption'
+import { retryDelayMs, STUCK_ATTEMPTS, settleStock } from './consumption'
 import { adjustment, counting, initial, KG, recipeData } from './testing/inventory'
 import { kitchenWorld, later, ledgerMatches, type Register } from './testing/kitchen'
 import { count, createWorld, type World } from './testing/world'
@@ -389,5 +389,265 @@ describe('what a count is worth', () => {
       value_after: 0,
       average: null,
     })
+  })
+})
+
+describe('something done after turning it on, by a clock that says before', () => {
+  it('a void that says it was before the send is not recorded twice', async () => {
+    const m = await createWorld()
+    const w = await kitchenWorld(m)
+    const behind = new Date(m.clock.now.getTime() - 30 * 60_000).toISOString()
+    later(m)
+    const r = w.register
+    const { order, item } = r.sold(w.pizza, { quantity: 2 })
+    const reasoned = { reason: 'El cliente cambió', hub_estimated_time: behind }
+    r.add(
+      order,
+      'ItemVoided',
+      { item_id: item, quantity: 1, already_prepared: false, ticket_id: null },
+      reasoned,
+    )
+    await r.upload()
+    expect((await w.left()).flour).toBe(9_750_000)
+    const done = await movements(m)
+    await again(m, w)
+    expect((await w.read()).pending).toMatchObject({ orders: 0, failing: 0 })
+    expect(await movements(m)).toBe(done)
+    expect(await ledgerMatches(m)).toBe(true)
+  })
+
+  it('and it is put right if what arrives later says it did something else', async () => {
+    const m = await createWorld()
+    const w = await kitchenWorld(m)
+    const behind = new Date(m.clock.now.getTime() - 30 * 60_000).toISOString()
+    later(m)
+    const r = w.register
+    const { order, item } = r.sold(w.pizza)
+    const ready = r.add(order, 'ItemReady', { item_ids: [item] })
+    r.add(order, 'OrderCanceled', {}, { reason: 'Se fueron', hub_estimated_time: behind })
+    await r.upload(r.events.filter((e) => e !== ready))
+    expect((await w.left()).flour).toBe(10 * KG)
+    await r.upload([ready])
+    // It was made: it is waste, and nothing comes back.
+    expect((await w.left()).flour).toBe(9_750_000)
+    expect(await ledgerMatches(m)).toBe(true)
+  })
+})
+
+describe('a charge that arrives late, of a line divided since', () => {
+  it('what came back of the half goes to the warehouse the whole was taken from', async () => {
+    const m = await createWorld()
+    const w = await kitchenWorld(m)
+    const bar = await warehouse(w, 'Barra')
+    later(m)
+    const r = w.register
+    const order = r.open()
+    const item = r.order(order, w.pizza, { quantity: 2, unit_price: 0 })
+    const charge = r.add(order, 'OrderClosed', {})
+    later(m)
+    reopen(r, order)
+    const half = newId()
+    r.add(order, 'ItemSplit', { item_id: item, new_item_id: half, quantity: 1 })
+    r.add(order, 'ItemRemoved', { item_id: item })
+    later(m)
+    await station(w, bar)
+    later(m)
+    r.add(order, 'OrderClosed', {})
+    reopen(r, order)
+    r.add(order, 'ItemRemoved', { item_id: half })
+    await r.upload(r.events.filter((e) => e !== charge))
+    await r.upload([charge])
+    expect([(await w.left()).flour, (await w.left(bar)).flour]).toEqual([10 * KG, 0])
+    const done = await movements(m)
+    await again(m, w)
+    expect(await movements(m)).toBe(done)
+    expect(await ledgerMatches(m)).toBe(true)
+  })
+
+  it('also of a half of the half', async () => {
+    const m = await createWorld()
+    const w = await kitchenWorld(m)
+    const bar = await warehouse(w, 'Barra')
+    later(m)
+    const r = w.register
+    const order = r.open()
+    const item = r.order(order, w.pizza, { quantity: 3, unit_price: 0 })
+    const charge = r.add(order, 'OrderClosed', {})
+    later(m)
+    reopen(r, order)
+    const [half, last] = [newId(), newId()]
+    r.add(order, 'ItemSplit', { item_id: item, new_item_id: half, quantity: 2 })
+    r.add(order, 'ItemRemoved', { item_id: item })
+    later(m)
+    await station(w, bar)
+    later(m)
+    r.add(order, 'OrderClosed', {})
+    reopen(r, order)
+    r.add(order, 'ItemSplit', { item_id: half, new_item_id: last, quantity: 1 })
+    r.add(order, 'ItemRemoved', { item_id: last })
+    await r.upload(r.events.filter((e) => e !== charge))
+    await r.upload([charge])
+    expect([(await w.left()).flour, (await w.left(bar)).flour]).toEqual([9_750_000, 0])
+    expect(await ledgerMatches(m)).toBe(true)
+  })
+})
+
+describe('a waste that turns out not to be', () => {
+  it('its correction counts among the sales, and is not told as a dish that was made', async () => {
+    const m = await createWorld()
+    const w = await kitchenWorld(m)
+    later(m)
+    const r = w.register
+    const { order, item } = r.sold(w.pizza)
+    r.add(order, 'ItemReady', { item_ids: [item] })
+    const again = r.add(order, 'ItemReturnedToQueue', { item_ids: [item] })
+    r.add(order, 'OrderCanceled', {}, { reason: 'Se fueron' })
+    await r.upload(r.events.filter((e) => e !== again))
+    expect((await w.left()).flour).toBe(9_750_000)
+    await r.upload([again])
+    expect((await w.left()).flour).toBe(10 * KG)
+    const told = async (kind: 'sales' | 'all') =>
+      (await w.history(w.flour, undefined, undefined, kind)).movements
+        .filter((x) => x.order)
+        .map((x) => [x.type, x.quantity, x.correction, x.to_waste])
+        .reverse()
+    expect(await told('sales')).toEqual([
+      ['consumption', -250_000, false, false],
+      ['consumption', 250_000, false, true],
+      ['consumption', -250_000, true, false],
+    ])
+    // With everything together, the correction is there too: what it did not is the waste's pair.
+    expect(await told('all')).toEqual(
+      expect.arrayContaining([
+        ['consumption', -250_000, true, false],
+        ['waste', 250_000, true, false],
+      ]),
+    )
+  })
+})
+
+describe('the notes of an order, in their order', () => {
+  it('the tenth does not go before the ninth: the notice keeps the day of the first', async () => {
+    const m = await createWorld()
+    const w = await kitchenWorld(m)
+    later(m)
+    const r = w.register
+    const order = r.open()
+    const item = r.order(order, w.pizza)
+    r.send(order, [item])
+    for (const enabled of [false, true]) {
+      later(m)
+      await w.edit('inventory.activation', { enabled })
+    }
+    later(m)
+    await m.db.query('ALTER TABLE stock_queue ALTER COLUMN id RESTART WITH 9')
+    await r.upload()
+    const first = m.clock.now.toISOString()
+    later(m, 60)
+    r.void(order, item)
+    await r.upload()
+    const { rows } = await m.db.query<{ id: string; added_at: string }>(
+      'SELECT id::text, added_at FROM stock_queue',
+    )
+    expect(rows.map((x) => [x.id, new Date(x.added_at).toISOString()])).toEqual([['9', first]])
+  })
+})
+
+describe('an order that can never be taken', () => {
+  /** A good sale and a bad one (its line says one unit and a half), tried that many times. */
+  const stuck = async (attempts: number) => {
+    const m = await createWorld()
+    const w = await kitchenWorld(m, { cheese: null })
+    later(m)
+    w.register.sold(w.pizza)
+    const bad = w.register.sold(w.pizza)
+    const added = w.register.events.find(
+      (e) => e.type === 'ItemAdded' && e.aggregate_id === bad.order,
+    ) as { id: string; data: object }
+    Object.assign(added.data, { quantity: 1.5 })
+    await m.cloud.receiveEvents(w.hub.hub, w.register.events)
+    for (let n = 1; n <= attempts; n++) {
+      if (n > 1) later(m, retryDelayMs(n - 1) / 60_000)
+      await settle(m, w)
+    }
+    return { m, w, added }
+  }
+  const counts = (w: Kitchen) => [
+    counting(w.warehouse, w.flour, 3 * KG, 9_750_000),
+    initial(w.warehouse, w.cheese, 3 * KG, null),
+  ]
+
+  it('while it was tried a few times, nobody counts', async () => {
+    const { w } = await stuck(STUCK_ATTEMPTS - 1)
+    expect((await w.read()).pending).toMatchObject({ orders: 1, stuck: 0 })
+    for (const movement of counts(w))
+      for (const told of [0, 1])
+        expect(await w.tryMove(movement, null, told)).toMatchObject({
+          status: 409,
+          body: { error: 'stock_pending' },
+        })
+  })
+
+  it('after that, whoever was told can, and it is taken from what they counted', async () => {
+    const { m, w, added } = await stuck(STUCK_ATTEMPTS)
+    expect((await w.read()).pending).toMatchObject({ orders: 1, stuck: 1 })
+    for (const movement of counts(w)) {
+      // Not told yet: it says so instead of saving.
+      const { status, body } = await w.tryMove(movement)
+      expect([status, body.error]).toEqual([409, 'stock_stuck'])
+      expect(body.message).toContain('1 pedido')
+      await w.move(movement, null, 1)
+    }
+    expect((await w.left()).flour).toBe(3 * KG)
+    // Faro fixes it: it is taken, from what was counted.
+    await m.db.query('ALTER TABLE events DISABLE TRIGGER USER')
+    await m.db.query(
+      `UPDATE events SET content = jsonb_set(content, '{data,quantity}', '1') WHERE id = $1`,
+      [added.id],
+    )
+    later(m, 24 * 60)
+    await settle(m, w)
+    expect((await w.read()).pending).toMatchObject({ orders: 0, stuck: 0 })
+    expect((await w.left()).flour).toBe(2_750_000)
+    expect(await ledgerMatches(m)).toBe(true)
+  })
+
+  it('a new one that cannot be taken yet still holds the count back', async () => {
+    const { m, w } = await stuck(STUCK_ATTEMPTS)
+    const [flour] = counts(w)
+    const other = w.register.sold(w.pizza)
+    const added = w.register.events.find(
+      (e) => e.type === 'ItemAdded' && e.aggregate_id === other.order,
+    ) as { data: object }
+    Object.assign(added.data, { quantity: 1.5 })
+    await m.cloud.receiveEvents(
+      w.hub.hub,
+      w.register.events.filter((e) => e.aggregate_id === other.order),
+    )
+    const { body } = await w.tryMove(flour as object, null, 1)
+    expect(body.error).toBe('stock_pending')
+    expect(body.message).toContain('1 pedido')
+  })
+})
+
+describe('a line taken in an earlier time', () => {
+  it('that it had been sent arrives after turning it off and on: nothing is missing', async () => {
+    const m = await createWorld()
+    const w = await kitchenWorld(m)
+    later(m)
+    const r = w.register
+    const { order } = r.sold(w.pizza, { unit_price: 0 }, w.ids.station)
+    r.add(order, 'OrderClosed', {})
+    const sending = r.events.filter((e) => e.type === 'ItemsSent')
+    await r.upload(r.events.filter((e) => e.type !== 'ItemsSent'))
+    expect((await w.left()).flour).toBe(9_750_000)
+    for (const enabled of [false, true]) {
+      later(m)
+      await w.edit('inventory.activation', { enabled })
+    }
+    later(m)
+    await r.upload(sending)
+    expect((await w.left()).flour).toBe(9_750_000)
+    expect((await w.read()).pending).toMatchObject({ orders: 0, before_activation: 0 })
   })
 })

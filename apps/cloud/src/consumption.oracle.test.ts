@@ -223,7 +223,9 @@ async function service(ops: readonly Op[], deliver: Deliver) {
     l.charged = Math.min(l.charged, of - mine)
     return { mine, unspent, spent }
   }
-  const pick = <T>(list: readonly T[], n: number): T | undefined => list[n % (list.length || 1)]
+  /** One of them; below zero, from the last one back. */
+  const pick = <T>(list: readonly T[], n: number): T | undefined =>
+    n < 0 ? list.at(n) : list[n % (list.length || 1)]
   const open = () => orders.filter((o) => o.status === 'open')
   const sentLines = () =>
     open().flatMap((o) =>
@@ -308,7 +310,16 @@ async function service(ops: readonly Op[], deliver: Deliver) {
   }
   const added = new Map<string, Extract<OrderEvent, { type: 'ItemAdded' }>['data']>()
 
+  let seen = 0
+  /** Some devices say it was hours before, when the inventory was still off: only that changes. */
+  const behind = (much: boolean) => {
+    for (const e of register.events.slice(seen))
+      if (much && e.type !== 'ItemsSent' && e.type !== 'OrderClosed')
+        e.hub_estimated_time = new Date(Date.parse(e.received_at) - 11 * 60 * 60_000).toISOString()
+    seen = register.events.length
+  }
   for (const [kind, a, b, c] of ops) {
+    behind((a + b + c) % 3 === 0)
     later(m)
     const o = pick(open(), a)
     if (kind === 0 || open().length === 0) {
@@ -492,7 +503,7 @@ async function service(ops: readonly Op[], deliver: Deliver) {
       if (qty < l.qty) leave(l, l.qty - qty)
       l.qty = qty
       if (l.taken && own(l) !== before) level(l, l.taken.exact.keys(), l.taken.exact, false)
-    } else if (kind === 18) {
+    } else if (kind === 18 || (kind === 19 && !on)) {
       if (on) {
         await deliver(w, register.events.slice(delivered))
         delivered = register.events.length
@@ -509,6 +520,7 @@ async function service(ops: readonly Op[], deliver: Deliver) {
       })
     }
   }
+  behind(true)
   if (!on) {
     later(m)
     await w.edit('inventory.activation', { enabled: true })
@@ -539,27 +551,51 @@ const LAST: readonly Op[] = [0, 1, 2, 3].flatMap((n): Op[] => [
   [n % 2 === 0 ? 16 : 17, n, n, 4 - n],
 ])
 
+/**
+ * And the very last: a dish is charged, open again and divided; what it was is taken out, the
+ * station takes from another warehouse, and its half is charged, open again and taken out too.
+ */
+const DIVIDED: readonly Op[] = [
+  ...[0, 1, 2, 3].map((): Op => [11, 0, 0, 0]),
+  [19, 0, 0, 0],
+  [0, 0, 0, 0],
+  [1, 0, 2, 0],
+  [11, 0, 0, 0],
+  [12, -1, 0, 0],
+  [8, 0, 0, 1],
+  [17, 0, 0, 0],
+  [14, 0, 0, 0],
+  [11, 0, 0, 0],
+  [12, -1, 0, 0],
+  [17, 0, 0, 0],
+]
+
 type Delivery = 'live' | 'late' | 'shuffled' | 'withheld'
 type Deliver = (
   w: Awaited<ReturnType<typeof inventoryWorld>>,
   events: readonly OrderEvent[],
 ) => Promise<void>
 
-/** Everything of one type arrives after all the rest: the reopening after what it let happen. */
+/**
+ * Everything of one type arrives after all the rest, or all but the last one: the reopening after
+ * what it let happen, the first charge after the second.
+ */
 function withhold(events: readonly OrderEvent[], seed: number): OrderEvent[] {
   const types = [
     ...['OrderReopened', 'OrderClosed', 'ItemsSent', 'ItemAdded', 'ItemSplit', 'ItemsMoved'],
     ...['ItemRemoved', 'ItemChanged', 'ItemVoided', 'ItemReady', 'OrderOpened', 'ChangesSent'],
   ]
-  // Half of the times, the one that lets a charged dish change.
-  const last = seed % 2 === 0 ? types[0] : types[(seed >> 1) % types.length]
-  return [...events.filter((e) => e.type !== last), ...events.filter((e) => e.type === last)]
+  // Most of the times, the one that lets a charged dish change or the one that charges it.
+  const last = types[seed % 3 === 2 ? (seed >> 2) % types.length : seed % 3]
+  const all = events.filter((e) => e.type === last)
+  const held = new Set((seed >> 1) % 2 === 0 ? all : all.slice(0, -1))
+  return [...events.filter((e) => !held.has(e)), ...held]
 }
 
 async function check(delivery: Delivery, ops: readonly Op[], seed: number, piece: number) {
   // In `live`, the events go up in their order, a few at a time.
   const { stock, totals, restaurantId, charged, frozen } = await service(
-    [...ops, ...LAST],
+    [...ops, ...LAST, ...DIVIDED],
     async (w, made) => {
       const events =
         delivery === 'shuffled'

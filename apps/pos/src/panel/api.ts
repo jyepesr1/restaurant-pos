@@ -318,6 +318,9 @@ export const WRONG_CURRENT = 'La contraseña actual no es esa.'
 export const WRONG_ORIGIN = 'No se pudo entrar desde esta dirección. Avisa a Faro.'
 /** What there is changed since a count was typed: the count's own notice says how. */
 export const COUNT_MOVED = 'Cambió lo que hay mientras contabas. Revisa y guarda otra vez.'
+/** A count that would be saved without having said that some orders are still to be taken. */
+export const COUNT_STUCK =
+  'No se guardó: hay pedidos sin descontar. Lee el aviso y guarda otra vez.'
 export const SESSION_CLOSED = 'Tu sesión se cerró. Entra de nuevo.'
 
 const WAIT_MS = 10_000
@@ -382,6 +385,8 @@ function errorOf(
     return new PanelError('forbidden', text, status)
   if (status === 409 && code === 'stock_moved')
     return new PanelError('conflict', COUNT_MOVED, status)
+  if (status === 409 && code === 'stock_stuck')
+    return new PanelError('conflict', COUNT_STUCK, status)
   if (status === 409) return new PanelError('conflict', text ?? 'No se pudo aplicar ahora.', status)
   if (status === 403 && code === 'must_change_password')
     return new PanelError('must_change', MUST_CHANGE, status)
@@ -477,7 +482,12 @@ export interface PanelApi {
     kind?: HistoryKind,
   ): Promise<MovementsAnswer>
   /** `after`: the stock's last movement on screen, or null if it had none. */
-  moveStock(movement: StockMovementData, after: number | null): Promise<{ repeated: boolean }>
+  /** `stuck`, in a count: how many orders that cannot be taken the screen said there were. */
+  moveStock(
+    movement: StockMovementData,
+    after: number | null,
+    stuck?: number,
+  ): Promise<{ repeated: boolean }>
   /** Uploads a product's photo (a data URL); returns its file name. */
   uploadPhoto(image: string): Promise<{ photo: string }>
 }
@@ -518,6 +528,8 @@ export interface InventoryAnswer {
     orders: number
     /** How many of them could not be, and wait for their next try. */
     failing: number
+    /** Those that failed so many times that counting does not wait for them, once it is told. */
+    stuck: number
     /** When that is; null if none waits. */
     retry_at: string | null
     /** Orders that arrived with the inventory on, from before it was: they took nothing. */
@@ -696,9 +708,9 @@ export function panelApi({
           ...(kind === undefined || kind === 'all' ? {} : { kind }),
         })}`,
       ),
-    moveStock: (movement, after) =>
+    moveStock: (movement, after, stuck) =>
       call<{ repeated: boolean }>('POST', '/v1/panel/inventory/movements', {
-        body: { movement, after },
+        body: { movement, after, stuck },
         kind: 'action',
       }),
     uploadPhoto: (image) =>

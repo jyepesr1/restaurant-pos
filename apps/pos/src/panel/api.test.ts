@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  COUNT_STUCK,
   MUST_CHANGE,
   OFFLINE,
   PanelError,
@@ -326,5 +327,18 @@ describe('the inventory (tasks 2.1 and 2.2)', () => {
       'POST',
       '{"movement":{"type":"adjustment"},"after":null}',
     ])
+  })
+
+  it('a count with orders that could not be taken says how many it told about', async () => {
+    const e = withAnswer(
+      json(409, { error: 'stock_stuck', message: 'Hay 2 pedidos sin descontar.' }),
+    )
+    await expect(e.api.moveStock({ type: 'count' } as never, 7, 1)).rejects.toMatchObject({
+      kind: 'conflict',
+      message: COUNT_STUCK,
+    })
+    expect(e.fetch.mock.lastCall?.[1]?.body).toBe(
+      '{"movement":{"type":"count"},"after":7,"stuck":1}',
+    )
   })
 })

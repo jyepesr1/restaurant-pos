@@ -16,7 +16,7 @@ import {
   unitCost,
 } from '@pos/core'
 import { inRestaurant } from './cloud'
-import { settleAllNoted } from './consumption'
+import { STUCK_ATTEMPTS, settleAllNoted } from './consumption'
 import { type LocalState, localState } from './panel'
 import {
   counterOf,
@@ -64,6 +64,8 @@ export interface PendingOrders {
   orders: number
   /** How many of them failed and are waiting for their next try, not being tried now. */
   failing: number
+  /** Orders that failed so many times that counting does not wait for them: it is told first. */
+  stuck: number
   /** When the first of those is tried again, or null: none is waiting. */
   retry_at: string | null
   /**
@@ -353,7 +355,15 @@ const stillToTake = (orders: number | null) =>
   refused(
     409,
     'stock_pending',
-    `${orders === null ? 'Faltan pedidos' : orders === 1 ? 'Falta 1 pedido' : `Faltan ${orders} pedidos`} por descontar, y tu conteo quedaría mal. Faro lo intenta solo: espera un minuto y guarda otra vez.`,
+    `${orders === null ? 'Faltan pedidos' : orders === 1 ? 'Falta 1 pedido' : `Faltan ${orders} pedidos`} por descontar, y tu conteo quedaría mal. Faro lo intenta solo: espera unos minutos y guarda otra vez.`,
+  )
+
+/** The same with orders that failed too many times: it can be saved, once the person knows. */
+const toldFirst = (orders: number) =>
+  refused(
+    409,
+    'stock_stuck',
+    `Hay ${orders === 1 ? '1 pedido' : `${orders} pedidos`} sin descontar. Si se ${orders === 1 ? 'descuenta' : 'descuentan'} después, se ${orders === 1 ? 'restará' : 'restarán'} de lo que contaste. Si estás de acuerdo, guarda otra vez.`,
   )
 
 /** What a movement by hand does to its stock (docs/DINERO.md, «Existencia, valor y promedio»). */
@@ -408,6 +418,7 @@ export class Inventory {
              GROUP BY order_id)
            SELECT count(*)::int AS orders,
                   (count(*) FILTER (WHERE attempts > 0 AND retry_at > $3))::int AS failing,
+                  (count(*) FILTER (WHERE attempts >= $6))::int AS stuck,
                   min(retry_at) FILTER (WHERE attempts > 0 AND retry_at > $3) AS retry_at,
                   (SELECT count(DISTINCT order_id)::int FROM stock_queue
                    WHERE restaurant_id = $1 AND location_id = $2 AND error = $4
@@ -421,6 +432,7 @@ export class Inventory {
             now.toISOString(),
             EARLIER,
             new Date(now.getTime() - EARLIER_SHOWN_MS).toISOString(),
+            STUCK_ATTEMPTS,
           ],
         )
         const restaurant = all.find((r) => r.entity === 'restaurants')
@@ -437,6 +449,7 @@ export class Inventory {
           pending: {
             orders: pending?.orders ?? 0,
             failing: pending?.failing ?? 0,
+            stuck: pending?.stuck ?? 0,
             retry_at: pending?.retry_at ? new Date(pending.retry_at as string).toISOString() : null,
             before_activation: pending?.before_activation ?? 0,
             missed: pending?.missed ?? false,
@@ -456,10 +469,16 @@ export class Inventory {
    * an ingredient that is no longer measured in the unit the screen had.
    *
    * A count says what there is: the sales the cloud already has are taken before it, or it would
-   * take them again when they are. If some cannot be, it is refused saying how many.
+   * take them again when they are. If some cannot be, it is refused saying how many. Those that have
+   * failed too many times do not stop it if the screen said so: `stuck` is how many it told about.
    */
-  async move(scope: Scope, d: StockMovementData, after: number | null): Promise<MovementAnswer> {
-    const first = await this.tryMove(scope, d, after)
+  async move(
+    scope: Scope,
+    d: StockMovementData,
+    after: number | null,
+    stuck = 0,
+  ): Promise<MovementAnswer> {
+    const first = await this.tryMove(scope, d, after, stuck)
     if (first !== 'missed') return first
     // On its own: it locks the register PC's row, which storing events locks too.
     const noted = await inRestaurant(this.sql, scope.restaurantId, (tx) =>
@@ -472,7 +491,7 @@ export class Inventory {
         return false
       },
     )
-    const second = noted ? await this.tryMove(scope, d, after) : 'missed'
+    const second = noted ? await this.tryMove(scope, d, after, stuck) : 'missed'
     return second === 'missed' ? stillToTake(null) : second
   }
 
@@ -480,6 +499,7 @@ export class Inventory {
     scope: Scope,
     d: StockMovementData,
     after: number | null,
+    stuck: number,
   ): Promise<MovementAnswer | 'missed'> {
     const now = this.clock().toISOString()
     try {
@@ -494,7 +514,8 @@ export class Inventory {
         if (d.type === 'count' || d.type === 'initial') {
           const left = await settleAllNoted(tx, scope, new Date(now))
           if (left === 'missed') return left
-          if (left > 0) return stillToTake(left)
+          if (left.waiting > 0) return stillToTake(left.waiting)
+          if (left.stuck > stuck) return toldFirst(left.stuck)
         }
         const changed =
           d.type === 'count'
@@ -691,11 +712,12 @@ export class Inventory {
            FROM stock_movements m
            -- A dish voided after being made stops being a sale and becomes waste: two movements one
            -- after the other that change nothing. The person reads the second one, except among
-           -- the sales, that have to add up.
-           CROSS JOIN LATERAL (SELECT m.type = 'consumption' AND EXISTS (
+           -- the sales, that have to add up. The other way around it is a correction (it was not
+           -- made, it is known now), and it is told as such.
+           CROSS JOIN LATERAL (SELECT m.type = 'consumption' AND m.quantity > 0 AND EXISTS (
              SELECT 1 FROM stock_movements w
              WHERE w.restaurant_id = m.restaurant_id AND w.sequence = m.sequence + 1
-               AND w.type = 'waste' AND w.source = m.source AND w.source_id = m.source_id
+               AND w.type = 'waste' AND w.quantity < 0 AND w.source = m.source AND w.source_id = m.source_id
                AND w.item_id = m.item_id AND w.ingredient_id = m.ingredient_id) AS found) w
            LEFT JOIN records u ON u.restaurant_id = m.restaurant_id AND u.entity = 'users'
              AND u.id = m.user_id

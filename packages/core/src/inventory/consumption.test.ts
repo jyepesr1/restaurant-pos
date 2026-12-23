@@ -323,6 +323,28 @@ describe('changes after sending', () => {
     expect(totals(all).cheese).toBe(-266_667)
   })
 
+  it('C26: one pizza with 133,333 g of cheese, taken out when it is ready, and more', () => {
+    const o = sentLine()
+    const ready = event(o.id, 'ItemReady', { item_ids: [o.item] })
+    const cheeseOf = (...events: OrderEvent[]) => {
+      const out: Record<string, number> = {}
+      for (const x of movementsOf([...o.events, ready, ...events]))
+        if (x.ingredientId === 'cheese') out[x.type] = (out[x.type] ?? 0) + x.quantity
+      return out
+    }
+    // Taken out and put back: one portion was wasted and another one was sold.
+    expect(cheeseOf(changed(o.id, o.item, NO_CHEESE), changed(o.id, o.item))).toEqual({
+      consumption: -133_333,
+      waste: -133_333,
+    })
+    // And if the order is canceled then, nothing was sold: the two portions are waste.
+    const canceled = event(o.id, 'OrderCanceled', {}, { reason: 'Se fueron' })
+    expect(cheeseOf(changed(o.id, o.item, NO_CHEESE), changed(o.id, o.item), canceled)).toEqual({
+      consumption: 0,
+      waste: -266_666,
+    })
+  })
+
   it('a note, or the same options again, moves nothing', () => {
     const o = sentLine()
     const note = event(o.id, 'ItemModifiedAfterSend', {
@@ -506,7 +528,8 @@ describe('charged before the inventory was turned on (again)', () => {
     const all = orderMovements(stored(events, '2026-07-18T23:00:00.000Z'), {
       ...EVERYTHING,
       enabledAt,
-      takenEarlier: (eventId) => recorded.includes(eventId),
+      takenEarlier: (eventId) =>
+        eventId === null ? recorded.length > 0 : recorded.includes(eventId),
     }).filter((m) => m.ingredientId === 'flour')
     return all.map((m) => [m.type, m.quantity, m.units])
   }
@@ -531,6 +554,34 @@ describe('charged before the inventory was turned on (again)', () => {
     expect(flourOf([...again, sent(o.id, [o.item], KITCHEN, after)])).toEqual([
       ['consumption', -500_000, 2],
     ])
+  })
+
+  it('C27: nothing is missing if an earlier time took the line, whichever event did', () => {
+    const o = start()
+    const sending = sent(o.id, [o.item], KITCHEN, before)
+    const reopening = reopen(o.id, before)
+    const ordered = o.events.slice(0, 2)
+    /** The events told as left out, when what took the line was `did`. */
+    const told = (events: OrderEvent[], did: string | null) => {
+      const earlier: string[] = []
+      const all = orderMovements(stored(events, '2026-07-18T23:00:00.000Z'), {
+        ...EVERYTHING,
+        enabledAt,
+        takenEarlier: (eventId, item) =>
+          item === o.item && did !== null && (eventId ?? did) === did,
+        onEarlier: (e) => earlier.push(e.event.type),
+      })
+      expect(all).toEqual([])
+      return earlier
+    }
+    // It was taken when it was charged; that it had been sent before arrives now.
+    const late = [...ordered, sending, o.charge]
+    expect(told(late, o.charge.id)).toEqual([])
+    expect(told(late, null)).toEqual(['ItemsSent'])
+    // And the other way around: it was sent after being charged, and the charge arrives now.
+    const charged = [...ordered, o.charge, reopening, sending]
+    expect(told(charged, sending.id)).toEqual([])
+    expect(told(charged, null)).toEqual(['OrderClosed', 'ItemsSent'])
   })
 
   it('C28: from 2 to 5 units, only the 3 new ones are taken', () => {

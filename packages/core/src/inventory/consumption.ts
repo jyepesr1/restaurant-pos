@@ -188,10 +188,10 @@ export interface ConsumptionContext {
   /** Told of each event that took nothing for being before `enabledAt`. */
   onEarlier?: (event: StoredEvent) => void
   /**
-   * Whether an event from before `enabledAt` did take that line: the inventory was on then too, and
-   * was turned off and on since. What was taken is not taken again.
+   * Whether that event took that line in an earlier time with the inventory on, before it was turned
+   * off and on; with null, whether any event did. What was taken is not taken again.
    */
-  takenEarlier?: (eventId: string, itemId: string) => boolean
+  takenEarlier?: (eventId: string | null, itemId: string) => boolean
   recipesAt: (at: string) => RecipeBook
   /** The warehouse of a line, or null if the location has none. */
   warehouseFor: (line: TakenLine) => string | null
@@ -411,10 +411,10 @@ export function orderMovements(
           }
         if (sent.size === 0) return
         if (Date.parse(at) < enabledAt) {
-          // Nothing is missing if they had been taken when they were charged.
+          // Nothing is missing if they had been taken, by this event or when they were charged.
           const missed = [...sent.keys()].some(
             (item) =>
-              !context.takenEarlier?.(event.id, item.id) &&
+              !context.takenEarlier?.(null, item.id) &&
               (counted(item) > 0 || earlier.get(item.id)?.untaken),
           )
           if (missed) context.onEarlier?.(entry)
@@ -441,10 +441,13 @@ export function orderMovements(
         }
         let missed = false
         for (const item of unsent) {
-          const e = earlier.get(item.id) ?? { taken: 0, untaken: 0 }
+          const known = earlier.get(item.id)
+          const e = known ?? { taken: 0, untaken: 0 }
           const units = counted(item)
           earlier.set(item.id, e)
-          if (context.takenEarlier?.(event.id, item.id)) e.taken += units
+          // Its first charge, arriving after another event took the line, is that same sale.
+          const late = !known && Date.parse(savedAt) >= enabledAt
+          if (context.takenEarlier?.(late ? null : event.id, item.id)) e.taken += units
           else {
             e.untaken += units
             missed = true

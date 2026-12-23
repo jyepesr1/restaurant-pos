@@ -450,6 +450,30 @@ describe('a movement', () => {
     expect(notices({ quantity: '3' }, 'other')).toContain('otra persona registró un movimiento')
   })
 
+  it('with orders that could not be taken, a count says it before saving; an adjustment does not', () => {
+    const said = (type: 'initial' | 'count' | 'adjustment', stuck: number) =>
+      textOf(
+        mount(() =>
+          MovementForm({
+            ingredient: flour,
+            model: { ...model, stuck },
+            draft: newMovement(type, flour, ID.warehouse),
+            patch: () => {},
+            onBack: () => {},
+          }),
+        ).tree,
+      )
+    for (const type of ['initial', 'count'] as const) {
+      expect(said(type, 0)).not.toContain('sin descontar')
+      expect(said(type, 1)).toContain(
+        'Hay 1 pedido sin descontar. Puedes guardar tu conteo, pero si se descuenta después, se restará de lo que contaste.',
+      )
+      expect(said(type, 3)).toContain('Hay 3 pedidos sin descontar.')
+      expect(said(type, 3)).toContain('se restarán de lo que contaste')
+    }
+    expect(said('adjustment', 3)).not.toContain('sin descontar')
+  })
+
   it('counting has one name, the first time and the others, and its field is ready to type', () => {
     for (const type of ['initial', 'count'] as const) {
       const { m } = form({}, type)

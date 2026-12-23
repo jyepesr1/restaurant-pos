@@ -1516,6 +1516,8 @@ const MovementBody = z.strictObject({
   movement: StockMovementData,
   /** The last movement of that stock the screen had; null: it had none. */
   after: z.int().min(0).nullable(),
+  /** A count: how many orders that cannot be taken the screen said there were (`pending.stuck`). */
+  stuck: z.int().min(0).optional(),
 })
 
 /** The panel's «Inventario» (tasks 2.1 and 2.2, docs/PANEL.md). Its edits go through `edits`. */
@@ -1568,12 +1570,12 @@ async function inventoryRoute(
   const data = MovementBody.safeParse(body)
   if (!data.success || !isValidText(data.data))
     return error(400, 'invalid_data', 'Movimiento con formato inesperado')
-  const r = await inventory.move(scope, data.data.movement, data.data.after)
+  const r = await inventory.move(scope, data.data.movement, data.data.after, data.data.stuck)
   if (!r.ok) {
     // What there is now goes with the refusal: the person reads it before saving again.
     const { status, code, message, balance } = r
     const answer = json(status, { error: code, message, ...(balance ? { balance } : {}) })
-    if (code === 'stock_pending') await settleLater(environment, scope)
+    if (code === 'stock_pending' || code === 'stock_stuck') await settleLater(environment, scope)
     return answer
   }
   return json(200, { balance: r.balance, repeated: r.repeated })

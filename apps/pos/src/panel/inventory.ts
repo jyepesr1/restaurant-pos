@@ -143,6 +143,8 @@ export interface InventoryModel {
   options: DishView[]
   subRecipes: SubRecipeView[]
   costs: RecipeCosts
+  /** Orders the cloud could not take after many tries (`pending.stuck`): a count has to say it. */
+  stuck: number
 }
 
 const on = (r: PanelRecord) => r.content.active === 1
@@ -364,6 +366,7 @@ export function inventoryOf(answer: InventoryAnswer): InventoryModel {
       }))
       .sort(byName),
     costs,
+    stuck: answer.pending.stuck,
   }
 }
 
@@ -797,6 +800,12 @@ function countParts(counted: number, d: MovementDraft, i: IngredientView) {
         : `se ${difference < 0 ? 'resta' : 'suma'}${many} ${text(Math.abs(difference))}`,
   }
 }
+
+/** Before saving a count, with orders that could not be taken (`stuck`): what it may do to it. */
+export const stuckNotice = (orders: number): string =>
+  orders === 1
+    ? 'Hay 1 pedido sin descontar. Puedes guardar tu conteo, pero si se descuenta después, se restará de lo que contaste.'
+    : `Hay ${orders} pedidos sin descontar. Puedes guardar tu conteo, pero si se descuentan después, se restarán de lo que contaste.`
 
 /** What a count is going to do: «Hay 5 kilos y contaste 3: se restan 2 kilos.» */
 export function countText(counted: number, d: MovementDraft, i: IngredientView): string {

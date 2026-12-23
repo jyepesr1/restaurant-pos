@@ -90,6 +90,7 @@ Reglas generales:
 | Vendido sin contar | sold uncounted | `soldUncounted`, en el panel |
 | Con hora de antes de activar | before activation | código `before_activation` de `stock_queue`; `EARLIER` |
 | Pedidos por descontar | stock queue | tabla `stock_queue`; anotar → `noteOrders`, descontar → `settleStock` (antes de contar, `settleAllNoted`); los que quedaron sin anotar → `missOrders`, `stock_missed_from`, `missed`; un conteo que los espera → `stock_pending` |
+| Pedido que no se ha podido descontar tras varios intentos | stuck | `STUCK_ATTEMPTS`, `pending.stuck`; un conteo sin haberlo dicho antes → `stock_stuck` |
 | Descontado en un período anterior | taken earlier | `takenEarlier`: lo que se descontó antes de apagar y volver a activar |
 | Venta que pasó a merma | to waste | `to_waste`, en el historial |
 | Corrección (de un movimiento, por algo que llegó tarde) | correction | `part` mayor que 0 |

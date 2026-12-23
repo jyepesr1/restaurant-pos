@@ -47,6 +47,12 @@ export const SETTLE_BUDGET: SettleBudget = { orders: 100, ms: 20_000 }
 export const retryDelayMs = (attempts: number) =>
   Math.min(2 ** Math.min(attempts - 1, 20), 6 * 60) * 60_000
 
+/**
+ * After failing this many times in a row (about a quarter of an hour), an order does not hold back
+ * the counts of its location any more: whoever counts is told that it may be taken later.
+ */
+export const STUCK_ATTEMPTS = 5
+
 interface Note {
   id: string
   order_id: string
@@ -138,7 +144,10 @@ export async function settleStock(
   return out
 }
 
-/** Every note of the first orders with one due: an order with news does not wait for its retry. */
+/**
+ * Every note of the first orders with one due: an order with news does not wait for its retry. By
+ * the column itself: just `id` would be the text that is read, where 10 goes before 9.
+ */
 function dueNotes(tx: Sql, place: Place, now: Date, orders: number): Promise<Note[]> {
   return tx.query<{ id: string; order_id: string }>(
     `SELECT id::text, order_id FROM stock_queue
@@ -146,7 +155,7 @@ function dueNotes(tx: Sql, place: Place, now: Date, orders: number): Promise<Not
        SELECT order_id FROM stock_queue
        WHERE restaurant_id = $1 AND location_id = $2 AND retry_at <= $3
        GROUP BY order_id ORDER BY min(id) LIMIT $4)
-     ORDER BY id`,
+     ORDER BY stock_queue.id`,
     [place.restaurantId, place.locationId, now.toISOString(), orders],
   )
 }
@@ -155,7 +164,8 @@ function dueNotes(tx: Sql, place: Place, now: Date, orders: number): Promise<Not
 function stillNoted(tx: Sql, place: Place, notes: readonly Note[]): Promise<Note[]> {
   return tx.query<{ id: string; order_id: string }>(
     `SELECT id::text, order_id FROM stock_queue
-     WHERE restaurant_id = $1 AND id = ANY($2::bigint[]) ORDER BY id`,
+     WHERE restaurant_id = $1 AND id = ANY($2::bigint[])
+     ORDER BY stock_queue.id`,
     [place.restaurantId, notes.map((n) => n.id)],
   )
 }
@@ -215,26 +225,43 @@ const COUNT_WAIT_MS = 5_000
 /**
  * Takes every noted order of a location in the caller's transaction, which has the restaurant's
  * lock: whoever counts has to see what the sales the cloud already has left. The ones that cannot
- * be taken do not hold the others back. Returns how many orders are left, or `missed` if there are
- * some whose note is still to be written (`noteMissed`).
+ * be taken do not hold the others back. Returns how many orders are left, those that failed too many
+ * times apart (`STUCK_ATTEMPTS`), or `missed` if there are some whose note is still to be written
+ * (`noteMissed`).
  */
-export async function settleAllNoted(tx: Sql, place: Place, now: Date): Promise<number | 'missed'> {
-  const notes = await tx.query<{ id: string; order_id: string; missed: boolean }>(
-    `SELECT id::text, order_id, false AS missed FROM stock_queue
+export async function settleAllNoted(
+  tx: Sql,
+  place: Place,
+  now: Date,
+): Promise<{ waiting: number; stuck: number } | 'missed'> {
+  const notes = await tx.query<{
+    id: string
+    order_id: string
+    attempts: number
+    missed: boolean
+  }>(
+    `SELECT id::text, order_id, attempts, false AS missed FROM stock_queue
      WHERE restaurant_id = $1 AND location_id = $2 AND order_id IN (
        SELECT order_id FROM stock_queue WHERE restaurant_id = $1 AND location_id = $2
          AND error IS DISTINCT FROM $3)
      UNION ALL
-     SELECT '0', '', true WHERE EXISTS (
+     SELECT '0', '', 0, true WHERE EXISTS (
        SELECT 1 FROM hubs WHERE restaurant_id = $1 AND location_id = $2
          AND stock_missed_from IS NOT NULL)`,
     [place.restaurantId, place.locationId, EARLIER],
   )
   if (notes.some((n) => n.missed)) return 'missed'
   notes.sort((a, b) => Number(a.id) - Number(b.id))
-  const orders = [...byOrder(notes).values()]
+  const stuck = new Set(notes.filter((n) => n.attempts >= STUCK_ATTEMPTS).map((n) => n.order_id))
+  // The stuck ones go last, each on its own: they do not make the others go one by one.
+  const orders = [...byOrder(notes)]
+  const batches: (readonly [orderId: string, own: Note[]])[][] = []
+  const others = orders.filter(([id]) => !stuck.has(id))
+  for (let i = 0; i < others.length; i += SETTLE_BUDGET.orders)
+    batches.push(others.slice(i, i + SETTLE_BUDGET.orders))
+  for (const one of orders) if (stuck.has(one[0])) batches.push([one])
   const start = Date.now()
-  let left = orders.length
+  const left = new Set(orders.map(([id]) => id))
   const settled = async (own: readonly Note[]) => {
     await tx.query('SAVEPOINT noted')
     try {
@@ -246,17 +273,18 @@ export async function settleAllNoted(tx: Sql, place: Place, now: Date): Promise<
       return false
     }
   }
-  for (let i = 0; i < orders.length; i += SETTLE_BUDGET.orders) {
-    const some = orders.slice(i, i + SETTLE_BUDGET.orders)
-    if (await settled(some.flat())) left -= some.length
-    else
-      for (const own of some) {
-        if (Date.now() - start >= COUNT_WAIT_MS) return left
-        if (await settled(own)) left--
+  const late = () => Date.now() - start >= COUNT_WAIT_MS
+  for (const some of batches) {
+    if (late()) break
+    if (await settled(some.flatMap(([, own]) => own))) for (const [id] of some) left.delete(id)
+    else if (some.length > 1)
+      for (const [id, own] of some) {
+        if (late()) break
+        if (await settled(own)) left.delete(id)
       }
-    if (Date.now() - start >= COUNT_WAIT_MS) return left
   }
-  return left
+  const cannot = [...left].filter((id) => stuck.has(id)).length
+  return { waiting: left.size - cannot, stuck: cannot }
 }
 
 // ── What is missing ────────────────────────────────────────────────────────────────────────────
@@ -299,11 +327,8 @@ async function missingMovements(
   /** What an earlier time with the inventory on took: it is not taken again. */
   const before = new Set(
     recorded
-      .filter(
-        (r) =>
-          r.type === 'consumption' && r.quantity !== 0 && Date.parse(r.at) < Date.parse(enabledAt),
-      )
-      .map((r) => lineOf(r.eventId, r.itemId)),
+      .filter((r) => r.type === 'consumption' && r.quantity !== 0 && !savedSince(r, enabledAt))
+      .flatMap((r) => [lineOf(r.eventId, r.itemId), r.itemId]),
   )
   const attempt = async (entities: readonly RecordEntity[]) => {
     const extra = entities === CONTEXT ? [] : await readRecords(tx, place.restaurantId, null, MENU)
@@ -314,19 +339,15 @@ async function missingMovements(
     const earlier = new Set<string>()
     const wanted = orderMovements(events, {
       ...contextOf(past, enabledAt, recorded),
-      takenEarlier: (eventId, itemId) => before.has(lineOf(eventId, itemId)),
+      takenEarlier: (eventId, itemId) =>
+        before.has(eventId === null ? itemId : lineOf(eventId, itemId)),
       // Sent before it was turned on, by the register PC's clock, but it arrived after: it was
       // offline, or its clock is behind. Nothing tells them apart, so the panel says it.
       onEarlier: ({ event, savedAt }) => {
         if (Date.parse(savedAt) >= Date.parse(enabledAt)) earlier.add(event.aggregate_id)
       },
     })
-    const takings = new Set(
-      events
-        .filter((e) => e.event.type === 'ItemsSent' || e.event.type === 'OrderClosed')
-        .map((e) => e.event.id),
-    )
-    const movements = difference(wanted, recorded, enabledAt, past, takings)
+    const movements = difference(wanted, recorded, enabledAt, past, events)
     return { past, missing: { movements, earlier } }
   }
   const { past, missing } = await attempt(CONTEXT)
@@ -392,6 +413,7 @@ type Recorded = Pick<
   | 'orderNumber'
 > & {
   parts: number
+  savedAt: string
   /** The same quantity by warehouse: more than one only if it was corrected. */
   byWarehouse: Map<string, number>
 }
@@ -405,7 +427,8 @@ async function recordedMovements(
   if (ids.length === 0) return []
   const rows = await tx.query<Record<string, unknown>>(
     `SELECT source_id, item_id, type, ingredient_id, warehouse_id, sum(quantity)::text AS quantity,
-            (max(part) + 1)::int AS parts, min(at) AS at, min(order_id) AS order_id,
+            (max(part) + 1)::int AS parts, min(at) AS at, min(saved_at) AS saved_at,
+            min(order_id) AS order_id,
             min(user_id) AS user_id, min(dish) AS dish, min(units) AS units,
             min(table_id) AS table_id, min(channel) AS channel, min(order_number) AS order_number
      FROM stock_movements WHERE restaurant_id = $1 AND source = $2 AND source_id = ANY($3::text[])
@@ -429,6 +452,7 @@ async function recordedMovements(
     channel: r.channel as Recorded['channel'],
     orderNumber: r.order_number as number | null,
     parts: r.parts as number,
+    savedAt: new Date(r.saved_at as string).toISOString(),
   }))
   const out = new Map<string, Recorded>()
   for (const r of each) {
@@ -442,6 +466,13 @@ async function recordedMovements(
   return [...out.values()]
 }
 
+/**
+ * Whether it was recorded with the inventory on as it is now, and not in an earlier time. By when
+ * the cloud did it: what it records may say it happened before, by the clock of a device.
+ */
+const savedSince = (r: Recorded, enabledAt: string) =>
+  Date.parse(r.savedAt) >= Date.parse(enabledAt)
+
 const lineOf = (eventId: string, itemId: string) => `${eventId}:${itemId}`
 const keyOf = (m: Pick<Recorded, 'eventId' | 'itemId' | 'type' | 'ingredientId'>) =>
   [m.eventId, m.itemId, m.type, m.ingredientId].join(':')
@@ -453,7 +484,8 @@ const keyOf = (m: Pick<Recorded, 'eventId' | 'itemId' | 'type' | 'ingredientId'>
  * before it was turned on again are not looked at any more.
  *
  * A line can turn out to be taken by another event, from another warehouse (charged, it seemed, and
- * that it had been sent came late): what had come back or been wasted meanwhile goes there too.
+ * that it had been sent came late): what had come back or been wasted meanwhile goes there too, also
+ * of the lines it was divided into, which have another id.
  *
  * An archived warehouse does not move: what should come back to it goes to the one its station
  * takes from today, and what it had recorded stays there. So what is left to do is worked out by
@@ -464,27 +496,38 @@ function difference(
   recorded: readonly Recorded[],
   enabledAt: string,
   past: PastRecords,
-  /** The events that take a line for the first time. */
-  takings: ReadonlySet<string>,
+  events: readonly StoredEvent[],
 ): NewMovement[] {
   const lines = new Map(wanted.map((m) => [m.itemId, m.taken]))
-  const left = new Map(
-    recorded.filter((r) => Date.parse(r.at) >= Date.parse(enabledAt)).map((r) => [keyOf(r), r]),
-  )
+  // Everything there is, or it would be recorded twice: only what is left over depends on when.
+  const known = new Map(recorded.map((r) => [keyOf(r), r]))
   const keys = new Set(wanted.map(keyOf))
-  // What took them is still recorded and is not any more what does.
-  const retaken = new Set(
-    [...left.values()]
-      .filter(
-        (r) =>
-          r.type === 'consumption' &&
-          r.quantity !== 0 &&
-          takings.has(r.eventId) &&
-          r.eventId !== lines.get(r.itemId)?.eventId &&
-          !keys.has(keyOf(r)),
-      )
-      .map((r) => r.itemId),
-  )
+  const left = recorded.filter((r) => !keys.has(keyOf(r)) && savedSince(r, enabledAt))
+  /** The events that take a line for the first time, and the line each one was divided from. */
+  const takings = new Set<string>()
+  const origins = new Map<string, string>()
+  for (const { event } of events)
+    if (event.type === 'ItemsSent' || event.type === 'OrderClosed') takings.add(event.id)
+    else if (event.type === 'ItemSplit') origins.set(event.data.new_item_id, event.data.item_id)
+  /** Whether what is recorded as taking each line still is what does. */
+  const takenBy = new Map<string, boolean>()
+  for (const r of recorded)
+    if (r.type === 'consumption' && r.quantity !== 0 && takings.has(r.eventId)) {
+      const still = keys.has(keyOf(r)) || r.eventId === lines.get(r.itemId)?.eventId
+      if (still || savedSince(r, enabledAt))
+        takenBy.set(r.itemId, still && (takenBy.get(r.itemId) ?? true))
+    }
+  /** What took a line is recorded for it, or else for the one it was divided from. */
+  const retaken = (itemId: string) => {
+    let id: string | undefined = itemId
+    // Each one once: a register PC could send two that say they come from each other.
+    const seen = new Set<string>()
+    while (id !== undefined && !takenBy.has(id) && !seen.has(id)) {
+      seen.add(id)
+      id = origins.get(id)
+    }
+    return id !== undefined && takenBy.get(id) === false
+  }
   const out: NewMovement[] = []
   /** Records those changes, each where it goes now; two that go to the same place are one. */
   const add = (
@@ -517,10 +560,9 @@ function difference(
     }
   }
   for (const m of wanted) {
-    const before = left.get(keyOf(m))
-    left.delete(keyOf(m))
+    const before = known.get(keyOf(m))
     const elsewhere =
-      before && retaken.has(m.taken.itemId)
+      before && retaken(m.itemId)
         ? [...before.byWarehouse].filter(([id]) => id !== m.warehouseId)
         : []
     const kept = (before?.quantity ?? 0) - elsewhere.reduce((n, [, quantity]) => n + quantity, 0)
@@ -534,7 +576,7 @@ function difference(
       m.reason,
     )
   }
-  for (const r of left.values())
+  for (const r of left)
     if (r.quantity !== 0)
       add(
         r,

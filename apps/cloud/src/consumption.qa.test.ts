@@ -412,6 +412,7 @@ describe('where the accuracy ends', () => {
     expect(pending).toEqual({
       orders: 0,
       failing: 0,
+      stuck: 0,
       retry_at: null,
       before_activation: 1,
       missed: false,

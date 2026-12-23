@@ -61,8 +61,9 @@ export function panelOf(m: World, cookie: string, environment: Partial<ApiEnv> =
     if (r.status !== 200) throw new Error(`${operation} refused: ${JSON.stringify(r)}`)
     return r.body
   }
-  const tryMove = async (movement: object, after: number | null = null) => {
-    const r = await send('POST', '/v1/panel/inventory/movements', { movement, after })
+  /** `stuck`: how many orders that cannot be taken the screen told about. */
+  const tryMove = async (movement: object, after: number | null = null, stuck?: number) => {
+    const r = await send('POST', '/v1/panel/inventory/movements', { movement, after, stuck })
     return {
       status: r.status,
       body: (await r.json()) as {
@@ -73,8 +74,8 @@ export function panelOf(m: World, cookie: string, environment: Partial<ApiEnv> =
       },
     }
   }
-  const move = async (movement: object, after: number | null = null) => {
-    const r = await tryMove(movement, after)
+  const move = async (movement: object, after: number | null = null, stuck?: number) => {
+    const r = await tryMove(movement, after, stuck)
     if (r.status !== 200) throw new Error(`movement refused: ${JSON.stringify(r)}`)
     return r.body
   }

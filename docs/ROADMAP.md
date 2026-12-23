@@ -273,7 +273,8 @@ Construida, revisada (Codex, pruebas, dinero y pantallas) y corregida; falta pub
 **Lo que no se corrigió, y por qué:**
 - **Un PC de caja con el reloj atrasado** no se puede distinguir de uno que estuvo sin internet antes de activar. El panel dice cuántos pedidos quedaron sin descontar; no adivina.
 - **Lo que vuelve a un insumo archivado** queda en ese insumo.
-- **Mientras un pedido no se pueda descontar, no se puede contar** en esa sede: el conteo quedaría mal. El panel dice cuántos faltan y ofrece escribirle a Faro; **Hay menos o hay más** sí se puede usar.
+- **Mientras un pedido lleve menos de 5 intentos de descontarse, no se puede contar** en esa sede (unos 15 minutos): el conteo quedaría mal. Después sí: el formulario dice antes de guardar «Hay 1 pedido sin descontar…» y que, si se descuenta después, se restará de lo contado. **Hay menos o hay más** se puede usar siempre.
+- **Un plato sin receta que solo gasta por una opción**, cobrado, reabierto y enviado con la estación en otra bodega, si el cobro llega de último: al anularlo, ese insumo vuelve a la bodega del cobro y no a la del envío. El total es correcto; el reparto entre las dos bodegas, no. Se arregla con un ajuste en cada una.
 
 **Para la 2.4:**
 - Si se cuenta mientras hay ventas sin subir, esas ventas se restan al llegar. El conteo debe guardar su hora y compararse con lo que había en ese momento.

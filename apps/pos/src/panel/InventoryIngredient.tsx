@@ -39,6 +39,7 @@ import {
   purchaseWord,
   quantityDoubt,
   stockIn,
+  stuckNotice,
   typedQuantity,
   UNIT_WORDS,
 } from './inventory'
@@ -725,6 +726,11 @@ export function MovementForm({
           {news === 'checking'
             ? 'Cambió cuánto hay. Revisando quién lo registró…'
             : `${news === 'other' ? 'Otra persona registró un movimiento' : 'Cambió cuánto hay'} mientras escribías: ahora hay ${bothUnits(before, i)}. Revisa antes de guardar.`}
+        </p>
+      )}
+      {counting && model.stuck > 0 && (
+        <p role="status" className="mb-4 rounded-lg bg-progress-soft p-3 text-progress-text">
+          {stuckNotice(model.stuck)}
         </p>
       )}
       {lost && (

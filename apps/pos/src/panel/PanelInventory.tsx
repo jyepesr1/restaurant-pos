@@ -243,7 +243,8 @@ export function PanelInventory({
       return null
     },
     move: async (movement, after, done) => {
-      const why = await run(() => api.moveStock(movement, after))
+      const counts = movement.type === 'initial' || movement.type === 'count'
+      const why = await run(() => api.moveStock(movement, after, counts ? model?.stuck : undefined))
       if (!why) notify(done)
       return why
     },
