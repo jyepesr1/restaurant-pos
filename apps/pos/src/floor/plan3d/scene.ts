@@ -32,8 +32,8 @@ import {
 } from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import type { Tone } from '../../ui/Label'
-import { gapAround, halfBox, nameWidth, type Rect, roomyScale, seatsOf, tappable } from './layout'
-import type { RoomInput } from './room'
+import { gapAround, nameWidth, type Rect, roomyScale, seatsOf, tappable, untangled } from './layout'
+import { type RoomInput, stripHalf } from './room'
 
 // The dining room in 3D (ADR-025). Everything is built with code from the catalog's geometry: no
 // downloaded models or textures, so there are no licenses to track and nothing to fetch without
@@ -312,7 +312,7 @@ export class RoomScene {
           first: nameWidth(t.name),
         })
       }
-      return { px, rects }
+      return { px, rects: untangled(rects) }
     }
 
     // It fits the container, without going over the height of the screen nor making a zone with two
@@ -879,7 +879,7 @@ export class RoomScene {
       const [x1, y1] = [to.x + to.width / 2, to.y + to.height / 2]
       const length = Math.hypot(x1 - x0, y1 - y0)
       const angle = new Quaternion().setFromAxisAngle(UP, -Math.atan2(y1 - y0, x1 - x0))
-      const wide = Math.min(halfBox(src).y, halfBox(to).y, 26) * 2
+      const wide = stripHalf(src, to) * 2
       put(
         world,
         'cube',

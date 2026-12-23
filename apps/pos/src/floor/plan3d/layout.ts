@@ -115,11 +115,31 @@ const AIR = 2
 /** Up to here a name goes at full size; a longer one, smaller and in two lines (`TableTags`). */
 export const LONG_NAME = 7
 
-/** The width of a label's first line: a table's name is always read whole. */
-export const nameWidth = (name: string) =>
-  name.length > LONG_NAME
-    ? LABEL.width
-    : Math.min(LABEL.width, Math.max(LABEL.short, 38 + 11 * name.length))
+/** About what a text takes in the app's font at 14 px, a little over. */
+const textWidth = (text: string) =>
+  [...text].reduce(
+    (w, c) => w + (c === ' ' ? 4 : /[MWmw@%]/.test(c) ? 13 : /[A-ZÁÉÍÓÚÑ]/.test(c) ? 10 : 8),
+    0,
+  )
+
+/**
+ * The width of a label's first line: a table's name is always read whole, because its end is often
+ * what tells it from the next one («Terraza 10» and «Terraza 11»). A long one breaks where its two
+ * lines are the most even.
+ */
+export function nameWidth(name: string): number {
+  // The icon, the gap and the edges.
+  const rest = 38
+  if (name.length <= LONG_NAME)
+    return Math.max(LABEL.short, Math.ceil(rest + (textWidth(name) * 20) / 14))
+  const breaks = [...name.matchAll(/ /g)].map((m) => m.index)
+  const half = Math.ceil(name.length / 2) + 1
+  const lines = breaks.length
+    ? breaks.map((at) => Math.max(textWidth(name.slice(0, at)), textWidth(name.slice(at + 1))))
+    : [textWidth(name.slice(0, half)), textWidth(name.slice(-half))].sort((a, b) => b - a)
+  const widest = breaks.length ? Math.min(...lines) : (lines[0] as number)
+  return Math.max(LABEL.short, Math.ceil(rest + widest))
+}
 
 /** The smallest target a finger hits (brief §5, rule 3), grown around its center. */
 export function tappable(r: Rect, min = 48): Rect {
@@ -140,6 +160,38 @@ export const overlap = (a: Rect, b: Rect, slack = 1) =>
   b.top + slack < a.top + a.height
 
 /**
+ * The boxes of tables that are apart on the plan but touch as seen in perspective, made smaller
+ * around their centers until they do not: that much of each table is its button. Tables put one on
+ * top of the other on the plan itself are left alone.
+ */
+export function untangled<T extends Rect>(rects: ReadonlyMap<string, T>): Map<string, T> {
+  const all = [...rects].map(([id, r]) => ({
+    id,
+    r,
+    x: r.left + r.width / 2,
+    y: r.top + r.height / 2,
+    width: r.width,
+    height: r.height,
+  }))
+  for (const [i, a] of all.entries())
+    for (const b of all.slice(i + 1)) {
+      const across = (2 * Math.abs(a.x - b.x)) / (a.width + b.width)
+      const along = (2 * Math.abs(a.y - b.y)) / (a.height + b.height)
+      const part = Math.max(across, along)
+      if (part >= 1 || part < 0.5) continue
+      const side = across >= along ? 'width' : 'height'
+      a[side] *= part
+      b[side] *= part
+    }
+  return new Map(
+    all.map(({ id, r, x, y, width, height }) => [
+      id,
+      { ...r, left: x - width / 2, top: y - height / 2, width, height },
+    ]),
+  )
+}
+
+/**
  * How much wider than its container the plan must be drawn for every table to keep its own 48 px
  * target and its name and icon in sight: 1 if they already fit. A plan that needs more scrolls
  * sideways instead of covering one table with another, however much it takes. Tables that already
@@ -148,7 +200,7 @@ export const overlap = (a: Rect, b: Rect, slack = 1) =>
 export function roomyScale(rects: readonly (Rect & { first?: number })[]): number {
   // Two boxes growing with the plan, but never under a minimum, stop touching on this axis at:
   const apart = (d: number, a: number, b: number, minA: number, minB: number) =>
-    d * 2 <= a + b
+    d * 2 < a + b - 1e-6
       ? Number.POSITIVE_INFINITY
       : Math.max((minA + minB) / (2 * d), minA / (2 * d - b), minB / (2 * d - a))
   let scale = 1
@@ -176,10 +228,12 @@ export interface LabelRoom {
 /**
  * How much each table's label can hold without touching another one. All start with only their
  * first line and grow one line at a time, so neighbors share the room between them; the ones with
- * nothing to say (`wants` 0: a free table) leave it to the rest. It may go past its own table top.
+ * nothing to say (`wants` 0: a free table) leave it to the rest. It may go past its own table top,
+ * never past the drawing.
  */
 export function labelRooms(
   tables: ReadonlyMap<string, { rect: Rect; first: number; wants: number }>,
+  drawing: { width: number; height: number },
 ): Map<string, LabelRoom> {
   const all = [...tables].map(([id, t]) => ({
     ...t,
@@ -190,7 +244,10 @@ export function labelRooms(
     width: t.first,
   }))
   type One = (typeof all)[number]
+  const inside = (at: number, half: number, size: number) => at >= half && at + half <= size
   const fits = (one: One, lines: number, width: number) =>
+    inside(one.x, width / 2, drawing.width) &&
+    inside(one.y, (LABEL.head + lines * LABEL.line) / 2, drawing.height) &&
     all.every(
       (o) =>
         o === one ||
@@ -208,7 +265,8 @@ export function labelRooms(
       t.lines = line
       t.width = width
     }
-  for (const t of all) if (t.lines > 0 && fits(t, t.lines, LABEL.width)) t.width = LABEL.width
+  for (const t of all)
+    if (t.lines > 0 && t.width < LABEL.width && fits(t, t.lines, LABEL.width)) t.width = LABEL.width
   return new Map(all.map((t) => [t.id, { lines: t.lines, width: t.width }]))
 }
 

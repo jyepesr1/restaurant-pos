@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { exampleSummaries, ROOMS } from '../../mockups/floor3d-rooms'
-import { gapAround, labelRooms, nameWidth, overlap, roomyScale, seatsOf, tappable } from './layout'
+import {
+  gapAround,
+  labelRooms,
+  nameWidth,
+  overlap,
+  roomyScale,
+  seatsOf,
+  tappable,
+  untangled,
+} from './layout'
 
 const table = (id: string, x: number, y = 0, extra = {}) => ({
   id,
@@ -53,13 +62,17 @@ describe('geometry of the 3D plan (ADR-025)', () => {
   })
 
   it('shares the room for the labels between the tables that have something to say', () => {
-    const rect = { left: 0, top: 0, width: 80, height: 60 }
+    const rect = { left: 500, top: 500, width: 80, height: 60 }
     const rooms = (left: number, top: number, wants: [number, number] = [3, 3]) => {
       const all = labelRooms(
         new Map([
           ['a', { rect, first: 60, wants: wants[0] }],
-          ['b', { rect: { ...rect, left, top }, first: 60, wants: wants[1] }],
+          [
+            'b',
+            { rect: { ...rect, left: 500 + left, top: 500 + top }, first: 60, wants: wants[1] },
+          ],
         ]),
+        { width: 2000, height: 2000 },
       )
       return [all.get('a'), all.get('b')]
     }
@@ -75,8 +88,45 @@ describe('geometry of the 3D plan (ADR-025)', () => {
     expect(rooms(70, 0)[0]).toEqual({ lines: 1, width: 60 })
   })
 
+  it('never lets a label out of the drawing', () => {
+    const at = (top: number) =>
+      labelRooms(
+        new Map([['a', { rect: { left: 60, top, width: 80, height: 48 }, first: 60, wants: 3 }]]),
+        { width: 200, height: 300 },
+      ).get('a')?.lines
+    expect([at(120), at(10), at(0), at(250)]).toEqual([3, 1, 0, 0])
+  })
+
+  it('separates the buttons of tables that only touch in perspective', () => {
+    const [a, b] = [
+      { left: 0, top: 0, width: 50, height: 90 },
+      { left: 40, top: 5, width: 50, height: 90 },
+    ]
+    const apart = [
+      ...untangled(
+        new Map([
+          ['a', a],
+          ['b', b],
+        ]),
+      ).values(),
+    ]
+    expect(overlap(apart[0] as never, apart[1] as never, 0.01)).toBe(false)
+    expect(apart[0]).toMatchObject({ left: 5, width: 40, height: 90 })
+    // One on top of the other on the plan: nothing to separate.
+    const same = new Map([
+      ['a', a],
+      ['b', { ...a, left: 10 }],
+    ])
+    expect(untangled(same)).toEqual(same)
+  })
+
   it('keeps the room for the whole name', () => {
-    expect(['7', '103', 'Barra 3', 'Terraza principal'].map(nameWidth)).toEqual([60, 71, 115, 116])
+    expect(nameWidth('7')).toBe(60)
+    expect(nameWidth('103')).toBeGreaterThan(69)
+    // Its two lines: «Terraza» and «principal»; «TERRAZA» and «PRINCIPAL 10».
+    expect(nameWidth('Terraza principal')).toBe(38 + 72)
+    expect(nameWidth('TERRAZA PRINCIPAL 10')).toBe(38 + 90 + 4 + 16)
+    expect(nameWidth('TERRAZAPRINCIPAL10')).toBeGreaterThan(38 + 90)
   })
 
   it('shows an example of every state between the two floors', () => {

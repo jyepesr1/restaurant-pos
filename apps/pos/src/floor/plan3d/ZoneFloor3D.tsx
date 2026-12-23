@@ -305,7 +305,13 @@ function Zone({ catalog, zoneId, name, summaries, onTap, evenIfSlow = false }: P
                   )
                 )
               })}
-            <TableTags tables={room.tables} summaries={summaries} rects={view.rects} onTap={tap} />
+            <TableTags
+              tables={room.tables}
+              summaries={summaries}
+              rects={view.rects}
+              drawing={view}
+              onTap={tap}
+            />
           </section>
         )}
       </div>
@@ -366,14 +372,19 @@ function Zone({ catalog, zoneId, name, summaries, onTap, evenIfSlow = false }: P
           <p className="text-sm text-muted">
             No se pudo cargar el plano en 3D: se muestra el plano de siempre.
           </p>
-          <Button
-            onClick={() => {
-              setMissing(false)
-              setAttempt(attempt + 1)
-            }}
-          >
-            Intentar de nuevo
-          </Button>
+          {/* After an update the file has another name: only the page, read again, knows it. */}
+          {attempt > 0 ? (
+            <Button onClick={() => window.location.reload()}>Recargar la página</Button>
+          ) : (
+            <Button
+              onClick={() => {
+                setMissing(false)
+                setAttempt(attempt + 1)
+              }}
+            >
+              Intentar de nuevo
+            </Button>
+          )}
         </div>
       )}
     </div>

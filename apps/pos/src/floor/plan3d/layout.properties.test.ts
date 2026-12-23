@@ -96,6 +96,7 @@ describe('room for the plan and its labels', () => {
         fc.pre(rects.every((a, i) => rects.slice(i + 1).every((b) => !overlap(a, b, 0))))
         const rooms = labelRooms(
           new Map(rects.map((r, i) => [String(i), { rect: r, first: 60, wants: r.wants }])),
+          { width: 2000, height: 2000 },
         )
         const labels = rects.map((r, i) => labelRect(r, rooms.get(String(i)) as LabelRoom))
         for (const [i, a] of labels.entries())
@@ -115,6 +116,6 @@ describe('room for the plan and its labels', () => {
     const scale = roomyScale(rects)
     expect(scale).toBeGreaterThan(1.9)
     const all = new Map(rects.map((r, i) => [String(i), { rect: r, first: 60, wants: 4 }]))
-    expect(labelRooms(all).size).toBe(120)
+    expect(labelRooms(all, { width: 2000, height: 2000 }).size).toBe(120)
   })
 })

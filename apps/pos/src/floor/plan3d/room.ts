@@ -8,6 +8,7 @@ import {
   STATUSES,
   type TableSummary,
 } from '../TablesView'
+import { halfBox } from './layout'
 
 // What the 3D scene draws of a zone (ADR-025), taken from the catalog and the tables' summaries.
 // Only what changes the drawing is here: the time and the total are in the labels, so a minute
@@ -35,6 +36,28 @@ export interface RoomInput {
 }
 
 const middle = (t: Table) => ({ x: t.x + t.width / 2, y: t.y + t.height / 2 })
+
+/** How far a strip that joins two tables goes to each side of the line between their centers. */
+export const stripHalf = (a: Table, b: Table) => Math.min(halfBox(a).y, halfBox(b).y, 26)
+
+/** Whether the strip between two tables goes through another one, turned as it is. */
+function stripCrosses(a: Table, b: Table, other: Table): boolean {
+  const center = middle(other)
+  const turn = other.shape === 'round' ? 0 : (-other.rotation * Math.PI) / 180
+  const [cos, sin] = [Math.cos(turn), Math.sin(turn)]
+  const local = (t: Table) => {
+    const p = middle(t)
+    const [dx, dy] = [p.x - center.x, p.y - center.y]
+    return { x: dx * cos - dy * sin, y: dx * sin + dy * cos }
+  }
+  const half = stripHalf(a, b)
+  return crossesBox(local(a), local(b), {
+    left: -other.width / 2 - half,
+    top: -other.height / 2 - half,
+    width: other.width + 2 * half,
+    height: other.height + 2 * half,
+  })
+}
 
 export function roomOf(
   place: FloorPlace,
@@ -73,15 +96,7 @@ export function roomOf(
     const main = tables.find((x) => x.id === group[0])
     if (!main || main.id === t.id) continue
     const crosses = tables.some(
-      (x) =>
-        x.id !== t.id &&
-        x.id !== main.id &&
-        crossesBox(middle(main), middle(t), {
-          left: x.x,
-          top: x.y,
-          width: x.width,
-          height: x.height,
-        }),
+      (x) => x.id !== t.id && x.id !== main.id && stripCrosses(main, t, x),
     )
     if (!crosses) joins.push([main.id, t.id])
   }

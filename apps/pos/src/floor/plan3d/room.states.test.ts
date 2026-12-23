@@ -74,6 +74,21 @@ describe('the look of a table', () => {
     expect(merged(['t1', 't3'], 3, row)('z').joins).toEqual([])
   })
 
+  it('looks at the table in the way turned as it is, and at the width of the strip', () => {
+    const inTheWay = (extra: object) =>
+      merged(
+        ['t1', 't2'],
+        3,
+        placeOf([planTable(1), planTable(2, { x: 400 }), planTable(3, { x: 200, ...extra })]),
+      )('z').joins.length
+    // Centered 70 cm beside the line: turned, its edge is 30 cm away; as it was, it is on it.
+    const tall = { width: 80, height: 160, y: 30 }
+    expect(inTheWay({ ...tall, rotation: 90 })).toBe(1)
+    expect(inTheWay(tall)).toBe(0)
+    // 20 cm from the line: only the strip's width reaches it.
+    expect(inTheWay({ width: 80, height: 80, y: 60 })).toBe(0)
+  })
+
   it('a table without a summary has no look (nor seats to draw)', () => {
     expect(roomOf(place, 'z', new Map(), false).looks).toEqual({})
   })

@@ -59,11 +59,14 @@ export function TableTags({
   tables,
   summaries,
   rects,
+  drawing,
   onTap,
 }: {
   tables: readonly Table[]
   summaries: ReadonlyMap<string, TableSummary>
   rects: ReadonlyMap<string, Rect & { depth: number }>
+  /** The size of the drawing they go over. */
+  drawing: { width: number; height: number }
   onTap: (t: Table) => void
 }) {
   const order = useMemo(() => stacking(rects), [rects])
@@ -84,8 +87,9 @@ export function TableTags({
           ]
         }),
       ),
+      { width: drawing.width, height: drawing.height },
     )
-  }, [tables, summaries, rects])
+  }, [tables, summaries, rects, drawing.width, drawing.height])
   return (
     <>
       {tables.map((t) => {
@@ -146,7 +150,7 @@ function TableTag({
       <span className="figures">
         {r.minutes !== null && (short ? shortTime(r.minutes) : minutes(r.minutes))}
         {/* Without room for both, the time: the figures sitting there say how many people. */}
-        {r.guests !== null && !short && (width === LABEL.width || (r.minutes ?? 0) < 60) && (
+        {r.guests !== null && !short && (width >= LABEL.width || (r.minutes ?? 0) < 60) && (
           <span className="ml-1.5 inline-flex items-center gap-0.5">
             <Icon name="people" className="size-3.5" />
             {r.guests}

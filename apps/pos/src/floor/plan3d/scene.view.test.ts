@@ -61,6 +61,7 @@ function seen(tables: PlanTable[], screen: (typeof SCREENS)[number], yaw: number
         return [t.id, { rect, first: nameWidth(t.name), wants: 4 }]
       }),
     ),
+    view,
   )
   const labels = tables.map((t) =>
     labelRect(view.rects.get(t.id) as Rect, rooms.get(t.id) as LabelRoom),
@@ -209,6 +210,29 @@ describe('buttons and labels over the 3D drawing', () => {
       const p = new Vector3(t.x / 100, 0.75, t.y / 100).project(camera)
       expect(Math.abs(p.z)).toBeLessThan(1)
     }
+  })
+
+  it('separates tables that are close on the plan and touch in perspective', () => {
+    const tables = [
+      planTable(1, { height: 160 }),
+      planTable(2, { x: 90, height: 160 }),
+      planTable(3, { x: 700, y: 200 }),
+    ]
+    expect(problems(tables, true)).toEqual([])
+  })
+
+  it('keeps the labels by the edge inside the drawing', () => {
+    const tables = [planTable(1), planTable(2, { y: 390 }), planTable(3, { x: 600, y: 2500 })]
+    for (const screen of SCREENS)
+      for (const yaw of YAWS) {
+        const { view, labels } = seen(tables, screen, yaw)
+        for (const l of labels) {
+          expect(l.top).toBeGreaterThanOrEqual(-0.01)
+          expect(l.left).toBeGreaterThanOrEqual(-0.01)
+          expect(l.top + l.height).toBeLessThanOrEqual(view.height + 0.01)
+          expect(l.left + l.width).toBeLessThanOrEqual(view.width + 0.01)
+        }
+      }
   })
 
   it('reads long names whole and apart from their neighbors', () => {

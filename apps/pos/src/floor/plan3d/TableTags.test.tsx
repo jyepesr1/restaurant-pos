@@ -11,15 +11,16 @@ const tables = place.tables
 
 function render(extra: Partial<TableSummary>, { height = 120, gap = 400 } = {}) {
   const summaries = freeSummaries(place).set('t1', summaryWith(place, 't1', extra))
-  const rect = { left: 0, top: 0, width: 100, height, depth: 10 }
+  const rect = { left: 500, top: 500, width: 100, height, depth: 10 }
   const rects = new Map([
     ['t1', rect],
-    ['t2', { ...rect, left: gap }],
+    ['t2', { ...rect, left: 500 + gap }],
   ])
   const html = renderToStaticMarkup(
     <TableTags
       tables={[tables[0] as never]}
       summaries={summaries}
+      drawing={{ width: 2000, height: 2000 }}
       rects={rects}
       onTap={() => {}}
     />,
@@ -100,15 +101,16 @@ describe('the labels of the 3D plan', () => {
     const late: Partial<TableSummary> = { ...busy, delay: 'late' }
     const summaries = freeSummaries(place)
     for (const id of ['t1', 't2']) summaries.set(id, summaryWith(place, id, late))
-    const rect = { left: 0, top: 0, width: 100, height: 60, depth: 10 }
+    const rect = { left: 500, top: 500, width: 100, height: 60, depth: 10 }
     const html = renderToStaticMarkup(
       <TableTags
         tables={tables}
         summaries={summaries}
+        drawing={{ width: 2000, height: 2000 }}
         rects={
           new Map([
             ['t1', rect],
-            ['t2', { ...rect, top: 74 }],
+            ['t2', { ...rect, top: 574 }],
           ])
         }
         onTap={() => {}}
