@@ -35,6 +35,7 @@ import { pendingOnClose } from './cloud'
 import { floor, useFloor, useLocalView } from './context'
 import type { EarlierClose, HeldPayment, RegisterStatus, SignInFailure } from './engine'
 import { FloorFrame } from './FloorFrame'
+import { HeldPayments, type ResolveHeld, tellResolved } from './HeldPayments'
 import {
   type ClosedCheck,
   cardEntered,
@@ -43,12 +44,11 @@ import {
   clearCountDraft,
   closedChecksOfShift,
   earlierOfToday,
-  heldPaymentText,
-  heldSigned,
   loadCountDraft,
   PROVIDER_NAME,
   providerKey,
   saveCountDraft,
+  when,
 } from './register-cash'
 import { fieldClass } from './SignIn'
 import { Variance } from './Variance'
@@ -92,26 +92,6 @@ export const NO_NETWORK =
   'Sin conexión con el PC de caja: no se pueden registrar movimientos ni cerrar la caja hasta que vuelva. Revisa el cable o el Wi-Fi, o que el PC de caja esté encendido.'
 
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Algo falló. Intenta de nuevo.')
-
-/** «las 6:30 p. m.» today; «ayer a las…» or the date if earlier. */
-function when(iso: string): string {
-  const date = new Date(iso)
-  const time = new Intl.DateTimeFormat('es-CO', { hour: 'numeric', minute: '2-digit' }).format(date)
-  const today = new Date()
-  const days = Math.round(
-    (new Date(today.toDateString()).getTime() - new Date(date.toDateString()).getTime()) /
-      86_400_000,
-  )
-  if (days === 0) return `las ${time}`
-  if (days === 1) return `ayer a las ${time}`
-  return `el ${new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'long' }).format(date)} a las ${time}`
-}
-
-/** «llegó a las 3:05 p. m.», «llegó ayer a las …», «llegó el 3 de octubre a las …». */
-const arrived = (iso: string) => {
-  const at = when(iso)
-  return `llegó ${at.startsWith('las ') ? `a ${at}` : at}`
-}
 
 /** The business day of an instant, with the restaurant's time zone and day start. */
 const dayOf = (iso: string, rules: CheckoutRules | null) =>
@@ -389,14 +369,7 @@ export function Register() {
                 h.content_hash,
               )
               setStatusTry((n) => n + 1)
-              if (r.status !== 'discarded' && r.conflict)
-                notify.error('Quedó registrado, pero como conflicto: sale en lo no aplicado.')
-              else
-                notify(
-                  r.status === 'discarded'
-                    ? 'Quedó descartado, con el motivo.'
-                    : `Quedó registrado en la caja: ${pesos(heldSigned(h))}`,
-                )
+              tellResolved(notify, h, r)
             }}
             earlier={earlierOfToday(status?.earlier_closes_today ?? [], new Date().toISOString())}
             onBack={() => setClosing(false)}
@@ -1934,129 +1907,6 @@ function Unapplied({
             </span>
           </li>
         ))}
-      </ul>
-    </div>
-  )
-}
-
-/** Records again (`record`) or discards a held payment, with the reason; throws the hub's words. */
-export type ResolveHeld = (
-  held: HeldPayment,
-  action: 'record' | 'discard',
-  reason: string,
-) => Promise<void>
-
-/**
- * The shift's money events the hub holds in quarantine or refused: they are not in «Debería haber»,
- * and the close asks to explain them. Before counting, each one can be rescued: «Registrar» (the
- * money did come in: it is recorded again as this cashier's) or «Descartar», both with a reason.
- */
-export function HeldPayments({
-  list,
-  names = {},
-  onResolve,
-}: {
-  list: readonly HeldPayment[]
-  /** The name of each order this device knows; the others say only when they arrived. */
-  names?: Readonly<Record<string, string>>
-  onResolve?: ResolveHeld
-}) {
-  const [open, setOpen] = useState<{ id: string; action: 'record' | 'discard' } | null>(null)
-  const [reason, setReason] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  if (list.length === 0) return null
-  const choose = (id: string, action: 'record' | 'discard') => {
-    setOpen({ id, action })
-    setReason('')
-    setError(null)
-  }
-  const confirm = async (h: HeldPayment, action: 'record' | 'discard') => {
-    if (!onResolve) return
-    setBusy(true)
-    setError(null)
-    try {
-      await onResolve(h, action, reason.trim())
-      setOpen(null)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'No se pudo: vuelve a intentarlo.')
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <div className="rounded-lg bg-alert-soft p-3 text-alert-text">
-      <h3 className="font-semibold">Pagos retenidos por el PC de caja</h3>
-      <p className="text-sm">
-        {onResolve
-          ? 'No entraron en la caja: no van en «Debería haber». Si el dinero sí entró, regístralo; si no, descártalo. Las dos cosas piden el motivo.'
-          : 'No entraron en la caja: no van en «Debería haber». Explícalos al cerrar.'}
-      </p>
-      <ul className="figures mt-2 flex flex-col gap-2">
-        {list.map((h) => {
-          const here = open?.id === h.event_id ? open : null
-          return (
-            <li key={h.event_id} className="flex flex-col gap-2">
-              <span>
-                {heldPaymentText(h, pesos)}
-                <span className="block text-sm">
-                  {[names[h.order_id], arrived(h.received_at)].filter(Boolean).join(' · ')}
-                </span>
-              </span>
-              {onResolve && !here && (
-                <div className="flex flex-wrap gap-2">
-                  <Button onClick={() => choose(h.event_id, 'record')}>Registrar</Button>
-                  <Button variant="danger" onClick={() => choose(h.event_id, 'discard')}>
-                    Descartar
-                  </Button>
-                </div>
-              )}
-              {onResolve && here && (
-                <div className="flex flex-col gap-2 rounded-lg bg-surface p-3 text-foreground">
-                  <label>
-                    <span className="font-semibold">
-                      {here.action === 'record'
-                        ? '¿Por qué se registra? (por ejemplo: el cliente sí pagó)'
-                        : '¿Por qué se descarta?'}
-                    </span>
-                    <input
-                      className={`${fieldClass} mt-1`}
-                      maxLength={200}
-                      value={reason}
-                      // biome-ignore lint/a11y/noAutofocus: the reason is what comes next
-                      autoFocus
-                      onChange={(e) => setReason(e.target.value)}
-                    />
-                  </label>
-                  {error && (
-                    <p role="alert" className="text-alert-text">
-                      {error}
-                    </p>
-                  )}
-                  {reason.trim().length < 3 && (
-                    <p className="text-sm text-muted">Escribe el motivo (al menos 3 letras).</p>
-                  )}
-                  <div className="grid grid-cols-[2fr_3fr] gap-2">
-                    <Button disabled={busy} onClick={() => setOpen(null)}>
-                      Volver
-                    </Button>
-                    <Button
-                      variant={here.action === 'record' ? 'main' : 'danger'}
-                      disabled={busy || reason.trim().length < 3}
-                      onClick={() => confirm(h, here.action)}
-                    >
-                      {busy
-                        ? 'Guardando…'
-                        : here.action === 'record'
-                          ? `Registrar ${pesos(heldSigned(h))}`
-                          : 'Sí, descartar'}
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </li>
-          )
-        })}
       </ul>
     </div>
   )

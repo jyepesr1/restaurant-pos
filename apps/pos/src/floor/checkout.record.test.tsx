@@ -54,6 +54,7 @@ function open(over: Record<string, unknown> = {}) {
     onRefresh: () => {},
     unconfirmed: true,
     timedOut: null,
+    setAside: false,
     rules: {
       paymentMethods: ['cash', 'card', 'nequi'],
       customMethods: [{ id: newId(), name: 'QR Bancolombia', active: true }],
@@ -531,7 +532,7 @@ describe('the order behind changes with the panel open', () => {
     expect(lastPayment(c).tip).toBeGreaterThan(before)
   })
 
-  it('refused or set aside afterwards: it says so and does not offer it again here', async () => {
+  it('refused afterwards: it says so and does not offer it again here', async () => {
     const c = open()
     c.settle()
     await c.type('63.800', '70000')
@@ -539,7 +540,21 @@ describe('the order behind changes with the panel open', () => {
     await c.now(held(c))
     await c.now({ order: orderState(), owed: 58_000, unconfirmed: false })
     expect(title(c)).toMatch(/Pago de \$ ?63\.800 en efectivo: no entró a la cuenta/)
-    expect(title(c)).toContain('Para revisar')
+    expect(title(c)).not.toContain('Cambio a entregar')
+    expect(c.says()).toBe('Ver la cuenta')
+    await c.press('Enter')
+    expect(c.onCharge).toHaveBeenCalledOnce()
+  })
+
+  it('set aside for review: it says not to charge it again and where it is resolved', async () => {
+    const c = open()
+    c.settle()
+    await c.type('63.800', '70000')
+    await c.tap()
+    // Even with something else of the order still waiting.
+    await c.now({ ...held(c), order: orderState(), owed: 58_000, setAside: true })
+    expect(title(c)).toMatch(/Pago de \$ ?63\.800 en efectivo: apartado para revisar/)
+    expect(title(c)).toContain('No lo cobres otra vez')
     expect(title(c)).not.toContain('Cambio a entregar')
     expect(c.says()).toBe('Ver la cuenta')
     await c.press('Enter')

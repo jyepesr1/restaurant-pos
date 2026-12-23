@@ -154,7 +154,10 @@ Tres mejoras que señaló la revisión de pantallas de la 2.17. El dueño eligi�
   - Si se cae la red con el panel abierto, no se guarda nada y lo dice.
   - Si el pago entró pero la mesa no se cerró, el aviso dice las dos cosas.
 - **Celular:** con platos en cocina y nada por enviar, «Cuenta» sale en su propia fila, encima de «Pedido» y «Entregar N». Lo mismo con «Marchar».
-- **No cambia:** ningún cálculo, permiso ni lo que sale impreso.
+- **Un pago que la caja apartó para revisar** (cuarentena) no se puede cobrar dos veces. Se dice de una vez, sin esperar 10 s, y la cuenta lo muestra desde cualquier caja. Mientras esté ahí no deja cobrar, anular, devolver, dividir ni dar descuentos. Quien puede cerrar la caja lo registra o lo descarta en la misma cuenta, con el motivo.
+- **Antes de guardar un cobro, una anulación o una devolución** la app le pregunta al PC de caja si hay algo apartado o un pago que aún no llega a este equipo. Si no contesta, no guarda nada. El PC de caja también lo rechaza, aunque dos cajas cobren a la vez, y tampoco deja juntar esa mesa con otra ni cancelar el pedido.
+- **Un descuento sin respuesta a tiempo** ya no queda dos veces. Reaplicar guarda los dos cambios juntos y no devuelve el de antes mientras no haya respuesta. Si la caja después rechaza el nuevo, avisa para darlo otra vez.
+- **No cambia:** ninguna fórmula ni lo que sale impreso.
 
 **Cómo probarlo**
 
@@ -166,11 +169,18 @@ Tres mejoras que señaló la revisión de pantallas de la 2.17. El dueño eligi�
 6. Toca **Entregar 1**. La barra vuelve a una fila, con **Pedido** y **Cuenta**. El aviso «Entregado» no debe tapar los botones.
 7. Marca un producto como agotado y tócalo. El aviso «… está agotado» debe salir en **rojo**, con el triángulo de advertencia.
 
+Un pago apartado sale solo en casos raros (se restauró una copia del PC de caja, o se bloqueó a la persona o al equipo mientras cobraba), así que a mano es difícil de provocar. Se probó en el navegador con un hub temporal que olvidó la sesión de la caja: el pago quedó apartado, la cuenta no dejó cobrar, se tocó **Registrar** con el motivo y la mesa cerró con un solo pago.
+
 **Queda pendiente** (venía de antes o no cambia lo que el dueño pidió):
-- **Un pago en cuarentena** (guardado, pero que el PC de caja aparta para revisar) se espera 10 s como si no hubiera respuesta, en vez de decirlo de una vez. Además sale de la cuenta: si se cierra el panel y se cobra de nuevo, puede quedar dos veces cuando se resuelva. Antes de repetirlo hay que mirar «Para revisar».
+- **Dos cajas que cobran el mismo abono en el mismo instante**, sin nada apartado: si los dos caben en el saldo, el PC de caja los acepta, como antes. Evitarlo pide que cada cobro diga qué saldo vio.
+- **Anular o mover productos** baja lo que se debe: si el pago apartado queda por encima, ya no se puede registrar y la caja dice que hay que descartarlo.
+- **Mover productos** a otra mesa cuando la cuenta tiene un pago apartado: el PC de caja no lo impide, y en la otra mesa se le podría cobrar lo mismo otra vez al cliente. Juntar mesas sí queda bloqueado.
+- **Un pago rechazado** (no apartado) que se cobró de nuevo no se debe tocar en **Registrar** al cerrar la caja: si la cuenta sigue abierta y con saldo, quedaría dos veces.
+- **Si se restaura otra vez el PC de caja** con una copia anterior al pago apartado, el PC deja de conocerlo y la cuenta se desbloquea. Tras restaurar una copia, revisa las cuentas abiertas antes de cobrar.
+- **El aviso de un descuento rechazado tarde** se pierde si la app se recarga o la caja tarda más de media hora. Queda en «Para revisar».
+- **Reaplicar un descuento en porcentaje** cuando el pedido cambió en ese instante: si la caja rechaza el nuevo, también puede rechazar el de antes. La cuenta queda sin descuento y lo dice.
 - **Una propina en pesos pedida en la precuenta** se vuelve a proponer entera después de un pago parcial.
 - **Si otra caja cierra la mesa** mientras el panel dice «guardado, sin confirmar», el panel deja de mostrar el cambio: se ve al tocar «Ver la cuenta».
-- **Reaplicar un descuento** sin que la caja conteste a tiempo puede dejarlo dos veces: hay que revisar la cuenta antes de repetir.
 - **«La caja no confirmó a tiempo… antes de cobrar otra vez»** sale igual en operaciones que no son un cobro (anular, devolver, descuentos), y en rojo aunque quedó guardado. Falta un texto por operación y un tono ámbar de «pendiente».
 - **La propina en efectivo** se redondea a billetes sin explicarlo en el panel.
 - **Al actualizar el saldo con el panel abierto**, dos coincidencias raras: una propina en pesos que da justo el 5 % se recalcula como 5 %, y si en ese momento se archivó el datáfono elegido, queda marcado otro. El botón dice el valor, y el datáfono si hay más de uno.

@@ -79,6 +79,11 @@ export interface ConfigHub {
    */
   registerInUse?: (deviceId: string) => boolean
   /**
+   * Whether the event waits because its order has money in quarantine that may still be recorded
+   * (docs/DINERO.md): taking it could leave the same money twice. Without it, nothing is checked.
+   */
+  heldMoney?: (event: NewEvent) => boolean
+  /**
    * Whether a table is on the floor plan (`active`), was archived or never existed (`null`). Opening
    * on a table that does not exist is rejected; moving or merging also needs it active. Without
    * it, nothing is checked.
@@ -902,6 +907,8 @@ export class HubSync {
     // 5b. Register: open shift and the restaurant's rounding.
     const fromRegister = this.registerIssue(event)
     if (fromRegister) return this.reject(connection, data, fromRegister, receivedAt)
+    if (this.config.heldMoney?.(event))
+      return this.reject(connection, data, 'money_held', receivedAt)
 
     // 6. Apply to each order and decide. A product event (sold out) does not touch orders.
     const isOrder = event.aggregate_type === 'order'

@@ -2,8 +2,8 @@ import { newId } from '@pos/core'
 import { eventFingerprint } from '@pos/sync'
 import { describe, expect, it } from 'vitest'
 import { auditedAction } from '../audit'
+import { rescueTarget } from '../printing/held-money'
 import { setupPrinting } from '../printing/printing-setup'
-import { rescueTarget } from '../printing/register-status'
 import { rejectDiscarded } from './discard'
 
 // QA of the discard that is final and of the rejected money shown as settled (closing of phase 1).

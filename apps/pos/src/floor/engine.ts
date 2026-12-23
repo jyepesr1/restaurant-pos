@@ -29,6 +29,7 @@ import {
   SyncClient,
 } from '@pos/sync'
 import { ApiError, makeCall, NO_HUB } from './api'
+import { isOrderMoney } from './checks'
 import type { Review } from './review-text'
 import { CURSOR, DeviceDatabase, IndexedDbStore } from './store'
 import { tabLocks } from './tab-lock'
@@ -280,6 +281,8 @@ export interface HeldPayment {
   kind: 'quarantined' | 'rejected'
   type: 'PaymentRecorded' | 'PaymentVoided' | 'RefundRecorded'
   order_id: string
+  /** The register shift it belongs to: only its register resolves it. */
+  shift_id: string
   method: string | null
   amount: number
   tip: number
@@ -313,6 +316,17 @@ export interface EarlierClose {
 }
 
 /** What the register needs from the hub beyond its events (`POST /api/register/status`). */
+/** What the hub knows of an order's money that its check does not show. */
+export interface OrderMoney {
+  /**
+   * In quarantine; of a closed shift it can no longer be recorded, and of a register no longer in
+   * use it can only be discarded, from any other one.
+   */
+  held: (HeldPayment & { shift_open: boolean; register_retired: boolean })[]
+  /** The hub has money of the order that has not arrived here: what is owed here is not true yet. */
+  behind: boolean
+}
+
 export interface RegisterStatus {
   /** The tip pool's balance carried from day to day: a payout cannot exceed it. */
   tip_pool: number
@@ -1365,11 +1379,31 @@ export class Floor {
   }
 
   /**
+   * What the hub set aside of an order's money, from any register, and whether it already has money
+   * of it that did not arrive here yet. `touch: false` when nobody tapped anything.
+   */
+  async orderMoney(orderId: string, options: { touch?: boolean } = {}): Promise<OrderMoney> {
+    const r = await this.withSession<{
+      held: OrderMoney['held']
+      taken: { recorded: string[]; voided: string[]; refunded: string[] }
+    }>('/api/register/order-money', { order_id: orderId }, options)
+    const payments = (await this.sync?.order(orderId))?.payments ?? {}
+    const refunds = new Set(Object.values(payments).flatMap((p) => p.refundIds))
+    return {
+      held: r.held,
+      behind:
+        r.taken.recorded.some((id) => !payments[id]) ||
+        r.taken.voided.some((id) => !payments[id]?.voided) ||
+        r.taken.refunded.some((id) => !refunds.has(id)),
+    }
+  }
+
+  /**
    * Rescues a payment the hub held (in quarantine or rejected) at the close: «record» makes it
    * again as this cashier's event (it counts in the shift), «discard» leaves it out; both with a
    * reason, audited by the hub. An error carries the hub's words (why it did not take it).
    */
-  resolveHeldPayment(
+  async resolveHeldPayment(
     shiftId: string,
     eventId: string,
     action: 'record' | 'discard',
@@ -1380,13 +1414,30 @@ export class Floor {
     event_id: string | null
     conflict: string | null
   }> {
-    return this.withSession('/api/register/held-payments/resolve', {
+    const r = await this.withSession<{
+      status: 'recorded' | 'discarded'
+      event_id: string | null
+      conflict: string | null
+    }>('/api/register/held-payments/resolve', {
       shift_id: shiftId,
       event_id: eventId,
       action,
       reason,
       ...(contentHash ? { content_hash: contentHash } : {}),
     })
+    // It arrives over the WebSocket: until then the order here still owes that money, and it could
+    // be charged again.
+    if (r.event_id) await this.untilHere(r.event_id)
+    return r
+  }
+
+  /** Waits (not forever) for an event the hub already has to arrive here. */
+  private async untilHere(eventId: string, waitMs = 5_000): Promise<void> {
+    const limit = Date.now() + waitMs
+    while (this.client && Date.now() < limit) {
+      if (await this.client.local(eventId)) return
+      await new Promise((r) => setTimeout(r, 150))
+    }
   }
 
   async saveCardTerminal(cardTerminal: CardTerminal): Promise<RegisterConfig['cardTerminals']> {
@@ -1852,12 +1903,20 @@ export class Floor {
 
   /** Signs with the session that made the event and saves it (persist before showing). */
   private async signAndSave(event: NewEvent): Promise<NewEvent> {
+    const [signed] = await this.signAndSaveAll([event])
+    return signed as NewEvent
+  }
+
+  /** The same for several that only make sense together: all are saved at once or none is. */
+  private async signAndSaveAll(events: readonly NewEvent[]): Promise<NewEvent[]> {
     const client = this.client
     const session = this.status.session
-    if (!client || !session || session.sessionId !== event.session_id)
+    if (!client || !session || events.some((e) => e.session_id !== session.sessionId))
       throw new Error('Tu sesión se cerró: vuelve a entrar y hazlo de nuevo')
-    const signed = { ...event, signature: signEvent(event, session.secret) } as NewEvent
-    const r = await client.record(signed)
+    const signed = events.map(
+      (event) => ({ ...event, signature: signEvent(event, session.secret) }) as NewEvent,
+    )
+    const r = await client.recordAll(signed)
     if (!r.ok) throw new Error(`Evento inválido: ${r.errors.join('; ')}`)
     // So the pending counter already counts it on return.
     await this.onDataChange()
@@ -1931,7 +1990,7 @@ export class Floor {
       if (local?.status === 'rejected' || local?.status === 'quarantine')
         throw new RemoteRejectedError(local.status === 'rejected' ? local.reason : 'quarantine')
       if (Date.now() > limit)
-        throw new Error(
+        throw new NotConfirmedError(
           'La caja no confirmó a tiempo: quedó pendiente. Revisa el pedido en un momento antes de pedirla otra vez.',
         )
       await new Promise((r) => setTimeout(r, 150))
@@ -2003,8 +2062,9 @@ export class Floor {
    * Like `record`, but waits for the hub to accept it: for money (charging, closing the table)
    * saving it here is not enough, because a payment the hub rejects disappears from the check. If
    * the hub rejects it, it fails with the reason in words; if it saves it without applying it (the
-   * order was already closed, task 1.7b), it fails with `UnappliedError` and what to do; if it does
-   * not answer in time, it fails saying it stayed pending (do not charge again).
+   * order was already closed, task 1.7b), it fails with `UnappliedError` and what to do; if it sets
+   * it aside for review, with `SetAsideError`; if it does not answer in time, it fails saying it
+   * stayed pending (do not charge again).
    */
   async recordConfirmed<T extends OrderEventType>(
     type: T,
@@ -2015,6 +2075,46 @@ export class Floor {
   ): Promise<NewEvent> {
     const event = await this.record(type, aggregateId, data as never, options)
     return this.untilConfirmed(event, waitMs)
+  }
+
+  /**
+   * Removes a discount and gives the one that replaces it. Both are saved at once and go out in
+   * order, so whatever the hub takes to answer the order never ends up with both. Says how each one
+   * went, with the errors of `recordConfirmed`; `later` keeps waiting (half an hour) for the
+   * answers that did not come in time.
+   */
+  async replaceDiscount(
+    orderId: string,
+    removed: { discountId: string; reason: string },
+    given: { data: Extract<NewEvent, { type: 'DiscountApplied' }>['data']; reason: string },
+    waitMs = 10_000,
+  ): Promise<{
+    removed: PromiseSettledResult<NewEvent>
+    given: PromiseSettledResult<NewEvent>
+    later: () => Promise<{
+      removed: PromiseSettledResult<NewEvent>
+      given: PromiseSettledResult<NewEvent>
+    }>
+  }> {
+    const events = await this.signAndSaveAll([
+      await this.newEvent(
+        'DiscountRemoved',
+        orderId,
+        { discount_id: removed.discountId },
+        { reason: removed.reason },
+      ),
+      await this.newEvent('DiscountApplied', orderId, given.data, { reason: given.reason }),
+    ])
+    const answers = async (ms: number, everyMs?: number) => {
+      const [first, second] = await Promise.allSettled(
+        events.map((e) => this.untilConfirmed(e, ms, everyMs)),
+      )
+      return {
+        removed: first as PromiseSettledResult<NewEvent>,
+        given: second as PromiseSettledResult<NewEvent>,
+      }
+    }
+    return { ...(await answers(waitMs)), later: () => answers(30 * 60_000, 2_000) }
   }
 
   /**
@@ -2030,10 +2130,10 @@ export class Floor {
     return this.untilConfirmed(await this.recordRemotelyAuthorized(id, authorizationId), waitMs)
   }
 
-  private async untilConfirmed(event: NewEvent, waitMs: number): Promise<NewEvent> {
+  private async untilConfirmed(event: NewEvent, waitMs: number, everyMs = 150): Promise<NewEvent> {
     const limit = Date.now() + waitMs
     for (;;) {
-      const local = (await this.client?.locals())?.find((l) => l.event.id === event.id)
+      const local = await this.client?.local(event.id)
       if (local?.status === 'confirmed') {
         if (local.event.unapplied && needsNotice(local.event)) {
           // The notice stays on screen even if the sync callback has not shown it yet.
@@ -2043,11 +2143,12 @@ export class Floor {
         return event
       }
       if (local?.status === 'rejected') throw new RejectedError(local.reason)
+      if (local?.status === 'quarantine') throw new SetAsideError(isOrderMoney(event.type))
       if (Date.now() > limit)
         throw new NotConfirmedError(
           'La caja no confirmó a tiempo. Quedó pendiente: revisa la cuenta en un momento antes de cobrar otra vez.',
         )
-      await new Promise((r) => setTimeout(r, 150))
+      await new Promise((r) => setTimeout(r, everyMs))
     }
   }
 
@@ -2070,6 +2171,22 @@ export class Floor {
  */
 export class NotConfirmedError extends Error {
   override readonly name = 'NotConfirmedError'
+}
+
+/**
+ * `recordConfirmed` fails with this when the hub set the event aside for review (quarantine): it is
+ * not applied. A payment, a void or a refund may still be recorded later from that review, so it is
+ * not to be done again; anything else can only be discarded there, and is done again.
+ */
+export class SetAsideError extends Error {
+  override readonly name = 'SetAsideError'
+  constructor(money: boolean) {
+    super(
+      money
+        ? 'La caja lo apartó para revisar: no entró a la cuenta. No lo repitas: en la cuenta se registra o se descarta.'
+        : 'La caja lo apartó para revisar y no lo aplicó. Sal, vuelve a entrar y hazlo otra vez.',
+    )
+  }
 }
 
 /** Why the hub rejected a money event, phrased for the register. */
@@ -2100,6 +2217,8 @@ export class RejectedError extends Error {
 /** Why the hub did not take an event, in words (also for the review screen). */
 export function reasonInWords(reason: string | undefined): string {
   const texts: Record<string, string> = {
+    money_held:
+      'Esa cuenta tiene un pago apartado para revisar: hay que registrarlo o descartarlo primero, en la caja.',
     no_shift: 'La caja no tiene turno abierto: ábrela en «Caja».',
     other_register_shift: 'Ese turno es de otra caja: cobra desde la caja donde se abrió.',
     shift_already_open: 'Esta caja ya tiene un turno abierto.',

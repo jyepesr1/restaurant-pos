@@ -4,7 +4,7 @@ import { SqliteStore } from '@pos/sync/sqlite'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { auditedAction, recordAudit } from '../audit'
-import { rescueIdOf, rescueTarget } from '../printing/register-status'
+import { rescueIdOf, rescueTarget } from '../printing/held-money'
 import { deviceGuards, type PrintingOptions } from '../printing/routes'
 import { rejectDiscarded, SETTLED_REASONS } from './discard'
 

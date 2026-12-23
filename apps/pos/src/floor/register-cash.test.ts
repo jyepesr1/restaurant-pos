@@ -271,6 +271,7 @@ describe('held payments in words', () => {
     kind: 'quarantined',
     type: 'PaymentRecorded',
     order_id: newId(),
+    shift_id: 'S1',
     method: 'cash',
     amount: 40_000,
     tip: 2_000,

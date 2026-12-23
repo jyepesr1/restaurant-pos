@@ -1,0 +1,238 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Button } from '../ui/Button'
+import { pesos } from '../ui/format'
+import type { Notify } from '../ui/toasts'
+import { floor } from './context'
+import type { HeldPayment, OrderMoney } from './engine'
+import { heldPaymentText, heldSigned, when } from './register-cash'
+import { fieldClass } from './SignIn'
+
+// The money the hub did not take: set aside for review (quarantine) or refused. It is recorded or
+// discarded at the register close, and also on the check it belongs to, where nothing is charged
+// until then: charging it again would leave it twice.
+
+/** «llegó a las 3:05 p. m.», «llegó ayer a las …», «llegó el 3 de octubre a las …». */
+const arrived = (iso: string) => {
+  const at = when(iso)
+  return `llegó ${at.startsWith('las ') ? `a ${at}` : at}`
+}
+
+/** Records again (`record`) or discards a held payment, with the reason; throws the hub's words. */
+export type ResolveHeld = (
+  held: HeldPayment,
+  action: 'record' | 'discard',
+  reason: string,
+) => Promise<void>
+
+/**
+ * The shift's money events the hub holds in quarantine or refused: they are not in «Debería haber»,
+ * and the close asks to explain them. Before counting, each one can be rescued: «Registrar» (the
+ * money did come in: it is recorded again as this cashier's) or «Descartar», both with a reason.
+ */
+export function HeldPayments({
+  list,
+  names = {},
+  title = 'Pagos retenidos por el PC de caja',
+  intro,
+  onResolve,
+  elsewhere,
+}: {
+  list: readonly HeldPayment[]
+  /** The name of each order this device knows; the others say only when they arrived. */
+  names?: Readonly<Record<string, string>>
+  title?: string
+  /** What to do with them; without it, what it means for the close. */
+  intro?: string
+  onResolve?: ResolveHeld
+  /** Why one of them cannot be recorded here, in words, and whether it can be discarded. */
+  elsewhere?: (held: HeldPayment) => { why: string; canDiscard: boolean } | null
+}) {
+  const [open, setOpen] = useState<{ id: string; action: 'record' | 'discard' } | null>(null)
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  if (list.length === 0) return null
+  const choose = (id: string, action: 'record' | 'discard') => {
+    setOpen({ id, action })
+    setReason('')
+    setError(null)
+  }
+  const confirm = async (h: HeldPayment, action: 'record' | 'discard') => {
+    if (!onResolve) return
+    setBusy(true)
+    setError(null)
+    try {
+      await onResolve(h, action, reason.trim())
+      setOpen(null)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo: vuelve a intentarlo.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="rounded-lg bg-alert-soft p-3 text-alert-text">
+      <h3 className="font-semibold">{title}</h3>
+      <p className="text-sm">
+        {intro ??
+          (onResolve
+            ? 'No entraron en la caja: no van en «Debería haber». Si el dinero sí entró, regístralo; si no, descártalo. Las dos cosas piden el motivo.'
+            : 'No entraron en la caja: no van en «Debería haber». Explícalos al cerrar.')}
+      </p>
+      <ul className="figures mt-2 flex flex-col gap-2">
+        {list.map((h) => {
+          const here = open?.id === h.event_id ? open : null
+          const notHere = elsewhere?.(h) ?? null
+          return (
+            <li key={h.event_id} className="flex flex-col gap-2">
+              <span>
+                {heldPaymentText(h, pesos)}
+                <span className="block text-sm">
+                  {[names[h.order_id], arrived(h.received_at)].filter(Boolean).join(' · ')}
+                </span>
+              </span>
+              {notHere && <span className="text-sm">{notHere.why}</span>}
+              {onResolve && !here && (!notHere || notHere.canDiscard) && (
+                <div className="flex flex-wrap gap-2">
+                  {!notHere && (
+                    <Button variant="main" onClick={() => choose(h.event_id, 'record')}>
+                      Registrar
+                    </Button>
+                  )}
+                  <Button onClick={() => choose(h.event_id, 'discard')}>Descartar</Button>
+                </div>
+              )}
+              {onResolve && here && (
+                <div className="flex flex-col gap-2 rounded-lg bg-surface p-3 text-foreground">
+                  <label>
+                    <span className="font-semibold">
+                      {here.action === 'record'
+                        ? '¿Por qué se registra? (por ejemplo: el cliente sí pagó)'
+                        : '¿Por qué se descarta?'}
+                    </span>
+                    <input
+                      className={`${fieldClass} mt-1`}
+                      maxLength={200}
+                      value={reason}
+                      // biome-ignore lint/a11y/noAutofocus: the reason is what comes next
+                      autoFocus
+                      onChange={(e) => setReason(e.target.value)}
+                    />
+                  </label>
+                  {error && (
+                    <p role="alert" className="text-alert-text">
+                      {error}
+                    </p>
+                  )}
+                  {reason.trim().length < 3 && (
+                    <p className="text-sm text-muted">Escribe el motivo (al menos 3 letras).</p>
+                  )}
+                  <div className="grid grid-cols-[2fr_3fr] gap-2">
+                    <Button disabled={busy} onClick={() => setOpen(null)}>
+                      Volver
+                    </Button>
+                    <Button
+                      variant={here.action === 'record' ? 'main' : 'danger'}
+                      disabled={busy || reason.trim().length < 3}
+                      onClick={() => confirm(h, here.action)}
+                    >
+                      {busy
+                        ? 'Guardando…'
+                        : here.action === 'record'
+                          ? `Registrar ${pesos(heldSigned(h))}`
+                          : 'Sí, descartar'}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
+/** What is said once a held one is recorded or discarded. */
+export function tellResolved(
+  notify: Notify,
+  h: HeldPayment,
+  r: { status: 'recorded' | 'discarded'; conflict: string | null },
+) {
+  if (r.status === 'discarded') notify('Quedó descartado, con el motivo.')
+  else if (r.conflict)
+    notify.error('Quedó registrado, pero como conflicto: sale en lo no aplicado.')
+  else notify(`Quedó registrado en la caja: ${pesos(heldSigned(h))}`)
+}
+
+/**
+ * What the hub set aside of an order's money and nobody has resolved yet, from any register. The
+ * hub is who knows it (it may have been resolved at the close, or have come from another device);
+ * until it answers, what it said before and what this device saw set aside count, without a way to
+ * resolve it from here. `seen` changes with the money the order has here: it is asked again then.
+ */
+export function useHeldMoney(
+  orderId: string | null,
+  online: boolean,
+  seenHere: readonly HeldPayment[],
+  seen: string,
+) {
+  const mine = seenHere.filter((h) => h.order_id === orderId)
+  // Asked again when one more is set aside here, when the network is back, and on `refresh`.
+  const key = [orderId, online, seen, ...mine.map((h) => h.event_id)].join(' ')
+  const [answer, setAnswer] = useState<{ key: string; orderId: string; money: OrderMoney } | null>(
+    null,
+  )
+  const [gone, setGone] = useState<readonly string[]>([])
+  const [failed, setFailed] = useState(false)
+  const [round, setRound] = useState(0)
+  const now = useRef(key)
+  now.current = key
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` says when to ask again
+  useEffect(() => {
+    setFailed(false)
+    if (!orderId || !online) return
+    let current = true
+    floor
+      // Nobody tapped anything: it does not keep an unattended session open.
+      .orderMoney(orderId, { touch: false })
+      .then((money) => {
+        if (current) setAnswer({ key, orderId, money })
+      })
+      .catch(() => {
+        if (current) setFailed(true)
+      })
+    return () => {
+      current = false
+    }
+  }, [key, round])
+  const known = answer?.key === key
+  const before = answer && answer.orderId === orderId ? answer.money : null
+  const blocking = (money: OrderMoney) => money.held.filter((h) => h.shift_open)
+  const said = before ? blocking(before) : []
+  const list = known
+    ? said
+    : [...said, ...mine.filter((h) => !said.some((x) => x.event_id === h.event_id))]
+  return {
+    list: list.filter((h) => !gone.includes(h.event_id)),
+    /** Set aside on a shift already closed: it was explained there and can only be told. */
+    past: before?.held.filter((h) => !h.shift_open) ?? [],
+    /** The hub has money of this order that is still on its way here. */
+    behind: before?.behind ?? false,
+    /** The hub said it: they can be resolved here. */
+    known,
+    failed: failed && !known,
+    /** Of a register no longer in use: nobody can record it, and any other one may discard it. */
+    isRetired: (h: HeldPayment) =>
+      before?.held.some((x) => x.event_id === h.event_id && x.register_retired) ?? false,
+    refresh: useCallback(() => setRound((n) => n + 1), []),
+    /** Already resolved: gone at once, without waiting for the hub to say it again. */
+    drop: useCallback((eventId: string) => setGone((g) => [...g, eventId]), []),
+    /** Asks right before money moves; throws if the hub cannot say it. */
+    ask: async (order: string) => {
+      const money = await floor.orderMoney(order)
+      setAnswer({ key: now.current, orderId: order, money })
+      return { held: blocking(money), behind: money.behind }
+    },
+  }
+}

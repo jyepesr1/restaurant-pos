@@ -23,7 +23,8 @@ vi.mock('./context', () => ({
   floor: {
     recordConfirmed,
     record: vi.fn(),
-    registerStatus: async () => ({ tip_pool: 0 }),
+    registerStatus: async () => ({ tip_pool: 0, held_payments: [] }),
+    orderMoney: async () => ({ held: [], behind: false }),
     sync: { order: () => savedOrder() },
   },
   useFloor: () => ({
@@ -35,6 +36,7 @@ vi.mock('./context', () => ({
   useLocalView: () => ({
     orders: state.gone ? [] : state.orders,
     shift: { id: 's1', pendingConfirmation: false },
+    setAside: [],
   }),
 }))
 vi.mock('../ui/route', () => ({
@@ -281,6 +283,8 @@ describe('a charge saved here that the hub has not confirmed', () => {
     const s = screen()
     await s.open()
     const paying = s.pay(cash(8_000, 4_200))
+    // The hub is asked first whether something is set aside.
+    await vi.waitFor(() => expect(recordConfirmed).toHaveBeenCalled())
     await s.close()
     expect(s.said()).not.toContain('Cambio a entregar')
     refuse(new NotConfirmedError('La caja no confirmó a tiempo.'))

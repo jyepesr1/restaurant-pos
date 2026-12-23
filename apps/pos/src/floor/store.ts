@@ -82,7 +82,9 @@ export class IndexedDbStore implements DeviceStore {
   }
 
   async save(locals: readonly LocalEvent[]) {
-    if (locals.length > 0) await this.db.events.bulkPut(locals.map(row))
+    if (locals.length === 0) return
+    // All or none: on its own, `bulkPut` keeps the rows it could write when another one fails.
+    await this.db.transaction('rw', this.db.events, () => this.db.events.bulkPut(locals.map(row)))
   }
 
   async get(id: string) {

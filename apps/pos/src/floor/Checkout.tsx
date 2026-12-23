@@ -131,6 +131,7 @@ export function CheckoutPanel({
   taken,
   unconfirmed,
   timedOut,
+  setAside,
   onClose,
   onRefresh,
   onCharge,
@@ -147,8 +148,10 @@ export function CheckoutPanel({
   taken: boolean
   /** Something of this order saved here still waits for the hub's answer. */
   unconfirmed: boolean
-  /** The payment the hub did not answer in time: saved here, it goes out by itself. */
+  /** The payment that did not get a yes: no answer in time (it goes out by itself) or set aside. */
   timedOut: string | null
+  /** The hub set that payment aside for review: it is resolved on the check. */
+  setAside: boolean
   onClose: () => void
   /** Opens it again with what is owed now, keeping what was chosen. */
   onRefresh: (chosen: Chosen) => void
@@ -171,6 +174,7 @@ export function CheckoutPanel({
       taken={taken}
       unconfirmed={unconfirmed}
       timedOut={timedOut}
+      setAside={setAside}
       onClose={onClose}
       onRefresh={onRefresh}
       onCharge={onCharge}
@@ -187,6 +191,7 @@ function CheckoutForm({
   taken,
   unconfirmed,
   timedOut,
+  setAside,
   onClose,
   onRefresh,
   onCharge,
@@ -199,6 +204,7 @@ function CheckoutForm({
   taken: boolean
   unconfirmed: boolean
   timedOut: string | null
+  setAside: boolean
   onClose: () => void
   onRefresh: (chosen: Chosen) => void
   onCharge: (payment: NewPayment) => void
@@ -217,9 +223,9 @@ function CheckoutForm({
   const held = !taken && sent !== null && timedOut === paymentId
   const voided = held && current.payments[paymentId]?.voided === true
   // While it waits it may not count in the order: another register's payment may have left less owed
-  // than this one. With nothing waiting, the hub refused it or set it aside for review: this panel
+  // than this one. Set aside for review, or with nothing waiting (the hub refused it), this panel
   // does not offer it again either.
-  const refused = held && !inOrder && !unconfirmed
+  const refused = held && !inOrder && (setAside || !unconfirmed)
   const changed = !taken && !held && !inOrder && owed !== charging.available
   const options = checkoutOptions(rules)
   const { available } = charging
@@ -475,12 +481,14 @@ function CheckoutForm({
           {refused || voided ? (
             <div role="alert" className="rounded-xl bg-alert-soft p-4 text-alert-text">
               <p className="text-lg font-semibold">
-                {`Pago de ${sent.text}: ${voided ? 'anulado' : 'no entró a la cuenta'}`}
+                {`Pago de ${sent.text}: ${voided ? 'anulado' : setAside ? 'apartado para revisar' : 'no entró a la cuenta'}`}
               </p>
               <p className="mt-2">
                 {voided
                   ? 'Otra caja lo anuló. Vuelve a la cuenta para ver cuánto falta.'
-                  : 'La caja no lo aceptó o lo apartó para revisar. Mira «Para revisar» antes de cobrarlo otra vez.'}
+                  : setAside
+                    ? 'No entró a la cuenta. No lo cobres otra vez: en la cuenta se registra o se descarta.'
+                    : 'La caja no lo aceptó. Vuelve a la cuenta para ver cuánto falta.'}
               </p>
             </div>
           ) : unconfirmed ? (

@@ -264,6 +264,7 @@ describe('the close: what stays apart, and the card terminal close', () => {
     kind: 'quarantined',
     type: 'PaymentRecorded',
     order_id: 'O1',
+    shift_id: 'S1',
     method: 'cash',
     amount: 40_000,
     tip: 0,

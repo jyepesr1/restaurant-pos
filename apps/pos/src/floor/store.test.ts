@@ -39,6 +39,13 @@ const local = (
   }) as LocalEvent
 
 describe('IndexedDbStore', () => {
+  it('saves all or none: a row it cannot write leaves out the others', async () => {
+    const idb = open()
+    const bad = local(2, { reason: (() => {}) as never })
+    await expect(idb.save([local(1), bad])).rejects.toThrow()
+    expect(await idb.listAll()).toEqual([])
+  })
+
   it('behaves the same as the memory one', async () => {
     const order = newId()
     const other = newId()

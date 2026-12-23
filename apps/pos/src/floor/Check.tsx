@@ -44,8 +44,9 @@ import {
   trimAssignments,
 } from './checks'
 import { floor, useFloor, useLocalView } from './context'
-import { NotConfirmedError } from './engine'
+import { type HeldPayment, NotConfirmedError, RejectedError, SetAsideError } from './engine'
 import { FloorFrame, focusUnappliedNotice } from './FloorFrame'
+import { HeldPayments, type ResolveHeld, tellResolved, useHeldMoney } from './HeldPayments'
 import { CHANNELS, unitsToSend } from './order'
 import type { RemoteAsk } from './RemoteAuthorization'
 import { fieldClass } from './SignIn'
@@ -57,6 +58,29 @@ import { NOT_CHARGED, NOT_VOIDED, UnappliedError } from './unapplied'
 // to the hub; when the balance reaches 0, the order closes itself and the table becomes free.
 
 type Mode = 'single' | 'even' | 'products' | 'amounts'
+
+const HELD_FIRST =
+  'Esta cuenta tiene un pago apartado: hay que registrarlo o descartarlo antes de cobrar.'
+/** The hub said no for good (an answer that did not come, or could not be read, is not that). */
+const isRefusal = (e: unknown) =>
+  e instanceof RejectedError || e instanceof UnappliedError || e instanceof SetAsideError
+const ARRIVING =
+  'Está llegando un pago de esta cuenta: espera un momento antes de seguir, para no cobrarlo dos veces.'
+const CHANGED = 'La cuenta cambió: entró otro movimiento. Mira cuánto falta y vuelve a intentarlo.'
+const NOT_ASKED =
+  'El PC de caja no contestó si esta cuenta tiene un pago apartado. No se guardó nada: vuelve a intentarlo.'
+/** Changes with the money the order has here: payments, voids and refunds. */
+const moneySeen = (order: OrderState | null | undefined) =>
+  Object.values(order?.payments ?? {})
+    .map((p) => `${p.id}${p.voided ? 'v' : ''}${p.refundIds.length}`)
+    .join()
+const heldTitle = (held: readonly HeldPayment[]) => {
+  if (held.length > 1) return `${held.length} movimientos apartados`
+  if (held[0]?.type === 'PaymentVoided') return 'Una anulación apartada'
+  return held[0]?.type === 'RefundRecorded' ? 'Una devolución apartada' : 'Un pago apartado'
+}
+const DISCOUNT_PENDING =
+  'La caja no contestó a tiempo. El cambio quedó guardado y sale solo cuando conteste: no lo repitas.'
 
 /** Most parts one check can take of a shared product (the fraction's denominator stays ≤ 100). */
 const MAX_PARTS = 9
@@ -157,6 +181,20 @@ export function Check() {
   )
   // The payment the hub did not answer in time: the panel says how it is going.
   const [timedOut, setTimedOut] = useState<string | null>(null)
+  // The one it set aside for review: known here before the saved events are read again.
+  const [asideId, setAsideId] = useState<string | null>(null)
+  // The hub tells it to whoever moves the order's money or resolves it, and stops everyone else.
+  const asksHeld = ['record_payment', 'void_payment', 'close_register_shift'].some((p) =>
+    session?.permissions.some((x) => x === p),
+  )
+  const heldMoney = useHeldMoney(
+    device?.type === 'register' && asksHeld ? orderId : null,
+    connection === 'connected',
+    view?.setAside ?? [],
+    moneySeen(view?.orders.find((p) => p.status.id === orderId)?.status ?? closedOrder),
+  )
+  const connectionNow = useRef(connection)
+  connectionNow.current = connection
   const [taken, setTaken] = useState(false)
   // The same, known at once: two taps before the next render are still one job.
   const busy = useRef(false)
@@ -235,8 +273,16 @@ export function Check() {
   const canVoidPayment = isRegister && permissions.includes('void_payment')
   const canClose = isRegister && permissions.includes('close_table')
   const canReopen = isRegister && permissions.includes('reopen_check')
+  // Money of this order set aside for review: until it is recorded or discarded nothing else is
+  // charged, voided or refunded, or the same money could end up twice. What is owed does not change
+  // from here either (discounts, the split, the close): then it could no longer be recorded.
+  const held = heldMoney.list
+  const isHeld = held.length > 0
+  // The same while money the hub already has is on its way here: what is owed is not true yet.
+  const isBehind = heldMoney.behind
+  const isStopped = isHeld || isBehind
   // Discounts change while the check is open and not split (the reducer's rules).
-  const canDiscount = !isClosed && !order.checks
+  const canDiscount = !isClosed && !order.checks && !isStopped
   const shift = view.shift
   const totals = orderTotals(order)
   const lines = linesOf(order)
@@ -273,7 +319,14 @@ export function Check() {
         setVoiding(null)
         setRefunding(null)
         setNotApplied(whenUnapplied)
-      } else notify.error(message(e))
+      } else {
+        // Set aside for review: it is resolved on the check, so the panel that asked for it closes.
+        if (e instanceof SetAsideError) {
+          setVoiding(null)
+          setRefunding(null)
+        }
+        notify.error(message(e))
+      }
     } finally {
       busy.current = false
       setTaken(false)
@@ -313,6 +366,23 @@ export function Check() {
     else navigate('/')
   }
 
+  /**
+   * Asked right before money moves: another register may have had this order's payment set aside, or
+   * recorded one that has not arrived here. If the hub cannot say it, nothing is saved.
+   */
+  const nothingHeld = async () => {
+    const money = await heldMoney.ask(order.id).catch(() => {
+      throw new Error(NOT_ASKED)
+    })
+    // The network may have gone meanwhile: what is recorded now would stay here, unanswered.
+    if (connectionNow.current !== 'connected') throw new Error(NOT_ASKED)
+    if (money.held.length > 0) throw new Error(HELD_FIRST)
+    if (money.behind) throw new Error(ARRIVING)
+    // Money that arrived while asking: what was typed was for what was owed before.
+    const now = await floor.sync?.order(order.id)
+    if (now && moneySeen(now) !== moneySeen(order)) throw new Error(CHANGED)
+  }
+
   // Money is shown as charged only when the hub accepts it: a payment the hub rejects would
   // disappear from the check after the customer already paid.
   const charge = (payment: NewPayment) =>
@@ -320,6 +390,7 @@ export function Check() {
       if (!shift) throw new Error('Abre la caja para cobrar')
       // The network may have gone since the panel opened: nothing is saved then.
       if (noCheckout) throw new Error(noCheckout)
+      await nothingHeld()
       // Shown once there is an answer, or once it is known to be saved here without one: the guest is
       // waiting for this change, not for the one of the payment before.
       const showChange = () =>
@@ -334,8 +405,11 @@ export function Check() {
           register_shift_id: shift.id,
         })
       } catch (e) {
-        if (!(e instanceof NotConfirmedError)) throw e
+        const aside = e instanceof SetAsideError
+        if (!aside && !(e instanceof NotConfirmedError)) throw e
+        // Set aside, its change shows once it is recorded from the check: it is the same payment.
         showChange()
+        if (aside) setAsideId(payment.payment_id)
         setTimedOut(payment.payment_id)
         // The open panel tells it and follows it; a notice would still say «pendiente» afterwards.
         if (panelOpen.current) return
@@ -366,6 +440,7 @@ export function Check() {
   const voidPayment = (paymentId: string, reason: string) =>
     act(async () => {
       if (!shift) throw new Error('Abre la caja para anular un pago')
+      await nothingHeld()
       await floor.recordConfirmed(
         'PaymentVoided',
         order.id,
@@ -391,14 +466,34 @@ export function Check() {
     return r.data
   }
 
+  /**
+   * A discount change the hub did not answer in time is saved and already shows on the check: its
+   * panel closes, since doing it again from there would leave it twice.
+   */
+  const savedOrDone = async (job: Promise<unknown>, closePanel: () => void) => {
+    try {
+      await job
+    } catch (e) {
+      if (!(e instanceof NotConfirmedError)) throw e
+      closePanel()
+      notify.error(DISCOUNT_PENDING)
+      return false
+    }
+    closePanel()
+    return true
+  }
+
   // Not inside `act`: the panel shows the error itself (a wrong PIN, a value too large).
   const applyDiscount = async (c: DiscountChoice) => {
     const data = await discountDataOf(c)
-    await floor.recordConfirmed('DiscountApplied', order.id, data, {
-      reason: c.reason,
-      ...withPin(c.pin, discountPermission(data.rule)),
-    })
-    setDiscounting(null)
+    const done = await savedOrDone(
+      floor.recordConfirmed('DiscountApplied', order.id, data, {
+        reason: c.reason,
+        ...withPin(c.pin, discountPermission(data.rule)),
+      }),
+      () => setDiscounting(null),
+    )
+    if (!done) return
     const total = data.amounts.reduce((a, m) => a + m.amount, 0)
     notify(`${data.rule === 'comp' ? 'Cortesía' : 'Descuento'} de ${pesos(total)} en la cuenta`)
   }
@@ -410,22 +505,26 @@ export function Check() {
         reason: c.reason,
       }),
     onApproved: async (r) => {
-      await floor.recordRemotelyAuthorizedConfirmed(r.id, r.authorizationId as string)
-      setDiscounting(null)
-      notify(`Descuento dado: lo autorizó ${r.decidedBy ?? 'el panel'}`)
+      const done = await savedOrDone(
+        floor.recordRemotelyAuthorizedConfirmed(r.id, r.authorizationId as string),
+        () => setDiscounting(null),
+      )
+      if (done) notify(`Descuento dado: lo autorizó ${r.decidedBy ?? 'el panel'}`)
     },
   })
 
   const removeDiscount =
     (d: OrderDiscount) => async (r: { reason: string; pin: string | null }) => {
-      await floor.recordConfirmed(
-        'DiscountRemoved',
-        order.id,
-        { discount_id: d.id },
-        { reason: r.reason, ...withPin(r.pin, discountPermission(d.rule)) },
+      const done = await savedOrDone(
+        floor.recordConfirmed(
+          'DiscountRemoved',
+          order.id,
+          { discount_id: d.id },
+          { reason: r.reason, ...withPin(r.pin, discountPermission(d.rule)) },
+        ),
+        () => setRemoving(null),
       )
-      setRemoving(null)
-      notify(d.rule === 'comp' ? 'Cortesía quitada' : 'Descuento quitado')
+      if (done) notify(d.rule === 'comp' ? 'Cortesía quitada' : 'Descuento quitado')
     }
 
   const removeRemotely =
@@ -440,15 +539,18 @@ export function Check() {
           { reason: r.reason },
         ),
       onApproved: async (x) => {
-        await floor.recordRemotelyAuthorizedConfirmed(x.id, x.authorizationId as string)
-        setRemoving(null)
-        notify(`Descuento quitado: lo autorizó ${x.decidedBy ?? 'el panel'}`)
+        const done = await savedOrDone(
+          floor.recordRemotelyAuthorizedConfirmed(x.id, x.authorizationId as string),
+          () => setRemoving(null),
+        )
+        if (done) notify(`Descuento quitado: lo autorizó ${x.decidedBy ?? 'el panel'}`)
       },
     })
 
   /**
    * An order discount given again on everything there is now (DINERO.md#descuentos): it is
-   * removed and given with the same rule and value. Only with the permission (at the register).
+   * removed and given with the same rule and value, both saved at once. Only with the permission (at
+   * the register).
    */
   const reapply = (d: OrderDiscount) =>
     act(async () => {
@@ -457,19 +559,36 @@ export function Check() {
       const saved = (await floor.sync?.order(order.id)) ?? order
       const r = reapplyDiscount(saved, d.id, newId(), rules.roundingMode)
       if (!r.ok) throw new Error(r.reason)
-      await floor.recordConfirmed(
-        'DiscountRemoved',
+      const { removed, given, later } = await floor.replaceDiscount(
         order.id,
-        { discount_id: d.id },
-        { reason: 'Reaplicar sobre todo' },
+        { discountId: d.id, reason: 'Reaplicar sobre todo' },
+        { data: r.data, reason: d.reason ?? 'Reaplicado sobre todo' },
       )
-      try {
-        await floor.recordConfirmed('DiscountApplied', order.id, r.data, {
-          reason: d.reason ?? 'Reaplicado sobre todo',
+      // No answer in time is not a refusal: both are saved here and go out by themselves. Giving the
+      // original back now would leave the order with two discounts.
+      // Neither is not being able to read the answer here.
+      const late = [removed, given].some((x) => x.status === 'rejected' && !isRefusal(x.reason))
+      if (late) {
+        // Followed until the hub decides: a late refusal of only the new one leaves the order
+        // without a discount, and whoever gave it has to know.
+        void later().then((end) => {
+          if (end.given.status === 'fulfilled' || !isRefusal(end.given.reason)) return
+          notify.error(
+            end.removed.status === 'fulfilled'
+              ? `${title}: la caja no aceptó el descuento nuevo y el de antes quedó quitado. Dalo otra vez con «Descuento o cortesía».`
+              : `${title}: el descuento no se reaplicó; sigue como estaba.`,
+          )
         })
-      } catch (e) {
-        // The new one was refused (the order changed in between): the original is given back as
-        // it was, so the customer never loses the discount.
+        throw new Error(DISCOUNT_PENDING)
+      }
+      // The hub did not take the removal, nor what came after it: nothing changed.
+      if (removed.status === 'rejected')
+        throw new Error(
+          `No se pudo reaplicar; el descuento sigue como estaba. ${message(removed.reason)}`,
+        )
+      if (given.status === 'rejected') {
+        // Only the new one was refused (the order changed in between): the original is given back
+        // as it was, so the customer does not lose the discount.
         await floor
           .recordConfirmed(
             'DiscountApplied',
@@ -484,12 +603,16 @@ export function Check() {
             },
             { reason: d.reason ?? 'Reaplicar sobre todo' },
           )
-          .catch(() => {
+          .catch((e) => {
             throw new Error(
-              'No se pudo reaplicar y el descuento quedó quitado: dalo otra vez con «Descuento o cortesía».',
+              e instanceof NotConfirmedError
+                ? `No se pudo reaplicar: el descuento de antes vuelve a la cuenta. ${DISCOUNT_PENDING}`
+                : 'No se pudo reaplicar y el descuento quedó quitado: dalo otra vez con «Descuento o cortesía».',
             )
           })
-        throw new Error(`No se pudo reaplicar; el descuento sigue como estaba. ${message(e)}`)
+        throw new Error(
+          `No se pudo reaplicar; el descuento sigue como estaba. ${message(given.reason)}`,
+        )
       }
       notify(`Descuento reaplicado: ${pesos(r.data.amounts.reduce((a, m) => a + m.amount, 0))}`)
     })
@@ -510,6 +633,7 @@ export function Check() {
       if (!shift) throw new Error('Abre la caja para devolver dinero')
       const p = order.payments[paymentId]
       if (!p) throw new Error('Ese pago ya no está en la cuenta')
+      await nothingHeld()
       await floor.recordConfirmed(
         'RefundRecorded',
         order.id,
@@ -537,8 +661,32 @@ export function Check() {
         : shift.pendingConfirmation
           ? 'La caja se está abriendo: espera a que el PC de caja lo confirme.'
           : null
+  const canResolveHeld = permissions.includes('close_register_shift')
+  const resolveHeld: ResolveHeld = async (h, action, reason) => {
+    if (!shift) throw new Error('Abre la caja para resolverlo')
+    try {
+      const r = await floor.resolveHeldPayment(
+        h.shift_id,
+        h.event_id,
+        action,
+        reason,
+        h.content_hash,
+      )
+      // Asked again before it is let go: if what was recorded is not here yet, the check stays
+      // blocked until it arrives.
+      await heldMoney.ask(order.id).catch(() => heldMoney.refresh())
+      heldMoney.drop(h.event_id)
+      tellResolved(notify, h, r)
+    } catch (e) {
+      // Without an answer it may have been recorded, or it was resolved somewhere else: the list may
+      // lose this one, and its error with it. It is also said outside.
+      heldMoney.refresh()
+      notify.error(message(e))
+      throw e
+    }
+  }
   const openCheckout = (c: Charging) => {
-    if (!noCheckout) setCharging(c)
+    if (!noCheckout && !isStopped) setCharging(c)
   }
   const chargedCheck = splitChecks.find((c) => c.id === charging?.checkId)
   /**
@@ -605,7 +753,8 @@ export function Check() {
   keys.current = {
     preBill: canPrint ? () => print(null, balance, shownTip) : undefined,
     charge: chargesAll
-      ? () =>
+      ? () => {
+          if (isStopped) return notify.error(isHeld ? HELD_FIRST : ARRIVING)
           openCheckout({
             checkId: null,
             name: title,
@@ -615,6 +764,7 @@ export function Check() {
             tipPoints: selectedTip !== null && selectedTip === tipFive ? 500 : undefined,
             split: false,
           })
+        }
       : undefined,
   }
   panelOpen.current = charging !== null
@@ -792,7 +942,7 @@ export function Check() {
                       {(p.refundedSale > 0 || p.refundedTip > 0) && (
                         <span className="text-sm text-muted">{`devuelto ${pesos(p.refundedSale + p.refundedTip)}`}</span>
                       )}
-                      {canVoidPayment && shift && online && !isClosed && (
+                      {canVoidPayment && shift && online && !isClosed && !isStopped && (
                         <>
                           {p.refundedSale === 0 && p.refundedTip === 0 && (
                             <Button variant="ghost" onClick={() => setVoiding(p.id)}>
@@ -865,6 +1015,51 @@ export function Check() {
               )}
             </div>
           )}
+          {isHeld && (
+            <section aria-label="Apartado para revisar" className="flex flex-col gap-2">
+              <HeldPayments
+                list={held}
+                title={heldTitle(held)}
+                intro={
+                  canResolveHeld
+                    ? 'La caja lo apartó para revisar y no está en esta cuenta. No lo repitas: si el dinero ya se movió, regístralo; si no, descártalo. Después puedes seguir cobrando.'
+                    : 'La caja lo apartó para revisar y no está en esta cuenta. No lo repitas: pídele a quien cierra la caja que entre y lo registre o lo descarte aquí.'
+                }
+                onResolve={canResolveHeld && heldMoney.known && shift ? resolveHeld : undefined}
+                elsewhere={(h) =>
+                  h.shift_id === shift?.id
+                    ? null
+                    : heldMoney.isRetired(h)
+                      ? {
+                          canDiscard: true,
+                          why: 'Es de una caja que ya no se usa. Descártalo aquí y, si el cliente ya había pagado, registra ese pago en esta cuenta sin pedirle el dinero otra vez.',
+                        }
+                      : { canDiscard: false, why: 'Es de otra caja: se resuelve en esa caja.' }
+                }
+              />
+            </section>
+          )}
+          {isBehind && !isHeld && (
+            <p role="status" className="rounded-lg bg-alert-soft p-3 text-alert-text">
+              {ARRIVING}
+            </p>
+          )}
+          {online && heldMoney.failed && (
+            <p role="status" className="text-sm text-alert-text">
+              No se pudo consultar al PC de caja si esta cuenta tiene pagos apartados.
+            </p>
+          )}
+          {online &&
+            (heldMoney.failed || isBehind || held.some((h) => h.shift_id !== shift?.id)) && (
+              <Button onClick={heldMoney.refresh}>Volver a consultar</Button>
+            )}
+          {!isClosed && heldMoney.past.length > 0 && (
+            <HeldPayments
+              list={heldMoney.past}
+              title="Apartado en una caja ya cerrada"
+              intro="No está en esta cuenta y ya no se puede registrar. Antes de cobrar, confirma con quien cerró esa caja si el cliente ya pagó."
+            />
+          )}
           {!isClosed && (
             <>
               <Button
@@ -883,7 +1078,7 @@ export function Check() {
                 </p>
               )}
 
-              {balance === 0 && canClose && (
+              {balance === 0 && canClose && !isStopped && (
                 <Button
                   variant="main"
                   large
@@ -942,8 +1137,8 @@ export function Check() {
                 <SplitChecks
                   checks={splitChecks}
                   unassigned={unassigned}
-                  canCharge={canCharge && !noCheckout}
-                  canUndo={canSplit && !payments.some((p) => p.checkId !== null)}
+                  canCharge={canCharge && !noCheckout && !isStopped}
+                  canUndo={canSplit && !isStopped && !payments.some((p) => p.checkId !== null)}
                   taken={taken}
                   onCharge={openCheckout}
                   onPrint={(c) => print(c.id, c.balance, c.pendingTip)}
@@ -951,7 +1146,7 @@ export function Check() {
                 />
               ) : (
                 <>
-                  {canSplit && balance > 0 && (
+                  {canSplit && balance > 0 && !isStopped && (
                     <Group label="Cómo se paga" className="grid grid-cols-2 gap-2">
                       {(
                         [
@@ -977,7 +1172,7 @@ export function Check() {
                       variant="main"
                       large
                       icon="bill"
-                      disabled={!!noCheckout || taken}
+                      disabled={!!noCheckout || isStopped || taken}
                       onClick={(e) =>
                         openCheckout({
                           tappedAt: { x: e.clientX, y: e.clientY },
@@ -1043,40 +1238,42 @@ export function Check() {
                   {mode === 'amounts' && (
                     <AmountsEditor amounts={amounts} balance={balance} onChange={setAmounts} />
                   )}
-                  {mode !== 'single' && (mode !== 'products' || byProductsPossible) && (
-                    <>
-                      <ul className="flex flex-col gap-2">
-                        {viewAmounts.map((c) => (
-                          <li
-                            key={c.check_id}
-                            className="figures flex justify-between rounded-lg border border-divider bg-surface p-3"
-                          >
-                            <span className="font-semibold">{c.name}</span>
-                            <span>{`${pesos(c.amount)} + propina ${pesos(c.suggested_tip)}`}</span>
-                          </li>
-                        ))}
-                        {unassignedView > 0 && (
-                          <li className="figures flex justify-between rounded-lg bg-progress-soft p-3 text-progress-text">
-                            <span>Sin asignar (se cobra aparte)</span>
-                            <span className="font-semibold">{pesos(unassignedView)}</span>
-                          </li>
-                        )}
-                      </ul>
-                      <Button
-                        variant="main"
-                        large
-                        disabled={
-                          taken ||
-                          viewAmounts.every((c) => c.amount === 0) ||
-                          (mode === 'amounts' &&
-                            (!byAmountsView || viewAmounts.some((c) => c.amount === 0)))
-                        }
-                        onClick={() => split(viewAmounts)}
-                      >
-                        {`Dividir en ${viewAmounts.length}`}
-                      </Button>
-                    </>
-                  )}
+                  {mode !== 'single' &&
+                    !isStopped &&
+                    (mode !== 'products' || byProductsPossible) && (
+                      <>
+                        <ul className="flex flex-col gap-2">
+                          {viewAmounts.map((c) => (
+                            <li
+                              key={c.check_id}
+                              className="figures flex justify-between rounded-lg border border-divider bg-surface p-3"
+                            >
+                              <span className="font-semibold">{c.name}</span>
+                              <span>{`${pesos(c.amount)} + propina ${pesos(c.suggested_tip)}`}</span>
+                            </li>
+                          ))}
+                          {unassignedView > 0 && (
+                            <li className="figures flex justify-between rounded-lg bg-progress-soft p-3 text-progress-text">
+                              <span>Sin asignar (se cobra aparte)</span>
+                              <span className="font-semibold">{pesos(unassignedView)}</span>
+                            </li>
+                          )}
+                        </ul>
+                        <Button
+                          variant="main"
+                          large
+                          disabled={
+                            taken ||
+                            viewAmounts.every((c) => c.amount === 0) ||
+                            (mode === 'amounts' &&
+                              (!byAmountsView || viewAmounts.some((c) => c.amount === 0)))
+                          }
+                          onClick={() => split(viewAmounts)}
+                        >
+                          {`Dividir en ${viewAmounts.length}`}
+                        </Button>
+                      </>
+                    )}
                 </>
               )}
             </>
@@ -1094,6 +1291,10 @@ export function Check() {
         unconfirmed={visibleOrder?.pendingConfirmation ?? false}
         onClose={() => setCharging(null)}
         timedOut={timedOut}
+        setAside={
+          timedOut !== null &&
+          (asideId === timedOut || view.setAside.some((h) => h.payment_id === timedOut))
+        }
         onRefresh={(chosen) =>
           setCharging(
             (c) =>

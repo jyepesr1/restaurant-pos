@@ -19,6 +19,7 @@ import {
   splitByItems,
 } from '@pos/core'
 import type { Catalog, LocalEvent } from '@pos/sync'
+import type { HeldPayment } from './engine'
 
 // Pre-bill, split and checkout (task 1.6, docs/DINERO.md): every amount comes from the money code
 // of `@pos/core` with the restaurant's rules that come with the menu. The screens only show what
@@ -520,4 +521,73 @@ export function pendingMoneyOf(locals: readonly LocalEvent[], shiftId: string): 
       ? e.aggregate_id === shiftId
       : 'register_shift_id' in e.data && e.data.register_shift_id === shiftId
   }).length
+}
+
+/** The money of an order: set aside by the hub, it may still be recorded from its review. */
+const ORDER_MONEY = ['PaymentRecorded', 'PaymentVoided', 'RefundRecorded'] as const
+export const isOrderMoney = (type: string): type is (typeof ORDER_MONEY)[number] =>
+  ORDER_MONEY.some((t) => t === type)
+
+/** What this device saw the hub set aside, with the payment it records or undoes. */
+export interface SetAsideHere extends HeldPayment {
+  payment_id: string
+}
+
+/**
+ * The money of this device the hub set aside for review (quarantine), as the hub lists it. One that
+ * was recorded again from there (same payment or refund, another event) is no longer held; one that
+ * was discarded, only the hub knows.
+ */
+export function setAsideHere(locals: readonly LocalEvent[]): SetAsideHere[] {
+  const held = locals.filter((l) => l.status === 'quarantine' && isOrderMoney(l.event.type))
+  if (held.length === 0) return []
+  const moneyKey = ({ event: e }: LocalEvent) =>
+    e.type === 'RefundRecorded'
+      ? `refund ${e.data.refund_id}`
+      : e.type === 'PaymentRecorded' || e.type === 'PaymentVoided'
+        ? `${e.type} ${e.data.payment_id}`
+        : null
+  const taken = new Set(
+    locals.filter((l) => l.status === 'confirmed' || l.status === 'pending').map(moneyKey),
+  )
+  const payments = new Map(
+    locals.flatMap((l) =>
+      l.event.type === 'PaymentRecorded' ? [[l.event.data.payment_id, l.event.data] as const] : [],
+    ),
+  )
+  return held.flatMap((l): SetAsideHere[] => {
+    const e = l.event
+    if (taken.has(moneyKey(l))) return []
+    const base = {
+      event_id: e.id,
+      kind: 'quarantined' as const,
+      order_id: e.aggregate_id,
+      shift_id: (e.data as { register_shift_id: string }).register_shift_id,
+      reason: '',
+      received_at: e.hub_estimated_time,
+    }
+    if (e.type === 'RefundRecorded')
+      return [
+        {
+          ...base,
+          type: e.type,
+          payment_id: e.data.payment_id,
+          method: e.data.method,
+          amount: e.data.sale_amount,
+          tip: e.data.tip_amount,
+        },
+      ]
+    if (e.type !== 'PaymentRecorded' && e.type !== 'PaymentVoided') return []
+    const p = payments.get(e.data.payment_id)
+    return [
+      {
+        ...base,
+        type: e.type,
+        payment_id: e.data.payment_id,
+        method: p?.method ?? null,
+        amount: p ? p.amount + p.rounding_adjustment : 0,
+        tip: p?.tip ?? 0,
+      },
+    ]
+  })
 }

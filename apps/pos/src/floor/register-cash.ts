@@ -281,14 +281,29 @@ const HELD_REASON: Record<string, string> = {
   no_shift: 'la caja no tenía turno abierto',
   other_register_shift: 'era de otra caja',
   payment_exceeds_balance: 'superaba lo que faltaba',
+  money_held: 'la cuenta tenía otro pago apartado',
   method_not_enabled: 'el medio no estaba habilitado',
 }
 
-/** «Pago · Efectivo · $40.000 · en revisión (el equipo fue retirado)». */
+/** «las 6:30 p. m.» today; «ayer a las…» or the date if earlier. */
+export function when(iso: string): string {
+  const date = new Date(iso)
+  const time = new Intl.DateTimeFormat('es-CO', { hour: 'numeric', minute: '2-digit' }).format(date)
+  const today = new Date()
+  const days = Math.round(
+    (new Date(today.toDateString()).getTime() - new Date(date.toDateString()).getTime()) /
+      86_400_000,
+  )
+  if (days === 0) return `las ${time}`
+  if (days === 1) return `ayer a las ${time}`
+  return `el ${new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'long' }).format(date)} a las ${time}`
+}
+
 /** What a held one moves in the drawer if it is recorded: a payment enters, a void or refund leaves. */
 export const heldSigned = (h: HeldPayment) =>
   h.type === 'PaymentRecorded' ? h.amount + h.tip : -(h.amount + h.tip)
 
+/** «Pago · Efectivo · $40.000 · en revisión (el equipo fue retirado)». */
 export function heldPaymentText(h: HeldPayment, pesos: (n: number) => string): string {
   const method =
     h.method && h.method in METHOD_NAME ? METHOD_NAME[h.method as PaymentMethod] : h.method

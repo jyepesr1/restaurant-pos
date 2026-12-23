@@ -11,13 +11,14 @@ vi.mock('./context', () => ({ useFloor: () => ({}), floor: {} }))
 vi.mock('../ui/route', () => ({ navigate: () => {} }))
 vi.mock('../ui/toasts', () => ({ useNotify: () => Object.assign(() => {}, { error: () => {} }) }))
 
-const { HeldPayments } = await import('./Register')
+const { HeldPayments } = await import('./HeldPayments')
 
 const held: HeldPayment = {
   event_id: 'H1',
   kind: 'quarantined',
   type: 'PaymentRecorded',
   order_id: 'O1',
+  shift_id: 'S1',
   method: 'nequi',
   amount: 40_000,
   tip: 4_000,

@@ -1,5 +1,5 @@
 import { newId } from '@pos/core'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { SyncClient } from './device/client'
 import { MemoryDeviceStore } from './device/store'
 import { canonicalJson, eventFingerprint, fingerprint, MAX_DEPTH } from './fingerprint'
@@ -312,6 +312,26 @@ describe('client: reconnections and clock', () => {
     })
     expect(await ana.client.record(event)).toEqual({ ok: true })
     expect(await ana.client.pendingList()).toBe(1)
+  })
+
+  it('several events recorded together are saved at once, all or none, and go in one batch', async () => {
+    const { client, sentList, store } = lone()
+    await client.onConnect()
+    await client.receive(welcome())
+    const node = { userId: newId(), deviceId: newId() } as NetNode
+    const order = newId()
+    const events = [open(node, order), raw(node, order, 'GuestsChanged', { guests: 3 })]
+    const wrong = raw(node, order, 'GuestsChanged', { guests: -1 })
+    expect((await client.recordAll([...events, wrong] as never)).ok).toBe(false)
+    expect(await store.listAll()).toEqual([])
+
+    const saves = vi.spyOn(store, 'save')
+    expect(await client.recordAll(events as never)).toEqual({ ok: true })
+    const ids = events.map((e) => e.id)
+    expect(saves).toHaveBeenCalledOnce()
+    expect((await store.listAll()).map((l) => l.event.id)).toEqual(ids)
+    const pushed = sentList.flatMap((m) => (m.type === 'push' ? [m.events] : []))
+    expect(pushed.map((batch) => batch.map((e) => (e as { id: string }).id))).toEqual([ids])
   })
 
   it('learns the clock offset on connect, uses it in `hub_estimated_time` and saves it', async () => {

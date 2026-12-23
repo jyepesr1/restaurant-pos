@@ -22,8 +22,21 @@ import {
   MemoryStore,
 } from '@pos/sync'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { type CheckoutRules, cashPayment, registerReconciliation, shiftOfRegister } from './checks'
-import { type Device, Floor, RejectedError, type Session } from './engine'
+import {
+  type CheckoutRules,
+  cashPayment,
+  registerReconciliation,
+  setAsideHere,
+  shiftOfRegister,
+} from './checks'
+import {
+  type Device,
+  Floor,
+  NotConfirmedError,
+  RejectedError,
+  type Session,
+  SetAsideError,
+} from './engine'
 import { mergeData } from './order'
 import { DeviceDatabase } from './store'
 import { itemData, testCatalog } from './testing'
@@ -106,6 +119,7 @@ function setupHub() {
   const approvals = new Map<string, Approval>()
   const access: AccessControl = {
     verify: (connection, event, order) => {
+      if (h.review?.(event.type)) return { ok: false, reason: 'unknown_session', quarantine: true }
       const granted = event.session_id ? grants.get(event.session_id) : undefined
       if (
         !granted ||
@@ -160,6 +174,20 @@ function setupHub() {
     grants,
     approvals,
     authorizationRequests: 0,
+    /** Which events the hub sets aside for review. */
+    review: null as ((type: string) => boolean) | null,
+    /** The hub's answers wait here while it is slow. */
+    waiting: null as (() => void)[] | null,
+    slow() {
+      h.waiting = []
+    },
+    answer() {
+      const late = h.waiting ?? []
+      h.waiting = null
+      for (const say of late) say()
+    },
+    /** What the rescue of a held payment answers. */
+    rescued: null as string | null,
     open(m: Handlers): Channel {
       let link: ReturnType<FloorSync['connect']> | null = null
       let closed = false
@@ -167,9 +195,12 @@ function setupHub() {
         if (closed) return
         link = hubFloor.connect((msg) => {
           const copy = JSON.parse(JSON.stringify(msg))
-          setTimeout(() => {
-            if (!closed) m.onMessage(copy)
-          })
+          const say = () =>
+            setTimeout(() => {
+              if (!closed) m.onMessage(copy)
+            })
+          if (h.waiting) h.waiting.push(say)
+          else say()
         })
         m.onOpen()
       })
@@ -190,6 +221,11 @@ function setupHub() {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/register/held-payments/resolve')
+        return new Response(
+          JSON.stringify({ status: 'recorded', event_id: h.rescued, conflict: null }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
       if (url !== '/api/authorizations') return new Response(null, { status: 204 })
       h.authorizationRequests++
       const body = JSON.parse(String(init?.body))
@@ -967,5 +1003,193 @@ describe('opening the shift waits for the hub', () => {
     const again = await outcome(floor.openShift(5_000))
     expect(again.ok).toBe(false)
     expect(again.ok ? '' : again.error.message).toBe('Esta caja ya tiene un turno abierto.')
+  })
+})
+
+describe('money the hub sets aside for review', () => {
+  it('says so at once, without waiting as if there were no answer', async () => {
+    const h = setupHub()
+    const { floor } = await register(h)
+    const shift = await openShift(floor, 0)
+    const { order } = await orderOfHundred(floor)
+    h.review = (type) => type === 'PaymentRecorded'
+    const start = Date.now()
+    const r = await send(floor, 'PaymentRecorded', order, nequi(shift, 100_050))
+    expect(!r.ok && r.error).toBeInstanceOf(SetAsideError)
+    expect(!r.ok && r.error.message).toContain('No lo repitas')
+    expect(Date.now() - start).toBeLessThan(2_000)
+    expect(orderTotals(stateOf(h, order)).balance).toBe(100_050)
+  })
+
+  it('anything else set aside was not done: it says to do it again', async () => {
+    const h = setupHub()
+    const { floor } = await register(h)
+    await openShift(floor, 0)
+    const { order } = await orderOfHundred(floor)
+    h.review = (type) => type === 'OrderClosed'
+    const r = await send(floor, 'OrderClosed', order, {})
+    expect(!r.ok && r.error).toBeInstanceOf(SetAsideError)
+    expect(!r.ok && r.error.message).toContain('hazlo otra vez')
+  })
+
+  it('is kept in view until the same payment is recorded from the review', async () => {
+    const h = setupHub()
+    const { floor } = await register(h)
+    const shift = await openShift(floor, 0)
+    const { order } = await orderOfHundred(floor)
+    const payment = nequi(shift, 40_000, 4_000)
+    h.review = (type) => type === 'PaymentRecorded'
+    await send(floor, 'PaymentRecorded', order, payment)
+    expect(setAsideHere(await locals(floor))).toMatchObject([
+      {
+        order_id: order,
+        payment_id: payment.payment_id,
+        type: 'PaymentRecorded',
+        method: 'nequi',
+        amount: 40_000,
+        tip: 4_000,
+      },
+    ])
+    h.review = null
+    // The rescue is another event with the same payment.
+    confirmed(await send(floor, 'PaymentRecorded', order, payment))
+    expect(setAsideHere(await locals(floor))).toEqual([])
+    // And it cannot go in a second time.
+    expect(reasonOf(await send(floor, 'PaymentRecorded', order, payment))).toBe(
+      'payment_already_exists',
+    )
+    expect(orderTotals(stateOf(h, order)).paid).toBe(40_000)
+  })
+
+  it('a void and a refund set aside say of which payment and how much', async () => {
+    const h = setupHub()
+    const { floor } = await register(h)
+    const shift = await openShift(floor, 0)
+    const { order } = await orderOfHundred(floor)
+    const payment = nequi(shift, 40_000, 4_000)
+    confirmed(await send(floor, 'PaymentRecorded', order, payment))
+    h.review = (type) => type === 'PaymentVoided' || type === 'RefundRecorded'
+    const { payment_id } = payment
+    await send(
+      floor,
+      'RefundRecorded',
+      order,
+      {
+        payment_id,
+        refund_id: newId(),
+        sale_amount: 5_000,
+        tip_amount: 500,
+        method: 'nequi',
+        register_shift_id: shift,
+      },
+      { reason: 'Frío' },
+    )
+    await send(
+      floor,
+      'PaymentVoided',
+      order,
+      { payment_id, register_shift_id: shift },
+      { reason: 'Error' },
+    )
+    expect(setAsideHere(await locals(floor))).toMatchObject([
+      { type: 'RefundRecorded', payment_id, amount: 5_000, tip: 500 },
+      { type: 'PaymentVoided', payment_id, amount: 40_000, tip: 4_000 },
+    ])
+  })
+
+  it('recorded from the review, it is done only once its payment is here', async () => {
+    const h = setupHub()
+    const { floor } = await register(h)
+    const other = await waiter(h)
+    const shift = await openShift(floor, 0)
+    const { order } = await orderOfHundred(floor)
+    h.slow()
+    // Any event the hub already has and this device does not: it stands for the rescue's.
+    h.rescued = (await other.floor.record('ItemAdded', order, itemData())).id
+    let done = false
+    const rescue = floor.resolveHeldPayment(shift, newId(), 'record', 'Sí pagó').then(() => {
+      done = true
+    })
+    await advance(1_000)
+    expect(done).toBe(false)
+    h.answer()
+    await until(() => done)
+    await rescue
+    expect((await locals(floor)).some((l) => l.event.id === h.rescued)).toBe(true)
+  })
+})
+
+describe('a discount replaced by another', () => {
+  /** An order with 10 % on everything and then one more product, and the 10 % on all of it. */
+  async function discounted(h: Hub) {
+    const { floor } = await register(h, [...CASHIER, 'apply_discount'])
+    await openShift(floor, 0)
+    const { order } = await orderOfHundred(floor)
+    const first = discountData(
+      stateOf(h, order),
+      { scope: 'order', rule: 'percent', points: 1000 },
+      newId(),
+    )
+    if (!first.ok) throw new Error(first.reason)
+    confirmed(await send(floor, 'DiscountApplied', order, first.data, { reason: 'Promo' }))
+    await floor.record('ItemAdded', order, itemData({ unit_price: 50_000, name: 'Vino' }))
+    await until(() => noPending(floor))
+    const again = reapplyDiscount(stateOf(h, order), first.data.discount_id, newId())
+    if (!again.ok) throw new Error(again.reason)
+    const replace = (data = again.data) =>
+      floor.replaceDiscount(
+        order,
+        { discountId: first.data.discount_id, reason: 'Reaplicar sobre todo' },
+        { data, reason: 'Promo' },
+      )
+    const here = async () => Object.keys((await floor.sync?.order(order))?.discounts ?? {})
+    const there = () => Object.keys(stateOf(h, order).discounts)
+    return { floor, order, first: first.data, again: again.data, replace, here, there }
+  }
+
+  it('leaves only the new one', async () => {
+    const h = setupHub()
+    const d = await discounted(h)
+    const r = confirmed(await outcome(d.replace()))
+    expect([r.removed.status, r.given.status]).toEqual(['fulfilled', 'fulfilled'])
+    expect(d.there()).toEqual([d.again.discount_id])
+    expect(await d.here()).toEqual([d.again.discount_id])
+  })
+
+  it('without an answer in time it is one discount here and, when it answers, one there', async () => {
+    const h = setupHub()
+    const d = await discounted(h)
+    h.slow()
+    const r = confirmed(await outcome(d.replace()))
+    expect(r.removed.status === 'rejected' && r.removed.reason).toBeInstanceOf(NotConfirmedError)
+    expect(r.given.status === 'rejected' && r.given.reason).toBeInstanceOf(NotConfirmedError)
+    expect(await d.here()).toEqual([d.again.discount_id])
+    h.answer()
+    await until(() => noPending(d.floor))
+    expect(d.there()).toEqual([d.again.discount_id])
+    expect(await d.here()).toEqual([d.again.discount_id])
+  })
+
+  it('the removal refused or set aside: the original stays alone', async () => {
+    for (const quarantine of [false, true]) {
+      const h = setupHub()
+      const d = await discounted(h)
+      if (quarantine) h.review = () => true
+      else for (const g of h.grants.values()) g.permissions = ['take_order']
+      const r = confirmed(await outcome(d.replace()))
+      expect([r.removed.status, r.given.status]).toEqual(['rejected', 'rejected'])
+      expect(d.there()).toEqual([d.first.discount_id])
+      expect(await d.here()).toEqual([d.first.discount_id])
+    }
+  })
+
+  it('only the new one refused: it says which, to give the original back', async () => {
+    const h = setupHub()
+    const d = await discounted(h)
+    const wrong = d.again.amounts.map((a) => ({ ...a, amount: a.amount + 500 }))
+    const r = confirmed(await outcome(d.replace({ ...d.again, amounts: wrong })))
+    expect(r.removed.status).toBe('fulfilled')
+    expect(r.given.status === 'rejected' && r.given.reason).toBeInstanceOf(RejectedError)
+    expect(d.there()).toEqual([])
   })
 })

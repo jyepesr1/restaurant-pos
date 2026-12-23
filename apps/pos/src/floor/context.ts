@@ -4,6 +4,8 @@ import {
   otherRegistersShifts,
   pendingMoneyOf,
   registerReconciliation,
+  type SetAsideHere,
+  setAsideHere,
   shiftOfRegister,
   type VisibleShift,
 } from './checks'
@@ -46,6 +48,8 @@ export interface LocalView {
   reconciliation: ShiftReconciliation | null
   /** That shift's money events this device still has to get confirmed by the hub (task 1.7b). */
   pendingMoney: number
+  /** The money of this device the hub set aside for review: not in its order. */
+  setAside: SetAsideHere[]
   /** Dirty and reserved tables, by table id. */
   tableMarks: Map<string, TableMark>
   /** Confirmed joins of tables, for the notice to the waiter whose table was joined. */
@@ -75,6 +79,7 @@ function readView(changes: number, device: string | null): Promise<LocalView | n
       otherShifts: device && !shift ? otherRegistersShifts(locals, device) : [],
       reconciliation: shift ? registerReconciliation(locals, shift.id) : null,
       pendingMoney: shift ? pendingMoneyOf(locals, shift.id) : 0,
+      setAside: setAsideHere(locals),
       tableMarks: tableMarks(locals),
       joins: joinNotices(locals),
     }

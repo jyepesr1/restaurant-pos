@@ -8,6 +8,7 @@ import { insertVersioned, SYSTEM } from '../access/records'
 import { setupAccess } from '../access/setup'
 import { createAppServer } from '../server'
 import { CashDrawer } from './cash-drawer'
+import { heldMoney } from './held-money'
 import { PrintQueue, type QueueOptions } from './queue'
 import type { PrintingOptions } from './routes'
 import { jobsForEvent } from './tickets'
@@ -162,6 +163,7 @@ export function setupPrinting(options: SetupOptions = {}) {
       instance: 'hub-1',
       clock: m.clock,
       access: m.access,
+      heldMoney: heldMoney(m.db, m.restaurantId).isStopped,
       onSave: (event, changes) => {
         jobsForEvent(ticketOptions, event, changes)
       },

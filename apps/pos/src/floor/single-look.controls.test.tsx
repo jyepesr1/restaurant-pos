@@ -159,6 +159,7 @@ describe('how it is paid', () => {
       onRefresh: () => {},
       unconfirmed: false,
       timedOut: null,
+      setAside: false,
       rules: {
         paymentMethods: methods,
         customMethods: [custom],

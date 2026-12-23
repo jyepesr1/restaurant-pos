@@ -11,6 +11,7 @@ import { type Admin, ensureAdmin, ensureRestaurant, ensureRoles } from './access
 import { loadKey } from './access/secrets'
 import { AccessService } from './access/service'
 import { priceChecker } from './prices'
+import { heldMoney } from './printing/held-money'
 
 // What the hub and the seed do at startup: open the database in the data folder and prepare
 // access. One folder, one process: the database is opened exclusively.
@@ -163,6 +164,7 @@ export function prepareSync(
           'SELECT 1 FROM devices WHERE restaurant_id = ? AND id = ? AND active = 1 AND revoked_at IS NULL',
         )
         .get(restaurantId, deviceId) !== undefined,
+    heldMoney: heldMoney(db, restaurantId).isStopped,
     tableState: (tableId) => {
       const row = db
         .prepare('SELECT active FROM dining_tables WHERE restaurant_id = ? AND id = ?')

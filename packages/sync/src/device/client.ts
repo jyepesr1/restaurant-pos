@@ -89,23 +89,39 @@ export class SyncClient {
    * Persist before showing: the event is stored as pending and sent if possible.
    * Recording the same id twice does nothing.
    */
-  async record(event: NewEvent): Promise<{ ok: true } | { ok: false; errors: string[] }> {
-    const validation = validateNewEvent(event)
-    if (!validation.ok) return validation
+  record(event: NewEvent): Promise<{ ok: true } | { ok: false; errors: string[] }> {
+    return this.recordAll([event])
+  }
+
+  /**
+   * Several events that only make sense together, in this order: all are saved at once or none is,
+   * so a cut in between cannot leave the first without the next.
+   */
+  async recordAll(
+    events: readonly NewEvent[],
+  ): Promise<{ ok: true } | { ok: false; errors: string[] }> {
+    const valid: NewEvent[] = []
+    for (const event of events) {
+      const validation = validateNewEvent(event)
+      if (!validation.ok) return validation
+      valid.push(validation.event)
+    }
     await this.queued(async () => {
-      if (await this.store.get(validation.event.id)) return
       // If the cursor dropped between the event's creation and now (restored hub), do not promise
       // the hub more than what is known.
       const { until } = await this.store.cursor()
-      const base_sequence = Math.min(validation.event.base_sequence, until)
-      await this.store.save([
-        {
-          event: { ...validation.event, base_sequence },
+      const fresh: LocalEvent[] = []
+      for (const event of valid) {
+        if (await this.store.get(event.id)) continue
+        fresh.push({
+          event: { ...event, base_sequence: Math.min(event.base_sequence, until) },
           status: 'pending',
           own: true,
           position: await this.position(),
-        },
-      ])
+        })
+      }
+      if (fresh.length === 0) return
+      await this.store.save(fresh)
       await this.sendBatch(this.generation)
     })
     return { ok: true }
@@ -180,6 +196,11 @@ export class SyncClient {
 
   async pendingList(): Promise<number> {
     return (await this.store.ownPending()).length
+  }
+
+  /** One saved event, without reading all of them. */
+  async local(id: string): Promise<LocalEvent | undefined> {
+    return this.store.get(id)
   }
 
   async locals(): Promise<LocalEvent[]> {
