@@ -102,7 +102,7 @@ Orden aprobado por el dueño el 22-dic-2026: facturación electrónica primero, 
 | 2.14 | Importar reportes de Bold y Redeban | ⏳ (necesita un archivo real de cada uno) |
 | 2.15 | Cargar la carta desde una foto con IA | ⏳ |
 | 2.16 | Prueba de aceptación de la Fase 2 | ⏳ |
-| 2.17b | Avisos de error, cobrar con un toque menos y «Cuenta» en el celular | ✅ (sin publicar; falta que el dueño la pruebe) |
+| 2.17b | Avisos de error, cobrar con un toque menos y «Cuenta» en el celular | ✅ (en `main`; llega a las cajas con el próximo instalador; falta que el dueño la pruebe) |
 | 2.17 | Un solo look & feel y sin marca por restaurante ([ADR-024](DECISIONES.md#adr-024--un-solo-look--feel-se-quita-la-marca-por-restaurante)) | ✅ (panel publicado el 22-dic-2026; la caja, con el próximo instalador; falta que el dueño la pruebe) |
 
 **Decisiones del dueño (22-dic-2026):**
@@ -178,13 +178,27 @@ Tres mejoras que señaló la revisión de pantallas de la 2.17. El dueño eligi�
 
 Un pago apartado sale solo en casos raros (se restauró una copia del PC de caja, o se bloqueó a la persona o al equipo mientras cobraba), así que a mano es difícil de provocar. Se probó en el navegador con un hub temporal que olvidó la sesión de la caja: el pago quedó apartado, la cuenta no dejó cobrar, se tocó **Registrar** con el motivo y la mesa cerró con un solo pago.
 
+**Revisado por** Codex y `auditor-dinero` en tres rondas (22-dic-2026). Lo que podía duplicar o perder dinero en un servicio normal se corrigió con una prueba por caso; lo que quedó está en la lista siguiente.
+
 **Queda pendiente** (venía de antes o no cambia lo que el dueño pidió):
 - **Dos cajas que cobran el mismo abono en el mismo instante**, sin nada apartado: si los dos caben en el saldo, el PC de caja los acepta, como antes. Evitarlo pide que cada cobro diga qué saldo vio.
 - **Anular productos** baja lo que se debe: si el pago apartado queda por encima, ya no se puede registrar y la caja dice que hay que descartarlo.
 - **Si se restaura otra vez el PC de caja** con una copia anterior al pago apartado, el PC deja de conocerlo y la cuenta se desbloquea. Tras restaurar una copia, revisa las cuentas abiertas antes de cobrar.
 - **El aviso de un descuento rechazado tarde** se pierde si la app se recarga o la caja tarda más de media hora. Queda en «Para revisar».
 - **Dos equipos que dan el mismo descuento a la vez:** si los dos caben, la caja acepta los dos. Se ve en la cuenta y se quita uno.
-- **El aviso de una mesa que quedó abierta** cuando la caja rechaza el cambio tarde se pierde si la app se recarga o pasa más de media hora. La mesa se ve abierta en el plano y se libera igual.
+- **El aviso de una mesa que quedó abierta** cuando la caja rechaza el cambio tarde se pierde si la app se recarga o pasa más de media hora. La mesa se libera igual, pero hay que saber cuál es (ver el punto siguiente).
+- **Una mesa abierta sin productos sale «Libre» en el plano** (`tableStatus`), aunque está ocupada y con «mesas por mesero» solo la abre su mesero. Falta mostrarla como abierta. Conviene corregirlo antes del próximo instalador.
+- **«Liberaste la mesa» sale aunque la caja no haya contestado** en 10 s. Si después no la libera, no avisa. Conviene corregirlo antes del próximo instalador.
+- **Un equipo que se está reconectando** puede enviar lo guardado antes de que la caja lo salude (`SyncClient.onConnect`). Tras restaurar una copia, un pago ya confirmado podría llegar sin su marca y quedar rechazado: no se pierde, se registra desde la caja. Conviene corregirlo antes del próximo instalador.
+- **Tras restaurar una copia, revisa también las mesas que se estaban cancelando:**
+  - la caja puede rechazar una cancelación buena, y hay que repetirla;
+  - puede aceptar la de una mesa que se vio vacía aunque otro equipo ya le hubiera agregado productos. Queda el rastro;
+  - la que venía de una sesión que la copia no conoce sale rechazada, en vez de quedar para revisar;
+  - un pago bueno puede salir rechazado si dependía de otro que se rechazó. Se registra desde la caja.
+- **La marca de «ya confirmado»** la dice el equipo y la caja no la puede comprobar. Un equipo alterado, con una sesión válida, podría usarla para cobrar con un pago apartado.
+- **Cancelar un pedido con productos** no ve lo que otro equipo le agregó en ese instante: se cancela todo.
+- **«¿Son dos pagos distintos?»** no sale si el pago se volvió a cobrar en partes ($60.000 y $40.000 en vez de $100.000).
+- **Si cambia el permiso de la persona** mientras la cuenta consulta los pagos apartados, una respuesta vieja puede esconder los botones para resolverlo. Se arregla al salir de la cuenta y volver.
 - **Un equipo que no se recargó** después de actualizar no dice qué pagos ya estaban confirmados: si además se restaura el PC de caja y la cuenta tiene un pago apartado, sus pagos salen como rechazados y se registran al cerrar la caja.
 - **Sin red**, un descuento o una división se guardan aunque la caja tenga un pago apartado de esa cuenta: ese equipo no puede saberlo.
 - **La versión de la app** no se revisa al conectar: un equipo que no se recargó sigue con la vieja hasta que alguien lo recargue.
