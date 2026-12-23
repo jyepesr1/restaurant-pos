@@ -1,4 +1,5 @@
 import { useId, useMemo, useState } from 'react'
+import { ZoneFloor3D } from '../floor/plan3d/ZoneFloor3D'
 import {
   DOT,
   describeTable,
@@ -14,19 +15,16 @@ import { useRoute } from '../ui/route'
 import { SidePanel } from '../ui/SidePanel'
 import { TabPanel, Tabs } from '../ui/Tabs'
 import { Frame } from './Frame'
-import { Floor3D } from './floor3d/Floor3D'
-import { IsoFloor } from './floor3d/IsoFloor'
-import { exampleSummaries, ROOMS, type RoomKey } from './floor3d/rooms'
+import { exampleSummaries, ROOMS, type RoomKey } from './floor3d-rooms'
 
-// Mockup of the dining room in 3D, next to the alternatives: the same tables and states seen in
-// 3D, in isometric, on today's plan and as a list. The address keeps what is on view
-// (`?room=drawn&view=iso`), to open the same thing on the phone.
+// The dining room in 3D (ADR-025) with example tables in every state, next to the 2D plan and the
+// list: the real components, without a hub. The address chooses what is on view
+// (`?room=drawn&view=plan`), to open the same thing on the phone.
 
-type ViewKey = '3d' | 'iso' | 'plan' | 'list'
+type ViewKey = '3d' | 'plan' | 'list'
 const VIEWS: Record<ViewKey, string> = {
   '3d': '3D',
-  iso: 'Isométrico',
-  plan: 'Plano de hoy',
+  plan: 'Plano',
   list: 'Lista',
 }
 
@@ -56,8 +54,7 @@ export function FloorPlan3D() {
     return r && kitchenLate(r)
   }).length
 
-  const shared = { zoneId: zone.id, name: zone.name, onTap: setOpen }
-  const today = <ZoneFloorPlan catalog={place} summaries={summaries} {...shared} />
+  const shared = { catalog: place, summaries, zoneId: zone.id, name: zone.name, onTap: setOpen }
   const openSummary = open && summaries.get(open.id)
 
   return (
@@ -109,17 +106,8 @@ export function FloorPlan3D() {
               </li>
             )}
           </ul>
-          {view === '3d' && (
-            <Floor3D
-              place={place}
-              summaries={summaries}
-              fallback={today}
-              evenIfSlow={params.has('slow')}
-              {...shared}
-            />
-          )}
-          {view === 'iso' && <IsoFloor place={place} summaries={summaries} {...shared} />}
-          {view === 'plan' && today}
+          {view === '3d' && <ZoneFloor3D evenIfSlow={params.has('slow')} {...shared} />}
+          {view === 'plan' && <ZoneFloorPlan {...shared} />}
           {view === 'list' && (
             <ul className="grid gap-2 md:grid-cols-2">
               {tables.map((t) => {

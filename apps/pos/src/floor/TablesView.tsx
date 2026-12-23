@@ -2,6 +2,7 @@ import type { Catalog } from '@pos/sync'
 import { minutes, pesos } from '../ui/format'
 import { Icon, type IconName } from '../ui/icons'
 import { Label, SOFT_TONES, STRONG_TONES, type Tone } from '../ui/Label'
+import { Group } from '../ui/Options'
 import { Canvas, ElementShape, placement, Seats, useScale } from './FloorPlanCanvas'
 import { bounds } from './floor-plan'
 import { CHANNELS } from './order'
@@ -171,7 +172,7 @@ export function summarize(
   }
 }
 
-const isFree = (r: TableSummary) => ['free', 'dirty', 'reserved'].includes(r.status)
+export const isFree = (r: TableSummary) => ['free', 'dirty', 'reserved'].includes(r.status)
 
 export const describeTable = (table: Table, r: TableSummary) =>
   [
@@ -265,6 +266,42 @@ export function orderName(catalog: Pick<Catalog, 'tables'>, p: VisibleOrder): st
   }
   const channel = CHANNELS[p.status.channel as keyof typeof CHANNELS] ?? 'Pedido'
   return p.status.dayNumber ? `${channel} #${p.status.dayNumber}` : channel
+}
+
+export type FloorViewKind = '3d' | 'floorPlan' | 'list'
+const FLOOR_VIEWS: Record<FloorViewKind, { icon: IconName; text: string }> = {
+  '3d': { icon: 'box', text: '3D' },
+  floorPlan: { icon: 'floorPlan', text: 'Plano' },
+  list: { icon: 'list', text: 'Lista' },
+}
+export const isFloorView = (v: string | null): v is FloorViewKind => v !== null && v in FLOOR_VIEWS
+
+/** «3D», «Plano» or «Lista»: the same control in the floor app and in the owner's panel. */
+export function FloorViewSwitch({
+  view,
+  onView,
+}: {
+  view: FloorViewKind
+  onView: (v: FloorViewKind) => void
+}) {
+  return (
+    <Group label="Ver el salón como" className="flex rounded-lg bg-surface-2 p-1">
+      {(Object.keys(FLOOR_VIEWS) as FloorViewKind[]).map((v) => (
+        <button
+          key={v}
+          type="button"
+          aria-pressed={view === v}
+          onClick={() => onView(v)}
+          className={`flex min-h-12 items-center gap-2 rounded-lg px-3 font-semibold transition-colors focus-visible:outline-3 focus-visible:outline-focus ${
+            view === v ? 'bg-surface text-foreground ring-1 ring-line' : 'text-muted'
+          }`}
+        >
+          <Icon name={FLOOR_VIEWS[v].icon} className="size-4" />
+          {FLOOR_VIEWS[v].text}
+        </button>
+      ))}
+    </Group>
+  )
 }
 
 export function ZoneFloorPlan({

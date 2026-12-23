@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { gapAround, linesThatFit, overlap, roomyScale, seatsOf, tappable } from './layout'
-import { exampleSummaries, ROOMS } from './rooms'
+import { exampleSummaries, ROOMS } from '../../mockups/floor3d-rooms'
+import { gapAround, labelRoom, overlap, roomyScale, seatsOf, tappable } from './layout'
 
 const table = (id: string, x: number, y = 0, extra = {}) => ({
   id,
@@ -16,7 +16,7 @@ const table = (id: string, x: number, y = 0, extra = {}) => ({
   ...extra,
 })
 
-describe('geometry of the 3D plan mockup', () => {
+describe('geometry of the 3D plan (ADR-025)', () => {
   it('seats as many people as the capacity says, for every shape', () => {
     for (const place of Object.values(ROOMS))
       for (const t of place.tables) expect(seatsOf(t, 10)).toHaveLength(t.capacity)
@@ -52,13 +52,15 @@ describe('geometry of the 3D plan mockup', () => {
     expect(roomyScale([{ left: 0, top: 0, width: 90, height: 90 }])).toBe(1)
   })
 
-  it('gives a label only the lines that do not touch the next one', () => {
+  it('gives a label only the lines and the width that do not touch the next one', () => {
     const rect = { left: 0, top: 0, width: 80, height: 60 }
     const below = { ...rect, top: 80 }
-    const beside = { ...rect, left: 90 }
-    expect(linesThatFit(rect, [rect])).toBe(4)
-    expect(linesThatFit(rect, [rect, below])).toBe(2)
-    expect(linesThatFit(rect, [rect, beside])).toBe(0)
+    const beside = (left: number) => ({ ...rect, left })
+    expect(labelRoom(rect, [rect])).toEqual({ lines: 4, width: 116 })
+    expect(labelRoom(rect, [rect, below])).toEqual({ lines: 2, width: 116 })
+    // Side by side: with room for the time and the total, narrower; with less, only the number.
+    expect(labelRoom(rect, [rect, beside(95)])).toEqual({ lines: 4, width: 90 })
+    expect(labelRoom(rect, [rect, beside(85)]).lines).toBe(0)
   })
 
   it('shows an example of every state between the two floors', () => {

@@ -1,8 +1,11 @@
 import { type OrderItem, orderTotals, pricePerUnit } from '@pos/core'
 import { currentItems, type Delay, delay, tableStatus, type VisibleOrder } from '@pos/sync/views'
 import { useMemo, useState } from 'react'
+import { useUsualFloorView, ZoneFloor3D } from '../floor/plan3d/ZoneFloor3D'
 import {
   type FloorPlace,
+  type FloorViewKind,
+  FloorViewSwitch,
   lateOf,
   legendDot,
   orderName,
@@ -34,8 +37,8 @@ import {
 import { FAST_GAP_MS, usePolling } from './poller'
 import { EVERY_MS, type Polled, timeOf } from './summary'
 
-// «Salón» in the owner's panel (task 1.11c-2): the tables as the waiters see them, by zone, on the
-// plan or as a list, with the orders without a table. A tap on a table opens its whole order to
+// «Salón» in the owner's panel (task 1.11c-2): the tables as the waiters see them, by zone, in 3D,
+// on the plan or as a list, with the orders without a table. A tap on a table opens its whole order to
 // read (nothing can be changed from here). It reads again when the cloud says something changed
 // (at most every 3 s) and every so often anyway; the times run with the cloud's clock and stop
 // when nothing arrives from the restaurant.
@@ -52,7 +55,6 @@ export function PanelFloor({ api, timeZone }: { api: Pick<PanelApi, 'floor'>; ti
   return <FloorView polled={polled} deviceNow={deviceNow} timeZone={timeZone} />
 }
 
-type View = 'floorPlan' | 'list'
 /** What is open in the side panel: a table (with its orders) or an order without a table. */
 type Selected = { table: string } | { order: string } | null
 
@@ -65,13 +67,11 @@ export function FloorView({
   polled: Polled<FloorAnswer>
   deviceNow: number
   timeZone: string
-  initialView?: View
+  initialView?: FloorViewKind
 }) {
-  const [view, setView] = useState<View>(
-    () =>
-      initialView ??
-      (typeof window !== 'undefined' && window.innerWidth < 768 ? 'list' : 'floorPlan'),
-  )
+  const [chosenView, setView] = useState<FloorViewKind | null>(initialView ?? null)
+  const usualView = useUsualFloorView()
+  const view = chosenView ?? usualView
   const [zoneId, setZoneId] = useState<string | null>(null)
   const [selected, setSelected] = useState<Selected>(null)
   const { state, time } = floorState(polled, deviceNow, timeZone)
@@ -182,8 +182,8 @@ function Floor({
   orders: VisibleOrder[]
   summaries: Map<string, TableSummary>
   time: LiveTime
-  view: View
-  onView: (v: View) => void
+  view: FloorViewKind
+  onView: (v: FloorViewKind) => void
   zoneId: string | null
   onZone: (id: string) => void
   onSelect: (s: Selected) => void
@@ -199,7 +199,8 @@ function Floor({
       !onPlan.has(p.status.tableId) &&
       currentItems(p.status).length > 0,
   )
-  const currentZone = view === 'floorPlan' ? zone : undefined
+  const currentZone = view === 'list' ? undefined : zone
+  const ZonePlan = view === '3d' ? ZoneFloor3D : ZoneFloorPlan
   const delayed = (level: 'late' | 'very_late') =>
     place.tables.filter((m) => {
       const r = summaries.get(m.id)
@@ -214,7 +215,7 @@ function Floor({
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
-        {view === 'floorPlan' && zones.length > 1 && (
+        {view !== 'list' && zones.length > 1 && (
           <Group label="Zona" className="flex flex-wrap gap-2">
             {zones.map((z) => (
               <Option key={z.id} selected={z.id === zone?.id} onChoose={() => onZone(z.id)}>
@@ -224,22 +225,7 @@ function Floor({
           </Group>
         )}
         <span className="flex-1" />
-        <Group label="Ver el salón como" className="flex rounded-lg bg-surface-2 p-1">
-          {(['floorPlan', 'list'] as const).map((v) => (
-            <button
-              key={v}
-              type="button"
-              aria-pressed={view === v}
-              onClick={() => onView(v)}
-              className={`flex min-h-12 items-center gap-2 rounded-lg px-3 font-semibold transition-colors focus-visible:outline-3 focus-visible:outline-focus ${
-                view === v ? 'bg-surface text-foreground ring-1 ring-line' : 'text-muted'
-              }`}
-            >
-              <Icon name={v === 'floorPlan' ? 'floorPlan' : 'list'} className="size-4" />
-              {v === 'floorPlan' ? 'Plano' : 'Lista'}
-            </button>
-          ))}
-        </Group>
+        <FloorViewSwitch view={view} onView={onView} />
       </div>
 
       <ul className="flex flex-wrap gap-x-5 gap-y-2 text-sm" aria-label="Estado de las mesas">
@@ -315,7 +301,7 @@ function Floor({
             </section>
           ))
         : zone && (
-            <ZoneFloorPlan
+            <ZonePlan
               catalog={place}
               zoneId={zone.id}
               name={zone.name}

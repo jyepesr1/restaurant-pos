@@ -109,9 +109,10 @@ Es otra entrada de la app, con su propio marco (`src/panel/PanelFrame.tsx`) y si
 
 - **Salón:**
   - pestañas de zona;
-  - Plano o Lista en un control de dos;
+  - 3D, Plano o Lista en un control de tres (`FloorViewSwitch`);
   - leyenda de estados con cuántas mesas hay de cada uno;
   - el plano con sus sillas (`Seats`), mesas teñidas del color de su estado;
+  - en 3D (`plan3d`, ADR-025), madera y luz para el mobiliario, y el color de estado solo en las sillas, el piso alrededor de la mesa y su etiqueta. Los textos van siempre en etiquetas de la página, nunca dentro del dibujo; debajo, «Girar» y «Acercar»;
   - a la derecha (abajo en el celular), los pedidos abiertos en tarjetas del color de su estado y los botones de pedidos sin mesa.
 - **Toma de pedido:**
   - en el computador de la caja (≥ 1024 px), arriba de la carta, los pedidos abiertos en tarjetas (`OrderCard`): se pasa de uno a otro con un toque. En tablet y celular no salen;

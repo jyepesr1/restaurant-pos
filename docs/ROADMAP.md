@@ -104,6 +104,7 @@ Orden aprobado por el dueño el 22-dic-2026: facturación electrónica primero, 
 | 2.16 | Prueba de aceptación de la Fase 2 | ⏳ |
 | 2.17b | Avisos de error, cobrar con un toque menos y «Cuenta» en el celular | ✅ (en `main`; va en `Faro-PC-de-caja-0.16.exe`; falta instalarlo y que el dueño la pruebe) |
 | 2.17 | Un solo look & feel y sin marca por restaurante ([ADR-024](DECISIONES.md#adr-024--un-solo-look--feel-se-quita-la-marca-por-restaurante)) | ✅ (panel publicado el 22-dic-2026; la caja, con el próximo instalador; falta que el dueño la pruebe) |
+| 2.18 | [Plano del salón en 3D](#218--plano-del-salón-en-3d-) en el Salón, el panel y el editor ([ADR-025](DECISIONES.md#adr-025--el-plano-del-salón-en-3d-dibujado-con-threejs-sobre-los-datos-de-siempre)) | ✅ (sin publicar; no va en el instalador 0.16; falta probarlo en un Android y en el PC de caja) |
 
 **Decisiones del dueño (22-dic-2026):**
 - **Faro contrata un solo proveedor de facturación** para todos los restaurantes, si el proveedor lo permite.
@@ -139,6 +140,28 @@ En cada terminal nueva, desde la carpeta del proyecto:
 
 1. Escribe `nvm use 24`. Debes ver `Now using node v24…`.
 2. Solo la primera vez: escribe `corepack enable pnpm`. No muestra nada; es normal.
+
+### 2.18 — Plano del salón en 3D ✅
+
+El Salón y el panel tienen tres vistas: **3D**, **Plano** y **Lista** ([ADR-025](DECISIONES.md#adr-025--el-plano-del-salón-en-3d-dibujado-con-threejs-sobre-los-datos-de-siempre)). El 3D sale del mismo plano del editor. La comparación de alternativas y las mediciones están en [PLANO_3D](PLANO_3D.md).
+
+- **Salón y panel:** en pantallas anchas se abre en 3D; en el celular, en la lista. Se gira de a un cuarto de vuelta, se acerca con + y −, y al volver de un pedido queda como estaba. Si el equipo no puede con el 3D, se ve el plano 2D.
+- **Editor:** «Ver en 3D» muestra el borrador como se verá en el Salón; tocar una mesa abre sus datos. Se mueve y se mide en el plano 2D.
+- **Código:** `apps/pos/src/floor/plan3d`. El boceto `/mockups/floor-plan-3d` usa los mismos componentes con mesas de ejemplo.
+
+**Queda pendiente:**
+- Probarlo en un Android de gama media y en el PC de caja. Solo se ha medido en el Mac.
+- Dibujar en el editor el plano real de La Spritzzería (paredes, barra, puertas y medidas). Hoy tiene una cuadrícula provisional de 25 mesas.
+- Que el hub entregue los archivos comprimidos: el 3D son 598 KB la primera vez que un equipo lo abre.
+
+**Cómo probarlo a mano:**
+
+1. En el computador, entra al **Salón**. Debes ver primero el plano de siempre y enseguida el salón en 3D, con «3D» marcado arriba a la derecha.
+2. Toca una mesa. Debe abrirse su pedido. Agrega un producto y vuelve: la mesa debe verse en ámbar, con su tiempo y su total, y las personas sentadas si las contaste.
+3. Toca las flechas de **Girar** y luego **+**. Debe aparecer **Vista inicial**, que lo devuelve al frente.
+4. Toca **Plano**, recarga la página y mira que siga en «Plano».
+5. En el celular, el Salón debe abrir en **Lista**; toca **3D** y desliza el plano de lado.
+6. En **Plano del salón**, agrega una pared y toca **Ver en 3D**. Debes verla en 3D. Toca **Volver al plano** y luego **Descartar**.
 
 ### 2.17b — Avisos de error, cobrar con un toque menos y «Cuenta» en el celular ✅
 

@@ -13,12 +13,11 @@ import {
   InstancedMesh,
   type Material,
   Matrix4,
-  Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
   NeutralToneMapping,
   Path,
-  PCFSoftShadowMap,
+  PCFShadowMap,
   PerspectiveCamera,
   PMREMGenerator,
   Quaternion,
@@ -32,12 +31,11 @@ import {
   WebGLRenderer,
 } from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
-import type { Box } from '../../floor/FloorPlanCanvas'
-import type { FloorPlace, TableSummary } from '../../floor/TablesView'
 import type { Tone } from '../../ui/Label'
 import { gapAround, halfBox, type Rect, roomyScale, seatsOf, tappable } from './layout'
+import type { RoomInput } from './room'
 
-// The dining room in 3D (mockup). Everything is built with code from the catalog's geometry: no
+// The dining room in 3D (ADR-025). Everything is built with code from the catalog's geometry: no
 // downloaded models or textures, so there are no licenses to track and nothing to fetch without
 // internet. It is a still picture: a frame is drawn only when something changes (a table, the
 // size, the theme, the angle), so it does not use the battery while nobody touches it.
@@ -45,25 +43,8 @@ import { gapAround, halfBox, type Rect, roomyScale, seatsOf, tappable } from './
 // The scene says nothing on its own: number, state, time and total are HTML buttons placed over
 // each table (`rects`), as in the 2D plan. In meters; the plan's x is x and its y is z.
 
-type Table = FloorPlace['tables'][number]
-type Element = FloorPlace['elements'][number]
-
-export interface TableLook {
-  tone: Tone
-  /** The kitchen's delay ring, by its tone. */
-  ring: Tone | null
-  summary: TableSummary
-}
-
-export interface RoomInput {
-  tables: readonly Table[]
-  elements: readonly Element[]
-  box: Box
-  looks: ReadonlyMap<string, TableLook>
-  /** Pairs of merged tables to join with a strip. */
-  joins: readonly (readonly [string, string])[]
-  dark: boolean
-}
+type Table = RoomInput['tables'][number]
+type Element = RoomInput['elements'][number]
 
 export interface View {
   /** Drawing size in CSS px: wider than the container if the tables would not fit a finger. */
@@ -82,7 +63,9 @@ const WALL = 230
 /** How high the camera looks from. A phone looks from higher: more room between the rows. */
 const PITCH = (54 * Math.PI) / 180
 const PHONE_PITCH = (63 * Math.PI) / 180
-export const PHONE = 600
+const PHONE = 600
+/** The closest a zone is drawn, whatever its size (the 2D plan has the same kind of limit). */
+const MAX_PX_PER_M = 170
 const UP = new Vector3(0, 1, 0)
 
 /** Drawing with the processor instead of a graphics chip (Chrome, Windows and Linux). */
@@ -192,7 +175,7 @@ export class RoomScene {
   private height = 0
   private bounds = { left: -1, right: 1, bottom: -1, top: 1 }
 
-  constructor(canvas: HTMLCanvasElement, options: { evenIfSlow: boolean }) {
+  constructor(canvas: HTMLCanvasElement, options: { evenIfSlow?: boolean } = {}) {
     this.renderer = new WebGLRenderer({
       canvas,
       antialias: true,
@@ -209,7 +192,7 @@ export class RoomScene {
     }
     this.renderer.toneMapping = NeutralToneMapping
     this.renderer.shadowMap.enabled = true
-    this.renderer.shadowMap.type = PCFSoftShadowMap
+    this.renderer.shadowMap.type = PCFShadowMap
     this.renderer.shadowMap.autoUpdate = false
     const environment = new PMREMGenerator(this.renderer)
     this.scene.environment = environment.fromScene(new RoomEnvironment(), 0.04).texture
@@ -321,8 +304,13 @@ export class RoomScene {
       return { px, rects }
     }
 
-    // It fits the container, without going over the height of the screen; then it grows if needed.
-    const fitted = Math.min(available.width, available.height / ratio)
+    // It fits the container, without going over the height of the screen nor making a zone with two
+    // tables look like a close-up; then it grows if needed.
+    const fitted = Math.min(
+      available.width,
+      available.height / ratio,
+      MAX_PX_PER_M * distance * (right - left),
+    )
     const scale = roomyScale([...at(fitted).rects.values()])
     this.width = Math.round(fitted * Math.max(scale, closer))
     this.height = Math.round(this.width * ratio)
@@ -364,7 +352,8 @@ export class RoomScene {
   /**
    * How tall something can be without hiding a table behind it from this angle: a wall between
    * the camera and a table is cut low, like in an architect's model, and the ones at the back
-   * stay whole. It looks from the floor around every table to the camera and measures where it passes over it.
+   * stay whole. It looks from the floor around every table to the camera and measures where that
+   * passes over it.
    */
   private clearHeight(
     room: RoomInput,
@@ -453,9 +442,9 @@ export class RoomScene {
     return performance.now() - start > SLOW_FRAME_MS
   }
 
-  get stats() {
-    const { calls, triangles } = this.renderer.info.render
-    return { calls, triangles }
+  /** The system took the graphics chip away (a phone does it to an app in the background). */
+  get lost(): boolean {
+    return this.renderer.getContext().isContextLost()
   }
 
   private build(room: RoomInput) {
@@ -662,9 +651,8 @@ export class RoomScene {
     }
 
     for (const t of room.tables) {
-      const look = room.looks.get(t.id)
+      const look = room.looks[t.id]
       if (!look) continue
-      const { summary } = look
       const here = placed(t)
       const tone = token(look.tone)
       const top = topOf(t)
@@ -673,14 +661,14 @@ export class RoomScene {
       const gap = gapAround(t, room.tables)
       // How far a chair sticks out: 34 cm with room to spare, less when the tables are close.
       const out = Math.max(15, Math.min(34, gap / 2 - 2))
-      const taken = summary.status !== 'free' && summary.status !== 'reserved'
+      const taken = look.status !== 'free' && look.status !== 'reserved'
 
       // The pool of color on the floor says the state from afar; a free table's is faint.
       const spread = Math.min(26, gap / 2 - 3) * 2
       if (spread > 4) {
         const [gw, gd] = [w + spread * M, d + spread * M]
         const r = round ? Math.min(gw, gd) / 2 : 0.16
-        if (taken || summary.status === 'reserved')
+        if (taken || look.status === 'reserved')
           put(
             here,
             `glow-${gw.toFixed(2)}-${gd.toFixed(2)}-${round}`,
@@ -732,14 +720,12 @@ export class RoomScene {
       }
 
       // Merged tables share their guests: each one seats its part.
-      const group = summary.orders.find((o) => o.status.mergedTables?.length > 0)?.status
-      const partners = group?.tableId ? [group.tableId, ...group.mergedTables] : [t.id]
       let before = 0
-      for (const id of partners) {
+      for (const id of look.group) {
         if (id === t.id) break
         before += room.tables.find((x) => x.id === id)?.capacity ?? 0
       }
-      const seated = Math.max(0, Math.min(t.capacity, (summary.guests ?? 0) - before))
+      const seated = Math.max(0, Math.min(t.capacity, (look.guests ?? 0) - before))
 
       const seats = seatsOf(t, out - 20)
       const people = seatsOf(t, Math.max(out - 20, 9))
@@ -832,9 +818,9 @@ export class RoomScene {
         // What is on the table tells the moment: glasses while waiting, plates once served.
         const reachIn = Math.min(17, (Math.min(t.width, t.height) / 2) * 0.42)
         const inner = seatsOf(t, -reachIn)[i] as (typeof seats)[number]
-        const dirty = summary.status === 'dirty'
-        const waiting = ['taking', 'in_kitchen', 'ready'].includes(summary.status)
-        const eating = summary.status === 'served' || summary.status === 'check'
+        const dirty = look.status === 'dirty'
+        const waiting = ['taking', 'in_kitchen', 'ready'].includes(look.status)
+        const eating = look.status === 'served' || look.status === 'check'
         if ((occupied.has(i) && eating) || (dirty && i % 3 !== 1))
           put(
             here,
@@ -872,7 +858,7 @@ export class RoomScene {
         'cube',
         cube,
         'cloth',
-        token(room.looks.get(a)?.tone ?? 'neutral'),
+        token(room.looks[a]?.tone ?? 'neutral'),
         [(x0 + x1) / 2, TABLE_TOP - 3, (y0 + y1) / 2],
         { size: cm(length, 3.2, wide), turn: angle },
       )
@@ -893,8 +879,9 @@ export class RoomScene {
 
   dispose() {
     this.content.traverse((o) => {
-      if (o instanceof Mesh) o.geometry.dispose()
+      if (o instanceof InstancedMesh) o.dispose()
     })
+    for (const g of this.geometries.values()) g.dispose()
     for (const m of Object.values(this.materials)) {
       if (m instanceof MeshStandardMaterial) m.map?.dispose()
       m.dispose()
@@ -902,5 +889,7 @@ export class RoomScene {
     this.scene.environment?.dispose()
     this.sun.shadow.map?.dispose()
     this.renderer.dispose()
+    // A browser keeps few drawing contexts at once: this one is given back now, not when it can.
+    if (!this.lost) this.renderer.forceContextLoss()
   }
 }

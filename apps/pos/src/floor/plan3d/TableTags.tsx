@@ -1,22 +1,21 @@
-import {
-  describeTable,
-  type FloorPlace,
-  kitchenLate,
-  STATUSES,
-  type TableSummary,
-} from '../../floor/TablesView'
 import { minutes, pesos } from '../../ui/format'
 import { Icon } from '../../ui/icons'
 import { EDGE_TONES, SOFT_TONES } from '../../ui/Label'
-import { linesThatFit, type Rect } from './layout'
+import {
+  DELAY_TEXT,
+  describeTable,
+  type FloorPlace,
+  isFree,
+  STATUSES,
+  type TableSummary,
+} from '../TablesView'
+import { LABEL, labelRoom, type Rect } from './layout'
 
-// The tables of the 3D and isometric plans, as real buttons over the drawing: they are tapped,
+// The tables of the 3D plan (ADR-025), as real buttons over the drawing: they are tapped,
 // focused and read by the screen reader exactly like those of the 2D plan, and their text is never
 // deformed by the perspective. The drawing underneath is only decoration.
 
 type Table = FloorPlace['tables'][number]
-
-const DELAY_WORD = { on_time: '', late: 'Demorada', very_late: 'Muy demorada' } as const
 
 export function TableTags({
   tables,
@@ -42,7 +41,7 @@ export function TableTags({
             r={r}
             rect={rect}
             // A big table shows everything; a smaller one leaves the room behind in sight.
-            lines={linesThatFit(rect, rects.values(), rect.height < 90 ? 3 : 4)}
+            {...labelRoom(rect, rects.values(), rect.height < 90 ? 3 : 4)}
             onTap={() => onTap(t)}
           />
         )
@@ -56,6 +55,7 @@ function TableTag({
   r,
   rect,
   lines,
+  width,
   onTap,
 }: {
   table: Table
@@ -63,21 +63,25 @@ function TableTag({
   rect: Rect & { depth: number }
   /** How many lines fit under the number. */
   lines: number
+  /** And how wide they can be, in px. */
+  width: number
   onTap: () => void
 }) {
   const v = STATUSES[r.status]
-  const late = kitchenLate(r)
+  // The floor app knows the kitchen's minutes and the panel does not: both mark it the same.
+  const late = r.delay !== 'on_time' && !r.mergedIntoTable
   const { depth, ...style } = rect
-  const busy = !['free', 'dirty', 'reserved'].includes(r.status) && !r.mergedIntoTable
+  const busy = !isFree(r) && !r.mergedIntoTable
   const state = r.mergedIntoTable
     ? `con la ${r.mergedIntoTable}`
     : late
-      ? DELAY_WORD[r.delay]
+      ? DELAY_TEXT[r.delay]
       : (r.reservationNote ?? v.text)
   const time = (
     <span key="time" className="figures">
       {r.minutes !== null && minutes(r.minutes)}
-      {r.guests !== null && (
+      {/* Without room for both, the time: the figures sitting there say how many people. */}
+      {r.guests !== null && (width > LABEL.narrow || (r.minutes ?? 0) < 60) && (
         <span className="ml-1.5 inline-flex items-center gap-0.5">
           <Icon name="people" className="size-3.5" />
           {r.guests}
@@ -89,19 +93,23 @@ function TableTag({
   // it all).
   const content = busy
     ? [
+        // Its partner is not on this plan: nothing else in the drawing says so.
+        r.otherZones.length > 0 && (
+          <span key="zones" className="font-semibold">{`con ${r.otherZones.join(' y ')}`}</span>
+        ),
         time,
         <span key="total" className="figures font-semibold">
-          {pesos(r.total)}
+          {r.status === 'open' ? v.text : pesos(r.total)}
         </span>,
-        r.mergedWith ? (
+        r.mergedWith && r.otherZones.length === 0 ? (
           <span key="merged" className="font-semibold">{`+ ${r.mergedWith}`}</span>
         ) : late ? (
           <span key="late" className="font-semibold">
             {state}
           </span>
         ) : null,
-        <span key="waiter">{r.waiter}</span>,
-      ].filter(Boolean)
+        r.waiter && <span key="waiter">{r.waiter}</span>,
+      ].filter((line) => !!line)
     : r.status === 'free'
       ? []
       : [
@@ -119,7 +127,13 @@ function TableTag({
       className="group absolute flex items-center justify-center rounded-xl focus-visible:outline-3 focus-visible:outline-focus"
     >
       <span
-        className={`flex shrink-0 flex-col items-center rounded-lg border px-1.5 py-0.5 text-center text-sm leading-[19px] whitespace-nowrap shadow-float transition group-hover:scale-105 group-active:scale-95 ${SOFT_TONES[v.tone]} ${EDGE_TONES[v.tone]} ${
+        style={{ maxWidth: width }}
+        className={`flex shrink-0 flex-col items-center rounded-lg border px-1.5 py-0.5 text-center text-sm leading-[19px] whitespace-nowrap shadow-float transition group-hover:scale-105 group-active:scale-95 ${
+          // Someone has it but there is nothing on it: a dashed edge, as on the 2D plan.
+          r.status === 'open'
+            ? 'border-dashed border-neutral-strong bg-surface text-neutral-text'
+            : `${SOFT_TONES[v.tone]} ${EDGE_TONES[v.tone]}`
+        } ${
           late
             ? r.delay === 'very_late'
               ? 'ring-3 ring-alert-strong'
@@ -131,7 +145,11 @@ function TableTag({
           <span className="text-xl font-semibold">{table.name}</span>
           <Icon name={r.pendingConfirmation ? 'clock' : late ? 'warning' : v.icon} />
         </span>
-        {content.slice(0, lines)}
+        {content.slice(0, lines).map((line) => (
+          <span key={line.key} className="max-w-full truncate">
+            {line}
+          </span>
+        ))}
       </span>
     </button>
   )

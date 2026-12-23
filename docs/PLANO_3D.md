@@ -1,6 +1,6 @@
 # El plano del salón en 3D: alternativas y prototipo
 
-**Fecha:** 23-dic-2026 · **Estado:** propuesta; falta que el dueño elija. Al elegir se escribe el ADR y se lleva al salón y al panel. El plano de producción no ha cambiado.
+**Fecha:** 23-dic-2026 · **Estado:** el dueño eligió el 3D el 23-dic-2026 ([ADR-025](DECISIONES.md#adr-025--el-plano-del-salón-en-3d-dibujado-con-threejs-sobre-los-datos-de-siempre)). Este documento guarda la comparación y las mediciones del prototipo.
 
 ## Qué se comparó
 
@@ -16,7 +16,7 @@
 | **Cualquier restaurante** | Sí: cada mesa se construye con sus medidas | Sí | Sí | Mal: una mesa de 2,40 m necesita su propia imagen |
 | **Editor** | El de hoy, sin cambiar los datos | El de hoy | El de hoy | El de hoy, más un catálogo de muebles |
 
-El prototipo trae la 1, la 2 y el plano de hoy. La 3 y la 4 se evaluaron sin construirlas.
+El prototipo trajo la 1, la 2 y el plano 2D; la isométrica se quitó después de elegir (está en el commit `2b4cd4d`). La 3 y la 4 se evaluaron sin construirlas.
 
 **Recomendación: la 1, con Three.js directo.** Es la única que se ve realista y se adapta a las medidas de cualquier plano. React Three Fiber, la opción habitual con React, sumaría 58 KB comprimidos y no hace falta: la escena se dibuja desde un solo archivo.
 
@@ -32,14 +32,14 @@ El prototipo trae la 1, la 2 y el plano de hoy. La 3 y la 4 se evaluaron sin con
 
 ## El prototipo
 
-`/mockups/floor-plan-3d` (código en `apps/pos/src/mockups/FloorPlan3D.tsx` y `mockups/floor3d/`). Dos salones:
+`/mockups/floor-plan-3d` (`apps/pos/src/mockups/FloorPlan3D.tsx`) usa los mismos componentes del Salón (`apps/pos/src/floor/plan3d`) con mesas de ejemplo en todos los estados. Dos salones:
 
 - **Salón cargado hoy:** lo que carga `pnpm seed` para La Spritzzería, 25 mesas cuadradas en cuadrícula de 5 × 5. **El plano real del local no está en el repositorio.**
 - **Salón dibujado (inventado):** las mismas 25 mesas con paredes, barra, puerta, plantas, varias formas y dos pisos. Muestra lo que gana un plano bien dibujado; no es el local real.
 
 Cómo cumple lo que el plano no puede perder:
 
-- **Mesas:** cada una es un botón de la página sobre el dibujo, con los textos de siempre para el lector de pantalla. En el boceto, tocarla abre un panel con lo que dice; en Faro abriría el pedido.
+- **Mesas:** cada una es un botón de la página sobre el dibujo, con los textos de siempre para el lector de pantalla. En el boceto, tocarla abre un panel con lo que dice; en el Salón abre el pedido.
 - **Nada se tapa:** la pared de adelante se recorta sola para no esconder mesas. Si las mesas no caben con 48 px, el plano se agranda y se desliza.
 - **Girar es de a un cuarto de vuelta.** Desde las esquinas, los blancos de 48 px de mesas vecinas se encimaban.
 - **El estado** va en la etiqueta (color, ícono y texto si cabe), en las sillas y en el piso. Las figuras sentadas son las personas de la mesa.
@@ -62,11 +62,3 @@ Cómo cumple lo que el plano no puede perder:
 - **En un celular, un salón ancho no cabe entero:** se ve algo más de la mitad y se desliza. El salón de hoy (5 × 5) queda casi completo.
 - **En pantallas pequeñas suelen caber solo el número y el ícono,** como hoy; el resto está en la lista o al acercar.
 - **El hub entrega los archivos sin comprimir:** son 598 KB por la red del local la primera vez.
-
-## Si se elige el 3D
-
-1. Escribir el ADR (el 025, si sigue libre) y unir `main`, que trae el estado «Sin productos».
-2. Llevar la escena a `src/floor` y usarla en el Salón y en el panel, con «3D», «Plano» y «Lista».
-3. Dejar el editor en 2D, que es más preciso para mover y medir, con un botón para ver el resultado en 3D.
-4. Dibujar en el editor el plano real de La Spritzzería, con sus medidas.
-5. Probar en un Android de gama media y en el PC de caja.

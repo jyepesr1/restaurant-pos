@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react'
 
 // Light or dark mode (brief §5: dark mode for the bar and at night). By default it follows the
 // system; if the person picks one, it is remembered on this device. index.html applies the same
@@ -63,7 +63,8 @@ export function useTheme(): { theme: Theme; dark: boolean; select: (theme: Theme
   }, [])
 
   const dark = resolve(theme, systemDark)
-  useEffect(() => {
+  // Before the effects that read the theme's colors (the 3D plan) and before painting.
+  useLayoutEffect(() => {
     document.documentElement.classList.toggle('dark', dark)
   }, [dark])
 

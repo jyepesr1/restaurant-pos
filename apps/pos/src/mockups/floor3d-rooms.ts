@@ -1,4 +1,4 @@
-import type { FloorPlace, ShownStatus, TableSummary } from '../../floor/TablesView'
+import type { FloorPlace, ShownStatus, TableSummary } from '../floor/TablesView'
 
 // The dining rooms of the 3D plan mockup: the same shapes as the catalog (centimeters, top-left
 // corner, rotation around the center), so the mockup draws what any restaurant already has saved.

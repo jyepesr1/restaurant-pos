@@ -31,7 +31,9 @@ import {
   zoneDraft,
   zoneIssues,
 } from './floor-plan'
+import { ZoneFloor3D } from './plan3d/ZoneFloor3D'
 import { Confirm } from './Staff'
+import { type FloorPlace, tableSummaries } from './TablesView'
 
 // Floor plan editor (task 1.2), for the register or a tablet: each zone or floor with its tables
 // and the rest of the dining room (walls, doors, plants, the bar, texts). Drag to move, the
@@ -96,6 +98,8 @@ export function FloorPlanEditor() {
 
   // A new zone that has not been touched does not count as a change: its initial name stays here.
   const [initialName, setInitialName] = useState('')
+  /** Looking at the draft in 3D, as the waiters will see it (ADR-025); it is edited in 2D. */
+  const [in3D, setIn3D] = useState(false)
   // The zone as it was opened: on a conflict, what changed from it is what this person did.
   const base = useRef<ZoneDraft | null>(null)
   const openZone = useCallback((x: EditableCatalog, id?: string) => {
@@ -335,6 +339,9 @@ export function FloorPlanEditor() {
           <Button icon="undo" disabled={history.length === 0 || lock !== null} onClick={undo}>
             Deshacer
           </Button>
+          <Button icon={in3D ? 'floorPlan' : 'box'} onClick={() => setIn3D(!in3D)}>
+            {in3D ? 'Volver al plano' : 'Ver en 3D'}
+          </Button>
         </Group>
         <LockNotice lock={lock} />
         {archivedZones.length > 0 && (
@@ -448,17 +455,22 @@ export function FloorPlanEditor() {
 
           <div className="flex flex-col gap-3 md:flex-row">
             <div className="min-w-0 flex-1">
-              <EditableCanvas
-                b={b}
-                selection={selection}
-                onChoose={setSelection}
-                onChange={edit}
-                focus={focus}
-                onFocused={() => setFocus(null)}
-              />
+              {in3D ? (
+                <Preview3D b={b} onChoose={(id) => setSelection({ type: 'table', id })} />
+              ) : (
+                <EditableCanvas
+                  b={b}
+                  selection={selection}
+                  onChoose={setSelection}
+                  onChange={edit}
+                  focus={focus}
+                  onFocused={() => setFocus(null)}
+                />
+              )}
               <p className="mt-2 text-muted">
-                Arrastra para mover; la esquina cambia el tamaño. Con el teclado, las flechas mueven{' '}
-                {GRID} cm (con Mayúsculas, 50), la R gira 15° y Ctrl+Z deshace.
+                {in3D
+                  ? 'Así se verá en el Salón. Para mover o cambiar el tamaño, toca «Volver al plano».'
+                  : `Arrastra para mover; la esquina cambia el tamaño. Con el teclado, las flechas mueven ${GRID} cm (con Mayúsculas, 50), la R gira 15° y Ctrl+Z deshace.`}
               </p>
             </div>
             <aside className="w-full shrink-0 rounded-xl border border-divider bg-surface p-4 md:w-80">
@@ -550,6 +562,25 @@ export function FloorPlanEditor() {
         </Editable>
       </div>
     </Frame>
+  )
+}
+
+/** The draft in 3D, with every table free: tapping one opens its properties. */
+function Preview3D({ b, onChoose }: { b: ZoneDraft; onChoose: (id: string) => void }) {
+  const place: FloorPlace = {
+    zones: [{ id: b.id, name: b.name, level: b.level }],
+    tables: b.tables.filter((t) => t.active).map((t) => ({ ...t, zoneId: b.id })),
+    elements: b.elements.filter((e) => e.active).map((e) => ({ ...e, zoneId: b.id })),
+    staff: [],
+  }
+  return (
+    <ZoneFloor3D
+      catalog={place}
+      zoneId={b.id}
+      name={b.name || 'la zona nueva'}
+      summaries={tableSummaries(place, [], 0)}
+      onTap={(t) => onChoose(t.id)}
+    />
   )
 }
 

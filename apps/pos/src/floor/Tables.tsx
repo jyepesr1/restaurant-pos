@@ -11,9 +11,13 @@ import { FloorFrame } from './FloorFrame'
 import { ticketTarget } from './KitchenCard'
 import { OrderCard, openOrdersOf } from './OrderCard'
 import { CHANNELS } from './order'
+import { useUsualFloorView, ZoneFloor3D } from './plan3d/ZoneFloor3D'
 import type { VisibleOrder } from './projection'
 import {
   CHANNEL_ICON,
+  type FloorViewKind,
+  FloorViewSwitch,
+  isFloorView,
   legendDot,
   type ShownStatus,
   STATUSES,
@@ -25,14 +29,13 @@ import {
 import { type KitchenTicket, timersOf } from './tickets'
 
 // Floor plan (brief §5, rule 1): the waiter's home screen. Each zone or floor with its
-// tables in their real place with their seats, and on each occupied table the status, the time,
+// tables in their real place with their seats, in 3D (ADR-025) or in 2D, and on each occupied table the status, the time,
 // the total and who is serving it. On the phone, or if preferred, the same information as a
 // list. Beside it (at the register) or above (on the phone), the open orders in cards colored
 // by their status, and the buttons for orders without a table. A tap on the table or the card
 // goes to its order.
 
 type Table = Catalog['tables'][number]
-type View = 'floorPlan' | 'list'
 const VIEW_KEY = 'pos-tables-view'
 const ZONE_KEY = 'pos-tables-zone'
 
@@ -56,11 +59,12 @@ export function Tables() {
   const local = useLocalView()
   const orders = local?.orders ?? null
   const now = useNow()
-  const [view, setView] = useState<View>(
-    () =>
-      (['floorPlan', 'list'] as const).find((v) => v === remembered(VIEW_KEY)) ??
-      (typeof window !== 'undefined' && window.innerWidth < 768 ? 'list' : 'floorPlan'),
-  )
+  const [chosenView, setChosenView] = useState<FloorViewKind | null>(() => {
+    const v = remembered(VIEW_KEY)
+    return isFloorView(v) ? v : null
+  })
+  const usualView = useUsualFloorView()
+  const view = chosenView ?? usualView
   const [selectedZone, setSelectedZone] = useState(() => remembered(ZONE_KEY))
 
   const summaries = useMemo(
@@ -82,10 +86,11 @@ export function Tables() {
   const zones = catalog.zones
   const differentLevels = new Set(zones.map((z) => z.level)).size > 1
   const zone = zones.find((z) => z.id === selectedZone) ?? zones[0]
-  const selectView = (v: View) => {
-    setView(v)
+  const selectView = (v: FloorViewKind) => {
+    setChosenView(v)
     remember(VIEW_KEY, v)
   }
+  const ZonePlan = view === '3d' ? ZoneFloor3D : ZoneFloorPlan
   /** A table merged into another opens the group's order, on its main table. */
   const tap = (table: Table) => {
     const r = summaries.get(table.id)
@@ -103,7 +108,7 @@ export function Tables() {
     )
   }
 
-  const currentZone = view === 'floorPlan' ? zone : undefined
+  const currentZone = view === 'list' ? undefined : zone
   const inZone = (status: ShownStatus) =>
     catalog.tables.filter(
       (m) =>
@@ -117,7 +122,7 @@ export function Tables() {
 
         <div className="flex min-w-0 flex-1 flex-col gap-4">
           <div className="flex flex-wrap items-center gap-3">
-            {view === 'floorPlan' && zones.length > 1 && (
+            {view !== 'list' && zones.length > 1 && (
               <Group label="Zona" className="flex flex-wrap gap-2">
                 {zones.map((z) => (
                   <Option
@@ -134,22 +139,7 @@ export function Tables() {
               </Group>
             )}
             <span className="flex-1" />
-            <Group label="Ver el salón como" className="flex rounded-lg bg-surface-2 p-1">
-              {(['floorPlan', 'list'] as const).map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  aria-pressed={view === v}
-                  onClick={() => selectView(v)}
-                  className={`flex min-h-12 items-center gap-2 rounded-lg px-3 font-semibold transition-colors focus-visible:outline-3 focus-visible:outline-focus ${
-                    view === v ? 'bg-surface text-foreground ring-1 ring-line' : 'text-muted'
-                  }`}
-                >
-                  <Icon name={v === 'floorPlan' ? 'floorPlan' : 'list'} className="size-4" />
-                  {v === 'floorPlan' ? 'Plano' : 'Lista'}
-                </button>
-              ))}
-            </Group>
+            <FloorViewSwitch view={view} onView={selectView} />
           </div>
 
           {/* What each color means, with how many tables are like that (in the visible zone). */}
@@ -217,7 +207,7 @@ export function Tables() {
               ))
             : zone &&
               (catalog.tables.some((m) => m.zoneId === zone.id) ? (
-                <ZoneFloorPlan
+                <ZonePlan
                   catalog={catalog}
                   zoneId={zone.id}
                   name={zone.name}

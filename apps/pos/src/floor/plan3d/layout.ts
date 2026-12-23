@@ -1,7 +1,7 @@
-import type { FloorPlace } from '../../floor/TablesView'
+import type { FloorPlace } from '../TablesView'
 
-// Pure geometry shared by the 3D view and the isometric one: where the seats go and how much room
-// each table has around it. Centimeters, in the table's own axes (origin at its center).
+// Pure geometry of the 3D plan (ADR-025): where the seats go, how much room each table has around it
+// and what fits in its label. Centimeters, in the table's own axes (origin at its center).
 
 type Table = FloorPlace['tables'][number]
 
@@ -103,8 +103,11 @@ export interface Rect {
   height: number
 }
 
-/** A label's measures: only its number and icon, with text, its first line and each one after. */
-export const LABEL = { short: 60, width: 116, head: 34, line: 19 }
+/**
+ * A label's measures: its width with only its number and icon, with the time and the total, and
+ * with any text; and the height of its first line and of each one after.
+ */
+export const LABEL = { short: 60, narrow: 90, width: 116, head: 34, line: 19 }
 
 /** The smallest target a finger hits (brief §5, rule 3), grown around its center. */
 export function tappable(r: Rect, min = 48, minWidth = min): Rect {
@@ -126,8 +129,9 @@ export const overlap = (a: Rect, b: Rect, slack = 1) =>
 
 /**
  * How much wider than its container the plan must be drawn for every table to keep its own 48 px
- * target and its number and icon in sight: 1 if they already fit. A plan that needs more scrolls sideways instead of covering one
- * table with another. Tables that already touch on the plan itself are not counted.
+ * target and its number and icon in sight: 1 if they already fit. A plan that needs more scrolls
+ * sideways instead of covering one table with another. Tables that already touch on the plan
+ * itself are not counted.
  */
 export function roomyScale(rects: readonly Rect[], max = 3): number {
   const pairs: [Rect, Rect][] = []
@@ -149,16 +153,26 @@ export function roomyScale(rects: readonly Rect[], max = 3): number {
 }
 
 /**
- * How many lines each table's label can hold without touching another one: it may go past its own
- * table top, never over the neighbor's label. 0 leaves only the number and the icon.
+ * How much each table's label can hold without touching another one: how many lines and how wide.
+ * It may go past its own table top, never over the neighbor's label. With no lines, only the
+ * number and the icon remain.
  */
-export function linesThatFit(rect: Rect, others: Iterable<Rect>, max = 4): number {
+export function labelRoom(
+  rect: Rect,
+  others: Iterable<Rect>,
+  max = 4,
+): { lines: number; width: number } {
+  const all = [...others].filter((o) => o !== rect)
   const [x, y] = [rect.left + rect.width / 2, rect.top + rect.height / 2]
-  let free = Number.POSITIVE_INFINITY
-  for (const o of others) {
-    if (o === rect) continue
-    if (Math.abs(o.left + o.width / 2 - x) >= LABEL.width + 4) continue
-    free = Math.min(free, Math.abs(o.top + o.height / 2 - y) - 4)
+  const linesAt = (width: number) => {
+    let free = Number.POSITIVE_INFINITY
+    for (const o of all)
+      if (Math.abs(o.left + o.width / 2 - x) < width + 2)
+        free = Math.min(free, Math.abs(o.top + o.height / 2 - y) - 1)
+    return Math.max(0, Math.min(max, Math.floor((free - LABEL.head) / LABEL.line)))
   }
-  return Math.max(0, Math.min(max, Math.floor((free - LABEL.head) / LABEL.line)))
+  const [wide, narrow] = [linesAt(LABEL.width), linesAt(LABEL.narrow)]
+  return narrow > wide
+    ? { lines: narrow, width: LABEL.narrow }
+    : { lines: wide, width: LABEL.width }
 }
