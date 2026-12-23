@@ -1353,7 +1353,8 @@ Alegra también vende un POS: es un riesgo comercial, y por eso el proveedor deb
 - **El Salón y el panel tienen tres vistas: «3D», «Plano» y «Lista».** En pantallas anchas se abre en 3D; en el celular, en la lista, como antes. Lo que cada quien elige en la caja o en su celular se recuerda en ese equipo.
 - **El 3D sale de los datos que ya existen:** zonas, mesas y elementos del editor, en centímetros. No hay campos nuevos, migraciones ni nada hecho a mano para un restaurante.
 - **Se usa Three.js directo** (MIT), en un archivo aparte que se pide solo al abrir la vista 3D. Muebles y texturas se hacen con código: no hay modelos ni licencias que cuidar, y no se pide nada a internet.
-- **El dibujo es decoración.** Cada mesa es un botón de la página puesto encima, de 48 px o más y con los mismos textos para el lector de pantalla. Si no caben sin encimarse, el plano se agranda y se desliza.
+- **El dibujo es decoración.** Cada mesa es un botón de la página puesto encima, de 48 px o más y con los mismos textos para el lector de pantalla. Si no caben sin encimarse, el plano se agranda lo que haga falta y se desliza.
+- **La etiqueta dice lo que cabe, por importancia:** nombre y estado siempre; luego tiempo y personas, demora, total, unión y mesero. Las mesas libres le dejan su espacio a las ocupadas. En el celular suele caber solo el tiempo; al acercar sale el resto.
 - **Se gira de a un cuarto de vuelta.** Desde las esquinas los botones de mesas vecinas se encimaban.
 - **Solo se dibuja cuando algo cambia** en lo que se ve. Que pase un minuto o suba un total cambia la etiqueta, no el dibujo.
 - **La escena se conserva al salir del Salón,** para que al volver de un pedido el 3D aparezca de una vez, con el mismo giro y acercamiento.

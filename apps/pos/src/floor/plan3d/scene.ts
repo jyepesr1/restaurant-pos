@@ -32,7 +32,7 @@ import {
 } from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import type { Tone } from '../../ui/Label'
-import { gapAround, halfBox, type Rect, roomyScale, seatsOf, tappable } from './layout'
+import { gapAround, halfBox, nameWidth, type Rect, roomyScale, seatsOf, tappable } from './layout'
 import type { RoomInput } from './room'
 
 // The dining room in 3D (ADR-025). Everything is built with code from the catalog's geometry: no
@@ -64,6 +64,8 @@ const WALL = 230
 const PITCH = (54 * Math.PI) / 180
 const PHONE_PITCH = (63 * Math.PI) / 180
 const PHONE = 600
+/** How far the chairs go around a table, in cm. */
+const AROUND = 34
 /** The closest a zone is drawn, whatever its size (the 2D plan has the same kind of limit). */
 const MAX_PX_PER_M = 170
 const UP = new Vector3(0, 1, 0)
@@ -173,6 +175,7 @@ export class RoomScene {
   private content = new Group()
   private width = 0
   private height = 0
+  private distance = 1
   private bounds = { left: -1, right: 1, bottom: -1, top: 1 }
 
   constructor(canvas: HTMLCanvasElement, options: { evenIfSlow?: boolean } = {}) {
@@ -269,23 +272,30 @@ export class RoomScene {
           const height = this.clearHeight(room, e, WALL)
           return this.footprint(e).map((p) => seen(p.x, p.y, height))
         }),
-      ...room.tables.map((t) => seen(t.x + t.width / 2, t.y, 125)),
+      // The chairs around each table and the heads of who sits there, seen from any side.
+      ...room.tables.flatMap((t) =>
+        this.footprint({
+          ...t,
+          x: t.x - AROUND,
+          y: t.y - AROUND,
+          width: t.width + 2 * AROUND,
+          height: t.height + 2 * AROUND,
+        }).map((p) => seen(p.x, p.y, topOf(t) + 48)),
+      ),
     ]
     const margin = 0.012
-    const left = Math.min(...corners.map((c) => c.x)) - margin
-    const right = Math.max(...corners.map((c) => c.x)) + margin
-    const bottom = Math.min(...corners.map((c) => c.y)) - margin
-    const top = Math.max(...corners.map((c) => c.y)) + margin
-    this.bounds = { left, right, bottom, top }
-    const ratio = (top - bottom) / (right - left)
+    let left = Math.min(...corners.map((c) => c.x)) - margin
+    let right = Math.max(...corners.map((c) => c.x)) + margin
+    let bottom = Math.min(...corners.map((c) => c.y)) - margin
+    let top = Math.max(...corners.map((c) => c.y)) + margin
 
-    const at = (width: number) => {
-      const scale = width / (right - left)
+    /** Where everything is with that many px per unit of the picture. */
+    const at = (scale: number) => {
       const px = (p: { x: number; y: number }) => ({
         x: (p.x - left) * scale,
         y: (top - p.y) * scale,
       })
-      const rects = new Map<string, Rect & { depth: number }>()
+      const rects = new Map<string, Rect & { depth: number; first: number }>()
       for (const t of room.tables) {
         const height = topOf(t)
         const points = (t.shape === 'round' ? this.circle(t) : this.footprint(t)).map((p) =>
@@ -299,6 +309,7 @@ export class RoomScene {
           width: Math.max(...points.map((p) => p.x)) - x0,
           height: Math.max(...points.map((p) => p.y)) - y0,
           depth: seen(t.x + t.width / 2, t.y + t.height / 2, height).depth,
+          first: nameWidth(t.name),
         })
       }
       return { px, rects }
@@ -306,15 +317,32 @@ export class RoomScene {
 
     // It fits the container, without going over the height of the screen nor making a zone with two
     // tables look like a close-up; then it grows if needed.
-    const fitted = Math.min(
-      available.width,
-      available.height / ratio,
-      MAX_PX_PER_M * distance * (right - left),
-    )
-    const scale = roomyScale([...at(fitted).rects.values()])
-    this.width = Math.round(fitted * Math.max(scale, closer))
-    this.height = Math.round(this.width * ratio)
-    const { px, rects } = at(this.width)
+    const fitted = () =>
+      Math.min(
+        available.width / (right - left),
+        available.height / (top - bottom),
+        MAX_PX_PER_M * distance,
+      )
+    // A table by the edge needs room for its whole target and its name there too.
+    const scale = fitted()
+    const edges = [...at(scale).rects.values()].map((r) => {
+      const [x, y] = [r.left + r.width / 2, r.top + r.height / 2]
+      const [halfX, halfY] = [Math.max(r.width, r.first) / 2 + 6, Math.max(r.height, 48) / 2 + 6]
+      return { left: x - halfX, right: x + halfX, top: y - halfY, bottom: y + halfY }
+    })
+    const [x0, y0] = [left, top]
+    left += Math.min(0, ...edges.map((e) => e.left)) / scale
+    right = Math.max(right, ...edges.map((e) => x0 + e.right / scale))
+    top -= Math.min(0, ...edges.map((e) => e.top)) / scale
+    bottom = Math.min(bottom, ...edges.map((e) => y0 - e.bottom / scale))
+    this.bounds = { left, right, bottom, top }
+
+    const start = fitted()
+    const final = start * roomyScale([...at(start).rects.values()]) * closer
+    this.width = Math.round(final * (right - left))
+    this.height = Math.round(final * (top - bottom))
+    this.distance = distance
+    const { px, rects } = at(final)
     return {
       width: this.width,
       height: this.height,
@@ -405,12 +433,18 @@ export class RoomScene {
   /** Rebuilds the furniture (hundreds of pieces: a few milliseconds) and draws one frame. */
   draw(room: RoomInput, pixelRatio: number) {
     this.build(room)
-    // Never more than about 5 million dots, whatever the screen.
-    const ratio = Math.min(pixelRatio, 2, Math.sqrt(5_000_000 / (this.width * this.height)))
+    // Never more than about 5 million dots, nor a side a phone's chip cannot take.
+    const ratio = Math.min(
+      pixelRatio,
+      2,
+      Math.sqrt(5_000_000 / (this.width * this.height)),
+      4096 / Math.max(this.width, this.height),
+    )
     this.renderer.setPixelRatio(ratio)
     this.renderer.setSize(this.width, this.height, false)
     const { left, right, bottom, top } = this.bounds
-    const [near, far] = [1, 200]
+    // The camera goes back as the room grows: so does what it reaches to see.
+    const [near, far] = [this.distance * 0.2, this.distance * 2]
     this.camera.projectionMatrix.makePerspective(
       left * near,
       right * near,
@@ -650,7 +684,7 @@ export class RoomScene {
       }
     }
 
-    for (const t of room.tables) {
+    for (const [index, t] of room.tables.entries()) {
       const look = room.looks[t.id]
       if (!look) continue
       const here = placed(t)
@@ -719,14 +753,7 @@ export class RoomScene {
         })
       }
 
-      // Merged tables share their guests: each one seats its part.
-      let before = 0
-      for (const id of look.group) {
-        if (id === t.id) break
-        before += room.tables.find((x) => x.id === id)?.capacity ?? 0
-      }
-      const seated = Math.max(0, Math.min(t.capacity, (look.guests ?? 0) - before))
-
+      const seated = look.guests ?? 0
       const seats = seatsOf(t, out - 20)
       const people = seatsOf(t, Math.max(out - 20, 9))
       // People sit facing each other first, as they do.
@@ -807,7 +834,7 @@ export class RoomScene {
             'body',
             () => new CapsuleGeometry(0.5, 0.9, 4, 12),
             'cloth',
-            colors.clothes[(i + Number.parseInt(t.name, 10)) % 3 || 0] as Color,
+            colors.clothes[(i + index) % colors.clothes.length] as Color,
             [0, seat + 26, 2],
             { size: cm(32, 27, 21) },
           )

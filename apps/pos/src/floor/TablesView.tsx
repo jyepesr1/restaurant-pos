@@ -274,7 +274,8 @@ const FLOOR_VIEWS: Record<FloorViewKind, { icon: IconName; text: string }> = {
   floorPlan: { icon: 'floorPlan', text: 'Plano' },
   list: { icon: 'list', text: 'Lista' },
 }
-export const isFloorView = (v: string | null): v is FloorViewKind => v !== null && v in FLOOR_VIEWS
+export const isFloorView = (v: string | null): v is FloorViewKind =>
+  v !== null && Object.hasOwn(FLOOR_VIEWS, v)
 
 /** «3D», «Plano» or «Lista»: the same control in the floor app and in the owner's panel. */
 export function FloorViewSwitch({
@@ -411,7 +412,7 @@ export function ZoneFloorPlan({
 }
 
 /** Whether the segment from `src` to `a` goes through a table's box (not counting its rotation). */
-function crossesBox(
+export function crossesBox(
   src: { x: number; y: number },
   a: { x: number; y: number },
   box: React.CSSProperties,
@@ -448,6 +449,25 @@ const tableClass = (r: TableSummary) =>
 /** The dot of the legend, drawn as the table is. */
 export const legendDot = (status: ShownStatus) =>
   status === 'open' ? 'border-2 border-dashed border-neutral-strong' : DOT[STATUSES[status].tone]
+
+/** How many tables have a late kitchen, with the mark each level has: at the end of the legend. */
+export function DelayLegend({ summaries }: { summaries: readonly (TableSummary | undefined)[] }) {
+  return (['late', 'very_late'] as const).map((level) => {
+    const count = summaries.filter((r) => r?.delay === level && !r.mergedIntoTable).length
+    return (
+      count > 0 && (
+        <li key={level} className="flex items-center gap-2">
+          <Icon
+            name={level === 'very_late' ? 'warning' : 'clock'}
+            className={`size-4 ${level === 'very_late' ? 'text-alert-text' : 'text-progress-text'}`}
+          />
+          <span className="font-medium">{TABLE_DELAYS[level]}</span>
+          <span className="figures text-muted">{count}</span>
+        </li>
+      )
+    )
+  })
+}
 
 const seatClass = (r: TableSummary) => SEAT[STATUSES[r.status].tone]
 

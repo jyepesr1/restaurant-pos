@@ -1,4 +1,5 @@
 import {
+  type ComponentProps,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -8,6 +9,7 @@ import {
 } from 'react'
 import { Button } from '../../ui/Button'
 import { Icon } from '../../ui/icons'
+import { Group } from '../../ui/Options'
 import { useTheme } from '../../ui/theme'
 import {
   type FloorPlace,
@@ -87,6 +89,8 @@ function Zone({ catalog, zoneId, name, summaries, onTap, evenIfSlow = false }: P
   const frame = useRef<HTMLDivElement>(null)
   const [drawing, setDrawing] = useState<Drawing | null>(null)
   const [missing, setMissing] = useState(false)
+  /** «Intentar de nuevo»: each one asks for the file again. */
+  const [attempt, setAttempt] = useState(0)
   const [view, setView] = useState<View | null>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [turn, setTurn] = useState(() => lastLooks.get(zoneId)?.turn ?? 0)
@@ -99,6 +103,7 @@ function Zone({ catalog, zoneId, name, summaries, onTap, evenIfSlow = false }: P
 
   // The scene of the previous screen, or a new one; when the system takes the graphics chip away
   // (a phone does it to an app in the background), another one.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is what asks for it again
   useLayoutEffect(() => {
     let gone = false
     let mine: Drawing | null = null
@@ -146,7 +151,7 @@ function Zone({ catalog, zoneId, name, summaries, onTap, evenIfSlow = false }: P
       mine.canvas.removeEventListener('webglcontextlost', lost)
       giveBack(mine)
     }
-  }, [evenIfSlow])
+  }, [evenIfSlow, attempt])
 
   useLayoutEffect(() => {
     const el = frame.current
@@ -306,39 +311,46 @@ function Zone({ catalog, zoneId, name, summaries, onTap, evenIfSlow = false }: P
       </div>
       {ready && (
         <div className="flex flex-wrap items-center gap-2">
-          <span aria-hidden="true" className="text-sm font-medium text-muted">
-            Girar
-          </span>
-          <Button icon="turn" aria-label="Girar a la izquierda" onClick={() => setTurn(turn - 1)} />
-          <Button aria-label="Girar a la derecha" onClick={() => setTurn(turn + 1)}>
-            <Icon name="turn" className="-scale-x-100" />
-          </Button>
-          <span aria-hidden="true" className="ml-2 text-sm font-medium text-muted">
-            Acercar
-          </span>
-          <Button
-            icon="minus"
-            aria-label="Alejar"
-            disabled={zoom === 0}
-            onClick={() => closer(zoom - 1)}
-          />
-          <Button
-            icon="more"
-            aria-label="Acercar"
-            disabled={zoom === ZOOMS.length - 1}
-            onClick={() => closer(zoom + 1)}
-          />
-          {(turn % 4 !== 0 || zoom > 0) && (
+          <Group label="Girar el plano" className="flex items-center gap-2">
+            <span aria-hidden="true" className="text-sm font-medium text-muted">
+              Girar
+            </span>
             <Button
-              onClick={() => {
-                // The short way back to the front.
-                setTurn(Math.round(turn / 4) * 4)
-                closer(0)
-              }}
-            >
-              Vista inicial
+              icon="turn"
+              aria-label="Girar a la izquierda"
+              onClick={() => setTurn(turn - 1)}
+            />
+            <Button aria-label="Girar a la derecha" onClick={() => setTurn(turn + 1)}>
+              <Icon name="turn" className="-scale-x-100" />
             </Button>
-          )}
+          </Group>
+          <Group label="Acercar el plano" className="ml-2 flex items-center gap-2">
+            <span aria-hidden="true" className="text-sm font-medium text-muted">
+              Acercar
+            </span>
+            <SoftButton
+              icon="minus"
+              aria-label="Alejar"
+              off={zoom === 0}
+              onClick={() => closer(zoom - 1)}
+            />
+            <SoftButton
+              icon="more"
+              aria-label="Acercar"
+              off={zoom === ZOOMS.length - 1}
+              onClick={() => closer(zoom + 1)}
+            />
+          </Group>
+          <SoftButton
+            off={turn % 4 === 0 && zoom === 0}
+            onClick={() => {
+              // The short way back to the front.
+              setTurn(Math.round(turn / 4) * 4)
+              closer(0)
+            }}
+          >
+            Vista inicial
+          </SoftButton>
           {view.width > size.width + 8 && (
             <span className="text-sm text-muted">Desliza el plano para ver el resto.</span>
           )}
@@ -350,11 +362,36 @@ function Zone({ catalog, zoneId, name, summaries, onTap, evenIfSlow = false }: P
         </p>
       )}
       {missing && !unable && (
-        <p className="text-sm text-muted">
-          No se pudo cargar el plano en 3D: se muestra el plano de siempre. Recarga la página para
-          intentarlo de nuevo.
-        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-sm text-muted">
+            No se pudo cargar el plano en 3D: se muestra el plano de siempre.
+          </p>
+          <Button
+            onClick={() => {
+              setMissing(false)
+              setAttempt(attempt + 1)
+            }}
+          >
+            Intentar de nuevo
+          </Button>
+        </div>
       )}
     </div>
+  )
+}
+
+/** A button that does nothing right now, without taking the keyboard's focus away from it. */
+function SoftButton({
+  off,
+  onClick,
+  ...props
+}: Omit<ComponentProps<typeof Button>, 'onClick'> & { off: boolean; onClick: () => void }) {
+  return (
+    <Button
+      {...props}
+      aria-disabled={off}
+      className={off ? 'opacity-45' : ''}
+      onClick={() => !off && onClick()}
+    />
   )
 }

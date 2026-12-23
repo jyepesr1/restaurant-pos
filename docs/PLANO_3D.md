@@ -43,7 +43,7 @@ Cómo cumple lo que el plano no puede perder:
 - **Nada se tapa:** la pared de adelante se recorta sola para no esconder mesas. Si las mesas no caben con 48 px, el plano se agranda y se desliza.
 - **Girar es de a un cuarto de vuelta.** Desde las esquinas, los blancos de 48 px de mesas vecinas se encimaban.
 - **El estado** va en la etiqueta (color, ícono y texto si cabe), en las sillas y en el piso. Las figuras sentadas son las personas de la mesa.
-- **Carga aparte:** primero sale el plano 2D y el 3D lo reemplaza al estar listo. Si el equipo no puede, queda el 2D con un aviso.
+- **Carga aparte:** primero sale el plano 2D y el 3D lo reemplaza al estar listo. Si el equipo no puede, queda el 2D; el aviso sale cuando la persona elige «3D».
 
 ### Lo que se midió (23-dic-2026, en el Mac, con Chromium)
 
@@ -54,7 +54,7 @@ Cómo cumple lo que el plano no puede perder:
 | Dibujos en 2 s sin tocar nada | 0 |
 | Preparar un dibujo, con el procesador 6 veces más lento | 20 a 31 ms (sin contar la tarjeta gráfica) |
 | Abrir con el procesador 6 veces más lento | Plano 2D a los 0,9 s; 3D a los 1,5 s |
-| Sin tarjeta gráfica, o con WebGL apagado | Queda el plano 2D con el aviso |
+| Sin tarjeta gráfica, o con WebGL apagado | Queda el plano 2D; el aviso sale al elegir «3D» |
 
 ### Lo que falta saber
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { exampleSummaries, ROOMS } from '../../mockups/floor3d-rooms'
-import { gapAround, labelRoom, overlap, roomyScale, seatsOf, tappable } from './layout'
+import { gapAround, labelRooms, nameWidth, overlap, roomyScale, seatsOf, tappable } from './layout'
 
 const table = (id: string, x: number, y = 0, extra = {}) => ({
   id,
@@ -52,15 +52,31 @@ describe('geometry of the 3D plan (ADR-025)', () => {
     expect(roomyScale([{ left: 0, top: 0, width: 90, height: 90 }])).toBe(1)
   })
 
-  it('gives a label only the lines and the width that do not touch the next one', () => {
+  it('shares the room for the labels between the tables that have something to say', () => {
     const rect = { left: 0, top: 0, width: 80, height: 60 }
-    const below = { ...rect, top: 80 }
-    const beside = (left: number) => ({ ...rect, left })
-    expect(labelRoom(rect, [rect])).toEqual({ lines: 4, width: 116 })
-    expect(labelRoom(rect, [rect, below])).toEqual({ lines: 2, width: 116 })
-    // Side by side: with room for the time and the total, narrower; with less, only the number.
-    expect(labelRoom(rect, [rect, beside(95)])).toEqual({ lines: 4, width: 90 })
-    expect(labelRoom(rect, [rect, beside(85)]).lines).toBe(0)
+    const rooms = (left: number, top: number, wants: [number, number] = [3, 3]) => {
+      const all = labelRooms(
+        new Map([
+          ['a', { rect, first: 60, wants: wants[0] }],
+          ['b', { rect: { ...rect, left, top }, first: 60, wants: wants[1] }],
+        ]),
+      )
+      return [all.get('a'), all.get('b')]
+    }
+    expect(rooms(500, 0)).toEqual([
+      { lines: 3, width: 116 },
+      { lines: 3, width: 116 },
+    ])
+    // One above the other: the lines are shared; a free table leaves them all to its neighbor.
+    expect(rooms(0, 74).map((r) => r?.lines)).toEqual([2, 2])
+    expect(rooms(0, 74, [3, 0])[0]).toEqual({ lines: 3, width: 116 })
+    // Side by side: narrower while it fits; with less, one short line.
+    expect(rooms(102, 0)[0]).toEqual({ lines: 3, width: 100 })
+    expect(rooms(70, 0)[0]).toEqual({ lines: 1, width: 60 })
+  })
+
+  it('keeps the room for the whole name', () => {
+    expect(['7', '103', 'Barra 3', 'Terraza principal'].map(nameWidth)).toEqual([60, 71, 115, 116])
   })
 
   it('shows an example of every state between the two floors', () => {

@@ -15,6 +15,7 @@ import { useUsualFloorView, ZoneFloor3D } from './plan3d/ZoneFloor3D'
 import type { VisibleOrder } from './projection'
 import {
   CHANNEL_ICON,
+  DelayLegend,
   type FloorViewKind,
   FloorViewSwitch,
   isFloorView,
@@ -109,11 +110,9 @@ export function Tables() {
   }
 
   const currentZone = view === 'list' ? undefined : zone
+  const inView = catalog.tables.filter((m) => !currentZone || m.zoneId === currentZone.id)
   const inZone = (status: ShownStatus) =>
-    catalog.tables.filter(
-      (m) =>
-        (!currentZone || m.zoneId === currentZone.id) && summaries.get(m.id)?.status === status,
-    ).length
+    inView.filter((m) => summaries.get(m.id)?.status === status).length
 
   return (
     <FloorFrame title="Salón">
@@ -167,6 +166,7 @@ export function Tables() {
                   <span className="figures text-muted">{inZone(status)}</span>
                 </li>
               ))}
+            <DelayLegend summaries={inView.map((m) => summaries.get(m.id))} />
           </ul>
 
           <ReadyToTake

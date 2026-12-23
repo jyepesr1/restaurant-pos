@@ -42,7 +42,6 @@ describe('what the 3D plan draws of a zone (ADR-025)', () => {
     const zoneOf = (t: string) => place.tables.find((x) => x.id === t)?.zoneId as string
     const here = roomOf(place, zoneOf(id('13')), summaries, false)
     expect(here.joins).toEqual([[id('13'), id('14')]])
-    expect(here.looks[id('14')]?.group).toEqual([id('13'), id('14')])
     const moved: FloorPlace = {
       ...place,
       tables: place.tables.map((t) => (t.id === id('13') ? { ...t, zoneId: 'other' } : t)),

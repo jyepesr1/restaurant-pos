@@ -1,3 +1,4 @@
+import { type ReactNode, useMemo } from 'react'
 import { minutes, pesos } from '../../ui/format'
 import { Icon } from '../../ui/icons'
 import { EDGE_TONES, SOFT_TONES } from '../../ui/Label'
@@ -9,13 +10,50 @@ import {
   STATUSES,
   type TableSummary,
 } from '../TablesView'
-import { LABEL, labelRoom, type Rect } from './layout'
+import {
+  LABEL,
+  type LabelRoom,
+  LONG_NAME,
+  labelRooms,
+  nameWidth,
+  type Rect,
+  stacking,
+} from './layout'
 
 // The tables of the 3D plan (ADR-025), as real buttons over the drawing: they are tapped,
 // focused and read by the screen reader exactly like those of the 2D plan, and their text is never
 // deformed by the perspective. The drawing underneath is only decoration.
 
 type Table = FloorPlace['tables'][number]
+
+/** A table's lines under its name, by importance. */
+type Line = 'zones' | 'time' | 'late' | 'total' | 'merged' | 'waiter' | 'state'
+
+/** «21 min» or «1:05 h», where «1 h 5 min» does not fit. */
+const shortTime = (m: number) =>
+  m < 60 ? minutes(m) : `${Math.floor(m / 60)}:${String(Math.floor(m % 60)).padStart(2, '0')} h`
+
+/** Whether it is marked as late: the floor app knows the kitchen's minutes and the panel does not. */
+const isLate = (r: TableSummary) => r.delay !== 'on_time' && !r.mergedIntoTable
+
+/**
+ * What the label says, the most important first: what does not fit is left out from the end (the
+ * list and the screen reader have it all).
+ */
+function linesOf(r: TableSummary): Line[] {
+  if (r.mergedIntoTable) return ['state']
+  if (isFree(r)) return r.status === 'free' ? [] : ['state']
+  const other = r.otherZones.length > 0
+  return [
+    // Its partner is not on this plan: nothing else in the drawing says so.
+    other && 'zones',
+    'time',
+    isLate(r) && 'late',
+    'total',
+    r.mergedWith && !other && 'merged',
+    r.waiter && 'waiter',
+  ].filter((line) => !!line) as Line[]
+}
 
 export function TableTags({
   tables,
@@ -28,20 +66,41 @@ export function TableTags({
   rects: ReadonlyMap<string, Rect & { depth: number }>
   onTap: (t: Table) => void
 }) {
+  const order = useMemo(() => stacking(rects), [rects])
+  const rooms = useMemo(() => {
+    const byId = new Map(tables.map((t) => [t.id, t]))
+    return labelRooms(
+      new Map(
+        [...rects].map(([id, rect]) => {
+          const r = summaries.get(id)
+          return [
+            id,
+            {
+              rect,
+              first: nameWidth(byId.get(id)?.name ?? ''),
+              // A big table shows everything; a smaller one leaves the room behind in sight.
+              wants: r ? Math.min(linesOf(r).length, rect.height < 90 ? 3 : 4) : 0,
+            },
+          ]
+        }),
+      ),
+    )
+  }, [tables, summaries, rects])
   return (
     <>
       {tables.map((t) => {
         const rect = rects.get(t.id)
         const r = summaries.get(t.id)
-        if (!rect || !r) return null
+        const room = rooms.get(t.id)
+        if (!rect || !r || !room) return null
         return (
           <TableTag
             key={t.id}
             table={t}
             r={r}
             rect={rect}
-            // A big table shows everything; a smaller one leaves the room behind in sight.
-            {...labelRoom(rect, rects.values(), rect.height < 90 ? 3 : 4)}
+            zIndex={order.get(t.id) ?? 1}
+            {...room}
             onTap={() => onTap(t)}
           />
         )
@@ -54,76 +113,60 @@ function TableTag({
   table,
   r,
   rect,
+  zIndex,
   lines,
   width,
   onTap,
-}: {
+}: LabelRoom & {
   table: Table
   r: TableSummary
   rect: Rect & { depth: number }
-  /** How many lines fit under the number. */
-  lines: number
-  /** And how wide they can be, in px. */
-  width: number
+  zIndex: number
   onTap: () => void
 }) {
   const v = STATUSES[r.status]
-  // The floor app knows the kitchen's minutes and the panel does not: both mark it the same.
-  const late = r.delay !== 'on_time' && !r.mergedIntoTable
-  const { depth, ...style } = rect
-  const busy = !isFree(r) && !r.mergedIntoTable
-  const state = r.mergedIntoTable
-    ? `con la ${r.mergedIntoTable}`
-    : late
-      ? DELAY_TEXT[r.delay]
-      : (r.reservationNote ?? v.text)
-  const time = (
-    <span key="time" className="figures">
-      {r.minutes !== null && minutes(r.minutes)}
-      {/* Without room for both, the time: the figures sitting there say how many people. */}
-      {r.guests !== null && (width > LABEL.narrow || (r.minutes ?? 0) < 60) && (
-        <span className="ml-1.5 inline-flex items-center gap-0.5">
-          <Icon name="people" className="size-3.5" />
-          {r.guests}
-        </span>
-      )}
-    </span>
-  )
-  // By importance: what does not fit is left out from the end (the list and the screen reader have
-  // it all).
-  const content = busy
-    ? [
-        // Its partner is not on this plan: nothing else in the drawing says so.
-        r.otherZones.length > 0 && (
-          <span key="zones" className="font-semibold">{`con ${r.otherZones.join(' y ')}`}</span>
-        ),
-        time,
-        <span key="total" className="figures font-semibold">
-          {r.status === 'open' ? v.text : pesos(r.total)}
-        </span>,
-        r.mergedWith && r.otherZones.length === 0 ? (
-          <span key="merged" className="font-semibold">{`+ ${r.mergedWith}`}</span>
-        ) : late ? (
-          <span key="late" className="font-semibold">
-            {state}
-          </span>
-        ) : null,
-        r.waiter && <span key="waiter">{r.waiter}</span>,
-      ].filter((line) => !!line)
-    : r.status === 'free'
+  const late = isLate(r)
+  const { left, top, width: wide, height } = rect
+  // As wide as its name only: the time in few letters, and the rest for the list.
+  const short = lines > 0 && width < LABEL.narrow
+  const all = linesOf(r)
+  // A reservation's note does not fit there: its icon says it is reserved.
+  const said =
+    short && r.status === 'reserved'
       ? []
-      : [
-          <span key="state" className="font-semibold">
-            {state}
-          </span>,
-        ]
+      : short && all.includes('time')
+        ? (['time'] as const)
+        : all.slice(0, lines)
+  const state = r.mergedIntoTable
+    ? `${short ? '+' : 'con la'} ${r.mergedIntoTable}`
+    : (r.reservationNote ?? v.text)
+  const content: Record<Line, ReactNode> = {
+    zones: `con ${r.otherZones.join(' y ')}`,
+    time: (
+      <span className="figures">
+        {r.minutes !== null && (short ? shortTime(r.minutes) : minutes(r.minutes))}
+        {/* Without room for both, the time: the figures sitting there say how many people. */}
+        {r.guests !== null && !short && (width === LABEL.width || (r.minutes ?? 0) < 60) && (
+          <span className="ml-1.5 inline-flex items-center gap-0.5">
+            <Icon name="people" className="size-3.5" />
+            {r.guests}
+          </span>
+        )}
+      </span>
+    ),
+    late: r.delay === 'very_late' && width < LABEL.width ? 'Muy demor.' : DELAY_TEXT[r.delay],
+    total: <span className="figures">{r.status === 'open' ? v.text : pesos(r.total)}</span>,
+    merged: `+ ${r.mergedWith}`,
+    waiter: r.waiter,
+    state,
+  }
   return (
     <button
       type="button"
       onClick={onTap}
       aria-label={`${describeTable(table, r)}, ${table.capacity} ${table.capacity === 1 ? 'puesto' : 'puestos'}`}
       // The nearest table goes on top; the order of the keyboard is the plan's.
-      style={{ ...style, zIndex: Math.round(1000 - depth * 10) }}
+      style={{ left, top, width: wide, height, zIndex }}
       className="group absolute flex items-center justify-center rounded-xl focus-visible:outline-3 focus-visible:outline-focus"
     >
       <span
@@ -142,12 +185,24 @@ function TableTag({
         }`}
       >
         <span className="flex items-center gap-1">
-          <span className="text-xl font-semibold">{table.name}</span>
-          <Icon name={r.pendingConfirmation ? 'clock' : late ? 'warning' : v.icon} />
+          {table.name.length > LONG_NAME ? (
+            <span className="line-clamp-2 text-sm leading-[17px] font-semibold break-words whitespace-normal">
+              {table.name}
+            </span>
+          ) : (
+            <span className="text-xl font-semibold">{table.name}</span>
+          )}
+          <Icon
+            className="shrink-0"
+            name={r.pendingConfirmation ? 'clock' : late ? 'warning' : v.icon}
+          />
         </span>
-        {content.slice(0, lines).map((line) => (
-          <span key={line.key} className="max-w-full truncate">
-            {line}
+        {said.map((line) => (
+          <span
+            key={line}
+            className={`max-w-full truncate ${line === 'time' || line === 'waiter' ? '' : 'font-semibold'}`}
+          >
+            {content[line]}
           </span>
         ))}
       </span>

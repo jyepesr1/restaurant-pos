@@ -3,14 +3,13 @@ import { currentItems, type Delay, delay, tableStatus, type VisibleOrder } from 
 import { useMemo, useState } from 'react'
 import { useUsualFloorView, ZoneFloor3D } from '../floor/plan3d/ZoneFloor3D'
 import {
+  DelayLegend,
   type FloorPlace,
   type FloorViewKind,
   FloorViewSwitch,
-  lateOf,
   legendDot,
   orderName,
   STATUSES,
-  TABLE_DELAYS,
   TableInList,
   type TableSummary,
   tableSummaries,
@@ -201,16 +200,9 @@ function Floor({
   )
   const currentZone = view === 'list' ? undefined : zone
   const ZonePlan = view === '3d' ? ZoneFloor3D : ZoneFloorPlan
-  const delayed = (level: 'late' | 'very_late') =>
-    place.tables.filter((m) => {
-      const r = summaries.get(m.id)
-      return (!currentZone || m.zoneId === currentZone.id) && r && lateOf(r) === level
-    }).length
+  const inView = place.tables.filter((m) => !currentZone || m.zoneId === currentZone.id)
   const inZone = (status: TableSummary['status']) =>
-    place.tables.filter(
-      (m) =>
-        (!currentZone || m.zoneId === currentZone.id) && summaries.get(m.id)?.status === status,
-    ).length
+    inView.filter((m) => summaries.get(m.id)?.status === status).length
 
   return (
     <div className="flex flex-col gap-4">
@@ -243,19 +235,7 @@ function Floor({
               <span className="figures text-muted">{inZone(status)}</span>
             </li>
           ))}
-        {(['late', 'very_late'] as const).map(
-          (level) =>
-            delayed(level) > 0 && (
-              <li key={level} className="flex items-center gap-2">
-                <Icon
-                  name={level === 'very_late' ? 'warning' : 'clock'}
-                  className={`size-4 ${level === 'very_late' ? 'text-alert-text' : 'text-progress-text'}`}
-                />
-                <span className="font-medium">{TABLE_DELAYS[level]}</span>
-                <span className="figures text-muted">{delayed(level)}</span>
-              </li>
-            ),
-        )}
+        <DelayLegend summaries={inView.map((m) => summaries.get(m.id))} />
       </ul>
 
       {/* What is not on the plan goes after it; up here, a pill with how many that leads there. */}

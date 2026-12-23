@@ -147,6 +147,9 @@ El Salón y el panel tienen tres vistas: **3D**, **Plano** y **Lista** ([ADR-025
 
 - **Salón y panel:** en pantallas anchas se abre en 3D; en el celular, en la lista. Se gira de a un cuarto de vuelta, se acerca con + y −, y al volver de un pedido queda como estaba. Si el equipo no puede con el 3D, se ve el plano 2D.
 - **Editor:** «Ver en 3D» muestra el borrador como se verá en el Salón; tocar una mesa abre sus datos. Se mueve y se mide en el plano 2D.
+- **Leyenda:** el Salón cuenta las mesas con la cocina demorada, como ya lo hacía el panel.
+- **Revisiones:** Codex, QA y UX. Se corrigieron sus hallazgos: mesas que podían quedar encimadas o detrás del dibujo en salones muy grandes, un nombre de mesa como «-1» que lo dañaba, personas repetidas en mesas unidas de dos zonas, la franja de unión sobre una mesa ajena, el plano cortado al girar, el foco del teclado y «Intentar de nuevo» si el 3D no carga.
+- **No se cambió, de lo que sugirió UX:** los textos de 14 px de la etiqueta (más grandes, cabrían menos datos), avisar cada giro al lector de pantalla (girar no cambia las mesas ni su orden) y la pausa de 0,35 s tras aparecer el 3D (evita tocar la mesa equivocada).
 - **Código:** `apps/pos/src/floor/plan3d`. El boceto `/mockups/floor-plan-3d` usa los mismos componentes con mesas de ejemplo.
 
 **Queda pendiente:**
@@ -158,9 +161,9 @@ El Salón y el panel tienen tres vistas: **3D**, **Plano** y **Lista** ([ADR-025
 
 1. En el computador, entra al **Salón**. Debes ver primero el plano de siempre y enseguida el salón en 3D, con «3D» marcado arriba a la derecha.
 2. Toca una mesa. Debe abrirse su pedido. Agrega un producto y vuelve: la mesa debe verse en ámbar, con su tiempo y su total, y las personas sentadas si las contaste.
-3. Toca las flechas de **Girar** y luego **+**. Debe aparecer **Vista inicial**, que lo devuelve al frente.
+3. Toca las flechas de **Girar** y luego **+**. **Vista inicial** debe activarse; tócala y el plano vuelve al frente.
 4. Toca **Plano**, recarga la página y mira que siga en «Plano».
-5. En el celular, el Salón debe abrir en **Lista**; toca **3D** y desliza el plano de lado.
+5. En el celular, el Salón debe abrir en **Lista**; toca **3D** y desliza el plano de lado. Cada mesa ocupada muestra su tiempo; con **+** salen también el total y el mesero.
 6. En **Plano del salón**, agrega una pared y toca **Ver en 3D**. Debes verla en 3D. Toca **Volver al plano** y luego **Descartar**.
 
 ### 2.17b — Avisos de error, cobrar con un toque menos y «Cuenta» en el celular ✅
